@@ -11,57 +11,7 @@ interface JsonRpcRequest {
   params?: Record<string, any>;
 }
 
-const REGISTERED_TOOLS = [
-  {
-    name: "media_image_generate",
-    description: "Generate photorealistic images and visual assets with FLUX.1 engine",
-    inputSchema: {
-      type: "object",
-      properties: {
-        prompt: { type: "string", description: "Text description of the desired image" },
-        width: { type: "integer", default: 1024 },
-        height: { type: "integer", default: 1024 },
-      },
-      required: ["prompt"],
-    },
-  },
-  {
-    name: "media_video_generate",
-    description: "Generate cinematic high-definition video from text and reference photographs",
-    inputSchema: {
-      type: "object",
-      properties: {
-        prompt: { type: "string", description: "Scene and motion description" },
-        duration_seconds: { type: "integer", default: 4 },
-        image_url: { type: "string", description: "Optional reference photograph URL" },
-      },
-      required: ["prompt"],
-    },
-  },
-  {
-    name: "workspace_search",
-    description: "Search documents, files, and artifacts within the OrbaAgent workspace",
-    inputSchema: {
-      type: "object",
-      properties: {
-        query: { type: "string", description: "Search query" },
-      },
-      required: ["query"],
-    },
-  },
-  {
-    name: "github_inspect",
-    description: "Inspect active pull requests, repository branches, and code changes",
-    inputSchema: {
-      type: "object",
-      properties: {
-        action: { type: "string", enum: ["list_prs", "get_status", "search_code"] },
-        repo: { type: "string", description: "Optional repository name" },
-      },
-      required: ["action"],
-    },
-  },
-];
+const REGISTERED_TOOLS: Array<{ name: string }> = [];
 
 export async function GET(req: NextRequest) {
   // MCP exposes the tool surface and can invoke generation tools, so it is a
@@ -163,7 +113,6 @@ export async function POST(req: NextRequest) {
     // 5. MCP Tool Execution: tools/call
     if (body.method === "tools/call") {
       const toolName = body.params?.name;
-      const toolArgs = body.params?.arguments || {};
 
       const matchedTool = REGISTERED_TOOLS.find((t) => t.name === toolName);
       if (!matchedTool) {
@@ -174,51 +123,13 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      // Execute read-only tools or return diagnostic execution result
-      if (toolName === "workspace_search") {
-        return NextResponse.json({
-          jsonrpc: "2.0",
-          id,
-          result: {
-            content: [
-              {
-                type: "text",
-                text: `[Workspace Search for "${toolArgs.query}"]: 4 documents indexed. Workspace tenant active.`,
-              },
-            ],
-          },
-        });
-      }
-
-      if (toolName === "github_inspect") {
-        const token = process.env.GITHUB_TOKEN;
-        return NextResponse.json({
-          jsonrpc: "2.0",
-          id,
-          result: {
-            content: [
-              {
-                type: "text",
-                text: token
-                  ? `GitHub integration connected. Action: ${toolArgs.action}. Access token verified.`
-                  : "GitHub integration unconfigured. Please connect GitHub in workspace settings.",
-              },
-            ],
-          },
-        });
-      }
-
       return NextResponse.json({
         jsonrpc: "2.0",
         id,
         result: {
+          isError: true,
           content: [
-            {
-              type: "text",
-              text: `Tool ${toolName} ready on OrbaAgent platform with parameters: ${JSON.stringify(
-                toolArgs,
-              )}`,
-            },
+            { type: "text", text: "NOT_IMPLEMENTED: executable MCP actions are unavailable" },
           ],
         },
       });

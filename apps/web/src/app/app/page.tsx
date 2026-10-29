@@ -551,6 +551,14 @@ export default function WorkspacePage() {
             </div>
           </div>
 
+          <a
+            href="/app/projects"
+            className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-zinc-300 hover:bg-zinc-800 hover:text-white focus-visible:outline focus-visible:outline-2"
+          >
+            <BookOpen className="h-4 w-4" aria-hidden="true" />
+            <span>Projects</span>
+          </a>
+
           {/* Explore Your Plan Card */}
           {showPlanBanner && (
             <div className="relative rounded-xl border border-[#2b2b2b] bg-[#1a1a1a] p-3 text-xs flex flex-col gap-2">
@@ -1083,8 +1091,6 @@ export default function WorkspacePage() {
                   }}
                 />
               ))}
-
-
             </div>
           )}
         </div>

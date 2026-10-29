@@ -70,9 +70,9 @@ export async function resolveIdentityFromSources(
   return {
     identity,
     mode: resolveAuthMode({
-      // An explicit ORBA_AUTH_MODE wins; otherwise the mode is derived, and
-      // the presence of any credential makes authentication mandatory.
-      mode: readAuthMode(env.ORBA_AUTH_MODE),
+      // Production never permits anonymous callers, including missing or malformed
+      // configuration. Development retains the explicit local policy.
+      mode: env.NODE_ENV === "production" ? "required" : readAuthMode(env.ORBA_AUTH_MODE),
       hasCredentials: store.hasCredentials(),
     }),
   };
@@ -132,7 +132,7 @@ export function authorize(
   request?: Request,
   env: Record<string, string | undefined> = process.env,
 ): Response | null {
-  if (mode === "required" && !identity.authenticated) {
+  if ((env.NODE_ENV === "production" || mode === "required") && !identity.authenticated) {
     return unauthorizedResponse();
   }
   if (request && identity.source === "session" && !isTrustedOrigin(request, env)) {

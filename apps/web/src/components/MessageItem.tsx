@@ -640,7 +640,9 @@ function MarkdownBlock({
         flushList();
         currentList = { type: "ul", items: [] };
       }
-      currentList.items.push(renderInlineMarkdown(bulletMatch[1], hasMediaVideoTool, hasMediaImageTool));
+      currentList.items.push(
+        renderInlineMarkdown(bulletMatch[1], hasMediaVideoTool, hasMediaImageTool),
+      );
       continue;
     }
 
@@ -651,7 +653,9 @@ function MarkdownBlock({
         flushList();
         currentList = { type: "ol", items: [] };
       }
-      currentList.items.push(renderInlineMarkdown(numMatch[1], hasMediaVideoTool, hasMediaImageTool));
+      currentList.items.push(
+        renderInlineMarkdown(numMatch[1], hasMediaVideoTool, hasMediaImageTool),
+      );
       continue;
     }
 
@@ -744,8 +748,8 @@ function isSafeImageUrl(rawUrl: string): boolean {
 
 function renderInlineMarkdown(
   text: string,
-  hasMediaVideoTool: boolean = false,
-  hasMediaImageTool: boolean = false,
+  hasMediaVideoTool = false,
+  hasMediaImageTool = false,
 ): React.ReactNode {
   // Regex to match markdown images: ![alt](url) and links: [text](url)
   const pattern = /(!?\[[^\]]*\]\([^)]+\))/g;
@@ -1165,7 +1169,7 @@ function MediaToolItem({
         typeof messageTimestamp === "string"
           ? new Date(messageTimestamp).getTime()
           : Number(messageTimestamp);
-      if (!isNaN(ts) && ts > 0) {
+      if (!Number.isNaN(ts) && ts > 0) {
         return Math.max(0, Math.floor((Date.now() - ts) / 1000));
       }
     }
@@ -1197,7 +1201,9 @@ function MediaToolItem({
               </span>
             </div>
             <p className="mt-1 text-amber-300/90 leading-relaxed text-[11px]">
-              Generation took longer than expected ({elapsed}s) without receiving final video frames from the media processing service. The processing job may have restarted or been under contention.
+              Generation took longer than expected ({elapsed}s) without receiving final video frames
+              from the media processing service. The processing job may have restarted or been under
+              contention.
             </p>
             {onReply && (
               <button
@@ -1242,13 +1248,9 @@ function MediaToolItem({
               <div className="flex items-center justify-between text-zinc-300">
                 <div className="flex items-center gap-2.5">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span className="text-zinc-300">
-                    Read brand assets & scene parameters
-                  </span>
+                  <span className="text-zinc-300">Read brand assets & scene parameters</span>
                 </div>
-                <span className="text-[10px] text-zinc-500 font-mono">
-                  Verified
-                </span>
+                <span className="text-[10px] text-zinc-500 font-mono">Verified</span>
               </div>
 
               {/* Stage 2: Video Generation (Active) */}
@@ -1268,35 +1270,25 @@ function MediaToolItem({
               <div className="flex items-center justify-between text-zinc-500">
                 <div className="flex items-center gap-2.5">
                   <Clock className="w-4 h-4 text-zinc-600 shrink-0" />
-                  <span>
-                    Synthesize background soundtrack & logo outro
-                  </span>
+                  <span>Synthesize background soundtrack & logo outro</span>
                 </div>
-                <span className="text-[10px] font-mono text-zinc-600">
-                  Queued
-                </span>
+                <span className="text-[10px] font-mono text-zinc-600">Queued</span>
               </div>
 
               {/* Stage 4: Final Packaging (Pending) */}
               <div className="flex items-center justify-between text-zinc-500">
                 <div className="flex items-center gap-2.5">
                   <Sparkles className="w-4 h-4 text-zinc-600 shrink-0" />
-                  <span>
-                    Assemble final commercial video
-                  </span>
+                  <span>Assemble final commercial video</span>
                 </div>
-                <span className="text-[10px] font-mono text-zinc-600">
-                  Pending
-                </span>
+                <span className="text-[10px] font-mono text-zinc-600">Pending</span>
               </div>
 
               {/* Footer Note */}
               <div className="flex items-center justify-between text-zinc-400 pt-2 border-t border-zinc-800/60 text-[11px]">
                 <div className="flex items-center gap-2 truncate">
                   <Clock className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-                  <span className="truncate">
-                    Executing neural synthesis pipeline...
-                  </span>
+                  <span className="truncate">Executing neural synthesis pipeline...</span>
                 </div>
               </div>
             </div>
@@ -1416,8 +1408,8 @@ function DotMatrixProgressCanvas({ elapsed, prompt }: { elapsed: number; prompt:
           const y = (r + 1) * spacingY;
 
           // Wave equation radiating diagonally
-          const wave = Math.sin((c * 0.32 + r * 0.32) - t * 2.8);
-          const intensity = Math.pow(Math.max(0, (wave + 1) / 2), 2.5);
+          const wave = Math.sin(c * 0.32 + r * 0.32 - t * 2.8);
+          const intensity = Math.max(0, (wave + 1) / 2) ** 2.5;
           const alpha = 0.12 + 0.85 * intensity;
 
           ctx.beginPath();
@@ -1443,9 +1435,7 @@ function DotMatrixProgressCanvas({ elapsed, prompt }: { elapsed: number; prompt:
 
   return (
     <div className="my-3 flex flex-col gap-2 max-w-sm sm:max-w-md select-none">
-      <div className="text-zinc-200 font-medium text-base tracking-tight mb-1">
-        {stageLabel}
-      </div>
+      <div className="text-zinc-200 font-medium text-base tracking-tight mb-1">{stageLabel}</div>
 
       <div className="relative rounded-3xl overflow-hidden border border-zinc-800/80 bg-[#0a0a0c] shadow-2xl flex items-center justify-center p-3">
         <canvas
@@ -1572,13 +1562,10 @@ function ImageResultCard({
               alt={prompt}
               className="max-w-full max-h-[85vh] object-contain rounded-2xl shadow-2xl"
             />
-            <div className="mt-3 text-xs text-zinc-300 font-medium truncate max-w-lg">
-              {prompt}
-            </div>
+            <div className="mt-3 text-xs text-zinc-300 font-medium truncate max-w-lg">{prompt}</div>
           </div>
         </div>
       )}
     </div>
   );
 }
-

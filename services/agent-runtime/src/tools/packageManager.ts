@@ -11,6 +11,12 @@ const execAsync = promisify(exec);
 export type SupportedPackageManager = "pnpm" | "npm" | "yarn" | "pip" | "cargo";
 
 export class PackageManagerTool implements ITool {
+  constructor(
+    private readonly runCommand: (
+      command: string,
+      options: Parameters<typeof execAsync>[1],
+    ) => Promise<{ stdout: string; stderr: string }> = execAsync,
+  ) {}
   public readonly definition: ToolDefinition = {
     name: "package_manager",
     description:
@@ -89,7 +95,7 @@ export class PackageManagerTool implements ITool {
     const managers: SupportedPackageManager[] = ["pnpm", "npm", "pip", "yarn", "cargo"];
     for (const pm of managers) {
       try {
-        await execAsync(`${pm} --version`, { timeout: 1000 });
+        await this.runCommand(`${pm} --version`, { timeout: 1000 });
         return pm;
       } catch {
         // Not installed
@@ -145,7 +151,7 @@ export class PackageManagerTool implements ITool {
 
     // Verify package manager binary actually exists
     try {
-      await execAsync(`${targetPm} --version`, { timeout: 8000 });
+      await this.runCommand(`${targetPm} --version`, { timeout: 8000 });
     } catch {
       return {
         toolCallId,
@@ -206,7 +212,7 @@ export class PackageManagerTool implements ITool {
     const safeEnv = secretManager.sanitizeChildEnv(process.env, context.env);
 
     try {
-      const { stdout, stderr } = await execAsync(cmd, {
+      const { stdout, stderr } = await this.runCommand(cmd, {
         cwd: context.workspaceDir,
         env: safeEnv,
         timeout: 60000,

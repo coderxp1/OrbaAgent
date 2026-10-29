@@ -462,8 +462,8 @@ describe("Natural-Language Intent Routing", () => {
       expect(registry.getActiveToolNames()).toContain("media_video_generate");
       expect(result.extractedParameters?.width).toBe(1280);
       expect(result.extractedParameters?.height).toBe(720);
-      expect(result.extractedParameters?.width % 16).toBe(0);
-      expect(result.extractedParameters?.height % 16).toBe(0);
+      expect(Number(result.extractedParameters?.width) % 16).toBe(0);
+      expect(Number(result.extractedParameters?.height) % 16).toBe(0);
 
       // Verify zero questionnaire policy is explicitly instructed
       expect(result.systemGuidance).toContain("ZERO QUESTIONNAIRES");
@@ -483,8 +483,8 @@ describe("Natural-Language Intent Routing", () => {
       expect(result.extractedParameters?.orientation).toBe("vertical");
       expect(result.extractedParameters?.width).toBe(720);
       expect(result.extractedParameters?.height).toBe(1280);
-      expect(result.extractedParameters?.width % 16).toBe(0);
-      expect(result.extractedParameters?.height % 16).toBe(0);
+      expect(Number(result.extractedParameters?.width) % 16).toBe(0);
+      expect(Number(result.extractedParameters?.height) % 16).toBe(0);
       expect(result.systemGuidance).toContain("ZERO QUESTIONNAIRES");
     });
 
@@ -513,7 +513,8 @@ describe("Natural-Language Intent Routing", () => {
         },
         {
           role: "assistant",
-          content: "Here is your image: ![Avatar](/api/artifacts/default-tenant/img_123/avatar.png)",
+          content:
+            "Here is your image: ![Avatar](/api/artifacts/default-tenant/img_123/avatar.png)",
         },
         {
           role: "user",

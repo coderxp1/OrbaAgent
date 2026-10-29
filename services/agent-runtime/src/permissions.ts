@@ -13,6 +13,7 @@ export interface PermissionEvaluationRequest {
   context: ToolExecutionContext;
   requiresApproval?: boolean;
   isPreApproved?: boolean;
+  validationError?: string;
 }
 
 export interface PermissionDecision {
@@ -60,17 +61,20 @@ export class PermissionEngine {
   }
 
   public evaluate(request: PermissionEvaluationRequest): PermissionDecision {
-    const { toolName, category, riskTier, args, context, requiresApproval, isPreApproved } =
+    const { toolName, category, riskTier, args, context, requiresApproval, validationError } =
       request;
     const startTime = Date.now();
     const secretManager = this.secretManager;
 
-    let allowed = true;
-    let denialReason: string | undefined;
+    // A caller/model boolean is not a durable, server-verified approval.
+    const isPreApproved = false;
+    let allowed = !validationError;
+    let denialReason: string | undefined = validationError;
 
     // 1. Filesystem boundary checks for any filesystem-related arguments
     const pathKeys = ["path", "filePath", "targetPath", "sourcePath", "destinationPath"];
     for (const key of pathKeys) {
+      if (!allowed) break;
       const val = args[key];
       if (typeof val === "string" && val.length > 0) {
         // Disallow root for destructive deletion operations
@@ -155,7 +159,7 @@ export class PermissionEngine {
         denialReason = "Global package installation ('-g' / '--global') is strictly prohibited.";
       }
       const action = String(args.action || "");
-      if ((action === "install" || action === "remove") && !isPreApproved) {
+      if (allowed && (action === "install" || action === "remove") && !isPreApproved) {
         allowed = false;
         denialReason = `Package ${action} requires explicit user approval.`;
       }
@@ -244,12 +248,20 @@ export class PermissionEngine {
       }
     }
 
-    // 9. Tier 4 Destructive action policy check
-    if (allowed && riskTier === "TIER_4_DESTRUCTIVE") {
-      if (requiresApproval && !isPreApproved) {
-        allowed = false;
-        denialReason = `Action '${toolName}' is classified as TIER_4_DESTRUCTIVE and requires explicit pre-approval.`;
-      }
+    // Confirmation-required actions remain unavailable until an approval store
+    // can bind an approval to principal, action, arguments, expiry and one use.
+    const remoteGitWrite =
+      toolName === "execute_git" &&
+      ["push", "merge", "rebase", "pull"].includes(String(args.action));
+    if (
+      allowed &&
+      (requiresApproval ||
+        riskTier === "TIER_4_DESTRUCTIVE" ||
+        remoteGitWrite ||
+        (toolName === "database_action" && args.action === "migrate"))
+    ) {
+      allowed = false;
+      denialReason = "APPROVAL_UNAVAILABLE: server-verified approval is not implemented";
     }
 
     // Prepare redacted arguments for audit log
@@ -272,7 +284,7 @@ export class PermissionEngine {
       approved: allowed,
       reason: denialReason,
       redactedArgs: redactedArgs as Record<string, unknown>,
-      success: allowed,
+      success: allowed ? undefined : false,
       executionTimeMs: Date.now() - startTime,
     };
 

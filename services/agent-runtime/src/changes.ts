@@ -10,6 +10,43 @@ export interface FileSnapshot {
 
 export class ChangeReviewManager {
   private static instance: ChangeReviewManager;
+  private owners = new Map<string, { tenantId: string; userId: string; workspaceDir: string }>();
+  private observed = new Map<string, Map<string, { exists: boolean; content: string }>>();
+
+  public registerRun(
+    runId: string,
+    tenantId: string,
+    userId: string,
+    workspaceDir: string,
+  ): boolean {
+    if (!runId || !tenantId || !userId || !path.isAbsolute(workspaceDir)) return false;
+    const existing = this.owners.get(runId);
+    const root = path.resolve(workspaceDir);
+    if (existing)
+      return (
+        existing.tenantId === tenantId &&
+        existing.userId === userId &&
+        existing.workspaceDir === root
+      );
+    if (this.baselines.has(runId) || this.activeChanges.has(runId)) return false;
+    this.owners.set(runId, { tenantId, userId, workspaceDir: root });
+    return true;
+  }
+
+  public ownsRun(runId: string, caller: { tenantId: string; userId: string }): boolean {
+    const owner = this.owners.get(runId);
+    return Boolean(owner && owner.tenantId === caller.tenantId && owner.userId === caller.userId);
+  }
+
+  public getChangesForCaller(
+    caller: { tenantId: string; userId: string },
+    runId?: string,
+  ): AgentFileChange[] {
+    const ids = runId ? [runId] : [...this.activeChanges.keys()];
+    return ids
+      .filter((id) => this.ownsRun(id, caller))
+      .flatMap((id) => this.getChanges(id).map((change) => ({ ...change })));
+  }
 
   // agentRunId -> (filePath -> baseline snapshot)
   private baselines: Map<string, Map<string, FileSnapshot>> = new Map();
@@ -144,6 +181,7 @@ export class ChangeReviewManager {
     this.runWorkspaces.set(agentRunId, workspaceDir);
     const baselineMap = this.baselines.get(agentRunId) || new Map<string, FileSnapshot>();
     const changes: AgentFileChange[] = [];
+    const observed = new Map<string, { exists: boolean; content: string }>();
 
     for (const [relPath, baseline] of baselineMap.entries()) {
       const fullPath = path.resolve(workspaceDir, relPath);
@@ -157,6 +195,7 @@ export class ChangeReviewManager {
         currentlyExists = false;
       }
 
+      observed.set(relPath, { exists: currentlyExists, content: currentContent });
       let status: AgentFileChangeStatus;
       if (!baseline.exists && currentlyExists) {
         status = "created";
@@ -194,6 +233,7 @@ export class ChangeReviewManager {
       });
     }
 
+    this.observed.set(agentRunId, observed);
     this.activeChanges.set(agentRunId, changes);
     return changes;
   }
@@ -242,6 +282,17 @@ export class ChangeReviewManager {
     const baselineMap = this.baselines.get(agentRunId);
     const baseline = baselineMap?.get(change.path);
     const fullPath = path.resolve(targetDir, change.path);
+    const expected = this.observed.get(agentRunId)?.get(change.path);
+    if (!expected) return false;
+    let current: { exists: boolean; content: string };
+    try {
+      current = { exists: true, content: await fs.readFile(fullPath, "utf-8") };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
+      current = { exists: false, content: "" };
+    }
+    // Do not overwrite edits made after the review snapshot.
+    if (current.exists !== expected.exists || current.content !== expected.content) return false;
 
     if (!baseline || !baseline.exists) {
       // Was newly created by agent -> delete it
@@ -289,7 +340,7 @@ export class ChangeReviewManager {
 
     for (const change of changes) {
       if (change.reviewStatus === "pending") {
-        await this.revertChange(agentRunId, change.changeId, targetDir);
+        if (!(await this.revertChange(agentRunId, change.changeId, targetDir))) return false;
       }
     }
 

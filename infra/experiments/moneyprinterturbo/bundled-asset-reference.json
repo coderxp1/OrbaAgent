@@ -1,0 +1,196 @@
+{
+  "source_commit": "04f16047fc13e3d8911694ed80373b65050738e2",
+  "scope": "Public upstream asset names/blobs only; no binary media/font downloads and no installed asset inspection",
+  "assets": [
+    {
+      "path": "resource/fonts/BeVietnamPro-Bold.ttf",
+      "git_blob_sha": "67ee43242e041665a724e15fe06a922e9c7d03b9",
+      "bytes": 139012
+    },
+    {
+      "path": "resource/fonts/BeVietnamPro-Medium.ttf",
+      "git_blob_sha": "87979ecd2e98e1240adc04d1b96146bc73d5f52f",
+      "bytes": 134668
+    },
+    {
+      "path": "resource/fonts/Charm-Bold.ttf",
+      "git_blob_sha": "f6df853cd369f4725250188255b83246819e9646",
+      "bytes": 135332
+    },
+    {
+      "path": "resource/fonts/Charm-Regular.ttf",
+      "git_blob_sha": "7da8d788004a1dcd8a17418f8bbd1b9f1e7b53fd",
+      "bytes": 134560
+    },
+    {
+      "path": "resource/fonts/MicrosoftYaHeiBold.ttc",
+      "git_blob_sha": "351b10f10d3d0ac6c3883bf8b21efd528d894c52",
+      "bytes": 16880832
+    },
+    {
+      "path": "resource/fonts/MicrosoftYaHeiNormal.ttc",
+      "git_blob_sha": "ddc87b9ee57304ad62f53a22f33e27d508007154",
+      "bytes": 19701556
+    },
+    {
+      "path": "resource/fonts/STHeitiLight.ttc",
+      "git_blob_sha": "e53030774c7ae82f86429dfbf58ab1f40e6c1022",
+      "bytes": 55783456
+    },
+    {
+      "path": "resource/fonts/STHeitiMedium.ttc",
+      "git_blob_sha": "24df0826c0481d20d755a7273b8bd8ff0ec29300",
+      "bytes": 55754164
+    },
+    {
+      "path": "resource/fonts/UTM Kabel KT.ttf",
+      "git_blob_sha": "399bd07dde4a9961244db6f4c57ab2bf3e96d7e6",
+      "bytes": 35456
+    },
+    {
+      "path": "resource/songs/output000.mp3",
+      "git_blob_sha": "b264332d82107067ddfc632c26cccdcb8292e427",
+      "bytes": 2249517
+    },
+    {
+      "path": "resource/songs/output001.mp3",
+      "git_blob_sha": "bbf89e30313f43bfcbc811020e0647a2d4d8d02b",
+      "bytes": 2091189
+    },
+    {
+      "path": "resource/songs/output002.mp3",
+      "git_blob_sha": "780dd60fcc78f78c5b978bd75ef85a8647169b63",
+      "bytes": 1875813
+    },
+    {
+      "path": "resource/songs/output003.mp3",
+      "git_blob_sha": "af3198ad487191a5bf06ddaed3bd1616bf9089c6",
+      "bytes": 1936821
+    },
+    {
+      "path": "resource/songs/output004.mp3",
+      "git_blob_sha": "26596721e12b5d277ca761f9d9bcf9a0e85408d6",
+      "bytes": 2263293
+    },
+    {
+      "path": "resource/songs/output005.mp3",
+      "git_blob_sha": "c9bdf3ce77e0a93297d67d9b5f04a76a54b61edc",
+      "bytes": 1974765
+    },
+    {
+      "path": "resource/songs/output006.mp3",
+      "git_blob_sha": "d3e6e07c7d2c63b7e76f3ce4a788a927847028f9",
+      "bytes": 1889685
+    },
+    {
+      "path": "resource/songs/output007.mp3",
+      "git_blob_sha": "b9e5b616e582bbb13537ceb17de71a42729526ac",
+      "bytes": 2024157
+    },
+    {
+      "path": "resource/songs/output008.mp3",
+      "git_blob_sha": "ffd1bdaa58d19f7258f05341cd83135066c5975a",
+      "bytes": 2194341
+    },
+    {
+      "path": "resource/songs/output009.mp3",
+      "git_blob_sha": "c8ebd6ee7b7364c68d494244b1b14d1e7ee6f716",
+      "bytes": 1944621
+    },
+    {
+      "path": "resource/songs/output010.mp3",
+      "git_blob_sha": "cd0b2934b668a218f9cf5b3b92a6b88002d62607",
+      "bytes": 1896093
+    },
+    {
+      "path": "resource/songs/output011.mp3",
+      "git_blob_sha": "4f7f3e8e1353a8584c61b88c46cf52f61b8f4dce",
+      "bytes": 2126445
+    },
+    {
+      "path": "resource/songs/output012.mp3",
+      "git_blob_sha": "71ec9163238da3241762de93a5be25bfbb98d028",
+      "bytes": 2123949
+    },
+    {
+      "path": "resource/songs/output013.mp3",
+      "git_blob_sha": "ab998da018c386aeb3fde65e6adadadada981461",
+      "bytes": 1891269
+    },
+    {
+      "path": "resource/songs/output014.mp3",
+      "git_blob_sha": "e3c37ae695843389542b47883fc635c08d9f4f4d",
+      "bytes": 1899213
+    },
+    {
+      "path": "resource/songs/output015.mp3",
+      "git_blob_sha": "89841d6c4c45257103e4d6e3e3021fe593ff745f",
+      "bytes": 2252637
+    },
+    {
+      "path": "resource/songs/output016.mp3",
+      "git_blob_sha": "e7eabf24ad0b87efd9116c19a5c8b62b103890ca",
+      "bytes": 2027517
+    },
+    {
+      "path": "resource/songs/output017.mp3",
+      "git_blob_sha": "5b89035bd0a021093a063c0a8ced69bb4de2bd38",
+      "bytes": 1895253
+    },
+    {
+      "path": "resource/songs/output018.mp3",
+      "git_blob_sha": "60cbe951ecf45b90dca0c73c7feb9039f02feea3",
+      "bytes": 1980285
+    },
+    {
+      "path": "resource/songs/output019.mp3",
+      "git_blob_sha": "7a9afa919ad0eafde35407be718832a532dbc798",
+      "bytes": 2224917
+    },
+    {
+      "path": "resource/songs/output020.mp3",
+      "git_blob_sha": "c035cdf39642e01324aa9c2ad5f3a50e7a5750c7",
+      "bytes": 1979037
+    },
+    {
+      "path": "resource/songs/output021.mp3",
+      "git_blob_sha": "ee9110911637aa5f6b70e8e654b003fdf6cd0dc0",
+      "bytes": 1883781
+    },
+    {
+      "path": "resource/songs/output022.mp3",
+      "git_blob_sha": "f5e8c608a3d0802af840dadfc014f3b8c0201b94",
+      "bytes": 2069589
+    },
+    {
+      "path": "resource/songs/output023.mp3",
+      "git_blob_sha": "4b510ab649431179798472a044906376b1c74983",
+      "bytes": 2166117
+    },
+    {
+      "path": "resource/songs/output024.mp3",
+      "git_blob_sha": "575ac4985e7129a802d9c8bc20bb0c904398fb2a",
+      "bytes": 1931205
+    },
+    {
+      "path": "resource/songs/output025.mp3",
+      "git_blob_sha": "6e1ec19b5c4a2ca9b9a4ce78cb431ecf3b651cf7",
+      "bytes": 1861821
+    },
+    {
+      "path": "resource/songs/output027.mp3",
+      "git_blob_sha": "e44e642894bcbe01bd532d3628510090421479dd",
+      "bytes": 2096253
+    },
+    {
+      "path": "resource/songs/output028.mp3",
+      "git_blob_sha": "e902323554f9ed08567e38eb5c9678f47fe87d7a",
+      "bytes": 1877901
+    },
+    {
+      "path": "resource/songs/output029.mp3",
+      "git_blob_sha": "70a074fd75ba726a5a887df4215d3572201a1aa8",
+      "bytes": 1361637
+    }
+  ]
+}

@@ -1,38 +1,29 @@
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
-import { IntegrationsManager } from "@orbaagent/agent-runtime";
-import { cookies } from "next/headers";
-import { NextResponse } from "next/server";
 
-export async function POST(req: Request) {
-  try {
-    const { identity, mode } = await resolveRequestIdentity(req);
-    const unauthenticated = authorize(identity, mode, req);
-    if (unauthenticated) return unauthenticated;
-    const verifiedUserId = identity.userId;
-    const manager = IntegrationsManager.getInstance();
-
-    manager.setIntegrationStatus(verifiedUserId, {
-      name: "github",
-      displayName: "GitHub",
-      connected: false,
-    });
-
-    process.env.GITHUB_TOKEN = "";
-
-    const cookieStore = await cookies();
-    cookieStore.delete("orba_github_token");
-
-    return NextResponse.json({ success: true, connected: false });
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ error: msg }, { status: 500 });
-  }
+export async function POST(request: Request) {
+  const { identity, mode } = await resolveRequestIdentity(request);
+  const denied = authorize(identity, mode, request);
+  if (denied) return denied;
+  const response = Response.json(
+    {
+      success: false,
+      status: "CREDENTIAL_STORE_UNAVAILABLE",
+      legacyCookieCleared: true,
+      remoteRevocationPerformed: false,
+      error:
+        "Only the legacy browser cookie was cleared; server credential storage and provider revocation are unavailable.",
+    },
+    { status: 503, headers: { "Cache-Control": "no-store" } },
+  );
+  // Only clear this browser's obsolete cookie. Do not claim remote revocation
+  // or change another caller's global credential/connection record.
+  response.headers.append(
+    "Set-Cookie",
+    `orba_github_token=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax${process.env.NODE_ENV === "production" ? "; Secure" : ""}`,
+  );
+  return response;
 }
-
-export async function GET(request: Request) {
-  // Support GET redirect disconnect for convenience
-  await POST(request);
-  const url = new URL(request.url);
-  const redirect = url.searchParams.get("redirect") || "/app";
-  return NextResponse.redirect(new URL(redirect, url.origin));
+export async function GET(_request: Request) {
+  // No state-changing GET and no caller-controlled external redirect.
+  return Response.json({ error: "Use POST" }, { status: 405, headers: { Allow: "POST" } });
 }

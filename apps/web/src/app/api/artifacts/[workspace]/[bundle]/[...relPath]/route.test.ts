@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -36,6 +36,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  rmSync(baseDir, { recursive: true, force: true });
   for (const key of ["ORBA_UPLOAD_DIR", "ORBA_TENANT_ID", "ORBA_API_KEYS", "ORBA_SESSIONS"]) {
     if (savedEnv[key] === undefined) delete process.env[key];
     else process.env[key] = savedEnv[key];
@@ -90,4 +91,34 @@ describe("GET /api/artifacts/[workspace]/[bundle]/[...relPath]", () => {
     const res = await GET(request(`Bearer ${API_KEY}`), ctx("acme", "bundle", ["nope.png"]));
     expect(res.status).toBe(404);
   });
+});
+
+it.each(["file", "bundle", "tenant"])(
+  "denies a %s symlink crossing the tenant boundary",
+  async (kind) => {
+    if (kind === "file")
+      symlinkSync(
+        join(baseDir, "victim", "bundle", "secret.png"),
+        join(baseDir, "acme", "bundle", "link.png"),
+      );
+    if (kind === "bundle")
+      symlinkSync(join(baseDir, "victim", "bundle"), join(baseDir, "acme", "link"));
+    if (kind === "tenant") {
+      rmSync(join(baseDir, "acme"), { recursive: true });
+      symlinkSync(join(baseDir, "victim"), join(baseDir, "acme"));
+    }
+    const res = await GET(
+      request(`Bearer ${API_KEY}`),
+      ctx("acme", kind === "bundle" ? "link" : "bundle", [
+        kind === "file" ? "link.png" : "secret.png",
+      ]),
+    );
+    expect(res.status).toBe(403);
+    expect(await res.text()).not.toContain("victim-bytes");
+  },
+);
+it("does not cache authenticated artifact bytes after logout", async () => {
+  const res = await GET(request(`Bearer ${API_KEY}`), ctx("acme", "bundle", ["ok.png"]));
+  expect(res.headers.get("cache-control")).toBe("private, no-store");
+  expect(res.headers.get("content-length")).toBe(String(Buffer.byteLength("acme-bytes")));
 });

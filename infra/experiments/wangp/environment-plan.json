@@ -1,0 +1,109 @@
+{
+  "status": "ARCHIVED_RESEARCH_NOT_INTENDED_COMMERCIAL_BACKEND",
+  "source_commit": "97845dc88f43a9827097a18392f2318561d0d43b",
+  "base_image": "nvidia/cuda@sha256:61f6c08f2b59036cb935e56d1e31a6b64e3ae2c7ddb86d33fa0b044c7917b719",
+  "base_image_index_digest": "sha256:ad6d59a3bbf3e82c1c849c9ac09cfc2a3e0bbb8655042fd899be6681b3fe2a85",
+  "base_image_manifest_source": "https://registry-1.docker.io/v2/nvidia/cuda/manifests/12.8.1-cudnn-devel-ubuntu22.04",
+  "platform": "linux/amd64",
+  "python": "3.11.14",
+  "cuda": "12.8.1",
+  "torch": "2.10.0+cu128",
+  "torchvision": "0.25.0+cu128",
+  "torchaudio": "2.10.0+cu128",
+  "diffusers": "0.36.0",
+  "transformers": "4.54.0",
+  "attention": "sdpa",
+  "architecture": "Hopper-sm_90 (verify actual hardware; no custom attention compilation)",
+  "dependency_lock_complete": true,
+  "dependency_lock_sha256": "659e0c285e764bcd987d136a836ec3a605d0fec751ba86599f187664a094c6f1",
+  "built_image_digest": null,
+  "gate": "Input locks are now resolved and hash-bound; eight source wheels must still be built against the pinned image/toolchain, followed by SBOM/legal approval, offline import/model-closure validation and real driver/H200 evidence. No GPU allocation, weights, generation or bridge changes authorized.",
+  "omitted_build_steps": [
+    "Unpinned SageAttention git clone",
+    "Shared host apt/pip install",
+    "Upstream --listen entrypoint",
+    "Service manager or Compose changes"
+  ],
+  "runtime": {
+    "network": "none",
+    "public_ports": [],
+    "entrypoint": "private Python API; set offline controls BEFORE importing shared.api; no UI or MCP listener",
+    "config": {
+      "generation_preview": "rgb",
+      "enhancer_enabled": 0
+    },
+    "environment": {
+      "HF_HUB_OFFLINE": "1",
+      "TRANSFORMERS_OFFLINE": "1",
+      "GRADIO_ANALYTICS_ENABLED": "False"
+    },
+    "filesystem": "Private experiment root only; manifest-pinned local ckpts layout; model assets read-only; private outputs/temp/config; no bridge or host control sockets mounted",
+    "cpu_limit": 8,
+    "memory_limit_mib": 65536,
+    "pids_limit": 256,
+    "gpu": "Explicitly authorized UUID from fresh inventory; any index including 0/1 may qualify, but idle is not permission",
+    "deadline_seconds": 600,
+    "concurrency": 1,
+    "ffmpeg": "Ubuntu jammy ffmpeg 7:4.4.2-0ubuntu0.22.04.1 plus signed-index dependency closure in system-packages.lock.json; includes ffprobe. Declared system roots are fully pinned over the immutable CUDA base; dynamic image/import compatibility remains unvalidated."
+  },
+  "artifacts_required_before_activation": [
+    "transitive lock + hashes",
+    "built image digest + SBOM/license scan",
+    "driver/runtime compatibility evidence",
+    "hash-verified local model assets",
+    "explicit allocation authorization",
+    "operator non-interference review for the critical bridge",
+    "real smoke/cancellation/artifact evidence"
+  ],
+  "dependency_inventory": "dependency-inventory.json",
+  "upstream_requirements_sha256": "42ee6e29311270c5da147e68d231d655fed47acc8f122e70a839fb9437b7ec06",
+  "environment_manifest_status": "INPUT_LOCKS_RESOLVED_NOT_BUILT_OR_ACCEPTED",
+  "environment_manifest_scope": "Pinned base/source/runtime inputs, all direct requirement branches and system-component gates; not a solved transitive wheel/system binary lock.",
+  "runtime_dependency_lock_complete": true,
+  "system_package_lock_complete": true,
+  "build_input_lock_complete": true,
+  "runtime_packages": 329,
+  "system_packages": 307,
+  "source_build_packages": 8,
+  "isolated_build_input_packages": 4,
+  "lock_files": {
+    "requirements-cu128.lock": "659e0c285e764bcd987d136a836ec3a605d0fec751ba86599f187664a094c6f1",
+    "python-artifacts.lock.json": "e4ecfec9c318dfa32492ce5d9ca6fc29720561ae60571e2688a37bf94023bf86",
+    "system-packages.lock.json": "bd5b855747862c372f791d9b48831cacdcf77434fbfc5ac0fd11fa691d03858d",
+    "python-runtime.lock.json": "f15b49f1988812a71b339e41520de70a2fc487de7470f599dd35c877f0375972",
+    "build-requirements.lock": "1db4484e19fb53a91f7fa7cd1dc6b746567e7f71aa79bdb84ab745dbe7cd17c8"
+  },
+  "reviewed_input_deviation": {
+    "package": "onnxruntime-gpu",
+    "upstream_python311": "1.25.0.dev20260210001 (CUDA-13 nightly index)",
+    "candidate": "1.22.0 (PyPI CUDA-12/cuDNN-9 line)",
+    "reason": "Align selected CUDA-12.8/PyTorch-cu128 stack; explicit staging-only proposal, requires compatibility review and import tests before activation. No upstream or running installation changed."
+  },
+  "legal_blockers": [
+    "WanGP Community License commercial hosting gate",
+    "Transitive diffq 0.2.4 declares CC-BY-NC-4.0; separate legal review/removal/replacement required before potentially commercial use",
+    "Remaining third-party/model licenses and image SBOM not yet accepted"
+  ],
+  "hardware_assessment": {
+    "h200_compute_capability": "9.0 per NVIDIA official table",
+    "actual_gpu_driver_inventory": "Unavailable from isolated development sandbox: nvidia-smi could not communicate with driver. This is NOT a diagnosis of the dedicated GPU server.",
+    "sdpa_candidate": true,
+    "cuda_minor_compatibility": "CUDA 12.x documented driver-family floor 525, with PTX/new-feature caveats; require actual driver and target-wheel runtime validation. No driver changes permitted here.",
+    "sources": [
+      "https://developer.nvidia.com/cuda-gpus",
+      "https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html",
+      "https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html"
+    ]
+  },
+  "private_builder": {
+    "python": "3.11.14 standalone build 20260211",
+    "python_runtime_downloaded": true,
+    "temporary_package_build_metadata_prepared": true,
+    "host_or_bridge_dependencies_modified": false,
+    "wanGP_runtime_started": false,
+    "gpu_jobs": false,
+    "weights_downloaded": false
+  },
+  "commercial_backend_selected": false,
+  "commercial_policy": "Do not activate WanGP as Orba commercial backend under its current license. Existing MoneyPrinterTurbo is being evaluated first."
+}

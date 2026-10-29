@@ -1,13 +1,13 @@
-import * as fs from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import * as path from "node:path";
+import { containedArtifactPath } from "@/lib/artifact-path";
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
-import { IntegrationsManager } from "@orbaagent/agent-runtime";
+import { openImageJournal, persistVerifiedImageOutcome } from "@/lib/projects/image-journal";
+import { ToolRegistry } from "@orbaagent/agent-runtime";
 import { AgentOrchestrator } from "@orbaagent/orchestrator";
 import type { ChatCompletionRequest } from "@orbaagent/shared";
-import { cookies } from "next/headers";
 
-// Shared orchestrator instance inside server runtime
-const orchestrator = new AgentOrchestrator();
+// Mutable tool discovery state is request-scoped, not shared across callers.
 
 export const maxDuration = 600;
 
@@ -19,8 +19,7 @@ export async function POST(request: Request) {
       return Response.json({ error: "Missing messages array" }, { status: 400 });
     }
 
-    const traceId =
-      body.trace?.traceId || `trace_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const traceId = `trace_${randomUUID()}`;
 
     // Server-resolved caller identity. The tenant is derived ONLY from a
     // server-validated credential or deployment configuration, never from
@@ -31,42 +30,52 @@ export async function POST(request: Request) {
     const verifiedTenantId = identity.tenantId;
     const verifiedUserId = identity.userId;
 
-    // Read GitHub token from cookie, header, or environment
-    let githubToken: string | undefined;
-    try {
-      const cookieStore = await cookies();
-      githubToken = cookieStore.get("orba_github_token")?.value;
-    } catch {}
-
-    if (!githubToken) {
-      githubToken =
-        request.headers.get("x-github-token") ||
-        (body.trace as { githubToken?: string })?.githubToken ||
-        process.env.GITHUB_TOKEN;
-    }
-
-    if (githubToken) {
-      process.env.GITHUB_TOKEN = githubToken;
-      const manager = IntegrationsManager.getInstance();
-      const current = manager.getIntegrations(verifiedUserId).find((i) => i.name === "github");
-      manager.setIntegrationStatus(verifiedUserId, {
-        name: "github",
-        displayName: "GitHub",
-        connected: true,
-        accountName: current?.accountName || "GitHub User",
-        lastSyncedAt: new Date().toISOString(),
-        scopes: ["repo", "read:user", "user:email"],
-      });
-    }
-
-    const executionSessionId =
-      body.trace?.executionSessionId ||
-      `exec_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    // Do not accept account credentials from client trace/header or an unbound
+    // legacy cookie. The scoped credential store is not integrated yet. Held
+    // orchestrator environment fallback is a separate, still-open M0 gate.
+    const executionSessionId = `exec_${randomUUID()}`;
 
     // Server-side multimodal hydration: if attachments contain images and user message hasn't embedded image_url, hydrate it from storage
     const rawAttachments = Array.isArray((body as any).attachments)
       ? (body as any).attachments
       : [];
+    for (const attachment of rawAttachments) {
+      if (!attachment || typeof attachment.artifactId !== "string")
+        return Response.json({ error: "Invalid attachment" }, { status: 400 });
+      try {
+        const reference = JSON.parse(
+          Buffer.from(attachment.artifactId, "base64url").toString("utf8"),
+        );
+        if (reference.w !== verifiedTenantId)
+          return Response.json({ error: "Forbidden attachment" }, { status: 403 });
+        if (typeof reference.b !== "string" || typeof reference.p !== "string")
+          throw new Error("Invalid reference");
+        await containedArtifactPath(
+          process.env.ORBA_UPLOAD_DIR || path.join(process.cwd(), ".uploads"),
+          verifiedTenantId,
+          [reference.b, ...reference.p.split("/")],
+        );
+      } catch {
+        return Response.json({ error: "Invalid or unavailable attachment" }, { status: 400 });
+      }
+    }
+    // The HTTP app has no verified per-caller computer worker yet. Do not expose
+    // host shell/filesystem/browser/database/Git execution through this surface.
+    // Preserve the existing media backend and authenticated artifact workflows.
+    const registry = new ToolRegistry({
+      allowedToolNames: [
+        "task_plan",
+        "task_step",
+        "task_complete",
+        "tools_search",
+        "capabilities_inspect",
+        "artifact_list",
+        "artifact_read",
+        "media_image_generate",
+        "media_video_generate",
+      ],
+    });
+    const orchestrator = new AgentOrchestrator({ registry });
     const hydratedMessages = [...body.messages];
     const lastUserIdx = hydratedMessages.map((m) => m.role).lastIndexOf("user");
 
@@ -160,12 +169,24 @@ export async function POST(request: Request) {
         tenantId: verifiedTenantId,
         userId: verifiedUserId,
         conversationId: body.trace?.conversationId || "default-conversation",
-        agentRunId: body.trace?.agentRunId || `run_${Date.now()}`,
-        githubToken,
+        agentRunId: `run_${randomUUID()}`,
+        githubToken: undefined,
         executionSessionId,
       },
       attachments: rawAttachments.length > 0 ? rawAttachments : undefined,
     };
+
+    let journal: ReturnType<typeof openImageJournal>;
+    try {
+      if (process.env.ORBA_PROJECT_PERSISTENCE_ENABLED === "true" && !identity.authenticated)
+        return Response.json(
+          { error: "Authentication required for persistent projects" },
+          { status: 401 },
+        );
+      journal = openImageJournal({ tenantId: verifiedTenantId, userId: verifiedUserId });
+    } catch {
+      return Response.json({ error: "Project persistence unavailable" }, { status: 503 });
+    }
 
     // Establish Server-Sent Events stream with buffering disabled for proxies
     const stream = new ReadableStream({
@@ -180,7 +201,27 @@ export async function POST(request: Request) {
 
         try {
           for await (const event of orchestrator.executeAgentLoop(fullRequest)) {
-            const payload = `data: ${JSON.stringify(event)}\n\n`;
+            let published = event;
+            if (
+              journal &&
+              event.type === "tool_call_result" &&
+              event.toolResult?.name === "media_image_generate" &&
+              event.toolResult.success
+            ) {
+              const provenance = await persistVerifiedImageOutcome(
+                journal,
+                { tenantId: verifiedTenantId, userId: verifiedUserId },
+                event.toolResult,
+              );
+              published = {
+                ...event,
+                toolResult: {
+                  ...event.toolResult,
+                  metadata: { ...event.toolResult.metadata, ...provenance },
+                },
+              };
+            }
+            const payload = `data: ${JSON.stringify(published)}\n\n`;
             controller.enqueue(encoder.encode(payload));
           }
           controller.enqueue(encoder.encode("data: [DONE]\n\n"));
@@ -193,6 +234,7 @@ export async function POST(request: Request) {
           })}\n\n`;
           controller.enqueue(encoder.encode(errPayload));
         } finally {
+          journal?.close();
           clearInterval(heartbeat);
           controller.close();
         }

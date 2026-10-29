@@ -1,0 +1,120 @@
+{
+  "scope": "public reference sources only, not installation contents",
+  "commit": "04f16047fc13e3d8911694ed80373b65050738e2",
+  "files": [
+    {
+      "path": "LICENSE",
+      "sha256": "87dd19b6a0779e14a91c1b06423ef251df37e89666160c031130a26bae68c229",
+      "bytes": 1061,
+      "source_url": "https://raw.githubusercontent.com/harry0703/MoneyPrinterTurbo/04f16047fc13e3d8911694ed80373b65050738e2/LICENSE"
+    },
+    {
+      "path": "README-en.md",
+      "sha256": "ca582f320741188c2cc5702b113c1b696d919a922617b0b1b734c5d5fd369c92",
+      "bytes": 42664,
+      "source_url": "https://raw.githubusercontent.com/harry0703/MoneyPrinterTurbo/04f16047fc13e3d8911694ed80373b65050738e2/README-en.md"
+    },
+    {
+      "path": "app/config/config.py",
+      "sha256": "b7af63eaa58c5f3b38548e5833cbebf9ce447c91a7fa112ce2cb9470fc615dea",
+      "bytes": 26674,
+      "source_url": "https://raw.githubusercontent.com/harry0703/MoneyPrinterTurbo/04f16047fc13e3d8911694ed80373b65050738e2/app/config/config.py"
+    },
+    {
+      "path": "app/controllers/base.py",
+      "sha256": "f9b334552df6783194e17774e0d83e1ecfc89ea24c2cfa6f98f292bbb16c12de",
+      "bytes": 3499,
+      "source_url": "https://raw.githubusercontent.com/harry0703/MoneyPrinterTurbo/04f16047fc13e3d8911694ed80373b65050738e2/app/controllers/base.py"
+    },
+    {
+      "path": "app/controllers/manager/memory_manager.py",
+      "sha256": "65070c69ec9e26d22d4b6ae3683de516b0111353b9b37e19deffb3bea8fa95e1",
+      "bytes": 479,
+      "source_url": "https://raw.githubusercontent.com/harry0703/MoneyPrinterTurbo/04f16047fc13e3d8911694ed80373b65050738e2/app/controllers/manager/memory_manager.py"
+    },
+    {
+      "path": "app/controllers/v1/base.py",
+      "sha256": "6d492d804903c9a90a9ffae1a8ab6056c7e5b47f8ea59a7d9efb65e315a27177",
+      "bytes": 275,
+      "source_url": "https://raw.githubusercontent.com/harry0703/MoneyPrinterTurbo/04f16047fc13e3d8911694ed80373b65050738e2/app/controllers/v1/base.py"
+    },
+    {
+      "path": "app/controllers/v1/video.py",
+      "sha256": "0b08961e6c0337e5b5a43a7f49ff067dcacb9c28ad53f65163d583f9a817cd33",
+      "bytes": 24092,
+      "source_url": "https://raw.githubusercontent.com/harry0703/MoneyPrinterTurbo/04f16047fc13e3d8911694ed80373b65050738e2/app/controllers/v1/video.py"
+    },
+    {
+      "path": "app/models/const.py",
+      "sha256": "873b17eee5490fd066a94241704077d6d815ba2f81346e634279ca0bc2d43974",
+      "bytes": 1011,
+      "source_url": "https://raw.githubusercontent.com/harry0703/MoneyPrinterTurbo/04f16047fc13e3d8911694ed80373b65050738e2/app/models/const.py"
+    },
+    {
+      "path": "app/models/schema.py",
+      "sha256": "0bbcdb1062a8b3538a345eab898d702b3dfea14b630b3b67daf126c53a8dd6da",
+      "bytes": 17824,
+      "source_url": "https://raw.githubusercontent.com/harry0703/MoneyPrinterTurbo/04f16047fc13e3d8911694ed80373b65050738e2/app/models/schema.py"
+    },
+    {
+      "path": "app/services/material.py",
+      "sha256": "3c69149c6e4f73133e88ab4f400c3de5833da666b7117d8fbf57bb0d419da931",
+      "bytes": 136839,
+      "source_url": "https://raw.githubusercontent.com/harry0703/MoneyPrinterTurbo/04f16047fc13e3d8911694ed80373b65050738e2/app/services/material.py"
+    },
+    {
+      "path": "app/services/state.py",
+      "sha256": "65249da226f28cd9c41a6cd1b061c59c59a04bd707e6d39bac54d83f8dd49504",
+      "bytes": 11436,
+      "source_url": "https://raw.githubusercontent.com/harry0703/MoneyPrinterTurbo/04f16047fc13e3d8911694ed80373b65050738e2/app/services/state.py"
+    },
+    {
+      "path": "app/services/task.py",
+      "sha256": "b736d5146f5f33cd3f7103b68aad679e0baeadcd773cc5d67b00efdb2dc01cba",
+      "bytes": 82417,
+      "source_url": "https://raw.githubusercontent.com/harry0703/MoneyPrinterTurbo/04f16047fc13e3d8911694ed80373b65050738e2/app/services/task.py"
+    },
+    {
+      "path": "app/services/video.py",
+      "sha256": "7f7ebac91126c3f854534e453c8e215b6cdde9b192857bdfc890d308b654e8fa",
+      "bytes": 88132,
+      "source_url": "https://raw.githubusercontent.com/harry0703/MoneyPrinterTurbo/04f16047fc13e3d8911694ed80373b65050738e2/app/services/video.py"
+    },
+    {
+      "path": "app/services/voice.py",
+      "sha256": "7880adeb8a0359d9ddb3f86eb8ca00fbe2c5066d74a447db8f686ca8c39fad7d",
+      "bytes": 158768,
+      "source_url": "https://raw.githubusercontent.com/harry0703/MoneyPrinterTurbo/04f16047fc13e3d8911694ed80373b65050738e2/app/services/voice.py"
+    },
+    {
+      "path": "config.example.toml",
+      "sha256": "1bf99c0ea42472783302f388d0ca8c7bde6c06a26908097bc86fc5c5416fcad2",
+      "bytes": 37091,
+      "source_url": "https://raw.githubusercontent.com/harry0703/MoneyPrinterTurbo/04f16047fc13e3d8911694ed80373b65050738e2/config.example.toml"
+    },
+    {
+      "path": "main.py",
+      "sha256": "b28cbb202c7cb4c972e1fc702f8315c32de57c57e130b4e4d12cfc81d8061854",
+      "bytes": 566,
+      "source_url": "https://raw.githubusercontent.com/harry0703/MoneyPrinterTurbo/04f16047fc13e3d8911694ed80373b65050738e2/main.py"
+    },
+    {
+      "path": "pyproject.toml",
+      "sha256": "934cd3cc36fb4104dcebc83dd03fc0e5b346942e9d369fe29b9805885042d46f",
+      "bytes": 4753,
+      "source_url": "https://raw.githubusercontent.com/harry0703/MoneyPrinterTurbo/04f16047fc13e3d8911694ed80373b65050738e2/pyproject.toml"
+    },
+    {
+      "path": "requirements.txt",
+      "sha256": "fc59ea3f2faf6dab08eb5add871c163f47a601bbf8470305a2110d2c39570af1",
+      "bytes": 669,
+      "source_url": "https://raw.githubusercontent.com/harry0703/MoneyPrinterTurbo/04f16047fc13e3d8911694ed80373b65050738e2/requirements.txt"
+    },
+    {
+      "path": "uv.lock",
+      "sha256": "152b358be8e3cb211daa7d256fb6af7f29963939798f0df0f6adff777d2f615a",
+      "bytes": 602614,
+      "source_url": "https://raw.githubusercontent.com/harry0703/MoneyPrinterTurbo/04f16047fc13e3d8911694ed80373b65050738e2/uv.lock"
+    }
+  ]
+}

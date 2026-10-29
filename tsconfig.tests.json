@@ -1,0 +1,36 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "incremental": false,
+    "rootDir": ".",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "baseUrl": ".",
+    "paths": {
+      "@orbaagent/shared": ["packages/shared/src/index.ts"],
+      "@orbaagent/shared/*": ["packages/shared/src/lib/*"],
+      "@orbaagent/model-gateway": ["services/model-gateway/src/index.ts"],
+      "@orbaagent/agent-runtime": ["services/agent-runtime/src/index.ts"],
+      "@orbaagent/orchestrator": ["services/orchestrator/src/index.ts"],
+      "@/*": ["apps/web/src/*"],
+      "@orbaagent/agent-runtime/durable-store": [
+        "services/agent-runtime/src/durable/sqliteStore.ts"
+      ],
+      "@orbaagent/agent-runtime/durable-video": [
+        "services/agent-runtime/src/durable/videoWorkflow.ts"
+      ],
+      "@orbaagent/agent-runtime/durable-testing": [
+        "services/agent-runtime/src/durable/testing/fakeMoneyPrinter.ts"
+      ]
+    }
+  },
+  "include": [
+    "packages/*/src/**/*.test.ts",
+    "services/*/src/**/*.test.ts",
+    "apps/web/src/**/*.test.ts"
+  ]
+}

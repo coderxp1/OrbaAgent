@@ -83,24 +83,14 @@ export class JobManager {
     return true;
   }
 
-  public scheduleJob(name: string, delayMs: number, payload?: Record<string, unknown>): JobRecord {
-    const job = this.createJob(name, payload);
-    const waitingJob = this.updateJob(job.id, { status: "WAITING" }) || job;
-
-    const timer = setTimeout(() => {
-      this.updateJob(job.id, { status: "RUNNING", progress: 50 });
-      setTimeout(() => {
-        this.updateJob(job.id, {
-          status: "COMPLETED",
-          progress: 100,
-          result: { message: `Scheduled job '${name}' completed successfully.` },
-        });
-        this.runningTimers.delete(job.id);
-      }, 500);
-    }, delayMs);
-
-    this.runningTimers.set(job.id, timer);
-    return waitingJob;
+  public scheduleJob(
+    _name: string,
+    _delayMs: number,
+    _payload?: Record<string, unknown>,
+  ): JobRecord {
+    throw new Error(
+      "EXECUTOR_UNAVAILABLE: scheduling cannot claim execution without a real executor",
+    );
   }
 
   public clearAll(): void {

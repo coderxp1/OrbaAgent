@@ -9,6 +9,18 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./durable-store": {
+      "types": "./dist/durable/sqliteStore.d.ts",
+      "default": "./dist/durable/sqliteStore.js"
+    },
+    "./durable-video": {
+      "types": "./dist/durable/videoWorkflow.d.ts",
+      "default": "./dist/durable/videoWorkflow.js"
+    },
+    "./durable-testing": {
+      "types": "./dist/durable/testing/fakeMoneyPrinter.d.ts",
+      "default": "./dist/durable/testing/fakeMoneyPrinter.js"
     }
   },
   "scripts": {
@@ -18,7 +30,8 @@
   },
   "dependencies": {
     "@orbaagent/shared": "workspace:*",
-    "playwright": "^1.63.0"
+    "playwright": "^1.63.0",
+    "ajv": "8.20.0"
   },
   "devDependencies": {
     "@types/node": "^22.13.5",

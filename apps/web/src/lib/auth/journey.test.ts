@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { MediaImageGenerateTool } from "@orbaagent/agent-runtime";
 import { MediaVideoGenerateTool } from "@orbaagent/agent-runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -60,7 +62,8 @@ beforeEach(() => {
   process.env.MEDIA_WORKER_TOKEN = "journey-worker-token";
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await rm(uploadDir, { recursive: true, force: true });
   globalThis.fetch = originalFetch;
   for (const key of [
     "ORBA_UPLOAD_DIR",
@@ -73,7 +76,7 @@ afterEach(() => {
     "MEDIA_WORKER_URL",
     "MEDIA_WORKER_TOKEN",
   ]) {
-    if (savedEnv[key] === undefined) delete process.env[key];
+    if (savedEnv[key] === undefined) Reflect.deleteProperty(process.env, key);
     else process.env[key] = savedEnv[key];
   }
   cookieJar.clear();
@@ -99,6 +102,23 @@ function stubWorker() {
       } catch {
         // ignore non-JSON bodies
       }
+    }
+    if (url.endsWith("/api/generate/image")) {
+      const bytes = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+        "base64",
+      );
+      const dir = join(uploadDir, TENANT, "job_journey_image");
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, "image.png"), bytes);
+      return Response.json({
+        jobId: "job_journey_image",
+        status: "COMPLETED",
+        delivered: true,
+        artifact_url: `/api/artifacts/${TENANT}/job_journey_image/image.png`,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        kind: "image",
+      });
     }
     return new Response(
       JSON.stringify({
@@ -181,7 +201,7 @@ describe("authorised caller journey", () => {
     // 6. artifact retrieval
     const [, bundle, ...rest] = artifactUrl.split("/api/artifacts/")[1].split("/");
     const artifact = await artifactGet(
-      new Request("https://orbaagent.dev" + artifactUrl) as never,
+      new Request(`https://orbaagent.dev${artifactUrl}`) as never,
       { params: Promise.resolve({ workspace: TENANT, bundle, relPath: rest }) },
     );
     expect(artifact.status).toBe(200);

@@ -1,0 +1,129 @@
+{
+  "schema_version": 1,
+  "upstream_commit": "97845dc88f43a9827097a18392f2318561d0d43b",
+  "repository": "DeepBeepMeep/Wan2.1",
+  "revision": "a4c0cc35033229072cb6d5a92952c3d51716837f",
+  "workflow": "t2v_1.3B-bf16-sdpa-rgb-preview",
+  "inventory_status": "COMPLETE_STATIC_WORKFLOW_INVENTORY",
+  "runtime_closure_validated": false,
+  "weights_downloaded": false,
+  "assets": [
+    {
+      "path": "wan2.1_text2video_1.3B_mbf16.safetensors",
+      "bytes": 2872512608,
+      "sha256": "572aa1e665d968710edf68022a61501d3141e257c61540660cd473bedf45a023",
+      "role": "required-inference",
+      "metadata_source": "https://huggingface.co/DeepBeepMeep/Wan2.1/raw/a4c0cc35033229072cb6d5a92952c3d51716837f/wan2.1_text2video_1.3B_mbf16.safetensors",
+      "hash_evidence": "lfs-pointer"
+    },
+    {
+      "path": "umt5-xxl/models_t5_umt5-xxl-enc-bf16.safetensors",
+      "bytes": 11361847677,
+      "sha256": "ec346c46bef27b0cca2a02c08757f60632b297cd9d21e759491765b0c6463869",
+      "role": "required-inference",
+      "metadata_source": "https://huggingface.co/DeepBeepMeep/Wan2.1/raw/a4c0cc35033229072cb6d5a92952c3d51716837f/umt5-xxl/models_t5_umt5-xxl-enc-bf16.safetensors",
+      "hash_evidence": "lfs-pointer"
+    },
+    {
+      "path": "Wan2.1_VAE.safetensors",
+      "bytes": 507593157,
+      "sha256": "3ce0c02b9470532e7f63f3e2f8e83b0681fdeaa432e969c412482d2b3b78267b",
+      "role": "required-inference",
+      "metadata_source": "https://huggingface.co/DeepBeepMeep/Wan2.1/raw/a4c0cc35033229072cb6d5a92952c3d51716837f/Wan2.1_VAE.safetensors",
+      "hash_evidence": "lfs-pointer"
+    },
+    {
+      "path": "umt5-xxl/special_tokens_map.json",
+      "bytes": 6623,
+      "sha256": "7b8a9f5040adb67b5805abdfd42c1f8d0f3d0e711f10726580eb3789cd0ad61d",
+      "role": "required-inference",
+      "metadata_source": "https://huggingface.co/DeepBeepMeep/Wan2.1/raw/a4c0cc35033229072cb6d5a92952c3d51716837f/umt5-xxl/special_tokens_map.json",
+      "hash_evidence": "small-json-bytes"
+    },
+    {
+      "path": "umt5-xxl/spiece.model",
+      "bytes": 4548313,
+      "sha256": "e3909a67b780650b35cf529ac782ad2b6b26e6d1f849d3fbb6a872905f452458",
+      "role": "required-inference",
+      "metadata_source": "https://huggingface.co/DeepBeepMeep/Wan2.1/raw/a4c0cc35033229072cb6d5a92952c3d51716837f/umt5-xxl/spiece.model",
+      "hash_evidence": "lfs-pointer"
+    },
+    {
+      "path": "umt5-xxl/tokenizer.json",
+      "bytes": 16837417,
+      "sha256": "6e197b4d3dbd71da14b4eb255f4fa91c9c1f2068b20a2de2472967ca3d22602b",
+      "role": "required-inference",
+      "metadata_source": "https://huggingface.co/DeepBeepMeep/Wan2.1/raw/a4c0cc35033229072cb6d5a92952c3d51716837f/umt5-xxl/tokenizer.json",
+      "hash_evidence": "lfs-pointer"
+    },
+    {
+      "path": "umt5-xxl/tokenizer_config.json",
+      "bytes": 61728,
+      "sha256": "ed9a3a8b0faa71a70a32847e0435fe036e6e112d4df4edb7bb48a921e344dc05",
+      "role": "required-inference",
+      "metadata_source": "https://huggingface.co/DeepBeepMeep/Wan2.1/raw/a4c0cc35033229072cb6d5a92952c3d51716837f/umt5-xxl/tokenizer_config.json",
+      "hash_evidence": "small-json-bytes"
+    },
+    {
+      "path": "xlm-roberta-large/models_clip_open-clip-xlm-roberta-large-vit-huge-14-bf16.safetensors",
+      "bytes": 2386119506,
+      "sha256": "742b68fe1cade9e54863aee12aed5390a994269957bd0638799b141cbc236ad8",
+      "role": "eager-prefetch-required-by-unmodified-handler",
+      "metadata_source": "https://huggingface.co/DeepBeepMeep/Wan2.1/raw/a4c0cc35033229072cb6d5a92952c3d51716837f/xlm-roberta-large/models_clip_open-clip-xlm-roberta-large-vit-huge-14-bf16.safetensors",
+      "hash_evidence": "lfs-pointer"
+    },
+    {
+      "path": "xlm-roberta-large/sentencepiece.bpe.model",
+      "bytes": 5069051,
+      "sha256": "cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865",
+      "role": "eager-prefetch-required-by-unmodified-handler",
+      "metadata_source": "https://huggingface.co/DeepBeepMeep/Wan2.1/raw/a4c0cc35033229072cb6d5a92952c3d51716837f/xlm-roberta-large/sentencepiece.bpe.model",
+      "hash_evidence": "lfs-pointer"
+    },
+    {
+      "path": "xlm-roberta-large/special_tokens_map.json",
+      "bytes": 280,
+      "sha256": "06e405a36dfe4b9604f484f6a1e619af1a7f7d09e34a8555eb0b77b66318067f",
+      "role": "eager-prefetch-required-by-unmodified-handler",
+      "metadata_source": "https://huggingface.co/DeepBeepMeep/Wan2.1/raw/a4c0cc35033229072cb6d5a92952c3d51716837f/xlm-roberta-large/special_tokens_map.json",
+      "hash_evidence": "small-json-bytes"
+    },
+    {
+      "path": "xlm-roberta-large/tokenizer.json",
+      "bytes": 17082660,
+      "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626",
+      "role": "eager-prefetch-required-by-unmodified-handler",
+      "metadata_source": "https://huggingface.co/DeepBeepMeep/Wan2.1/raw/a4c0cc35033229072cb6d5a92952c3d51716837f/xlm-roberta-large/tokenizer.json",
+      "hash_evidence": "lfs-pointer"
+    },
+    {
+      "path": "xlm-roberta-large/tokenizer_config.json",
+      "bytes": 418,
+      "sha256": "efb5c0d09722e5fe59a462cd2a9976ee216d55b037597d997cd3fe833216da15",
+      "role": "eager-prefetch-required-by-unmodified-handler",
+      "metadata_source": "https://huggingface.co/DeepBeepMeep/Wan2.1/raw/a4c0cc35033229072cb6d5a92952c3d51716837f/xlm-roberta-large/tokenizer_config.json",
+      "hash_evidence": "small-json-bytes"
+    },
+    {
+      "path": "Wan2.1_VAE_upscale2x_imageonly_real_v1.safetensors",
+      "bytes": 507684560,
+      "sha256": "2413554bbec24215185662d009893cf4666b8e777efece2d895e03e1a6b63e06",
+      "role": "eager-prefetch-required-by-unmodified-handler",
+      "metadata_source": "https://huggingface.co/DeepBeepMeep/Wan2.1/raw/a4c0cc35033229072cb6d5a92952c3d51716837f/Wan2.1_VAE_upscale2x_imageonly_real_v1.safetensors",
+      "hash_evidence": "lfs-pointer"
+    }
+  ],
+  "total_bytes": 17679363998,
+  "excluded": {
+    "alternative_int8_text_encoder": "BF16 encoder selected; never fetch both automatically",
+    "tiny_vae_preview": "generation_preview=rgb bypasses prepare_decoder in pinned wgp.py",
+    "optional_processors": "No LoRA, prompt enhancement, Deepy, audio, reference image/video, interpolation, spatial postprocessing or preprocessing; optional_assets.py is not a generation prerequisite",
+    "other_models": "Do not bulk-fetch repository"
+  },
+  "source_files": [
+    "models/wan/wan_handler.py::query_model_files",
+    "wgp.py::download_models",
+    "wgp.py::load_models generation_preview branch",
+    "shared/utils/optional_assets.py"
+  ]
+}

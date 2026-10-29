@@ -1,14 +1,17 @@
+import type { PermissionTier, ToolExecutionResult } from "@orbaagent/shared";
 import {
   type TaskPlan,
   TaskPlanSchema,
   type TaskStep,
   type TaskStepStatus,
 } from "@orbaagent/shared";
+import type { ToolExecutionContext } from "./tools/base.js";
 
 export interface CreatePlanParams {
   planId?: string;
   goal: string;
   workspaceId: string;
+  scope?: Pick<ToolExecutionContext, "tenantId" | "userId" | "agentRunId">;
   steps: Array<{
     id: string;
     title: string;
@@ -28,6 +31,102 @@ export class TaskPlanManager {
 
   // planId -> TaskPlan
   private plans: Map<string, TaskPlan> = new Map();
+  private owners = new Map<string, string>();
+  private revisions = new Map<string, number>();
+  private evidence = new Map<string, { success: boolean; verified: boolean; revision: number }>();
+
+  private scopeKey(
+    context: Pick<ToolExecutionContext, "tenantId" | "userId" | "agentRunId">,
+  ): string {
+    return JSON.stringify([context.tenantId, context.userId, context.agentRunId]);
+  }
+
+  public recordExecution(
+    context: ToolExecutionContext,
+    callId: string,
+    name: string,
+    args: Record<string, unknown>,
+    result: ToolExecutionResult,
+    risk: PermissionTier,
+  ): void {
+    if (
+      ["task_plan", "task_step", "task_complete", "tools_search", "capabilities_inspect"].includes(
+        name,
+      )
+    )
+      return;
+    const scope = this.scopeKey(context);
+    const meta = result.metadata || {};
+    const check =
+      (name === "test_runner" &&
+        ["run", "run_file", "run_failed"].includes(String(args.action)) &&
+        meta.exitCode === 0 &&
+        typeof meta.passed === "number" &&
+        meta.passed > 0 &&
+        meta.failed === 0 &&
+        meta.skipped === 0) ||
+      (name === "code_quality" &&
+        ["lint", "typecheck"].includes(String(args.action)) &&
+        args.fix !== true &&
+        meta.success === true &&
+        meta.errorCount === 0) ||
+      (name === "media_image_generate" &&
+        (meta.verification as { verified?: boolean } | undefined)?.verified === true);
+    const isCheckTool = ["test_runner", "code_quality", "media_image_generate"].includes(name);
+    const readonly = ["github_inspect", "ci_action"].includes(name);
+    if ((!readonly && risk !== "TIER_0_READ" && !check) || (isCheckTool && !result.success)) {
+      this.revisions.set(scope, (this.revisions.get(scope) || 0) + 1);
+    }
+    this.evidence.set(JSON.stringify([scope, callId]), {
+      success: result.success,
+      verified: result.success && check,
+      revision: this.revisions.get(scope) || 0,
+    });
+  }
+
+  public hasExecutionEvidence(context: ToolExecutionContext, callId: string): boolean {
+    return this.evidence.get(JSON.stringify([this.scopeKey(context), callId]))?.success === true;
+  }
+
+  public hasCurrentVerification(context: ToolExecutionContext, callId: string): boolean {
+    const scope = this.scopeKey(context);
+    const evidence = this.evidence.get(JSON.stringify([scope, callId]));
+    return evidence?.verified === true && evidence.revision === (this.revisions.get(scope) || 0);
+  }
+
+  public getScopedPlan(planId: string, context: ToolExecutionContext): TaskPlan | undefined {
+    return this.owners.get(planId) === this.scopeKey(context) ? this.plans.get(planId) : undefined;
+  }
+
+  public getScopedActivePlan(context: ToolExecutionContext): TaskPlan | undefined {
+    const id = this.activePlans.get(this.scopeKey(context));
+    return id ? this.getScopedPlan(id, context) : undefined;
+  }
+
+  public completeVerifiedPlan(
+    planId: string,
+    context: ToolExecutionContext,
+    evidenceId: string,
+  ): boolean {
+    const plan = this.getScopedPlan(planId, context);
+    if (
+      !plan ||
+      !this.evaluatePlanCompletion(planId).canComplete ||
+      !this.hasCurrentVerification(context, evidenceId)
+    )
+      return false;
+    if (
+      plan.steps.some(
+        (step) => !step.resultEvidence || !this.hasExecutionEvidence(context, step.resultEvidence),
+      )
+    )
+      return false;
+    plan.status = "completed";
+    plan.completedAt = new Date().toISOString();
+    plan.updatedAt = plan.completedAt;
+    plan.currentStepId = undefined;
+    return true;
+  }
 
   // workspaceId -> active planId
   private activePlans: Map<string, string> = new Map();
@@ -49,6 +148,8 @@ export class TaskPlanManager {
   public createPlan(params: CreatePlanParams): TaskPlan {
     const planId = params.planId || `plan_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const now = new Date().toISOString();
+    if (this.plans.has(planId)) throw new Error("Plan ID already exists");
+    if (params.steps.length === 0) throw new Error("A plan requires at least one step");
 
     // Validate step uniqueness and dependency validity
     const stepIds = new Set<string>();
@@ -100,7 +201,9 @@ export class TaskPlanManager {
     // Validate with Zod schema
     const validated = TaskPlanSchema.parse(plan);
     this.plans.set(planId, validated);
-    this.activePlans.set(params.workspaceId, planId);
+    const activeKey = params.scope ? this.scopeKey(params.scope) : params.workspaceId;
+    if (params.scope) this.owners.set(planId, activeKey);
+    this.activePlans.set(activeKey, planId);
 
     return validated;
   }
@@ -130,7 +233,7 @@ export class TaskPlanManager {
     if (!plan) return undefined;
 
     const completedIds = new Set(
-      plan.steps.filter((s) => s.status === "completed" || s.status === "skipped").map((s) => s.id),
+      plan.steps.filter((s) => s.status === "completed").map((s) => s.id),
     );
 
     return plan.steps.find((s) => {
@@ -220,12 +323,17 @@ export class TaskPlanManager {
       };
     }
 
-    const pending = plan.steps.filter((s) => s.status === "pending" || s.status === "running");
+    const pending = plan.steps.filter((s) => s.status !== "completed" && s.status !== "failed");
     const failed = plan.steps.filter((s) => s.status === "failed");
-    const completed = plan.steps.filter((s) => s.status === "completed" || s.status === "skipped");
+    const completed = plan.steps.filter(
+      (s) => s.status === "completed" && Boolean(s.resultEvidence?.trim()),
+    );
 
     const canComplete =
-      pending.length === 0 && failed.length === 0 && completed.length === plan.steps.length;
+      plan.steps.length > 0 &&
+      pending.length === 0 &&
+      failed.length === 0 &&
+      completed.length === plan.steps.length;
 
     return {
       canComplete,
@@ -238,15 +346,15 @@ export class TaskPlanManager {
 
   private refreshPlanStatus(plan: TaskPlan): void {
     const allCompleted = plan.steps.every(
-      (s) => s.status === "completed" || s.status === "skipped",
+      (s) => s.status === "completed" && Boolean(s.resultEvidence?.trim()),
     );
     const anyFailed = plan.steps.some(
       (s) => s.status === "failed" && s.attempts >= plan.maxRetriesPerStep,
     );
 
     if (allCompleted) {
-      plan.status = "completed";
-      plan.completedAt = new Date().toISOString();
+      // Step assertions do not establish verified objective completion.
+      plan.status = "in_progress";
       plan.currentStepId = undefined;
     } else if (anyFailed) {
       plan.status = "failed";

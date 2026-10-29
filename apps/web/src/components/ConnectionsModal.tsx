@@ -2,6 +2,8 @@
 
 import type { IntegrationName, IntegrationStatus } from "@orbaagent/shared";
 import {
+  Activity,
+  AlertCircle,
   ArrowRight,
   BarChart2,
   Bell,
@@ -22,8 +24,6 @@ import {
   Sparkles,
   Users,
   X,
-  AlertCircle,
-  Activity,
 } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
@@ -45,16 +45,16 @@ import {
 import { GitHubConnectionModal } from "./GitHubConnectionModal";
 import {
   AccountProfileView,
-  PreferencesView,
-  NotificationsView,
-  MailCalendarView,
-  GeneralWorkspaceView,
-  PeopleView,
-  AnalyticsView,
-  ImportView,
   AiSettingsView,
-  MeetingNotesView,
+  AnalyticsView,
+  GeneralWorkspaceView,
+  ImportView,
+  MailCalendarView,
   McpSettingsView,
+  MeetingNotesView,
+  NotificationsView,
+  PeopleView,
+  PreferencesView,
 } from "./SettingsViews";
 
 interface ConnectionsModalProps {
@@ -101,7 +101,10 @@ const APPS: AppCardInfo[] = [
       "Inspect team availability and suggest open slots",
       "Draft pre-meeting briefing docs automatically",
     ],
-    requiredScopes: ["https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/calendar.events"],
+    requiredScopes: [
+      "https://www.googleapis.com/auth/calendar.readonly",
+      "https://www.googleapis.com/auth/calendar.events",
+    ],
   },
   {
     id: "teams",
@@ -680,7 +683,9 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
         <div className="flex-1 overflow-hidden flex flex-col">
           {/* Mobile Back / Destination switcher */}
           <div className="md:hidden p-3 bg-[#141414] border-b border-[#262626] flex items-center justify-between">
-            <span className="text-xs font-semibold text-white capitalize">{activeNav.replace("_", " ")}</span>
+            <span className="text-xs font-semibold text-white capitalize">
+              {activeNav.replace("_", " ")}
+            </span>
             <button
               onClick={() => {
                 setActiveNav("connections");
@@ -714,7 +719,8 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
                     <div>
                       <h3 className="text-xl font-bold text-white">{selectedApp.name}</h3>
                       <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400">
-                        <ShieldCheck className="w-3 h-3 text-emerald-400" /> OrbaAgent Verified AI Connector
+                        <ShieldCheck className="w-3 h-3 text-emerald-400" /> OrbaAgent Verified AI
+                        Connector
                       </span>
                     </div>
                   </div>
@@ -726,7 +732,9 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
                           : "bg-zinc-800 text-zinc-400"
                       }`}
                     >
-                      {connections[selectedApp.id]?.connected ? "Installed & Active" : "Not connected"}
+                      {connections[selectedApp.id]?.connected
+                        ? "Installed & Active"
+                        : "Not connected"}
                     </span>
                   </div>
                 </div>
@@ -942,9 +950,7 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
           ) : (
             /* Dedicated Settings Views for all 11 destinations */
             <div className="flex-1 p-4 sm:p-8 overflow-y-auto min-w-0">
-              {activeNav === "account" && (
-                <AccountProfileView onProfileChange={(name) => setUserName(name)} />
-              )}
+              {activeNav === "account" && <AccountProfileView onProfileChange={setUserName} />}
               {activeNav === "preferences" && <PreferencesView />}
               {activeNav === "notifications" && <NotificationsView />}
               {activeNav === "mail_calendar" && <MailCalendarView />}

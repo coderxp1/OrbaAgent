@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import {
   AgentMemoryManager,
   ChangeReviewManager,
@@ -10,6 +12,7 @@ import {
 import { ModelGateway } from "@orbaagent/model-gateway";
 import type { ChatCompletionRequest, NormalizedEvent } from "@orbaagent/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TestRunnerTool } from "../../agent-runtime/src/tools/testRunner.js";
 import { AgentOrchestrator } from "./orchestrator.js";
 
 describe("Autonomous Coding Loop: Plan -> Execute -> Verify -> Repair -> Complete", () => {
@@ -122,9 +125,18 @@ if (content.includes('a + b + 1')) {
           type: "tool_call_start",
           traceId,
           toolCall: {
+            id: "call_inspect_math",
+            name: "read_file",
+            arguments: { filePath: "src/math.ts" },
+          },
+        };
+        yield {
+          type: "tool_call_start",
+          traceId,
+          toolCall: {
             id: "call_run_failing_test",
-            name: "execute_shell",
-            arguments: { command: "node test-runner.js" },
+            name: "test_runner",
+            arguments: { action: "run" },
           },
         };
       } else if (turn === 3) {
@@ -138,7 +150,7 @@ if (content.includes('a + b + 1')) {
             arguments: {
               step_id: "step-diagnose",
               action: "complete",
-              evidence: "node test-runner.js failed: FAIL: add(1, 2) expected 3 but returned 4",
+              evidence: "call_inspect_math",
             },
           },
         };
@@ -161,7 +173,7 @@ if (content.includes('a + b + 1')) {
             id: "call_fix_file",
             name: "write_file",
             arguments: {
-              path: "src/math.ts",
+              filePath: "src/math.ts",
               content: "export function add(a: number, b: number): number {\n  return a + b;\n}\n",
             },
           },
@@ -177,7 +189,7 @@ if (content.includes('a + b + 1')) {
             arguments: {
               step_id: "step-repair",
               action: "complete",
-              evidence: "Replaced 'a + b + 1' with 'a + b' in src/math.ts",
+              evidence: "call_fix_file",
             },
           },
         };
@@ -198,8 +210,8 @@ if (content.includes('a + b + 1')) {
           traceId,
           toolCall: {
             id: "call_run_verified_test",
-            name: "execute_shell",
-            arguments: { command: "node test-runner.js" },
+            name: "test_runner",
+            arguments: { action: "run" },
           },
         };
       } else if (turn === 5) {
@@ -213,7 +225,7 @@ if (content.includes('a + b + 1')) {
             arguments: {
               step_id: "step-verify",
               action: "complete",
-              evidence: "PASS: all 2 math tests passed (100% assertions satisfied)",
+              evidence: "call_run_verified_test",
             },
           },
         };
@@ -227,14 +239,43 @@ if (content.includes('a + b + 1')) {
               summary:
                 "Fixed bug in src/math.ts. Verified that node test-runner.js passed with code 0.",
               verified: true,
-              verificationEvidence: "PASS: all 2 math tests passed (100% assertions satisfied)",
+              verificationEvidence: "call_run_verified_test",
             },
           },
         };
       }
     });
 
+    // A real subprocess verifier for this tiny fixture; no package download or GPU use.
+    const registry = new ToolRegistry();
+    const verifier = new TestRunnerTool();
+    vi.spyOn(verifier, "execute").mockImplementation(async (args, context) => {
+      const toolCallId = String(args._toolCallId);
+      try {
+        const { stdout } = await promisify(execFile)(process.execPath, ["test-runner.js"], {
+          cwd: context.workspaceDir,
+        });
+        return {
+          toolCallId,
+          name: "test_runner",
+          success: true,
+          output: stdout,
+          metadata: { exitCode: 0, passed: 2, failed: 0, skipped: 0 },
+        };
+      } catch (error) {
+        return {
+          toolCallId,
+          name: "test_runner",
+          success: false,
+          output: "",
+          error: String(error),
+          metadata: { exitCode: 1 },
+        };
+      }
+    });
+    registry.registerTool(verifier);
     const orchestrator = new AgentOrchestrator({
+      registry,
       gateway: mockGateway,
       workspacePath: tempWorkspace,
       maxIterations: 8,
@@ -290,6 +331,14 @@ if (content.includes('a + b + 1')) {
     const toolResults = events.filter((e) => e.type === "tool_call_result");
     const completeResult = toolResults.find((r) => r.toolResult?.name === "task_complete");
     expect(completeResult?.toolResult?.success).toBe(true);
+    expect(
+      toolResults.find((r) => r.toolResult?.toolCallId === "call_run_failing_test")?.toolResult
+        ?.success,
+    ).toBe(false);
+    expect(
+      toolResults.find((r) => r.toolResult?.toolCallId === "call_run_verified_test")?.toolResult
+        ?.metadata?.exitCode,
+    ).toBe(0);
     expect(completeResult?.toolResult?.output).toContain("[TASK_COMPLETE] Verified Success");
 
     const doneEvent = events.find((e) => e.type === "done");
@@ -341,6 +390,7 @@ if (content.includes('a + b + 1')) {
             arguments: {
               summary: "I finished everything without running anything!",
               verified: true,
+              verificationEvidence: "unexecuted-call",
             },
           },
         };
@@ -385,8 +435,8 @@ if (content.includes('a + b + 1')) {
     );
     expect(completeResult).toBeDefined();
     expect(completeResult?.toolResult?.success).toBe(false);
-    expect(completeResult?.toolResult?.error).toContain("Cannot complete task");
-    expect(completeResult?.toolResult?.error).toContain("Incomplete steps remaining");
+    expect(completeResult?.toolResult?.error).toContain("COMPLETION_NOT_VERIFIED");
+    expect(events.some((e) => e.activity?.step === "Objective Completed")).toBe(false);
   });
 
   it("supports serialized task plan persistence and clean resumption without repeating completed work", () => {

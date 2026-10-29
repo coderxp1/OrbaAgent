@@ -1,6 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import {
+  UploadBoundaryError,
+  boundedFormData,
+  safeSegment,
+  writeArtifactExclusive,
+} from "@/lib/artifact-write";
+import { maxArtifactBytes } from "@/lib/media";
+
+import { join } from "node:path";
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
 import { resolveWithinBase } from "@orbaagent/shared";
 
@@ -13,11 +20,18 @@ function safeJoin(base: string, rel: string) {
 
 export async function POST(request: Request) {
   try {
-    const form = await request.formData();
+    const { identity, mode } = await resolveRequestIdentity(request);
+    const unauthenticated = authorize(identity, mode, request);
+    if (unauthenticated) return unauthenticated;
+    const limit = Math.min(maxArtifactBytes(), 256 * 1024 * 1024);
+    const form = await boundedFormData(request, limit + 65536);
     const files = form.getAll("files");
     const note = form.get("note") as string | null;
     const figmaUrl = form.get("figmaUrl") as string | null;
-    const bundle = (form.get("bundle") as string | null) || randomUUID();
+    const bundle = form.get("bundle") || randomUUID();
+    if (!safeSegment(bundle) || !safeSegment(identity.tenantId))
+      return Response.json({ error: "Invalid bundle or workspace" }, { status: 400 });
+    if (files.length > 32) return Response.json({ error: "Too many files" }, { status: 413 });
 
     // turbopackIgnore prevents the bundler from tracing the whole project into the
     // server output when it cannot statically scope this filesystem path.
@@ -25,9 +39,6 @@ export async function POST(request: Request) {
       process.env.ORBA_UPLOAD_DIR || join(/* turbopackIgnore: true */ process.cwd(), ".uploads");
     // Tenant comes from the server-resolved caller identity only; it is never
     // taken from client input (see @orbaagent/shared and ADR-004).
-    const { identity, mode } = await resolveRequestIdentity(request);
-    const unauthenticated = authorize(identity, mode, request);
-    if (unauthenticated) return unauthenticated;
     const workspace = identity.tenantId;
     const uploadRoot = join(/* turbopackIgnore: true */ baseDir, workspace, bundle);
 
@@ -40,16 +51,14 @@ export async function POST(request: Request) {
       url: string;
     }> = [];
 
-    await mkdir(uploadRoot, { recursive: true });
-
     for (const item of files) {
       if (!(item instanceof File)) continue;
       const id = randomUUID();
       const relPath = (item as any).webkitRelativePath || item.name;
-      const targetPath = safeJoin(uploadRoot, relPath);
-      await mkdir(dirname(targetPath), { recursive: true });
+      safeJoin(uploadRoot, relPath);
       const buf = Buffer.from(await item.arrayBuffer());
-      await writeFile(targetPath, buf);
+      if (buf.length > limit) throw new UploadBoundaryError(413, "Artifact too large");
+      await writeArtifactExclusive(baseDir, workspace, bundle, relPath, buf);
 
       const url = `/api/artifacts/${encodeURIComponent(workspace)}/${encodeURIComponent(
         bundle,
@@ -71,9 +80,8 @@ export async function POST(request: Request) {
     if (note && note.trim().length > 0) {
       const id = randomUUID();
       const relPath = `note-${Date.now()}.txt`;
-      const path = safeJoin(uploadRoot, relPath);
-      await mkdir(dirname(path), { recursive: true });
-      await writeFile(path, Buffer.from(note, "utf-8"));
+      safeJoin(uploadRoot, relPath);
+      await writeArtifactExclusive(baseDir, workspace, bundle, relPath, Buffer.from(note, "utf8"));
       const url = `/api/artifacts/${encodeURIComponent(workspace)}/${encodeURIComponent(
         bundle,
       )}/${encodeURIComponent(relPath)}`;
@@ -94,9 +102,14 @@ export async function POST(request: Request) {
     if (figmaUrl && /^https?:\/\/([\w.-]+\.)?figma\.com\//i.test(figmaUrl)) {
       const id = randomUUID();
       const relPath = `figma-link-${Date.now()}.url.txt`;
-      const path = safeJoin(uploadRoot, relPath);
-      await mkdir(dirname(path), { recursive: true });
-      await writeFile(path, Buffer.from(figmaUrl, "utf-8"));
+      safeJoin(uploadRoot, relPath);
+      await writeArtifactExclusive(
+        baseDir,
+        workspace,
+        bundle,
+        relPath,
+        Buffer.from(figmaUrl, "utf8"),
+      );
       const url = `/api/artifacts/${encodeURIComponent(workspace)}/${encodeURIComponent(
         bundle,
       )}/${encodeURIComponent(relPath)}`;
@@ -122,7 +135,8 @@ export async function POST(request: Request) {
       { status: 200 },
     );
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return Response.json({ error: msg }, { status: 500 });
+    if (err instanceof UploadBoundaryError)
+      return Response.json({ error: err.message }, { status: err.status });
+    return Response.json({ error: "Upload rejected" }, { status: 400 });
   }
 }

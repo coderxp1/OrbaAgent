@@ -287,8 +287,9 @@ export class DatabaseTool implements ITool {
       return {
         toolCallId,
         name: this.definition.name,
-        success: true,
-        output: `Engine '${engine}' connected successfully via endpoint '${secretManager.redact(rawConnStr || "default")}'.`,
+        success: false,
+        output: "",
+        error: "NOT_IMPLEMENTED: this database engine has no executable adapter",
         metadata: { engine, action },
         executionTimeMs: Date.now() - startTime,
       };

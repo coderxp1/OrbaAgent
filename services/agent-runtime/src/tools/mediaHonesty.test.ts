@@ -1,3 +1,7 @@
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MediaImageGenerateTool } from "./mediaImageGenerate.js";
 import { MediaVideoGenerateTool } from "./mediaVideoGenerate.js";
@@ -21,25 +25,46 @@ const MEDIA_ENV_KEYS = [
   "MEDIA_WORKER_TOKEN",
   "MEDIA_WORKER_ENABLED",
   "MEDIA_GENERATION_BACKEND",
+  "ORBA_UPLOAD_DIR",
 ] as const;
 
 const savedEnv: Record<string, string | undefined> = {};
 
-beforeEach(() => {
+let fixtureRoot: string;
+
+beforeEach(async () => {
   for (const key of MEDIA_ENV_KEYS) {
     savedEnv[key] = process.env[key];
-    delete process.env[key];
+    Reflect.deleteProperty(process.env, key);
   }
+  fixtureRoot = await mkdtemp(join(tmpdir(), "orba-m0-image-"));
+  process.env.ORBA_UPLOAD_DIR = fixtureRoot;
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await rm(fixtureRoot, { recursive: true, force: true });
   for (const key of MEDIA_ENV_KEYS) {
-    if (savedEnv[key] === undefined) delete process.env[key];
+    if (savedEnv[key] === undefined) Reflect.deleteProperty(process.env, key);
     else process.env[key] = savedEnv[key];
   }
 });
 
 const fakeContext = {} as never;
+
+async function verifiedImage(workspace: string, bundle: string, filename: string) {
+  const bytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+    "base64",
+  );
+  const dir = join(fixtureRoot, workspace, bundle);
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, filename), bytes);
+  return {
+    artifact_url: `/api/artifacts/${workspace}/${bundle}/${filename}`,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    delivered: true,
+  };
+}
 
 describe("media worker configuration", () => {
   it("is not configured with no environment set", () => {
@@ -385,12 +410,32 @@ describe("lazy-loading acceptance", () => {
     }) as typeof fetch;
   }
 
+  it("rejects a delivered image whose checksum is wrong", async () => {
+    enableWorker();
+    const image = await verifiedImage("default-tenant", "bad_hash", "image.png");
+    mockLazyWorker({ ...image, status: "COMPLETED", sha256: "0".repeat(64) });
+    const result = await new MediaImageGenerateTool().execute({ prompt: "red fox" }, fakeContext);
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("verification failed");
+  });
+
+  it("rejects claimed delivery when the image bytes are absent", async () => {
+    enableWorker();
+    mockLazyWorker({
+      status: "COMPLETED",
+      delivered: true,
+      artifact_url: "/api/artifacts/default-tenant/missing/image.png",
+    });
+    const result = await new MediaImageGenerateTool().execute({ prompt: "red fox" }, fakeContext);
+    expect(result.success).toBe(false);
+  });
+
   it("allows image generation when worker is in lazy-load state", async () => {
     enableWorker();
     mockLazyWorker({
       jobId: "job_1",
       status: "COMPLETED",
-      artifactPath: "/output/test.png",
+      ...(await verifiedImage("default-tenant", "job_1", "test.png")),
       model: "flux1-schnell",
     });
 
@@ -510,6 +555,7 @@ describe("artifact delivery verification and honesty", () => {
 
   it("includes accessible artifactUrl and markdown embed on successful delivery", async () => {
     enableWorker();
+    const image = await verifiedImage("default-tenant", "job_img_123", "image.png");
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith("/health")) {
@@ -522,6 +568,7 @@ describe("artifact delivery verification and honesty", () => {
         JSON.stringify({
           jobId: "job_img_123",
           status: "COMPLETED",
+          ...image,
           artifact_id: "art_123",
           artifact_url: "/api/artifacts/default-tenant/job_img_123/image.png",
           delivered: true,

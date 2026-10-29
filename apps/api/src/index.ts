@@ -1,5 +1,6 @@
 import net from "node:net";
 import { HealthResponseSchema } from "@orbaagent/shared";
+import { verifyAdminAuthorization } from "@orbaagent/shared/admin-auth";
 import Fastify from "fastify";
 
 const server = Fastify({
@@ -123,17 +124,10 @@ server.get("/health", async (_request, reply) => {
 
 // Authenticated Gateway Audit Logs Endpoint
 server.get("/v1/audit/logs", async (request, reply) => {
-  const authHeader = request.headers.authorization;
-  const expectedToken = process.env.ORBA_ADMIN_TOKEN || process.env.ADMIN_API_KEY;
-
-  // In production, require strict authorization header matching
-  if (process.env.NODE_ENV === "production" || expectedToken) {
-    if (!authHeader || authHeader !== `Bearer ${expectedToken}`) {
-      return reply.status(401).send({
-        error: "Unauthorized",
-        message: "Missing or invalid administrative authorization token for audit logs",
-      });
-    }
+  if (!verifyAdminAuthorization(request.headers.authorization)) {
+    return reply
+      .status(401)
+      .send({ error: "Unauthorized", message: "Valid administrative credentials required" });
   }
 
   return reply.status(200).send({

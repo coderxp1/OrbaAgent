@@ -91,6 +91,7 @@ describe("Model Gateway & Intelligence Pool Failover Architecture", () => {
     );
 
     const req: ChatCompletionRequest = {
+      stream: false,
       modelId: "auto",
       messages: [{ role: "user", content: "Hello world" }],
       trace: {
@@ -130,6 +131,7 @@ describe("Model Gateway & Intelligence Pool Failover Architecture", () => {
     );
 
     const req: ChatCompletionRequest = {
+      stream: false,
       modelId: "auto",
       messages: [{ role: "user", content: "Hello world" }],
       trace: {
@@ -144,10 +146,10 @@ describe("Model Gateway & Intelligence Pool Failover Architecture", () => {
     const res = await gateway.chat(req);
     expect(res.text).toContain("gpt-5.2");
     expect(res.audit.model).toBe("gpt-5.2");
-    expect(res.audit.providerAttempts.length).toBe(3);
-    expect(res.audit.providerAttempts[0].model).toBe("gpt-5");
-    expect(res.audit.providerAttempts[1].model).toBe("gpt-5.1");
-    expect(res.audit.providerAttempts[2].model).toBe("gpt-5.2");
+    expect(res.audit.providerAttempts?.length).toBe(3);
+    expect(res.audit.providerAttempts?.[0].model).toBe("gpt-5");
+    expect(res.audit.providerAttempts?.[1].model).toBe("gpt-5.1");
+    expect(res.audit.providerAttempts?.[2].model).toBe("gpt-5.2");
   });
 
   it("Test 3: Exhausting all eligible Langdock models triggers OpenRouter auto fallback", async () => {
@@ -167,6 +169,7 @@ describe("Model Gateway & Intelligence Pool Failover Architecture", () => {
     );
 
     const req: ChatCompletionRequest = {
+      stream: false,
       modelId: "auto",
       messages: [{ role: "user", content: "Hello world" }],
       trace: {
@@ -205,6 +208,7 @@ describe("Model Gateway & Intelligence Pool Failover Architecture", () => {
     );
 
     const req: ChatCompletionRequest = {
+      stream: false,
       modelId: "auto",
       messages: [{ role: "user", content: "Hello world" }],
       trace: {
@@ -236,6 +240,7 @@ describe("Model Gateway & Intelligence Pool Failover Architecture", () => {
     );
 
     const req: ChatCompletionRequest = {
+      stream: false,
       modelId: "auto",
       messages: [{ role: "user", content: "Hello world" }],
       trace: {
@@ -251,7 +256,10 @@ describe("Model Gateway & Intelligence Pool Failover Architecture", () => {
     expect(res.audit.provider).toBe("openrouter");
     expect(res.audit.model).toBe("openrouter/auto");
     // Only 1 Langdock attempt before fast-skipping the entire provider
-    const langdockAttempts = res.audit.providerAttempts.filter((a) => a.provider === "langdock");
+    expect(res.audit.providerAttempts).toBeDefined();
+    const langdockAttempts = (res.audit.providerAttempts ?? []).filter(
+      (a) => a.provider === "langdock",
+    );
     expect(langdockAttempts.length).toBe(1);
 
     // Subsequent request directly routes to OpenRouter without trying Langdock
@@ -260,7 +268,10 @@ describe("Model Gateway & Intelligence Pool Failover Architecture", () => {
       trace: { ...req.trace, traceId: "t5-b" },
     });
     expect(res2.audit.provider).toBe("openrouter");
-    const langdockAttempts2 = res2.audit.providerAttempts.filter((a) => a.provider === "langdock");
+    expect(res2.audit.providerAttempts).toBeDefined();
+    const langdockAttempts2 = (res2.audit.providerAttempts ?? []).filter(
+      (a) => a.provider === "langdock",
+    );
     expect(langdockAttempts2.length).toBe(0);
   });
 

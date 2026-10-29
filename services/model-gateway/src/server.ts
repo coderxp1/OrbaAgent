@@ -1,5 +1,6 @@
 import cors from "@fastify/cors";
 import { ChatCompletionRequestSchema } from "@orbaagent/shared";
+import { verifyAdminAuthorization } from "@orbaagent/shared/admin-auth";
 import Fastify from "fastify";
 import { ModelGateway } from "./gateway.js";
 import { listAvailableModels } from "./registry.js";
@@ -29,13 +30,7 @@ export function createModelGatewayServer(gateway = new ModelGateway()) {
   });
 
   // Authentication middleware for administrative and gateway endpoints
-  const verifyAuth = (authHeader?: string): boolean => {
-    const expectedToken = process.env.ORBA_ADMIN_TOKEN || process.env.ADMIN_API_KEY;
-    if (process.env.NODE_ENV === "production" || expectedToken) {
-      return Boolean(authHeader && authHeader === `Bearer ${expectedToken}`);
-    }
-    return true; // Allow local dev requests if no secret token configured
-  };
+  const verifyAuth = (authHeader?: string): boolean => verifyAdminAuthorization(authHeader);
 
   server.get("/health", async () => {
     const langdockHealth = gateway.router.getProviderHealth("langdock");

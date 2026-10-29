@@ -12,6 +12,7 @@ import { MCPProvider } from "./mcp/provider.js";
 import type { McpServerConfig } from "./mcp/transport.js";
 import { NativeProvider } from "./native/provider.js";
 import { PermissionEngine } from "./permissions.js";
+import { ToolRouter } from "./router.js";
 import { SecretManager } from "./secrets.js";
 import type { ITool, ToolExecutionContext } from "./tools/base.js";
 import { BrowserTool } from "./tools/browser.js";
@@ -52,7 +53,12 @@ export class ToolRegistry implements IToolSearchableRegistry {
   private readonly mcpProvider: MCPProvider = new MCPProvider();
   private readonly connectorProvider: ConnectorProvider = new ConnectorProvider();
 
-  constructor() {
+  private readonly allowedToolNames?: ReadonlySet<string>;
+
+  constructor(options: { allowedToolNames?: Iterable<string> } = {}) {
+    this.allowedToolNames = options.allowedToolNames
+      ? new Set(options.allowedToolNames)
+      : undefined;
     this.permissionEngine = PermissionEngine.getInstance();
     this.secretManager = SecretManager.getInstance();
     this.nativeProvider = new NativeProvider(this);
@@ -101,6 +107,7 @@ export class ToolRegistry implements IToolSearchableRegistry {
   }
 
   public registerTool(tool: ITool): void {
+    if (this.allowedToolNames && !this.allowedToolNames.has(tool.definition.name)) return;
     this.tools.set(tool.definition.name, tool);
     if (tool.metadata?.isCore) {
       this.coreToolNames.add(tool.definition.name);
@@ -278,18 +285,12 @@ export class ToolRegistry implements IToolSearchableRegistry {
     args: Record<string, unknown>,
     context: ToolExecutionContext,
   ): Promise<ToolExecutionResult> {
-    const tool = this.getTool(name);
-    if (!tool) {
-      return {
-        toolCallId,
-        name,
-        success: false,
-        output: "",
-        error: `Tool '${name}' is not registered in Agent Runtime`,
-      };
-    }
-
-    const fullArgs = { ...args, _toolCallId: toolCallId };
-    return tool.execute(fullArgs, context);
+    // All entrypoints share schema, permission and outcome enforcement.
+    const { result } = await new ToolRouter({
+      registry: this,
+      permissionEngine: this.permissionEngine,
+      secretManager: this.secretManager,
+    }).routeAndExecute(toolCallId, name, args, context);
+    return result;
   }
 }

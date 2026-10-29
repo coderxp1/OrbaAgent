@@ -59,7 +59,8 @@ export class OllamaAdapter implements IModelProviderAdapter {
     request: ChatCompletionRequest,
   ): AsyncGenerator<NormalizedEvent, void, unknown> {
     const isMock =
-      process.env.USE_MOCK_PROVIDERS === "true" || process.env.ALLOW_MOCK_PROVIDERS === "true";
+      process.env.NODE_ENV !== "production" &&
+      (process.env.USE_MOCK_PROVIDERS === "true" || process.env.ALLOW_MOCK_PROVIDERS === "true");
 
     if (isMock) {
       yield* this.streamMock(request);
@@ -68,13 +69,17 @@ export class OllamaAdapter implements IModelProviderAdapter {
 
     let response: Response | null = null;
     let lastError: Error | null = null;
+    let activeController: AbortController | undefined;
+    const requestDeadline = Date.now() + this.timeouts.requestTimeoutMs;
 
     const requestBody = this.buildOpenAIPayload(request, true);
 
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
       const controller = new AbortController();
+      activeController = controller;
       // Allow longer deadline if model might be cold-loading
-      const deadline = this.timeouts.warmupTimeoutMs;
+      const deadline = Math.min(this.timeouts.warmupTimeoutMs, requestDeadline - Date.now());
+      if (deadline <= 0) throw new OrbaError("Ollama request timed out", "OLLAMA_TIMEOUT", 504);
       const timer = setTimeout(() => controller.abort(), deadline);
 
       try {
@@ -144,19 +149,36 @@ export class OllamaAdapter implements IModelProviderAdapter {
 
     const activeToolCalls: Map<number, { id: string; name: string; args: string }> = new Map();
     let emittedFirstToken = false;
-    let firstTokenTimer: NodeJS.Timeout | null = null;
-
-    const streamController = new AbortController();
-    firstTokenTimer = setTimeout(() => {
-      if (!emittedFirstToken) {
-        streamController.abort();
+    const firstTokenDeadline = Date.now() + this.timeouts.firstTokenTimeoutMs;
+    const readWithDeadline = async () => {
+      const remaining =
+        Math.min(requestDeadline, emittedFirstToken ? requestDeadline : firstTokenDeadline) -
+        Date.now();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          reader.read(),
+          new Promise<never>((_resolve, reject) => {
+            timer = setTimeout(
+              () => {
+                reject(new OrbaError("Ollama stream deadline exceeded", "OLLAMA_TIMEOUT", 504));
+                activeController?.abort();
+                void reader.cancel().catch(() => {});
+              },
+              Math.max(0, remaining),
+            );
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
       }
-    }, this.timeouts.firstTokenTimeoutMs);
+    };
 
     try {
       while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
+        const { done, value } = await readWithDeadline();
+        if (done)
+          throw new OrbaError("Ollama stream ended without completion", "INCOMPLETE_STREAM", 502);
 
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split("\n");
@@ -174,7 +196,7 @@ export class OllamaAdapter implements IModelProviderAdapter {
               try {
                 parsedArgs = JSON.parse(tc.args || "{}");
               } catch {
-                parsedArgs = { raw: tc.args };
+                throw new OrbaError("Malformed tool arguments", "INVALID_TOOL_ARGUMENTS", 502);
               }
               yield {
                 type: "tool_call_start",
@@ -196,12 +218,13 @@ export class OllamaAdapter implements IModelProviderAdapter {
             const delta = choice?.delta;
 
             if (delta) {
-              if (!emittedFirstToken) {
+              if (
+                delta.content ||
+                delta.reasoning_content ||
+                delta.thinking ||
+                delta.tool_calls?.length
+              ) {
                 emittedFirstToken = true;
-                if (firstTokenTimer) {
-                  clearTimeout(firstTokenTimer);
-                  firstTokenTimer = null;
-                }
               }
 
               // Handle thinking / reasoning delta (e.g. DeepSeek-R1 / Qwen reasoning)
@@ -228,7 +251,7 @@ export class OllamaAdapter implements IModelProviderAdapter {
                   const idx = tc.index ?? 0;
                   const existing = activeToolCalls.get(idx) || {
                     id: tc.id || "",
-                    name: tc.function?.name || "",
+                    name: "",
                     args: "",
                   };
                   if (tc.id) existing.id = tc.id;
@@ -253,9 +276,8 @@ export class OllamaAdapter implements IModelProviderAdapter {
         }
       }
     } finally {
-      if (firstTokenTimer) {
-        clearTimeout(firstTokenTimer);
-      }
+      activeController?.abort();
+      void reader.cancel().catch(() => {});
       reader.releaseLock();
     }
   }
@@ -268,7 +290,8 @@ export class OllamaAdapter implements IModelProviderAdapter {
     finishReason: string;
   }> {
     const isMock =
-      process.env.USE_MOCK_PROVIDERS === "true" || process.env.ALLOW_MOCK_PROVIDERS === "true";
+      process.env.NODE_ENV !== "production" &&
+      (process.env.USE_MOCK_PROVIDERS === "true" || process.env.ALLOW_MOCK_PROVIDERS === "true");
 
     if (isMock) {
       return this.chatMock(request);

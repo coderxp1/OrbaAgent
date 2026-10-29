@@ -214,7 +214,9 @@ export function AttachmentMenu({
   const handleDriveImport = () => {
     if (!driveUrlInput.trim()) return;
     const url = driveUrlInput.trim();
-    onInsertSnippet(`[Google Drive Reference]: ${url}\nPlease review and integrate this document into our workspace.`);
+    onInsertSnippet(
+      `[Google Drive Reference]: ${url}\nPlease review and integrate this document into our workspace.`,
+    );
     setDriveUrlInput("");
     setIsDriveModalOpen(false);
     setIsOpen(false);
@@ -418,7 +420,8 @@ export function AttachmentMenu({
             </div>
             <div className="py-4 space-y-3">
               <p className="text-xs text-zinc-400 leading-relaxed">
-                Paste a Google Drive file link, or select a document to bring its content directly into the conversation workspace:
+                Paste a Google Drive file link, or select a document to bring its content directly
+                into the conversation workspace:
               </p>
               <input
                 type="text"

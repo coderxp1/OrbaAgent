@@ -1,32 +1,34 @@
 "use client";
 
-import type React from "react";
-import { useState, useEffect } from "react";
 import {
-  User,
-  Sliders,
-  Bell,
-  Mail,
-  Settings,
-  Users,
   BarChart2,
-  DownloadCloud,
-  Sparkles,
+  Bell,
   Calendar,
-  SlidersHorizontal,
   Check,
-  RefreshCw,
-  Plus,
-  Trash2,
-  ExternalLink,
-  ShieldCheck,
-  Server,
   Cpu,
+  DownloadCloud,
+  ExternalLink,
   HardDrive,
+  Mail,
+  Plus,
+  RefreshCw,
+  Server,
+  Settings,
+  ShieldCheck,
+  Sliders,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+  User,
+  Users,
 } from "lucide-react";
+import type React from "react";
+import { useEffect, useState } from "react";
 
 // --- 1. Account Profile View ---
-export function AccountProfileView({ onProfileChange }: { onProfileChange?: (name: string) => void }) {
+export function AccountProfileView({
+  onProfileChange,
+}: { onProfileChange?: (name: string) => void }) {
   const [displayName, setDisplayName] = useState("Hartmann");
   const [email, setEmail] = useState("hartmann@orbaagent.dev");
   const [workspaceName, setWorkspaceName] = useState("Hartmann's Space");
@@ -45,7 +47,7 @@ export function AccountProfileView({ onProfileChange }: { onProfileChange?: (nam
         if (data.workspaceName) setWorkspaceName(data.workspaceName);
       })
       .catch(() => {});
-  }, []);
+  }, [onProfileChange]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -69,7 +71,6 @@ export function AccountProfileView({ onProfileChange }: { onProfileChange?: (nam
     }
   };
 
-
   return (
     <div className="space-y-6 max-w-2xl">
       <div>
@@ -92,9 +93,15 @@ export function AccountProfileView({ onProfileChange }: { onProfileChange?: (nam
 
       <div className="space-y-4">
         <div>
-          <label className="block text-xs font-medium text-zinc-300 mb-1.5">Display Name</label>
+          <label
+            htmlFor="account-display-name"
+            className="block text-xs font-medium text-zinc-300 mb-1.5"
+          >
+            Display Name
+          </label>
           <input
             type="text"
+            id="account-display-name"
             value={displayName}
             onChange={(e) => setDisplayName(e.target.value)}
             className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs text-white focus:outline-none focus:border-blue-500"
@@ -102,9 +109,12 @@ export function AccountProfileView({ onProfileChange }: { onProfileChange?: (nam
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-zinc-300 mb-1.5">Email Address</label>
+          <label htmlFor="account-email" className="block text-xs font-medium text-zinc-300 mb-1.5">
+            Email Address
+          </label>
           <input
             type="email"
+            id="account-email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs text-white focus:outline-none focus:border-blue-500"
@@ -112,9 +122,15 @@ export function AccountProfileView({ onProfileChange }: { onProfileChange?: (nam
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-zinc-300 mb-1.5">Workspace Space Name</label>
+          <label
+            htmlFor="account-workspace"
+            className="block text-xs font-medium text-zinc-300 mb-1.5"
+          >
+            Workspace Space Name
+          </label>
           <input
             type="text"
+            id="account-workspace"
             value={workspaceName}
             onChange={(e) => setWorkspaceName(e.target.value)}
             className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs text-white focus:outline-none focus:border-blue-500"
@@ -150,7 +166,9 @@ export function PreferencesView() {
     <div className="space-y-6 max-w-2xl">
       <div>
         <h3 className="text-xl font-bold text-white mb-1">Preferences</h3>
-        <p className="text-xs text-zinc-400">Configure your editor, model routing, and audio settings.</p>
+        <p className="text-xs text-zinc-400">
+          Configure your editor, model routing, and audio settings.
+        </p>
       </div>
 
       <div className="space-y-4">
@@ -173,7 +191,9 @@ export function PreferencesView() {
         <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex items-center justify-between">
           <div>
             <div className="text-xs font-semibold text-white">Media Generation Audio Feedback</div>
-            <div className="text-[11px] text-zinc-400">Play subtle chime when image/video generation completes</div>
+            <div className="text-[11px] text-zinc-400">
+              Play subtle chime when image/video generation completes
+            </div>
           </div>
           <input
             type="checkbox"
@@ -203,7 +223,9 @@ export function NotificationsView() {
         <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex items-center justify-between">
           <div>
             <div className="text-xs font-semibold text-white">Generation Completion Alerts</div>
-            <div className="text-[11px] text-zinc-400">Notify when long-running video or image render completes</div>
+            <div className="text-[11px] text-zinc-400">
+              Notify when long-running video or image render completes
+            </div>
           </div>
           <input
             type="checkbox"
@@ -216,7 +238,9 @@ export function NotificationsView() {
         <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex items-center justify-between">
           <div>
             <div className="text-xs font-semibold text-white">Weekly Usage Digest</div>
-            <div className="text-[11px] text-zinc-400">Receive summary of workspace generations and credits</div>
+            <div className="text-[11px] text-zinc-400">
+              Receive summary of workspace generations and credits
+            </div>
           </div>
           <input
             type="checkbox"
@@ -236,7 +260,9 @@ export function MailCalendarView() {
     <div className="space-y-6 max-w-2xl">
       <div>
         <h3 className="text-xl font-bold text-white mb-1">Mail &amp; Calendar</h3>
-        <p className="text-xs text-zinc-400">Integrate external email accounts and calendar scheduling.</p>
+        <p className="text-xs text-zinc-400">
+          Integrate external email accounts and calendar scheduling.
+        </p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -276,7 +302,9 @@ export function GeneralWorkspaceView() {
     <div className="space-y-6 max-w-2xl">
       <div>
         <h3 className="text-xl font-bold text-white mb-1">General Workspace Settings</h3>
-        <p className="text-xs text-zinc-400">Manage workspace domains, data tenancy, and storage limits.</p>
+        <p className="text-xs text-zinc-400">
+          Manage workspace domains, data tenancy, and storage limits.
+        </p>
       </div>
 
       <div className="space-y-4">
@@ -291,7 +319,9 @@ export function GeneralWorkspaceView() {
           <div className="text-xs font-semibold text-white">Media Processing Pipeline</div>
           <div className="flex items-center justify-between text-xs text-zinc-300">
             <span>Service Status:</span>
-            <span className="font-mono text-emerald-400">Secure High-Performance Pipeline (Active)</span>
+            <span className="font-mono text-emerald-400">
+              Secure High-Performance Pipeline (Active)
+            </span>
           </div>
           <div className="flex items-center justify-between text-xs text-zinc-300">
             <span>Enterprise Security:</span>
@@ -358,7 +388,9 @@ export function AnalyticsView() {
     <div className="space-y-6 max-w-2xl">
       <div>
         <h3 className="text-xl font-bold text-white mb-1">Workspace Analytics</h3>
-        <p className="text-xs text-zinc-400">Real-time usage telemetry, media throughput, and service health.</p>
+        <p className="text-xs text-zinc-400">
+          Real-time usage telemetry, media throughput, and service health.
+        </p>
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -402,13 +434,19 @@ export function ImportView() {
     <div className="space-y-6 max-w-2xl">
       <div>
         <h3 className="text-xl font-bold text-white mb-1">Import Workspace Data</h3>
-        <p className="text-xs text-zinc-400">Bring codebases, documentation, or historical chat archives.</p>
+        <p className="text-xs text-zinc-400">
+          Bring codebases, documentation, or historical chat archives.
+        </p>
       </div>
 
       <div className="border-2 border-dashed border-zinc-700/80 rounded-2xl p-8 text-center space-y-3 bg-[#18181b]/50">
         <DownloadCloud className="w-8 h-8 text-blue-400 mx-auto" />
-        <div className="text-xs font-semibold text-white">Drag &amp; drop archive file, or select</div>
-        <p className="text-[11px] text-zinc-500">Supports .zip, .tar.gz, .json, .csv, and Jupyter .ipynb</p>
+        <div className="text-xs font-semibold text-white">
+          Drag &amp; drop archive file, or select
+        </div>
+        <p className="text-[11px] text-zinc-500">
+          Supports .zip, .tar.gz, .json, .csv, and Jupyter .ipynb
+        </p>
         <button
           onClick={handleSimulatedImport}
           className="px-4 py-2 rounded-xl text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 text-white transition-colors"
@@ -432,14 +470,20 @@ export function AiSettingsView() {
     <div className="space-y-6 max-w-2xl">
       <div>
         <h3 className="text-xl font-bold text-white mb-1">OrbaAgent AI Engine</h3>
-        <p className="text-xs text-zinc-400">Manage underlying inference routes, model limits, and policies.</p>
+        <p className="text-xs text-zinc-400">
+          Manage underlying inference routes, model limits, and policies.
+        </p>
       </div>
 
       <div className="space-y-3">
         <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex items-center justify-between">
           <div>
-            <div className="text-xs font-semibold text-white">Primary Text Inference: Langdock Enterprise</div>
-            <div className="text-[11px] text-zinc-400">15 eligible reasoning models with tool-calling capabilities</div>
+            <div className="text-xs font-semibold text-white">
+              Primary Text Inference: Langdock Enterprise
+            </div>
+            <div className="text-[11px] text-zinc-400">
+              15 eligible reasoning models with tool-calling capabilities
+            </div>
           </div>
           <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-950 text-emerald-300 border border-emerald-800">
             Active
@@ -449,7 +493,9 @@ export function AiSettingsView() {
         <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex items-center justify-between">
           <div>
             <div className="text-xs font-semibold text-white">Media Generation Engine</div>
-            <div className="text-[11px] text-zinc-400">FLUX.1-schnell (Photorealistic native images) + LTX-Video (Cinematic video)</div>
+            <div className="text-[11px] text-zinc-400">
+              FLUX.1-schnell (Photorealistic native images) + LTX-Video (Cinematic video)
+            </div>
           </div>
           <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-950 text-emerald-300 border border-emerald-800">
             Active
@@ -458,8 +504,12 @@ export function AiSettingsView() {
 
         <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex items-center justify-between">
           <div>
-            <div className="text-xs font-semibold text-white">Photorealistic Humans &amp; Commercial Models Policy</div>
-            <div className="text-[11px] text-zinc-400">Permits synthetic adult human models and user-conditioned edits</div>
+            <div className="text-xs font-semibold text-white">
+              Photorealistic Humans &amp; Commercial Models Policy
+            </div>
+            <div className="text-[11px] text-zinc-400">
+              Permits synthetic adult human models and user-conditioned edits
+            </div>
           </div>
           <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-950 text-emerald-300 border border-emerald-800">
             Enforced
@@ -477,7 +527,9 @@ export function MeetingNotesView() {
       <div className="flex items-center justify-between">
         <div>
           <h3 className="text-xl font-bold text-white mb-1">Meeting Notes</h3>
-          <p className="text-xs text-zinc-400">Transcribed audio summaries, action items, and decision logs.</p>
+          <p className="text-xs text-zinc-400">
+            Transcribed audio summaries, action items, and decision logs.
+          </p>
         </div>
         <button className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white transition-colors">
           + New Note
@@ -487,7 +539,9 @@ export function MeetingNotesView() {
       <div className="p-8 text-center rounded-xl border border-zinc-800 bg-[#18181b]">
         <Calendar className="w-8 h-8 text-zinc-600 mx-auto mb-2" />
         <div className="text-xs font-semibold text-zinc-300">No meeting notes recorded yet</div>
-        <p className="text-[11px] text-zinc-500 mt-1">Use the Audio / Voice note composer option to dictate or record meetings.</p>
+        <p className="text-[11px] text-zinc-500 mt-1">
+          Use the Audio / Voice note composer option to dictate or record meetings.
+        </p>
       </div>
     </div>
   );
@@ -549,7 +603,8 @@ export function McpSettingsView() {
       <div>
         <h3 className="text-xl font-bold text-white mb-1">OrbaAgent MCP Architecture</h3>
         <p className="text-xs text-zinc-400">
-          Connect external IDEs and agents (Cursor, Claude Desktop, VS Code) via Model Context Protocol.
+          Connect external IDEs and agents (Cursor, Claude Desktop, VS Code) via Model Context
+          Protocol.
         </p>
       </div>
 
@@ -599,7 +654,11 @@ export function McpSettingsView() {
                     : "bg-zinc-800 text-zinc-400 hover:text-white"
                 }`}
               >
-                {client === "cursor" ? "Cursor" : client === "claude" ? "Claude Desktop" : "VS Code"}
+                {client === "cursor"
+                  ? "Cursor"
+                  : client === "claude"
+                    ? "Claude Desktop"
+                    : "VS Code"}
               </button>
             ))}
           </div>
@@ -611,7 +670,7 @@ export function McpSettingsView() {
               Add to your project's <code className="text-zinc-200">.cursor/mcp.json</code>:
             </p>
             <pre className="p-2.5 rounded-lg bg-zinc-950 border border-zinc-800 font-mono text-[11px] text-zinc-300 overflow-x-auto">
-{`{
+              {`{
   "mcpServers": {
     "orbaagent": {
       "url": "https://orbaagent.dev/api/mcp"
@@ -628,7 +687,7 @@ export function McpSettingsView() {
               Add to <code className="text-zinc-200">claude_desktop_config.json</code>:
             </p>
             <pre className="p-2.5 rounded-lg bg-zinc-950 border border-zinc-800 font-mono text-[11px] text-zinc-300 overflow-x-auto">
-{`{
+              {`{
   "mcpServers": {
     "orbaagent": {
       "url": "https://orbaagent.dev/api/mcp"
@@ -642,10 +701,11 @@ export function McpSettingsView() {
         {selectedClient === "vscode" && (
           <div className="space-y-1.5">
             <p className="text-[11px] text-zinc-400">
-              Configure in VS Code settings under <code className="text-zinc-200">mcp.servers</code>:
+              Configure in VS Code settings under <code className="text-zinc-200">mcp.servers</code>
+              :
             </p>
             <pre className="p-2.5 rounded-lg bg-zinc-950 border border-zinc-800 font-mono text-[11px] text-zinc-300 overflow-x-auto">
-{`"mcp.servers": {
+              {`"mcp.servers": {
   "orbaagent": {
     "type": "http",
     "url": "https://orbaagent.dev/api/mcp"
@@ -658,4 +718,3 @@ export function McpSettingsView() {
     </div>
   );
 }
-

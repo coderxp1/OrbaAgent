@@ -9,6 +9,18 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./admin-auth": {
+      "types": "./dist/lib/admin-auth.d.ts",
+      "default": "./dist/lib/admin-auth.js"
+    },
+    "./durable-contracts": {
+      "types": "./dist/lib/durable-contracts.d.ts",
+      "default": "./dist/lib/durable-contracts.js"
+    },
+    "./durable-transactions": {
+      "types": "./dist/lib/durable-transactions.d.ts",
+      "default": "./dist/lib/durable-transactions.js"
     }
   },
   "scripts": {

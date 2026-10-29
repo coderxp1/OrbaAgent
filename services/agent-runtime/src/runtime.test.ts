@@ -129,7 +129,7 @@ describe("OrbaAgent Runtime & Security Foundation", () => {
       expect(result.success).toBe(true);
       const data = JSON.parse(result.output);
       expect(data.os.platform).toBe(os.platform());
-      expect(data.hardware.cpuCount).toBeGreaterThan(0);
+      expect(data.hardware.cpuCount).toBe(os.cpus().length);
       expect(data.runtimes.node).toBe(process.version);
     });
   });
@@ -251,11 +251,11 @@ describe("OrbaAgent Runtime & Security Foundation", () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toContain("TIER_4_DESTRUCTIVE");
-      expect(result.error).toContain("requires explicit pre-approval");
+      expect(result.error).toContain("APPROVAL_UNAVAILABLE");
       expect(auditEvent?.approved).toBe(false);
     });
 
-    it("ALLOWS destructive delete when pre-approved within workspace bounds", async () => {
+    it("REJECTS a boolean pre-approval and preserves the file", async () => {
       const { result, auditEvent } = await router.routeAndExecute(
         "call_del_approved",
         "filesystem_delete",
@@ -269,9 +269,10 @@ describe("OrbaAgent Runtime & Security Foundation", () => {
         },
       );
 
-      expect(result.success).toBe(true);
-      expect(result.output).toContain("Deleted 'hello_renamed.txt' successfully");
-      expect(auditEvent?.approved).toBe(true);
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("APPROVAL_UNAVAILABLE");
+      expect(auditEvent?.approved).toBe(false);
+      expect(await fs.readFile(path.join(tempWorkspace, "hello_renamed.txt"), "utf8")).toBeTruthy();
     });
   });
 

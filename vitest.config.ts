@@ -16,8 +16,33 @@ export default defineConfig({
   },
   resolve: {
     alias: {
+      "@orbaagent/shared/durable-transactions": path.resolve(
+        __dirname,
+        "packages/shared/src/lib/durable-transactions.ts",
+      ),
+      "@orbaagent/shared/durable-contracts": path.resolve(
+        __dirname,
+        "packages/shared/src/lib/durable-contracts.ts",
+      ),
+      "@orbaagent/shared/admin-auth": path.resolve(
+        __dirname,
+        "packages/shared/src/lib/admin-auth.ts",
+      ),
       "@orbaagent/shared": path.resolve(__dirname, "packages/shared/src/index.ts"),
       "@orbaagent/model-gateway": path.resolve(__dirname, "services/model-gateway/src/index.ts"),
+      "@orbaagent/orchestrator": path.resolve(__dirname, "services/orchestrator/src/index.ts"),
+      "@orbaagent/agent-runtime/durable-testing": path.resolve(
+        __dirname,
+        "services/agent-runtime/src/durable/testing/fakeMoneyPrinter.ts",
+      ),
+      "@orbaagent/agent-runtime/durable-video": path.resolve(
+        __dirname,
+        "services/agent-runtime/src/durable/videoWorkflow.ts",
+      ),
+      "@orbaagent/agent-runtime/durable-store": path.resolve(
+        __dirname,
+        "services/agent-runtime/src/durable/sqliteStore.ts",
+      ),
       "@orbaagent/agent-runtime": path.resolve(__dirname, "services/agent-runtime/src/index.ts"),
       "@": path.resolve(__dirname, "apps/web/src"),
     },

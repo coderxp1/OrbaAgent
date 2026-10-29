@@ -44,7 +44,9 @@ export function InputArea({ onSendMessage, isGenerating, onCancelGeneration }: I
         : MediaRecorder.isTypeSupported("audio/mp4")
           ? "audio/mp4"
           : "";
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
       mediaRecorderRef.current = recorder;
 
       recorder.ondataavailable = (e) => {
@@ -52,7 +54,7 @@ export function InputArea({ onSendMessage, isGenerating, onCancelGeneration }: I
       };
 
       recorder.onstop = () => {
-        stream.getTracks().forEach((track) => track.stop());
+        for (const track of stream.getTracks()) track.stop();
         const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || "audio/webm" });
         const ext = recorder.mimeType.includes("mp4") ? "m4a" : "webm";
         const file = new File([blob], `voice_note_${Date.now()}.${ext}`, {
@@ -164,7 +166,8 @@ export function InputArea({ onSendMessage, isGenerating, onCancelGeneration }: I
               <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping" />
               <span className="font-semibold text-rose-100">Recording voice note...</span>
               <span className="font-mono text-rose-300 bg-rose-900/60 px-2 py-0.5 rounded-md text-[11px]">
-                {Math.floor(recordingSeconds / 60)}:{(recordingSeconds % 60).toString().padStart(2, "0")}
+                {Math.floor(recordingSeconds / 60)}:
+                {(recordingSeconds % 60).toString().padStart(2, "0")}
               </span>
             </div>
             <button
@@ -252,7 +255,9 @@ export function InputArea({ onSendMessage, isGenerating, onCancelGeneration }: I
             value={text}
             onChange={handleTextChange}
             onKeyDown={handleKeyDown}
-            placeholder={isRecording ? "Recording voice note..." : "Ask OrbaAgent anything or issue a goal..."}
+            placeholder={
+              isRecording ? "Recording voice note..." : "Ask OrbaAgent anything or issue a goal..."
+            }
             rows={1}
             className="max-h-48 min-h-[40px] flex-1 resize-none bg-transparent px-3 py-2 text-sm text-zinc-100 placeholder-zinc-500 outline-none"
           />

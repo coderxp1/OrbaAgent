@@ -1,0 +1,6 @@
+{
+  "name": "cpython-3.11.14+20260211-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+  "size": 31215121,
+  "digest": "sha256:1fb6a89daa750f7eff00eb65d901c3c236713812eb9c8c7e07ecdfcd78203c8e",
+  "browser_download_url": "https://github.com/astral-sh/python-build-standalone/releases/download/20260211/cpython-3.11.14%2B20260211-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
+}

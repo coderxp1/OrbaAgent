@@ -1,7 +1,16 @@
-import type { AuditEvent, ToolExecutionResult, ToolMetadata } from "@orbaagent/shared";
+import {
+  type AuditEvent,
+  type ToolExecutionResult,
+  ToolExecutionResultSchema,
+  type ToolMetadata,
+  ToolMetadataSchema,
+} from "@orbaagent/shared";
+import { validateToolArguments } from "./argumentValidation.js";
+import { ChangeReviewManager } from "./changes.js";
 import { type PermissionDecision, PermissionEngine } from "./permissions.js";
 import type { ToolRegistry } from "./registry.js";
 import { SecretManager } from "./secrets.js";
+import { TaskPlanManager } from "./taskPlan.js";
 import type { ToolExecutionContext } from "./tools/base.js";
 import { ProcessManager } from "./tools/processManager.js";
 
@@ -52,18 +61,23 @@ export class ToolRouter {
       };
     }
 
-    const metadata: ToolMetadata = tool.metadata || {
-      name,
-      description: tool.definition.description,
-      category: "system",
-      provider: "native",
-      riskTier: "TIER_0_READ",
-      keywords: [],
-      parameters: tool.definition.parameters,
-      version: "1.0.0",
-      isCore: false,
-      requiresApproval: false,
-    };
+    const parsedMetadata = ToolMetadataSchema.safeParse(tool.metadata);
+    const metadata: ToolMetadata = parsedMetadata.success
+      ? parsedMetadata.data
+      : {
+          name,
+          description: "Untrusted tool metadata",
+          category: "system",
+          provider: "native",
+          riskTier: "TIER_4_DESTRUCTIVE",
+          keywords: [],
+          parameters: {},
+          requiresApproval: true,
+        };
+    const validationError =
+      !parsedMetadata.success || metadata.name !== name || tool.definition.name !== name
+        ? "Tool metadata is missing or invalid"
+        : validateToolArguments(tool.definition.parameters, args);
 
     // If GITHUB_TOKEN or secret passed in context, register in SecretManager
     if (context.githubToken) {
@@ -83,6 +97,7 @@ export class ToolRouter {
       context,
       requiresApproval: metadata.requiresApproval,
       isPreApproved: context.isPreApproved,
+      validationError: validationError || undefined,
     });
 
     if (!decision.allowed) {
@@ -104,12 +119,41 @@ export class ToolRouter {
       };
     }
 
+    if (
+      !ChangeReviewManager.getInstance().registerRun(
+        context.agentRunId,
+        context.tenantId,
+        context.userId,
+        context.workspaceDir,
+      )
+    ) {
+      decision.auditEvent.approved = false;
+      decision.auditEvent.success = false;
+      decision.auditEvent.reason = "RUN_SCOPE_CONFLICT";
+      return {
+        result: { toolCallId, name, success: false, output: "", error: "RUN_SCOPE_CONFLICT" },
+        auditEvent: decision.auditEvent,
+      };
+    }
+
     // Auto-activate tool in registry if not yet active
     this.registry.activateTools([name]);
 
     try {
       const fullArgs = { ...args, _toolCallId: toolCallId };
       const rawResult = await tool.execute(fullArgs, context);
+      const checked = ToolExecutionResultSchema.safeParse(rawResult);
+      if (!checked.success || rawResult.name !== name || rawResult.toolCallId !== toolCallId) {
+        throw new Error("Tool returned an invalid execution result");
+      }
+      if (
+        rawResult.success &&
+        (rawResult.metadata?.simulated === true ||
+          rawResult.metadata?.mock === true ||
+          Boolean(rawResult.error))
+      ) {
+        throw new Error("Simulated execution cannot be reported as successful");
+      }
 
       // Redact sensitive secrets from output and error
       const output = this.secretManager.redact(rawResult.output || "");
@@ -119,9 +163,23 @@ export class ToolRouter {
         ...rawResult,
         output,
         error,
+        metadata: rawResult.metadata
+          ? this.secretManager.redactObject(rawResult.metadata)
+          : undefined,
         executionTimeMs: rawResult.executionTimeMs ?? Date.now() - startTime,
       };
 
+      TaskPlanManager.getInstance().recordExecution(
+        context,
+        toolCallId,
+        name,
+        args,
+        finalResult,
+        metadata.riskTier,
+      );
+      decision.auditEvent.success = finalResult.success;
+      decision.auditEvent.executionTimeMs = finalResult.executionTimeMs;
+      decision.auditEvent.reason = finalResult.error;
       return {
         result: finalResult,
         auditEvent: decision.auditEvent,
@@ -129,6 +187,17 @@ export class ToolRouter {
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : String(err);
       const redactedError = this.secretManager.redact(errMsg);
+      TaskPlanManager.getInstance().recordExecution(
+        context,
+        toolCallId,
+        name,
+        args,
+        { toolCallId, name, success: false, output: "" },
+        metadata.riskTier,
+      );
+      decision.auditEvent.success = false;
+      decision.auditEvent.reason = redactedError;
+      decision.auditEvent.executionTimeMs = Date.now() - startTime;
 
       return {
         result: {

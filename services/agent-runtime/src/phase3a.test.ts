@@ -310,8 +310,11 @@ rl.on('line', (line) => {
   });
 
   describe("3. Package Management & Safety Policies", () => {
-    it("retrieves package information for dependencies", async () => {
-      const pkgTool = new PackageManagerTool();
+    it("returns provider package information using an injected CLI fixture", async () => {
+      const pkgTool = new PackageManagerTool(async (command) => ({
+        stdout: command.includes("--version") ? "10.0.0" : "name = zod\nversion = 3.24.2",
+        stderr: "",
+      }));
       const context = {
         workspaceDir: tempWorkspace,
         tenantId: "t1",
@@ -528,7 +531,8 @@ rl.on('line', (line) => {
         context,
       );
 
-      expect(completeResult.success).toBe(true);
+      expect(completeResult.success).toBe(false);
+      expect(completeResult.error).toContain("Invalid arguments");
     });
   });
 });

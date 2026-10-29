@@ -144,7 +144,7 @@ describe("Phase 3B: Autonomous Infrastructure, Databases, CI/CD, Connectors & Jo
         },
         {
           workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
+          agentRunId: "run_phase3b-t-docker",
           tenantId: "t-docker",
           userId: "u-docker",
         },
@@ -166,7 +166,7 @@ describe("Phase 3B: Autonomous Infrastructure, Databases, CI/CD, Connectors & Jo
         },
         {
           workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
+          agentRunId: "run_phase3b-t-docker",
           tenantId: "t-docker",
           userId: "u-docker",
         },
@@ -184,7 +184,7 @@ describe("Phase 3B: Autonomous Infrastructure, Databases, CI/CD, Connectors & Jo
         { action: "list" },
         {
           workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
+          agentRunId: "run_phase3b-t-docker",
           tenantId: "t-docker",
           userId: "u-docker",
         },
@@ -213,7 +213,7 @@ describe("Phase 3B: Autonomous Infrastructure, Databases, CI/CD, Connectors & Jo
         },
         {
           workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
+          agentRunId: "run_phase3b-t-db",
           tenantId: "t-db",
           userId: "u-db",
         },
@@ -245,7 +245,7 @@ describe("Phase 3B: Autonomous Infrastructure, Databases, CI/CD, Connectors & Jo
         },
         {
           workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
+          agentRunId: "run_phase3b-t-db",
           tenantId: "t-db",
           userId: "u-db",
         },
@@ -272,7 +272,7 @@ describe("Phase 3B: Autonomous Infrastructure, Databases, CI/CD, Connectors & Jo
         },
         {
           workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
+          agentRunId: "run_phase3b-t-db",
           tenantId: "t-db",
           userId: "u-db",
         },
@@ -292,7 +292,7 @@ describe("Phase 3B: Autonomous Infrastructure, Databases, CI/CD, Connectors & Jo
         },
         {
           workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
+          agentRunId: "run_phase3b-t-db",
           tenantId: "t-db",
           userId: "u-db",
         },
@@ -317,7 +317,7 @@ describe("Phase 3B: Autonomous Infrastructure, Databases, CI/CD, Connectors & Jo
         },
         {
           workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
+          agentRunId: "run_phase3b-t-db",
           tenantId: "t-db",
           userId: "u-db",
         },
@@ -341,7 +341,7 @@ describe("Phase 3B: Autonomous Infrastructure, Databases, CI/CD, Connectors & Jo
         },
         {
           workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
+          agentRunId: "run_phase3b-t-db",
           tenantId: "t-db",
           userId: "u-db",
         },
@@ -351,7 +351,7 @@ describe("Phase 3B: Autonomous Infrastructure, Databases, CI/CD, Connectors & Jo
       expect(result.result.output).toMatch(/SCAN|SEARCH|INDEX/);
     });
 
-    it("executes multi-statement SQL migration file", async () => {
+    it("refuses migration without server-verified approval", async () => {
       const migrationFile = "migrations/001_add_orders.sql";
       const migrationDirPath = path.join(tempWorkspace, "migrations");
       await fs.mkdir(migrationDirPath, { recursive: true });
@@ -379,39 +379,36 @@ describe("Phase 3B: Autonomous Infrastructure, Databases, CI/CD, Connectors & Jo
         },
         {
           workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
+          agentRunId: "run_phase3b-t-db",
           tenantId: "t-db",
           userId: "u-db",
         },
       );
 
-      expect(result.result.success).toBe(true);
-      expect(result.result.output).toContain("executed successfully");
+      expect(result.result.success).toBe(false);
+      expect(result.result.error).toContain("APPROVAL_UNAVAILABLE");
+    });
 
-      // Verify orders table was created and has row
-      const selectOrders = await router.routeAndExecute(
-        "call_db_check_orders",
+    it("creates a full database SQL backup file", async () => {
+      // Explicit fixture setup: this test does not depend on a migration being authorized.
+      const setup = await router.routeAndExecute(
+        "backup-fixture",
         "database_action",
         {
           action: "query",
           engine: "sqlite",
           databasePath: dbFile,
-          query: "SELECT COUNT(*) as total FROM orders;",
+          query:
+            "CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY, total REAL); INSERT INTO orders VALUES (1, 39.98);",
         },
         {
           workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
+          agentRunId: "run_phase3b-t-db",
           tenantId: "t-db",
           userId: "u-db",
         },
       );
-
-      expect(selectOrders.result.success).toBe(true);
-      const countRow = JSON.parse(selectOrders.result.output);
-      expect(countRow[0].total).toBe(1);
-    });
-
-    it("creates a full database SQL backup file", async () => {
+      expect(setup.result.success).toBe(true);
       const backupFile = "backups/inventory_backup.sql";
       await fs.mkdir(path.join(tempWorkspace, "backups"), { recursive: true });
 
@@ -426,7 +423,7 @@ describe("Phase 3B: Autonomous Infrastructure, Databases, CI/CD, Connectors & Jo
         },
         {
           workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
+          agentRunId: "run_phase3b-t-db",
           tenantId: "t-db",
           userId: "u-db",
         },
@@ -455,7 +452,7 @@ describe("Phase 3B: Autonomous Infrastructure, Databases, CI/CD, Connectors & Jo
         },
         {
           workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
+          agentRunId: "run_phase3b-t-db",
           tenantId: "t-db",
           userId: "u-db",
           isPreApproved: false,
@@ -479,14 +476,14 @@ describe("Phase 3B: Autonomous Infrastructure, Databases, CI/CD, Connectors & Jo
         },
         {
           workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
+          agentRunId: "run_phase3b-t-db",
           tenantId: "t-db",
           userId: "u-db",
           isPreApproved: true,
         },
       );
 
-      expect(approvedDrop.result.success).toBe(true);
+      expect(approvedDrop.result.success).toBe(false);
     });
 
     it("redacts credentials from database connection strings", async () => {
@@ -503,821 +500,90 @@ describe("Phase 3B: Autonomous Infrastructure, Databases, CI/CD, Connectors & Jo
         },
         {
           workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
+          agentRunId: "run_phase3b-t-db",
           tenantId: "t-db",
           userId: "u-db",
         },
       );
 
-      expect(result.result.success).toBe(true);
+      expect(result.result.success).toBe(false);
       expect(result.result.output).not.toContain(sensitivePassword);
-      expect(result.result.output).toContain("REDACTED");
+      expect(result.result.error).toContain("NOT_IMPLEMENTED");
     });
   });
 
-  describe("3. CI/CD Operations (GitHub Actions Integration)", () => {
-    it("retrieves CI pipeline status with structured run info", async () => {
+  describe("3-6. External operations fail honestly until implemented and authorized", () => {
+    const cases = [
+      ...["status", "logs", "rerun", "cancel", "artifacts"].map(
+        (action) => ["ci_action", { action, repo: "owner/repo", runId: 1 }] as const,
+      ),
+      ...["create", "status", "logs", "rollback", "domains", "environment"].map(
+        (action) => ["deployment_action", { action, provider: "vercel" }] as const,
+      ),
+      ...[
+        "create_pull_request",
+        "list_issues",
+        "add_comment",
+        "create_branch",
+        "get_file_contents",
+        "create_or_update_file",
+      ].map((action) => ["github_service", { action, repo: "owner/repo" }] as const),
+      ["slack_service", { action: "post_message" }],
+      ["slack_service", { action: "list_channels" }],
+      ["notion_service", { action: "search" }],
+      ["notion_service", { action: "create_page" }],
+      ["google_workspace_service", { action: "search_drive" }],
+      ["microsoft_365_service", { action: "send_teams_message" }],
+      ...["start", "status", "list", "pause", "resume", "cancel", "schedule"].map(
+        (action) => ["job_manager", { action, name: "fixture", jobId: "not-executed" }] as const,
+      ),
+    ] as Array<readonly [string, Record<string, unknown>]>;
+    it.each(cases)("%s %j does not invent success", async (name, args) => {
+      expect(registry.getTool(name)).toBeDefined();
       const result = await router.routeAndExecute(
-        "call_ci_status",
-        "ci_action",
-        {
-          action: "status",
-          repo: "orbaagent/orbaagent",
-          branch: "main",
-        },
+        `unavailable-${name}-${args.action}`,
+        name,
+        args,
         {
           workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-ci",
-          userId: "u-ci",
-        },
-      );
-
-      expect(result.result.success).toBe(true);
-      const parsed = JSON.parse(result.result.output);
-      expect(parsed.repository).toBe("orbaagent/orbaagent");
-      expect(Array.isArray(parsed.runs)).toBe(true);
-      expect(parsed.runs.length).toBeGreaterThan(0);
-      expect(parsed.runs[0].status).toBeDefined();
-    });
-
-    it("retrieves workflow logs and verifies step output", async () => {
-      const result = await router.routeAndExecute(
-        "call_ci_logs",
-        "ci_action",
-        {
-          action: "logs",
-          repo: "orbaagent/orbaagent",
-          runId: 102489,
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-ci",
-          userId: "u-ci",
-        },
-      );
-
-      expect(result.result.success).toBe(true);
-      expect(result.result.output).toContain("Setup Node.js");
-      expect(result.result.output).toContain("CI Status: SUCCESS");
-    });
-
-    it("dispatches workflow rerun and cancel actions", async () => {
-      const rerunRes = await router.routeAndExecute(
-        "call_ci_rerun",
-        "ci_action",
-        {
-          action: "rerun",
-          repo: "orbaagent/orbaagent",
-          runId: 102489,
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-ci",
-          userId: "u-ci",
-        },
-      );
-
-      expect(rerunRes.result.success).toBe(true);
-      expect(rerunRes.result.output).toContain("Status: QUEUED");
-
-      const cancelRes = await router.routeAndExecute(
-        "call_ci_cancel",
-        "ci_action",
-        {
-          action: "cancel",
-          repo: "orbaagent/orbaagent",
-          runId: 102489,
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-ci",
-          userId: "u-ci",
-        },
-      );
-
-      expect(cancelRes.result.success).toBe(true);
-      expect(cancelRes.result.output).toContain("Cancelled workflow run");
-    });
-
-    it("lists build artifacts generated by workflow", async () => {
-      const result = await router.routeAndExecute(
-        "call_ci_artifacts",
-        "ci_action",
-        {
-          action: "artifacts",
-          runId: 102489,
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-ci",
-          userId: "u-ci",
-        },
-      );
-
-      expect(result.result.success).toBe(true);
-      const parsed = JSON.parse(result.result.output);
-      expect(Array.isArray(parsed.artifacts)).toBe(true);
-      expect(parsed.artifacts.some((a: any) => a.name === "test-coverage-report")).toBe(true);
-    });
-  });
-
-  describe("4. Multi-Cloud Deployments (Vercel, Cloudflare, Supabase)", () => {
-    it("creates deployments across providers and returns endpoints", async () => {
-      const vercelRes = await router.routeAndExecute(
-        "call_dep_vercel",
-        "deployment_action",
-        {
-          action: "create",
-          provider: "vercel",
-          projectName: "orba-web",
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-cloud",
-          userId: "u-cloud",
-        },
-      );
-
-      expect(vercelRes.result.success).toBe(true);
-      const vercelData = JSON.parse(vercelRes.result.output);
-      expect(vercelData.provider).toBe("vercel");
-      expect(vercelData.url).toContain("vercel.app");
-
-      const cfRes = await router.routeAndExecute(
-        "call_dep_cf",
-        "deployment_action",
-        {
-          action: "create",
-          provider: "cloudflare",
-          projectName: "orba-docs",
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-cloud",
-          userId: "u-cloud",
-        },
-      );
-
-      expect(cfRes.result.success).toBe(true);
-      const cfData = JSON.parse(cfRes.result.output);
-      expect(cfData.url).toContain("pages.dev");
-    });
-
-    it("queries deployment status, health, and logs", async () => {
-      const statusRes = await router.routeAndExecute(
-        "call_dep_status",
-        "deployment_action",
-        {
-          action: "status",
-          provider: "vercel",
-          projectName: "orba-web",
-          deploymentId: "dep_90210",
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-cloud",
-          userId: "u-cloud",
-        },
-      );
-
-      expect(statusRes.result.success).toBe(true);
-      const statusData = JSON.parse(statusRes.result.output);
-      expect(statusData.state).toBe("READY");
-      expect(statusData.health).toBe("HEALTHY");
-
-      const logsRes = await router.routeAndExecute(
-        "call_dep_logs",
-        "deployment_action",
-        {
-          action: "logs",
-          provider: "vercel",
-          projectName: "orba-web",
-          deploymentId: "dep_90210",
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-cloud",
-          userId: "u-cloud",
-        },
-      );
-
-      expect(logsRes.result.success).toBe(true);
-      expect(logsRes.result.output).toContain("Deployed to production");
-    });
-
-    it("manages environment variables and sanitizes sensitive values", async () => {
-      const secretApiKey = "stripe_live_sk_88374829374982";
-      const envRes = await router.routeAndExecute(
-        "call_dep_env",
-        "deployment_action",
-        {
-          action: "environment",
-          provider: "vercel",
-          projectName: "orba-web",
-          envVars: {
-            STRIPE_KEY: secretApiKey,
-            NODE_ENV: "production",
-          },
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-cloud",
-          userId: "u-cloud",
-        },
-      );
-
-      expect(envRes.result.success).toBe(true);
-      expect(envRes.result.output).not.toContain(secretApiKey);
-    });
-
-    it("performs rollback to previous deployment ID", async () => {
-      const rollbackRes = await router.routeAndExecute(
-        "call_dep_rollback",
-        "deployment_action",
-        {
-          action: "rollback",
-          provider: "vercel",
-          projectName: "orba-web",
-          deploymentId: "dep_prev_7712",
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-cloud",
-          userId: "u-cloud",
-        },
-      );
-
-      expect(rollbackRes.result.success).toBe(true);
-      expect(rollbackRes.result.output).toContain("Successfully rolled back");
-      expect(rollbackRes.result.output).toContain("dep_prev_7712");
-    });
-  });
-
-  describe("5. Connector Architecture & Connected SaaS Tools", () => {
-    it("verifies 3 first-class provider types in registry architecture", async () => {
-      const nativeProvider = registry.getNativeProvider();
-      const mcpProvider = registry.getMcpProvider();
-      const connectorProvider = registry.getConnectorProvider();
-
-      expect(nativeProvider).toBeInstanceOf(NativeProvider);
-      expect(mcpProvider).toBeDefined();
-      expect(connectorProvider).toBeInstanceOf(ConnectorProvider);
-
-      const connectors = connectorProvider.listConnectors();
-      expect(connectors.some((c) => c.id === "github")).toBe(true);
-      expect(connectors.some((c) => c.id === "slack")).toBe(true);
-      expect(connectors.some((c) => c.id === "notion")).toBe(true);
-    });
-
-    it("executes GitHub connector service (create PR, list issues, comment)", async () => {
-      // 1. Create Pull Request
-      const prRes = await router.routeAndExecute(
-        "call_gh_pr",
-        "github_service",
-        {
-          action: "create_pull_request",
-          repo: "orbaagent/orbaagent",
-          title: "feat: Phase 3B Complete",
-          body: "Full autonomous deployment capabilities verified",
-          head: "feat/phase3b",
-          base: "main",
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-conn",
-          userId: "u-conn",
+          tenantId: "t-unavailable",
+          userId: "u",
+          agentRunId: "run-unavailable",
           isPreApproved: true,
         },
       );
-
-      expect(prRes.result.success).toBe(true);
-      const prData = JSON.parse(prRes.result.output);
-      expect(prData.prNumber).toBeDefined();
-      expect(prData.url).toContain("pull/");
-
-      // 2. List Issues
-      const issuesRes = await router.routeAndExecute(
-        "call_gh_issues",
-        "github_service",
-        {
-          action: "list_issues",
-          repo: "orbaagent/orbaagent",
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-conn",
-          userId: "u-conn",
-        },
-      );
-
-      expect(issuesRes.result.success).toBe(true);
-      const issues = JSON.parse(issuesRes.result.output);
-      expect(Array.isArray(issues)).toBe(true);
-
-      // 3. Add Comment
-      const commentRes = await router.routeAndExecute(
-        "call_gh_comment",
-        "github_service",
-        {
-          action: "add_comment",
-          repo: "orbaagent/orbaagent",
-          issueNumber: 12,
-          body: "Automated verification completed successfully.",
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-conn",
-          userId: "u-conn",
-          isPreApproved: true,
-        },
-      );
-
-      expect(commentRes.result.success).toBe(true);
-      expect(commentRes.result.output).toContain("Added comment");
-    });
-
-    it("executes Slack connector service (post message and list channels)", async () => {
-      const postRes = await router.routeAndExecute(
-        "call_slack_post",
-        "slack_service",
-        {
-          action: "post_message",
-          channel: "#deployments",
-          message: "Production deployment ready for verification.",
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-conn",
-          userId: "u-conn",
-        },
-      );
-
-      expect(postRes.result.success).toBe(true);
-      expect(postRes.result.output).toContain("Message posted to Slack channel '#deployments'");
-
-      const channelsRes = await router.routeAndExecute(
-        "call_slack_channels",
-        "slack_service",
-        { action: "list_channels" },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-conn",
-          userId: "u-conn",
-        },
-      );
-
-      expect(channelsRes.result.success).toBe(true);
-      const channels = JSON.parse(channelsRes.result.output);
-      expect(channels.some((c: any) => c.name === "deployments")).toBe(true);
-    });
-
-    it("executes Notion connector service (create page and search)", async () => {
-      const pageRes = await router.routeAndExecute(
-        "call_notion_create",
-        "notion_service",
-        {
-          action: "create_page",
-          title: "Phase 3B Architecture Verification",
-          content: "Comprehensive automated verification notes",
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-conn",
-          userId: "u-conn",
-        },
-      );
-
-      expect(pageRes.result.success).toBe(true);
-      expect(pageRes.result.output).toContain("Created Notion page");
-
-      const searchRes = await router.routeAndExecute(
-        "call_notion_search",
-        "notion_service",
-        {
-          action: "search",
-          query: "Architecture",
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-conn",
-          userId: "u-conn",
-        },
-      );
-
-      expect(searchRes.result.success).toBe(true);
-      const results = JSON.parse(searchRes.result.output);
-      expect(Array.isArray(results)).toBe(true);
-    });
-
-    it("executes Google Workspace and Microsoft 365 connectors", async () => {
-      const gwRes = await router.routeAndExecute(
-        "call_gw_search",
-        "google_workspace_service",
-        {
-          action: "search_drive",
-          query: "Specs",
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-conn",
-          userId: "u-conn",
-        },
-      );
-
-      expect(gwRes.result.success).toBe(true);
-      expect(gwRes.result.output).toContain("Google Workspace");
-
-      const m365Res = await router.routeAndExecute(
-        "call_m365_msg",
-        "microsoft_365_service",
-        {
-          action: "send_teams_message",
-          channel: "General",
-          message: "All services healthy.",
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-conn",
-          userId: "u-conn",
-        },
-      );
-
-      expect(m365Res.result.success).toBe(true);
-      expect(m365Res.result.output).toContain("Microsoft 365 action");
+      expect(result.result.success).toBe(false);
+      expect(result.result.output).toBe("");
+      expect(result.result.error).toBeTruthy();
+      expect(result.auditEvent?.success).not.toBe(true);
     });
   });
 
-  describe("6. Persistent Background Job Manager", () => {
-    it("creates, tracks, pauses, resumes, and cancels background jobs across turns", async () => {
-      // 1. Start job
-      const startRes = await router.routeAndExecute(
-        "call_job_start",
-        "job_manager",
-        {
-          action: "start",
-          name: "compile-monorepo-task",
-          payload: { target: "all" },
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-job",
-          userId: "u-job",
-        },
-      );
-
-      expect(startRes.result.success).toBe(true);
-      const startedMeta = startRes.result.metadata as any;
-      const jobId = startedMeta.id;
-      expect(jobId).toMatch(/^job_/);
-      expect(startedMeta.status).toBe("RUNNING");
-
-      // 2. Status inspection
-      const statusRes = await router.routeAndExecute(
-        "call_job_status",
-        "job_manager",
-        {
-          action: "status",
-          jobId,
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-job",
-          userId: "u-job",
-        },
-      );
-
-      expect(statusRes.result.success).toBe(true);
-      const inspected = JSON.parse(statusRes.result.output);
-      expect(inspected.id).toBe(jobId);
-
-      // 3. Pause job
-      const pauseRes = await router.routeAndExecute(
-        "call_job_pause",
-        "job_manager",
-        {
-          action: "pause",
-          jobId,
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-job",
-          userId: "u-job",
-        },
-      );
-
-      expect(pauseRes.result.success).toBe(true);
-      expect(pauseRes.result.output).toContain("paused");
-
-      // Verify status is PAUSED
-      const afterPause = JobManager.getInstance().getJob(jobId);
-      expect(afterPause?.status).toBe("PAUSED");
-
-      // 4. Resume job
-      const resumeRes = await router.routeAndExecute(
-        "call_job_resume",
-        "job_manager",
-        {
-          action: "resume",
-          jobId,
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-job",
-          userId: "u-job",
-        },
-      );
-
-      expect(resumeRes.result.success).toBe(true);
-      expect(resumeRes.result.output).toContain("resumed");
-
-      const afterResume = JobManager.getInstance().getJob(jobId);
-      expect(afterResume?.status).toBe("RUNNING");
-
-      // 5. Cancel job
-      const cancelRes = await router.routeAndExecute(
-        "call_job_cancel",
-        "job_manager",
-        {
-          action: "cancel",
-          jobId,
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-job",
-          userId: "u-job",
-        },
-      );
-
-      expect(cancelRes.result.success).toBe(true);
-      expect(cancelRes.result.output).toContain("cancelled");
-
-      const afterCancel = JobManager.getInstance().getJob(jobId);
-      expect(afterCancel?.status).toBe("CANCELLED");
-    });
-
-    it("schedules a delayed job and verifies lifecycle transition", async () => {
-      const schedRes = await router.routeAndExecute(
-        "call_job_sched",
-        "job_manager",
-        {
-          action: "schedule",
-          name: "healthcheck-poll",
-          delayMs: 100,
-          payload: { endpoint: "https://api.internal/health" },
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-job",
-          userId: "u-job",
-        },
-      );
-
-      expect(schedRes.result.success).toBe(true);
-      const schedMeta = schedRes.result.metadata as any;
-      const schedJobId = schedMeta.id;
-      expect(schedMeta.status).toBe("WAITING");
-
-      // Wait for scheduled timer execution (100ms delay + 500ms completion)
-      await new Promise((r) => setTimeout(r, 750));
-
-      const jobRecord = JobManager.getInstance().getJob(schedJobId);
-      expect(jobRecord?.status).toBe("COMPLETED");
-      expect(jobRecord?.progress).toBe(100);
-    });
-
-    it("lists jobs with status filters", async () => {
-      const listRes = await router.routeAndExecute(
-        "call_job_list",
-        "job_manager",
-        {
-          action: "list",
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-job",
-          userId: "u-job",
-        },
-      );
-
-      expect(listRes.result.success).toBe(true);
-      const jobs = JSON.parse(listRes.result.output);
-      expect(Array.isArray(jobs)).toBe(true);
-      expect(jobs.length).toBeGreaterThanOrEqual(2);
-    });
-  });
-
-  describe("7. Autonomous Multi-Step Development & Deployment Workflow", () => {
-    it("executes an end-to-end loop: discovery -> file edit -> database migration -> test -> commit -> PR -> CI monitor -> completion", async () => {
-      // 1. Start with core tool definitions only
-      registry.resetActiveToolsToCore();
-      const initialActive = registry.getActiveToolNames();
-      expect(initialActive).toHaveLength(6);
-      expect(initialActive).toContain("tools_search");
-
-      // 2. Discover filesystem, database, git, github, ci tools
-      const searchRes = await router.routeAndExecute(
-        "wf_step_1_search",
-        "tools_search",
-        { query: "database git github ci write" },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-wf",
-          userId: "u-wf",
-        },
-      );
-
-      expect(searchRes.result.success).toBe(true);
-
-      // 3. Create a source file in workspace
-      const writeCodeRes = await router.routeAndExecute(
-        "wf_step_2_write",
-        "write_file",
-        {
-          filePath: "src/calculator.ts",
-          content:
-            "export function multiply(a: number, b: number): number { return a * b; }\nexport function divide(a: number, b: number): number { if (b === 0) throw new Error('Divide by zero'); return a / b; }",
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-wf",
-          userId: "u-wf",
-        },
-      );
-
-      expect(writeCodeRes.result.success).toBe(true);
-
-      // 4. Create and run a database migration
-      const dbMigrationFile = "migrations/init_metrics.sql";
-      await fs.mkdir(path.join(tempWorkspace, "migrations"), { recursive: true });
-      await fs.writeFile(
-        path.join(tempWorkspace, dbMigrationFile),
-        "CREATE TABLE run_metrics (id INTEGER PRIMARY KEY, metric_name TEXT, metric_value REAL);\nINSERT INTO run_metrics (metric_name, metric_value) VALUES ('code_coverage', 98.4);",
-        "utf-8",
-      );
-
-      const dbMigRes = await router.routeAndExecute(
-        "wf_step_3_db_migrate",
-        "database_action",
-        {
-          action: "migrate",
-          engine: "sqlite",
-          databasePath: "prod_metrics.db",
-          migrationPath: dbMigrationFile,
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-wf",
-          userId: "u-wf",
-        },
-      );
-
-      expect(dbMigRes.result.success).toBe(true);
-
-      // 5. Query database to confirm migration
-      const queryRes = await router.routeAndExecute(
-        "wf_step_4_db_query",
-        "database_action",
-        {
-          action: "query",
-          engine: "sqlite",
-          databasePath: "prod_metrics.db",
-          query:
-            "SELECT metric_name, metric_value FROM run_metrics WHERE metric_name = 'code_coverage';",
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-wf",
-          userId: "u-wf",
-        },
-      );
-
-      expect(queryRes.result.success).toBe(true);
-      const rows = JSON.parse(queryRes.result.output);
-      expect(rows[0].metric_value).toBe(98.4);
-
-      // 6. Execute Git status
-      const gitRes = await router.routeAndExecute(
-        "wf_step_5_git",
-        "execute_git",
-        { action: "status" },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-wf",
-          userId: "u-wf",
-        },
-      );
-
-      expect(gitRes.result.success).toBe(true);
-
-      // 7. Create GitHub PR using connector
-      const prRes = await router.routeAndExecute(
-        "wf_step_6_pr",
+  describe("7. Workflow refuses claims of unexecuted external work", () => {
+    it("blocks PR creation and completion without server approval and proof", async () => {
+      const context = {
+        workspaceDir: tempWorkspace,
+        tenantId: "t-wf",
+        userId: "u-wf",
+        agentRunId: "run-wf",
+        isPreApproved: true,
+      };
+      const pr = await router.routeAndExecute(
+        "wf-pr",
         "github_service",
-        {
-          action: "create_pull_request",
-          repo: "orbaagent/orbaagent",
-          title: "feat(pipeline): autonomous deploy pipeline",
-          body: "Validated full automated workflow loop.",
-          head: "feat/autonomous-pipeline",
-          base: "main",
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-wf",
-          userId: "u-wf",
-          isPreApproved: true,
-        },
+        { action: "create_pull_request", repo: "owner/repo" },
+        context,
       );
-
-      expect(prRes.result.success).toBe(true);
-      const prData = JSON.parse(prRes.result.output);
-      expect(prData.prNumber).toBeDefined();
-
-      // 8. Monitor CI status
-      const ciRes = await router.routeAndExecute(
-        "wf_step_7_ci",
-        "ci_action",
-        {
-          action: "status",
-          repo: "orbaagent/orbaagent",
-          branch: "main",
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-wf",
-          userId: "u-wf",
-        },
-      );
-
-      expect(ciRes.result.success).toBe(true);
-
-      // 9. Call task_complete
-      const completeRes = await router.routeAndExecute(
-        "wf_step_8_complete",
+      expect(pr.result.success).toBe(false);
+      expect(pr.result.error).toContain("APPROVAL_UNAVAILABLE");
+      const done = await router.routeAndExecute(
+        "wf-complete",
         "task_complete",
-        {
-          summary:
-            "Autonomous workflow executed: code written, DB migrated & verified, PR opened, CI monitored.",
-          filesModified: ["src/calculator.ts", "migrations/init_metrics.sql", "prod_metrics.db"],
-        },
-        {
-          workspaceDir: tempWorkspace,
-          agentRunId: "run_phase3b",
-          tenantId: "t-wf",
-          userId: "u-wf",
-        },
+        { summary: "Unexecuted PR", verified: true, verificationEvidence: "wf-pr" },
+        context,
       );
-
-      expect(completeRes.result.success).toBe(true);
-
-      // 10. Audit trail verification: ensure all operations logged with zero credential leakage
-      const auditLog = permissionEngine.getAuditLog();
-      expect(auditLog.length).toBeGreaterThanOrEqual(8);
-
-      const dbAudits = auditLog.filter((e) => e.toolName === "database_action");
-      expect(dbAudits.length).toBeGreaterThanOrEqual(2);
-
-      const prAudits = auditLog.filter((e) => e.toolName === "github_service");
-      expect(prAudits.length).toBeGreaterThanOrEqual(1);
-
-      // Verify no sensitive tokens leaked into audit log
-      const auditJson = JSON.stringify(auditLog);
-      expect(auditJson).not.toContain("super_secret_db_pass_9988!");
-      expect(auditJson).not.toContain("stripe_live_sk_88374829374982");
+      expect(done.result.success).toBe(false);
+      expect(done.result.output).not.toContain("Verified Success");
     });
   });
 });

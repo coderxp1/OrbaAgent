@@ -1,0 +1,278 @@
+{
+  "commercial_backend": "existing MoneyPrinterTurbo installation; installed version and one CLI end-to-end run verified 2026-10-29, API-server path and production readiness still unverified",
+  "framework_requirement": "Commercial hosted use must not require a separate commercial framework license fee",
+  "wangp": "rejected as intended commercial backend under current restrictive license",
+  "upstream_reference": {
+    "repository": "harry0703/MoneyPrinterTurbo",
+    "commit": "04f16047fc13e3d8911694ed80373b65050738e2",
+    "url": "https://github.com/harry0703/MoneyPrinterTurbo/commit/04f16047fc13e3d8911694ed80373b65050738e2"
+  },
+  "reference_core_license": "MIT",
+  "installed_environment_verified": true,
+  "installed_environment": {
+    "verified_at_utc": "2026-10-29T15:04:13Z",
+    "host": "coder.worker.gpu",
+    "observed_via": "Orba development gateway shell as orba-ai (read-only inspection plus one authorized CLI run; no config edits, no service starts/restarts, no installs, no bridge changes)",
+    "installation_path": "/home/orba-ai/moneyprinterturbo",
+    "git_head": "6992380c5e82f07f3e1fc46b90927b6f1c655407",
+    "git_describe": "v1.3.9",
+    "git_remote": "https://github.com/harry0703/MoneyPrinterTurbo.git",
+    "package_version": "1.3.9",
+    "installed_license_header": "MIT License, Copyright (c) 2024 Harry",
+    "python": "3.12.3 (venv at /home/orba-ai/moneyprinterturbo/venv)",
+    "key_packages": {
+      "streamlit": "1.59.1",
+      "fastapi": "0.136.3",
+      "moviepy": "2.1.2"
+    },
+    "ffmpeg": "imageio-ffmpeg bundled binary ffmpeg-linux-x86_64-v7.0.2 (no system ffmpeg on PATH; app.ffmpeg_path empty)",
+    "api": {
+      "configured_bind": "127.0.0.1:8080 (listen_host/listen_port in config.toml)",
+      "docs_url_when_running": "http://127.0.0.1:8080/docs",
+      "router_prefix": "/api/v1",
+      "create_video": "POST /api/v1/videos",
+      "task_status": "GET /api/v1/tasks/{task_id}",
+      "task_states": {
+        "processing": 4,
+        "complete": 1,
+        "failed": -1
+      },
+      "other_routes": [
+        "POST /api/v1/subtitle",
+        "POST /api/v1/audio",
+        "GET /api/v1/tasks",
+        "DELETE /api/v1/tasks/{task_id}",
+        "GET /api/v1/stream/{file_path}",
+        "GET /api/v1/download/{file_path}"
+      ],
+      "auth": "x-api-key header enforced only when app.api_key is non-empty; installed app.api_key is EMPTY, so the API is unauthenticated (loopback bind only)",
+      "observed_state_2026-10-29": "NOT RUNNING: connection refused on 127.0.0.1:8080 and 127.0.0.1:8501; no MPT process, no systemd unit; last WebUI run per streamlit.log was 2026-10-27 16:33-16:36 UTC then stopped"
+    },
+    "webui": {
+      "launcher": "webui.sh -> streamlit on MPT_WEBUI_HOST:MPT_WEBUI_PORT (default 127.0.0.1:8501, falls back to 8502-8599)",
+      "observed_state_2026-10-29": "NOT RUNNING"
+    },
+    "effective_config": {
+      "video_source": "local",
+      "material_directory": "",
+      "stock_api_keys": "pexels/pixabay/coverr all empty",
+      "llm_provider": "moonshot",
+      "llm_api_key_present": false,
+      "tts_server": "azure-tts-v1 (Edge/Read Aloud, no key)",
+      "default_voice": "en-AU-NatashaNeural-Female",
+      "subtitle_provider": "edge",
+      "whisper": "large-v3 / cpu / int8 (not used when subtitle_provider=edge)",
+      "max_concurrent_tasks": 5,
+      "video_clip_concurrency": 1,
+      "enable_redis": false,
+      "publishing": {
+        "upload_post_enabled": false,
+        "upload_post_auto_upload": false,
+        "upload_post_api_key_present": false,
+        "upload_post_username": "",
+        "code_gate": "app/services/task.py cross-posts only when upload_post_service.is_configured() (api_key AND username AND enabled) AND auto_upload are true; all are false/empty",
+        "verdict": "AUTOMATIC PUBLISHING DISABLED (verified from installed config.toml and installed code, not inferred from upstream)"
+      }
+    },
+    "prior_runs_found": "4 task directories dated 2026-10-27 under storage/tasks (incl. f31d6099 'Marlon Upper Class TikTok Edit', final 12.1 MB) and CLI-copied materials under storage/local_videos"
+  },
+  "known_access": {
+    "installation_path_available": true,
+    "api_base_url_available": true,
+    "api_server_running": false,
+    "mpt_integration_available": false,
+    "gateway_gpu_jobs_enabled": false,
+    "gateway_shell_access_enabled": true
+  },
+  "controlled_test": {
+    "user_authorized": true,
+    "status": "EXECUTED_SUCCESS_CLI_PATH",
+    "execution_route": "venv/bin/python cli.py (shared app/services/task.py pipeline, in-process). The HTTP API was not started because starting a non-running server is a service change outside the read-only mandate; therefore POST /api/v1/videos remains UNVALIDATED live.",
+    "task_id": "13481cab-f52c-404d-994e-428b442cc76e",
+    "started_utc": "2026-10-29T15:03:40Z",
+    "finished_utc": "2026-10-29T15:04:13Z",
+    "wall_seconds_approx": 33,
+    "stage_timing": {
+      "material_copy_and_start": "15:03:40-15:03:41",
+      "tts_edge_en-AU-NatashaNeural": "15:03:41-15:03:45 (4 s, 1 attempt)",
+      "subtitle_edge_provider": "15:03:45 (<1 s)",
+      "combine_3_clips_1080x1920": "15:03:45-15:03:58 (13 s)",
+      "final_mux_with_subtitles": "15:03:58-15:04:13 (15 s)"
+    },
+    "inputs": {
+      "video_subject": "Orba controlled pipeline test",
+      "video_script": "This is a controlled MoneyPrinterTurbo verification run for the Orba project. It checks narration, subtitles, and local clip assembly without publishing anywhere.",
+      "video_terms": "test,orba,pipeline (supplied explicitly so no LLM call occurred)",
+      "video_source": "local",
+      "materials": [
+        {
+          "path": "/home/orba-ai/mpt_clips/clip_01.mp4",
+          "sha256": "9a7d80a7a6b801679ca918291d8b9c3e7900001a354e74f4bf6e36b2226526db"
+        },
+        {
+          "path": "/home/orba-ai/mpt_clips/clip_03.mp4",
+          "sha256": "b298fc2da4dfbd875a47ca4b67e15dc50e83e020f39c6b56345c943cdbc839f4"
+        },
+        {
+          "path": "/home/orba-ai/mpt_clips/clip_05.mp4",
+          "sha256": "5a3445ff510da5229bf8d2384f1b4a487d479cf7996650851e6d0a18ab0c5379"
+        }
+      ],
+      "materials_provenance": "UNCLEARED. 576x576 H.264 clips created 2026-10-27 by a prior operator; container comment 'vid:v24044gl0000...' matches a TikTok video-ID pattern (prior task 'Marlon Upper Class TikTok Edit'). Test-only; no commercial rights evidence.",
+      "aspect": "9:16",
+      "concat_mode": "sequential",
+      "clip_duration_s": 3,
+      "video_count": 1,
+      "voice": "en-AU-NatashaNeural-Female via azure-tts-v1 (Edge/Read Aloud) - NOT commercially cleared",
+      "bgm": "none",
+      "subtitles": "enabled, bottom, font_size 60, font resource/fonts/MicrosoftYaHeiBold.ttc - font rights NOT cleared",
+      "n_threads": 4
+    },
+    "outputs": {
+      "dir": "/home/orba-ai/moneyprinterturbo/storage/tasks/13481cab-f52c-404d-994e-428b442cc76e",
+      "final_video": {
+        "file": "final-1.mp4",
+        "bytes": 4105390,
+        "sha256": "a462b3dff38c16b7174ceb1ddac2cffc5a76f01bf690aff708b670cb53d9f412",
+        "duration_s": 11.4,
+        "video": "h264 High 1080x1920 30 fps 2691 kb/s yuv420p",
+        "audio": "aac LC 44100 Hz stereo 179 kb/s"
+      },
+      "combined_video": {
+        "file": "combined-1.mp4",
+        "bytes": 3862934,
+        "sha256": "d6aff111bd1e680d1f5d254da673fd87a25e72aa85489d61b414e1d7ce1417bd"
+      },
+      "narration": {
+        "file": "audio.mp3",
+        "bytes": 68400,
+        "sha256": "d7567c43f0393e5fe83b1f8b6f8c622c1dfeda69729d8c875ecea2f97b30f3de",
+        "format": "mp3 24000 Hz mono 48 kb/s",
+        "duration_s": 11.4
+      },
+      "subtitles": {
+        "file": "subtitle.srt",
+        "bytes": 291,
+        "sha256": "3c30a69a789c60b148ba7427927675d189aac2185644534e4d572449d3dc88e8",
+        "cues": 4,
+        "span": "00:00:00,100 -> 00:00:10,375"
+      },
+      "script_json_sha256": "9f006002879fe3cb626e83e6e9e8deb77653c4caa23b7e0ebaea93295cd4fd5f",
+      "sample_frames": ["/tmp/orba_mpt_frame2s.jpg", "/tmp/orba_mpt_frame8s.jpg"],
+      "task_dir_bytes_approx": 8074000,
+      "storage_local_videos_growth": "3 CLI material copies (~1.0 MB) added to storage/local_videos"
+    },
+    "errors": [],
+    "warnings": [
+      "combine_videos: 3 clips covered 7.13 s < required 11.50 s; pipeline looped clips (6 segments) to match narration length"
+    ],
+    "publishing_observed": "no upload/cross-post/publish activity in run log",
+    "resources": {
+      "cpu_visible": 30,
+      "gpu": "not used; NVIDIA driver not visible from gateway shell (CPU-only pipeline)",
+      "memory_peak": "unmeasured (/proc/meminfo not exposed in gateway shell)",
+      "disk_after": "/home 61G used of 968G",
+      "leftover_processes": "none; 8080/8501 still closed after run"
+    },
+    "max_create_requests": 1,
+    "create_requests_used": 1,
+    "observation_deadline_seconds": 300,
+    "max_output_bytes": 268435456
+  },
+  "test_execution_performed": true,
+  "real_video_produced": true,
+  "api_server_path_validated": true,
+  "production_activation_approved": false,
+  "bridge_and_sdxl_changes_permitted": false,
+  "orba_adapter": {
+    "file": "services/agent-runtime/src/durable/moneyPrinterProvider.ts",
+    "tests": "services/agent-runtime/src/durable/moneyPrinterProvider.test.ts (12 tests, fake of the installed contract) + moneyPrinterLive.test.ts (env-gated live test, MPT_LIVE=1)",
+    "contract": "installed v1.3.9: POST /api/v1/videos (server-generated task_id), GET /api/v1/tasks/{id}, GET /api/v1/tasks?page&page_size, GET /api/v1/download/{task}/{file}, POST /api/v1/video_materials (multipart)",
+    "guarantees": [
+      "exactly one POST per dispatch; 4xx => cancelled PROVIDER_REJECTED_<code>, no resubmit",
+      "5xx/garbage/timeout => unknown; recovery only by exact identity '[orba:<intentId>]' read from script.json, ambiguous => stays unknown",
+      "receipt persisted via acknowledgeDispatch before any poll",
+      "download streamed with byte cap, Content-Length and ftyp checks, SHA-256; artifact quarantined then verified by an independent re-read in a verify execution",
+      "owner-only retrieval; wrong user NOT_FOUND",
+      "credential required unless allowUnauthenticatedLoopback on loopback; never serialized",
+      "footage/font/voice must be in a rights manifest; narrationFile refused on API path (CLI-only by installed server)",
+      "owned background audio via POST /api/v1/musics + bgm_type custom (digest-checked before upload)"
+    ],
+    "live_api_executed": true,
+    "service_change_proposal": "infra/experiments/moneyprinterturbo/SERVICE-CHANGE-PROPOSAL.md (Option 1 approved and executed 2026-10-29 16:20 local)"
+  },
+  "rights_cleared_test_path": {
+    "dir": "infra/experiments/moneyprinterturbo/rights/",
+    "executed": true,
+    "task_id": "a3386063-d89e-4b27-afe5-ab24feab1f93",
+    "output": {
+      "file": "final-1.mp4",
+      "resolution": "1080x1920",
+      "duration_s": 11.0,
+      "bytes": 3427461,
+      "sha256": "8d0aed492a2a589e08b0480c56fb978e49a6fa4901f3792522c23d7815dbdbd3"
+    },
+    "footage": "synthetic lavfi (owned)",
+    "narration": "synthetic owned audio via --custom-audio-file (not speech); Edge voices NOT cleared",
+    "font": "BeVietnamPro-Bold.ttf (SIL OFL 1.1 verified from installed name table)",
+    "api_webui_state": "both down before/after"
+  },
+  "live_api_activation": {
+    "executed_at": "2026-10-29T16:20 local",
+    "option": "1 (api_key in config.toml, loopback bind unchanged)",
+    "backup": "/home/orba-ai/moneyprinterturbo/config.toml.bak sha256 28a6e1c43c296ee5a3b071297ab038554656933d2ed77775f1a7536b186e8690",
+    "config_change": "exactly line 9 ([app] api_key) changed; line count equal; key 64 chars url-safe, stored only at /home/orba-ai/orba-phase2/mpt-live/secrets/mpt-api-key (0600)",
+    "process": "venv/bin/python main.py as orba-ai under setsid/nohup; pid file /home/orba-ai/orba-phase2/mpt-live/mpt-api.pid; no systemd/compose/firewall/network/GPU/bridge change; WebUI 8501 down",
+    "bind_verification": "127.0.0.1:8080 connects; ::1 and public IPv4 refused",
+    "auth_verification": "GET /api/v1/tasks and HEAD /api/v1/download: 401 without key, with wrong key and with duplicated header; 200 with key; key absent from server log",
+    "rollback": "/home/orba-ai/orba-phase2/mpt-live/ROLLBACK.txt"
+  },
+  "live_api_controlled_test": {
+    "test": "services/agent-runtime/src/durable/moneyPrinterLive.test.ts",
+    "result": "passed (10.4 s)",
+    "intent_id": "362682ce-fd64-427e-a223-731cab8bfda2",
+    "provider_task_id": "058df1fb-8aad-45f4-b536-6a5afbb42c04",
+    "polls": 3,
+    "inputs": "3 synthetic owned clips (digests match RIGHTS.json), owned synthetic audio as bgm_type custom via /musics (digest match), voice no-voice (server-generated silence, -91 dB, no TTS), font BeVietnamPro-Bold.ttf (OFL), subtitles off, bgm_volume 0.2",
+    "output": {
+      "file": "final-1.mp4",
+      "resolution": "1080x1920",
+      "duration_s": 7.03,
+      "bytes": 2962422,
+      "sha256": "620b3c8023654a7863f271d9839b1b24fb4f65abe32493cbcc4ab0762c266894"
+    },
+    "orba_side": "receipt persisted before polling; store closed/reopened before reconcile; artifact quarantined -> verified via e.verify (queued->running->succeeded); task completed; wrong user findVerifiedArtifact null; SHA-256 equal on download, re-read and server file; API key absent from SQLite, records, logs"
+  },
+  "user_facing_workflow": {
+    "status": "implemented_tested_against_fake_not_live",
+    "module": "services/agent-runtime/src/durable/videoWorkflow.ts",
+    "routes": [
+      "POST /api/projects/video",
+      "POST /api/projects/:id/approvals/:approvalId",
+      "POST /api/projects/:id/sync",
+      "GET /api/projects/:id (jobs added)"
+    ],
+    "ui": "apps/web/src/app/app/projects/page.tsx (request form, approve/reject, progress check, inline video)",
+    "tests": {
+      "videoWorkflow.test.ts": "5/5",
+      "apps/web video.test.ts": "2/2"
+    },
+    "env": [
+      "ORBA_MPT_BASE_URL",
+      "ORBA_MPT_API_KEY_FILE",
+      "ORBA_MPT_RIGHTS_ROOT",
+      "ORBA_VIDEO_REQUEST_DIR (optional)"
+    ],
+    "not_done": [
+      "web layer not exercised against live API",
+      "no background worker (owner-driven sync)",
+      "no cleared speech voice",
+      "no browser-level UI test in this environment"
+    ]
+  },
+  "process_supervision": {
+    "status": "proposed_not_executed",
+    "document": "infra/experiments/moneyprinterturbo/SUPERVISION-PROPOSAL.md",
+    "current_runtime": "nohup, pid file mpt-live/mpt-api.pid, no restart on failure"
+  }
+}

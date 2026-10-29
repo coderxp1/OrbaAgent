@@ -1,4 +1,4 @@
-import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
+import { authorize, resolveRequestIdentity, unauthorizedResponse } from "@/lib/auth/guard";
 import { ChangeReviewManager } from "@orbaagent/agent-runtime";
 import { NextResponse } from "next/server";
 
@@ -7,10 +7,13 @@ export async function GET(request: Request) {
     const { identity, mode } = await resolveRequestIdentity(request);
     const unauthenticated = authorize(identity, mode, request);
     if (unauthenticated) return unauthenticated;
+    if (!identity.authenticated) return unauthorizedResponse();
     const { searchParams } = new URL(request.url);
     const agentRunId = searchParams.get("agentRunId") || undefined;
     const manager = ChangeReviewManager.getInstance();
-    const changes = manager.getChanges(agentRunId);
+    if (agentRunId && !manager.ownsRun(agentRunId, identity))
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    const changes = manager.getChangesForCaller(identity, agentRunId);
     return NextResponse.json({ success: true, changes });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -23,6 +26,7 @@ export async function POST(request: Request) {
     const { identity, mode } = await resolveRequestIdentity(request);
     const unauthenticated = authorize(identity, mode, request);
     if (unauthenticated) return unauthenticated;
+    if (!identity.authenticated) return unauthorizedResponse();
     const body = (await request.json()) as {
       action: "accept" | "reject" | "accept_all" | "reject_all";
       changeId?: string;
@@ -34,22 +38,16 @@ export async function POST(request: Request) {
     }
 
     const manager = ChangeReviewManager.getInstance();
-    let runId = body.agentRunId;
-
-    if (!runId && body.changeId) {
-      runId = manager.findRunIdByChangeId(body.changeId);
-    }
-
-    if (!runId && (body.action === "accept" || body.action === "reject")) {
-      return NextResponse.json(
-        { error: "Could not find agentRunId for the requested change" },
-        { status: 404 },
-      );
-    }
+    const runId = body.agentRunId;
+    if (typeof runId !== "string" || !runId)
+      return NextResponse.json({ error: "agentRunId is required" }, { status: 400 });
+    if (!manager.ownsRun(runId, identity))
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
 
     let success = false;
 
-    const workspaceDir = process.env.ORBA_WORKSPACE_PATH || undefined;
+    // Use the registered run workspace, never a global override.
+    const workspaceDir = undefined;
 
     if (body.action === "accept" && body.changeId && runId) {
       success = manager.acceptChange(runId, body.changeId);
@@ -63,7 +61,12 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Invalid action or parameters" }, { status: 400 });
     }
 
-    const changes = runId ? manager.getChanges(runId) : manager.getChanges();
+    const changes = manager.getChangesForCaller(identity, runId);
+    if (!success)
+      return NextResponse.json(
+        { error: "Change unavailable or modified since review", changes },
+        { status: 409 },
+      );
     return NextResponse.json({ success, changes });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
