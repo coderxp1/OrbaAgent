@@ -158,7 +158,10 @@
         "span": "00:00:00,100 -> 00:00:10,375"
       },
       "script_json_sha256": "9f006002879fe3cb626e83e6e9e8deb77653c4caa23b7e0ebaea93295cd4fd5f",
-      "sample_frames": ["/tmp/orba_mpt_frame2s.jpg", "/tmp/orba_mpt_frame8s.jpg"],
+      "sample_frames": [
+        "/tmp/orba_mpt_frame2s.jpg",
+        "/tmp/orba_mpt_frame8s.jpg"
+      ],
       "task_dir_bytes_approx": 8074000,
       "storage_local_videos_growth": "3 CLI material copies (~1.0 MB) added to storage/local_videos"
     },
@@ -274,5 +277,31 @@
     "status": "proposed_not_executed",
     "document": "infra/experiments/moneyprinterturbo/SUPERVISION-PROPOSAL.md",
     "current_runtime": "nohup, pid file mpt-live/mpt-api.pid, no restart on failure"
+  },
+  "orba_voice_stage_a": {
+    "status": "implemented_and_live_tested_not_committed",
+    "install_root": "/home/orba-ai/orba-phase2/orba-voice",
+    "server": "Voicebox 8af7efe62fab8d33e2a5dfbedabaa45f68a5184f (MIT) + Kokoro-82M f3ff3571791e (Apache-2.0), CPU only, 127.0.0.1:17493, X-Orba-Voice-Key required",
+    "voices": {
+      "billionaire": "am_michael",
+      "maid": "bf_emma"
+    },
+    "cloning": false,
+    "gpu": false,
+    "provenance_doc": "infra/experiments/orba-voice/LICENSES-AND-PROVENANCE.md",
+    "live_cycle": {
+      "projectId": "dialogue-4324d5a8-a22a-4c07-9968-922ec7223f90",
+      "artifactSha256": "db833da9e0952e8e1f21feb10d2d1d02bdc125754c7d2181a662ea5de8aeba20",
+      "bytes": 543884,
+      "durationSeconds": 11.33,
+      "approveSeconds": 2.4
+    },
+    "supervision": "staged at orba-voice/systemd (operator-run; verify clean)",
+    "open": [
+      "operator install",
+      "pedalboard dist removal",
+      "GPL in-process sign-off before redistribution",
+      "video narration track via Orba Voice"
+    ]
   }
 }

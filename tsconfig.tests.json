@@ -23,6 +23,12 @@
       "@orbaagent/agent-runtime/durable-video": [
         "services/agent-runtime/src/durable/videoWorkflow.ts"
       ],
+      "@orbaagent/agent-runtime/durable-voice": [
+        "services/agent-runtime/src/durable/voiceWorkflow.ts"
+      ],
+      "@orbaagent/agent-runtime/durable-voice-testing": [
+        "services/agent-runtime/src/durable/testing/fakeOrbaVoice.ts"
+      ],
       "@orbaagent/agent-runtime/durable-testing": [
         "services/agent-runtime/src/durable/testing/fakeMoneyPrinter.ts"
       ]

@@ -68,11 +68,28 @@ export interface FontRight {
   license: string;
   source: string;
 }
+/** A synthetic preset voice served by Orba Voice. No real person is cloned; provenance of the
+ * model and voicepack is recorded so output can be traced to its licence terms. */
+export interface VoiceRight {
+  /** Stable role id used in dialogue requests, e.g. "billionaire". */
+  voiceId: string;
+  provider: "orba-voice";
+  engine: string;
+  presetVoiceId: string;
+  /** Orba Voice profile id that must resolve to engine+presetVoiceId on the server. */
+  profileId: string;
+  license: string;
+  model: string;
+  modelRevision: string;
+  rights: string;
+}
 export interface RightsManifest {
   version: 1;
   footage: FootageRight[];
   narration: NarrationRight[];
   fonts: FontRight[];
+  /** Optional: absent in manifests written before Orba Voice existed. */
+  voices: VoiceRight[];
 }
 const nonEmpty = (v: unknown, max = 500): v is string =>
   typeof v === "string" && v.trim().length > 0 && v.length <= max && PRINTABLE.test(v);
@@ -154,12 +171,46 @@ export function parseRightsManifest(text: string): RightsManifest {
       throw new ProviderContractError("RIGHTS_MANIFEST_FONT_ENTRY");
     return { fileName: item.fileName, license: item.license, source: item.source };
   });
+  const VOICE_ID = /^[a-z][a-z0-9_-]{0,63}$/;
+  const voices = (raw.voices === undefined ? [] : list("voices")).map((item): VoiceRight => {
+    if (
+      !isObject(item) ||
+      !nonEmpty(item.voiceId, 64) ||
+      !VOICE_ID.test(item.voiceId) ||
+      item.provider !== "orba-voice" ||
+      !nonEmpty(item.engine, 40) ||
+      !nonEmpty(item.presetVoiceId, 120) ||
+      !nonEmpty(item.profileId, 120) ||
+      !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}$/.test(item.profileId) ||
+      !nonEmpty(item.license) ||
+      !nonEmpty(item.model, 200) ||
+      !nonEmpty(item.modelRevision, 120) ||
+      !nonEmpty(item.rights, 2000)
+    )
+      throw new ProviderContractError("RIGHTS_MANIFEST_VOICE_ENTRY");
+    return {
+      voiceId: item.voiceId,
+      provider: "orba-voice",
+      engine: item.engine,
+      presetVoiceId: item.presetVoiceId,
+      profileId: item.profileId,
+      license: item.license,
+      model: item.model,
+      modelRevision: item.modelRevision,
+      rights: item.rights,
+    };
+  });
+  const seenVoices = new Set<string>();
+  for (const v of voices) {
+    if (seenVoices.has(v.voiceId)) throw new ProviderContractError("RIGHTS_MANIFEST_DUPLICATE");
+    seenVoices.add(v.voiceId);
+  }
   const seen = new Set<string>();
   for (const f of footage) {
     if (seen.has(f.file)) throw new ProviderContractError("RIGHTS_MANIFEST_DUPLICATE");
     seen.add(f.file);
   }
-  return { version: 1, footage, narration, fonts };
+  return { version: 1, footage, narration, fonts, voices };
 }
 
 /* ------------------------------ render request ----------------------------- */
@@ -866,6 +917,67 @@ export async function ingestMoneyPrinterArtifact(
   const destination = join(dir, fileName);
   const storageKey = filesystemStorageKey(scope.tenantId, bundle, [fileName]);
   const artifactId = `${execution.id}.${fileName.replace(/\.mp4$/i, "")}`;
+  return ingestVerifiedFile(store, scope, command, {
+    intent,
+    execution,
+    task,
+    criterion,
+    records,
+    destination,
+    storageKey,
+    bundle,
+    fileName,
+    artifactId,
+    mediaType: "video/mp4",
+    providerJobId: jobId,
+    completeTask: options.completeTask,
+    produce: (dest) => client.downloadArtifact(jobId, fileName, dest, maxBytes, intentId),
+  });
+}
+
+export interface VerifiedFileInput {
+  intent: DispatchIntent;
+  execution: Extract<DurableRecord, { kind: "execution" }>;
+  task: Extract<DurableRecord, { kind: "task" }>;
+  criterion: Extract<DurableRecord, { kind: "task" }>["criteria"][number];
+  records: readonly DurableRecord[];
+  /** Absolute, already-contained destination path inside <uploadRoot>/<tenant>/<bundle>/. */
+  destination: string;
+  storageKey: string;
+  bundle: string;
+  fileName: string;
+  artifactId: string;
+  mediaType: string;
+  providerJobId: string;
+  completeTask?: boolean;
+  /** Writes the bytes to `destination` (bounded) and returns their digest. Called only when no
+   * artifact record exists yet; otherwise the stored file is re-hashed against the record. */
+  produce: (destination: string) => Promise<{ sha256: string; bytes: number }>;
+}
+
+/** Shared quarantine -> independent re-read -> attest -> verified pipeline for any provider.
+ * Every step is an idempotent, replay-safe commit keyed off `command.idempotencyKey`. */
+export async function ingestVerifiedFile(
+  store: SqliteProjectStore,
+  scope: PrincipalScope,
+  command: DurableCommand,
+  input: VerifiedFileInput,
+): Promise<{ artifactId: string; sha256: string; bytes: number; verified: boolean }> {
+  const {
+    intent,
+    execution,
+    task,
+    criterion,
+    records,
+    destination,
+    storageKey,
+    bundle,
+    fileName,
+    artifactId,
+    mediaType,
+    providerJobId: jobId,
+    completeTask,
+  } = input;
   const existing = records.find((r) => r.id === artifactId);
   let download: { sha256: string; bytes: number };
   if (existing?.kind === "artifact") {
@@ -873,7 +985,7 @@ export async function ingestMoneyPrinterArtifact(
     if (download.sha256 !== existing.sha256 || download.bytes !== existing.bytes)
       throw new ProviderContractError("STORED_ARTIFACT_TAMPERED");
   } else {
-    download = await client.downloadArtifact(jobId, fileName, destination, maxBytes, intentId);
+    download = await input.produce(destination);
   }
   const now = Date.now();
   const artifact: DurableRecord =
@@ -893,7 +1005,7 @@ export async function ingestMoneyPrinterArtifact(
           producerExecutionId: execution.id,
           sha256: download.sha256,
           bytes: download.bytes,
-          mediaType: "video/mp4",
+          mediaType,
           storageKey,
           locator: { workspace: scope.tenantId, bundle, relativePath: fileName },
           access: "owner",
@@ -1029,7 +1141,7 @@ export async function ingestMoneyPrinterArtifact(
     { record: attested, expectedVersion: verifier.version },
     { record: verifiedArtifact, expectedVersion: art.version },
   ];
-  if (options.completeTask) {
+  if (completeTask) {
     if (tsk.status !== "running") throw new ProviderContractError("TASK_NOT_RUNNING");
     const covered = tsk.criteria
       .filter((c) => c.required)
@@ -1044,7 +1156,7 @@ export async function ingestMoneyPrinterArtifact(
   return { artifactId, sha256: reread.sha256, bytes: reread.bytes, verified: true };
 }
 
-async function hashFile(file: string): Promise<{ sha256: string; bytes: number }> {
+export async function hashFile(file: string): Promise<{ sha256: string; bytes: number }> {
   const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const info = await handle.stat();

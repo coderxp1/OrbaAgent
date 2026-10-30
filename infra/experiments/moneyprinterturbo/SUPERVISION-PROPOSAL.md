@@ -1,7 +1,10 @@
 # MoneyPrinterTurbo API: process-supervision proposal
 
-Status: **PROPOSED - NOT EXECUTED.** Nothing in this document has been installed, enabled or
-started. It requires separate, explicit approval and root execution by the operator.
+Status: **APPROVED IN PRINCIPLE (2026-10-29) - AWAITING ROOT EXECUTION.** The unit file and an
+operator install/verify script are staged at `/home/orba-ai/orba-phase2/mpt-live/systemd/`
+(`orba-mpt-api.service`, `install-and-verify.sh`; unit passes `systemd-analyze verify`). The agent
+sandbox cannot install it (`/etc` read-only, sudo blocked, polkit needs interactive auth), so the
+nohup instance remains the running process until the operator runs the script as root.
 
 Date: 2026-10-29. Author: Orba agent. Scope: the already-approved MPT API (Option 1 of
 `SERVICE-CHANGE-PROPOSAL.md`, executed 2026-10-29 16:20).
@@ -42,6 +45,8 @@ Wants=network-online.target
 # Refuse to start without the activated config (presence check only; it does not
 # validate content - the bind address and key live in config.toml, see section 3 notes).
 ConditionPathExists=/home/orba-ai/moneyprinterturbo/config.toml
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
 Type=exec
@@ -52,8 +57,6 @@ Environment=HOME=/home/orba-ai
 ExecStart=/home/orba-ai/moneyprinterturbo/venv/bin/python main.py
 Restart=on-failure
 RestartSec=5
-StartLimitIntervalSec=300
-StartLimitBurst=5
 TimeoutStopSec=30
 UMask=0077
 # Hardening (same user as today; these only remove capabilities the process never needed)

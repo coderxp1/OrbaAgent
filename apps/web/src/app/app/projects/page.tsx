@@ -27,6 +27,7 @@ interface Details {
   jobs?: { intentId: string; status: string; providerJobId: string | null; tool: string }[];
 }
 const VIDEO_TOOL = "moneyprinterturbo";
+const VOICE_TOOL = "orba-voice";
 const stateLabel = (state: string) => state.replaceAll("_", " ");
 const ACTIVE_JOB = ["pending", "claimed", "submitted"];
 async function postJson(url: string, body: unknown): Promise<Response> {
@@ -46,6 +47,10 @@ async function failureMessage(response: Response, fallback: string): Promise<str
     const data = (await response.json()) as { code?: string; error?: string };
     if (data.code === "VIDEO_UNAVAILABLE" || data.code === "VIDEO_MISCONFIGURED")
       return "Video generation is not enabled on this deployment.";
+    if (data.code === "VOICE_UNAVAILABLE" || data.code === "VOICE_MISCONFIGURED")
+      return "Orba Voice is not enabled on this deployment.";
+    if (data.code === "SPEAKER_NOT_RIGHTS_CLEARED")
+      return "Each line must name a rights-cleared voice (for example billionaire or maid).";
     if (data.code === "REQUEST_BINDING_MISMATCH")
       return "The stored request no longer matches what was approved; nothing was sent.";
     if (response.status === 409)
@@ -139,6 +144,133 @@ function NewVideoForm({ onCreated }: { onCreated: (projectId: string) => void })
       <p className="text-xs text-zinc-500">
         Footage, music and fonts come only from the rights-cleared library. Nothing is sent to the
         renderer until you approve the request.
+      </p>
+      {message && (
+        <p role="alert" className="text-amber-200">
+          {message}
+        </p>
+      )}
+      <div className="flex gap-2">
+        <button
+          type="submit"
+          disabled={busy}
+          className="rounded-md border border-zinc-500 px-3 py-1 hover:bg-zinc-800 disabled:opacity-50 focus-visible:outline focus-visible:outline-2"
+        >
+          {busy ? "Saving…" : "Save request"}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => setOpen(false)}
+          className="rounded-md border border-zinc-800 px-3 py-1 hover:bg-zinc-800 focus-visible:outline focus-visible:outline-2"
+        >
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+/** Parse "speaker: text" lines; blank lines are ignored. Speakers are validated server-side
+ * against the rights manifest, so this only shapes the request. */
+function parseDialogueScript(script: string): { speaker: string; text: string }[] {
+  return script
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .map((line) => {
+      const match = /^([A-Za-z][A-Za-z0-9_-]{0,63})\s*:\s*(.+)$/.exec(line);
+      return match
+        ? { speaker: match[1].toLowerCase(), text: match[2] }
+        : { speaker: "", text: line };
+    });
+}
+
+function NewDialogueForm({ onCreated }: { onCreated: (projectId: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState("");
+  const [script, setScript] = useState("");
+  const [pauseMs, setPauseMs] = useState(350);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const lines = parseDialogueScript(script);
+    if (lines.length === 0 || lines.some((l) => l.speaker === "")) {
+      setMessage("Write one line per turn as `speaker: text`, e.g. `billionaire: You are late.`");
+      return;
+    }
+    setBusy(true);
+    setMessage("");
+    try {
+      const response = await postJson("/api/projects/dialogue", { title, lines, pauseMs });
+      if (!response.ok) {
+        setMessage(await failureMessage(response, "The dialogue request could not be saved."));
+        return;
+      }
+      const created = (await response.json()) as { projectId: string };
+      setOpen(false);
+      setTitle("");
+      setScript("");
+      onCreated(created.projectId);
+    } catch {
+      setMessage("The dialogue request could not be saved.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!open)
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="mb-4 w-full rounded-md border border-dashed border-zinc-600 px-3 py-2 text-sm hover:bg-zinc-800 focus-visible:outline focus-visible:outline-2"
+      >
+        New dialogue (Orba Voice)
+      </button>
+    );
+  return (
+    <form
+      onSubmit={submit}
+      aria-label="New dialogue request"
+      className="mb-4 space-y-3 rounded-md border border-zinc-700 p-3 text-sm"
+    >
+      <label className="block">
+        <span className="text-zinc-400">Title</span>
+        <input
+          required
+          maxLength={200}
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          className="mt-1 w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1"
+        />
+      </label>
+      <label className="block">
+        <span className="text-zinc-400">Lines, one per turn as `speaker: text`</span>
+        <textarea
+          required
+          maxLength={8000}
+          rows={6}
+          value={script}
+          onChange={(e) => setScript(e.target.value)}
+          placeholder={"billionaire: You are late. Again.\nmaid: The traffic, sir."}
+          className="mt-1 w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono"
+        />
+      </label>
+      <label className="block">
+        <span className="text-zinc-400">Pause between lines (ms)</span>
+        <input
+          type="number"
+          min={0}
+          max={5000}
+          step={50}
+          value={pauseMs}
+          onChange={(e) => setPauseMs(Number(e.target.value))}
+          className="mt-1 w-32 rounded border border-zinc-700 bg-zinc-900 px-2 py-1"
+        />
+      </label>
+      <p className="text-xs text-zinc-500">
+        Voices are synthetic presets from the rights-cleared library (no real person is cloned).
+        Nothing is sent to Orba Voice until you approve the request.
       </p>
       {message && (
         <p role="alert" className="text-amber-200">
@@ -293,7 +425,7 @@ export default function ProjectsPage() {
         setDetail(data);
         // Owner-driven progress: while a video job is open, the next poll reconciles via sync.
         useSync = (data.jobs ?? []).some(
-          (j) => j.tool === VIDEO_TOOL && ACTIVE_JOB.includes(j.status),
+          (j) => (j.tool === VIDEO_TOOL || j.tool === VOICE_TOOL) && ACTIVE_JOB.includes(j.status),
         );
         if (
           ["active", "draft"].includes(data.project.status) ||
@@ -356,6 +488,13 @@ export default function ProjectsPage() {
           <nav aria-label="Owned projects" className="min-w-0">
             <h2 className="mb-3 text-sm font-medium text-zinc-400">Your projects</h2>
             <NewVideoForm
+              onCreated={(id) => {
+                setOffset(0);
+                setSelected(id);
+                reload();
+              }}
+            />
+            <NewDialogueForm
               onCreated={(id) => {
                 setOffset(0);
                 setSelected(id);
@@ -527,6 +666,10 @@ export default function ProjectsPage() {
                           className="mt-3 max-h-96 w-full rounded bg-black"
                         />
                       )}
+                      {a.url && a.mediaType.startsWith("audio/") && a.status === "verified" && (
+                        // biome-ignore lint/a11y/useMediaCaption: the spoken text is recorded in the dialogue timeline sidecar; no separate caption track exists
+                        <audio controls preload="metadata" src={a.url} className="mt-3 w-full" />
+                      )}
                       {a.url ? (
                         <a
                           className="mt-2 inline-block underline focus-visible:outline focus-visible:outline-2"
@@ -554,26 +697,33 @@ export default function ProjectsPage() {
                         <span>
                           {a.tool} / {a.action}: {stateLabel(a.status)}
                         </span>
-                        {a.status === "pending" && a.tool === VIDEO_TOOL && (
-                          <span className="flex gap-2">
-                            <button
-                              type="button"
-                              disabled={acting}
-                              onClick={() => decide(detail.project.id, a.id, a.version, "approved")}
-                              className="rounded-md border border-emerald-700 px-3 py-1 text-emerald-100 hover:bg-emerald-950 disabled:opacity-50 focus-visible:outline focus-visible:outline-2"
-                            >
-                              Approve and render
-                            </button>
-                            <button
-                              type="button"
-                              disabled={acting}
-                              onClick={() => decide(detail.project.id, a.id, a.version, "rejected")}
-                              className="rounded-md border border-zinc-600 px-3 py-1 hover:bg-zinc-800 disabled:opacity-50 focus-visible:outline focus-visible:outline-2"
-                            >
-                              Reject
-                            </button>
-                          </span>
-                        )}
+                        {a.status === "pending" &&
+                          (a.tool === VIDEO_TOOL || a.tool === VOICE_TOOL) && (
+                            <span className="flex gap-2">
+                              <button
+                                type="button"
+                                disabled={acting}
+                                onClick={() =>
+                                  decide(detail.project.id, a.id, a.version, "approved")
+                                }
+                                className="rounded-md border border-emerald-700 px-3 py-1 text-emerald-100 hover:bg-emerald-950 disabled:opacity-50 focus-visible:outline focus-visible:outline-2"
+                              >
+                                {a.tool === VOICE_TOOL
+                                  ? "Approve and synthesise"
+                                  : "Approve and render"}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={acting}
+                                onClick={() =>
+                                  decide(detail.project.id, a.id, a.version, "rejected")
+                                }
+                                className="rounded-md border border-zinc-600 px-3 py-1 hover:bg-zinc-800 disabled:opacity-50 focus-visible:outline focus-visible:outline-2"
+                              >
+                                Reject
+                              </button>
+                            </span>
+                          )}
                       </li>
                     ))
                   )}
@@ -581,9 +731,9 @@ export default function ProjectsPage() {
               </>
             )}
             <p className="mt-8 border-t border-zinc-800 pt-4 text-xs text-zinc-500">
-              Refresh only reads. Work starts only when you approve a video request; progress checks
-              reconcile with the renderer and never resubmit. Active records refresh every five
-              seconds.
+              Refresh only reads. Work starts only when you approve a video or dialogue request;
+              progress checks reconcile with the provider and never resubmit. Active records refresh
+              every five seconds.
             </p>
           </section>
         </div>

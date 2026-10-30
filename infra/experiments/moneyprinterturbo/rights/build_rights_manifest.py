@@ -54,6 +54,43 @@ def verified_ofl_font(file_name: str) -> dict:
         "copyright": names.get(0, "")[:200],
     }
 
+KOKORO_MODEL = "hexgrad/Kokoro-82M"
+KOKORO_REVISION = os.environ.get("ORBA_KOKORO_REVISION", "f3ff3571791e")
+KOKORO_RIGHTS = (
+    "Synthetic preset voice from Kokoro-82M (Apache-2.0 weights; model card states training audio was "
+    "permissive/public-domain/synthetic). No real person is cloned and no reference audio is uploaded. "
+    "Attribution notice required for CC BY training data (Koniwa tnc CC BY 3.0, SIWIS CC BY 4.0) is kept in "
+    "orba-voice/LICENSES-AND-PROVENANCE.md. Served by Orba Voice (Voicebox, MIT) on loopback with API key."
+)
+
+
+def orba_voices() -> list[dict]:
+    """Preset voices exposed to users through Orba Voice. Profile ids come from the live server
+    (ORBA_VOICE_PROFILES='role=profileUuid:preset,...') so the manifest never guesses them; the
+    provider re-checks engine+preset against the server before every synthesis."""
+    spec = os.environ.get("ORBA_VOICE_PROFILES", "").strip()
+    if not spec:
+        return []
+    voices = []
+    for item in spec.split(","):
+        role, _, rest = item.strip().partition("=")
+        profile_id, _, preset = rest.partition(":")
+        if not role or not profile_id or not preset:
+            raise SystemExit(f"bad ORBA_VOICE_PROFILES entry: {item!r}")
+        voices.append({
+            "voiceId": role,
+            "provider": "orba-voice",
+            "engine": "kokoro",
+            "presetVoiceId": preset,
+            "profileId": profile_id,
+            "license": "Apache-2.0",
+            "model": KOKORO_MODEL,
+            "modelRevision": KOKORO_REVISION,
+            "rights": KOKORO_RIGHTS,
+        })
+    return voices
+
+
 def main() -> None:
     out = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("MPT_RIGHTS_OUT", "/home/orba-ai/orba-phase2/mpt-rights")
     footage = []
@@ -92,6 +129,7 @@ def main() -> None:
         "footage": footage,
         "narration": narration,
         "fonts": [verified_ofl_font("BeVietnamPro-Bold.ttf"), verified_ofl_font("Charm-Regular.ttf")],
+        "voices": orba_voices(),
         "notCleared": [
             "Edge/azure-tts-v1 voices (no commercial licence on file)",
             "MicrosoftYaHei*.ttc, STHeiti*.ttc, 'UTM Kabel KT.ttf' (proprietary / unverified)",

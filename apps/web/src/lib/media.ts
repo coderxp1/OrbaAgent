@@ -117,6 +117,7 @@ export function inferContentType(filename: string): string {
   if (lower.endsWith(".mp4")) return "video/mp4";
   if (lower.endsWith(".mov")) return "video/quicktime";
   if (lower.endsWith(".webm")) return "video/webm";
+  if (lower.endsWith(".wav")) return "audio/wav";
   return "application/octet-stream";
 }
 
