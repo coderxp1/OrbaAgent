@@ -6,7 +6,7 @@ file embeds an SIL OFL licence in its OpenType name table (nameID 13/14), so a l
 is verified against the binary rather than asserted.
 """
 from __future__ import annotations
-import hashlib, json, os, struct, sys, time
+import hashlib, json, os, shutil, struct, sys, time
 
 MPT_ROOT = os.environ.get("MPT_ROOT", "/home/orba-ai/moneyprinterturbo")
 RIGHTS_HOLDER = os.environ.get("RIGHTS_HOLDER", "Orba (synthetic, generated in-house)")
@@ -40,8 +40,16 @@ def font_names(path: str) -> dict[int, str]:
                     pass
     return out
 
-def verified_ofl_font(file_name: str) -> dict:
+def verified_ofl_font(file_name: str, out: str | None = None) -> dict:
     path = os.path.join(MPT_ROOT, "resource", "fonts", file_name)
+    if out:
+        # OFL-1.1 permits redistribution of the unmodified font; keep a byte-identical copy in the
+        # rights root so the local compose step (subtitle burn-in) never reads from the MPT tree.
+        os.makedirs(os.path.join(out, "fonts"), exist_ok=True)
+        dst = os.path.join(out, "fonts", file_name)
+        if not os.path.exists(dst) or sha256(dst) != sha256(path):
+            shutil.copyfile(path, dst)
+            os.chmod(dst, 0o600)
     names = font_names(path)
     licence = names.get(13, "")
     if "SIL Open Font License" not in licence:
@@ -128,7 +136,7 @@ def main() -> None:
         "generatedAt": int(time.time()),
         "footage": footage,
         "narration": narration,
-        "fonts": [verified_ofl_font("BeVietnamPro-Bold.ttf"), verified_ofl_font("Charm-Regular.ttf")],
+        "fonts": [verified_ofl_font("BeVietnamPro-Bold.ttf", out), verified_ofl_font("Charm-Regular.ttf", out)],
         "voices": orba_voices(),
         "notCleared": [
             "Edge/azure-tts-v1 voices (no commercial licence on file)",

@@ -30,7 +30,7 @@ profile id, licence and rights text of every voice used, plus per-line timings a
 | `spacy`, `en_core_web_sm` | 3.8.18 / 3.8.0 | MIT | tokenisation for misaki | Yes |
 | `soundfile`, `numpy` | 0.14.0 / 1.26.4 | BSD | audio I/O | Yes |
 | `phonemizer-fork` + bundled `espeak-ng` (`espeakng-loader`) | 3.3.2 / 0.2.4 | **GPL-3.0-or-later** | misaki's *fallback* G2P for out-of-vocabulary words | See section 4 |
-| `pedalboard` | 0.9.20 dist present in venv | **GPL-3.0** | Voicebox audio effects | **Not loaded** (see section 4) |
+| `pedalboard` | **removed from venv 2026-10-30** (was 0.9.20) | **GPL-3.0** | Voicebox audio effects | **No** - replaced by the stub (see section 4) |
 
 Training-data attribution required by the Kokoro model card (CC BY material in the training set):
 
@@ -52,17 +52,36 @@ Copies of the upstream model card and voice table at download time are kept in
 
 ## 4. GPL components - current position and recommendation
 
-1. `pedalboard` (GPLv3) is a hard import in Voicebox but **cannot be loaded here** (missing
-   `libatomic.so.1`) and is shadowed by a stub (`launcher/stubs/pedalboard/`) that disables the
-   effects feature entirely. The stub is first on `sys.path` (launcher line 25). The dist is still
-   present in the venv; removing it (`uv pip uninstall pedalboard`) is recommended for hygiene and
-   has no functional impact because the stub is what gets imported.
+1. `pedalboard` (GPLv3) is a hard import in Voicebox and is shadowed by a stub
+   (`launcher/stubs/pedalboard/`) that disables the effects feature entirely. The stub is first on
+   `sys.path` (launcher line 25). **2026-10-30: the distribution was uninstalled from the venv**
+   (`uv pip uninstall pedalboard`; `pedalboard`, `pedalboard_native*`, `pedalboard.libs` removed,
+   ~12 MB). Verified afterwards: the server-path import resolves to the stub, a plain import now
+   fails (so nothing can load the GPL library by accident), the live service stayed healthy, and
+   `stage-a-requirements.txt` no longer lists it, so a reinstall does not bring it back. No other
+   installed distribution declares a dependency on it.
 2. `phonemizer-fork` / `espeak-ng` (GPLv3+) are loaded in-process by `misaki` as the fallback for
    words outside its dictionary. This is standard for every Kokoro deployment and does not affect
    the licence of the generated audio. It does mean the *running service* links GPL code. Since the
    service is operated in-house (not distributed as a binary), there is no distribution trigger.
    If Orba Voice is ever packaged and shipped to third parties, either accept GPL terms for that
    package or swap the fallback (misaki can run without espeak at reduced OOV quality).
+
+## 4a. ffmpeg used by the narrated-video compose step (Orba side, not Orba Voice)
+
+- Binary: the static build shipped inside the MoneyPrinterTurbo venv
+  (`imageio_ffmpeg/binaries/ffmpeg-linux-x86_64-v7.0.2`, FFmpeg 7.0.2, **GPL build**: it includes
+  libx264 and libass). Orba invokes it strictly as a **separate process** (`execFile`, fixed
+  argument vector, no shell, no in-process linking), configured through `ORBA_FFMPEG_BIN`.
+- Position: running a GPL program as a subprocess does not place Orba's own code under the GPL
+  and does not trigger distribution obligations while the service is operated in-house.
+- **Before commercial packaging / redistribution:** if the ffmpeg binary is shipped together with
+  Orba, the GPL applies to that binary - ship its licence text and the corresponding source offer
+  (or obtain the sources for the exact build from the imageio-ffmpeg release), or switch to an
+  LGPL-only ffmpeg build (no libx264 -> use a different H.264 encoder or a non-GPL codec) or
+  require the operator to supply their own ffmpeg. Fonts burned into subtitles are OFL-1.1
+  (`BeVietnamPro-Bold.ttf`, `Charm-Regular.ttf`, hashes in `RIGHTS.json`), which permits embedding
+  in rendered output; the OFL text must accompany any redistribution of the font files themselves.
 
 ## 5. Runtime isolation and access
 

@@ -22,6 +22,10 @@
       "types": "./dist/durable/voiceWorkflow.d.ts",
       "default": "./dist/durable/voiceWorkflow.js"
     },
+    "./durable-narrated": {
+      "types": "./dist/durable/narratedVideoWorkflow.d.ts",
+      "default": "./dist/durable/narratedVideoWorkflow.js"
+    },
     "./durable-voice-testing": {
       "types": "./dist/durable/testing/fakeOrbaVoice.d.ts",
       "default": "./dist/durable/testing/fakeOrbaVoice.js"

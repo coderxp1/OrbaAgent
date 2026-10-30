@@ -43,6 +43,10 @@ export default defineConfig({
         __dirname,
         "services/agent-runtime/src/durable/voiceWorkflow.ts",
       ),
+      "@orbaagent/agent-runtime/durable-narrated": path.resolve(
+        __dirname,
+        "services/agent-runtime/src/durable/narratedVideoWorkflow.ts",
+      ),
       "@orbaagent/agent-runtime/durable-voice-testing": path.resolve(
         __dirname,
         "services/agent-runtime/src/durable/testing/fakeOrbaVoice.ts",

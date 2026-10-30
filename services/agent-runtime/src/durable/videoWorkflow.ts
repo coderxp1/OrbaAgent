@@ -94,6 +94,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
 export function renderRequestFromInput(
   input: unknown,
   manifest: RightsManifest,
+  options: { backgroundAudio?: boolean } = {},
 ): MoneyPrinterRenderRequest {
   if (!isObject(input)) throw new VideoWorkflowError("INVALID_REQUEST");
   const { subject, script, aspect, subtitles } = input;
@@ -109,7 +110,10 @@ export function renderRequestFromInput(
   const footage = manifest.footage.slice(0, 3).map((f) => f.file);
   const font = manifest.fonts[0]?.fileName;
   const voice = manifest.narration.find((n) => n.voiceName)?.voiceName;
-  const background = manifest.narration.find((n) => n.audioFile)?.audioFile;
+  const background =
+    options.backgroundAudio === false
+      ? undefined
+      : manifest.narration.find((n) => n.audioFile)?.audioFile;
   if (footage.length === 0 || !font || !voice)
     throw new VideoWorkflowError("RIGHTS_MANIFEST_INCOMPLETE", 503);
   const candidate: MoneyPrinterRenderRequest = {
@@ -156,14 +160,19 @@ async function loadRequest(
   } catch {
     throw new VideoWorkflowError("REQUEST_CORRUPT", 409);
   }
+  // Single-provider projects store `request`; combined (narrated) projects store one request per
+  // tool under `requests`. Either way the owner check and the binding digest check apply.
+  const request = isObject(parsed)
+    ? (parsed.request ?? (isObject(parsed.requests) ? parsed.requests[TOOL_ID] : undefined))
+    : undefined;
   if (
     !isObject(parsed) ||
     typeof parsed.userId !== "string" ||
     parsed.userId !== scope.userId ||
-    !isObject(parsed.request)
+    !isObject(request)
   )
     throw new VideoWorkflowError("REQUEST_SCOPE_MISMATCH", 404);
-  const validated = validateRenderRequest(parsed.request, env.manifest);
+  const validated = validateRenderRequest(request, env.manifest);
   if (renderRequestSha256(validated) !== intent.binding.argumentsSha256)
     throw new VideoWorkflowError("REQUEST_BINDING_MISMATCH", 409);
   return validated;

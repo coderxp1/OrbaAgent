@@ -26,6 +26,9 @@
       "@orbaagent/agent-runtime/durable-voice": [
         "services/agent-runtime/src/durable/voiceWorkflow.ts"
       ],
+      "@orbaagent/agent-runtime/durable-narrated": [
+        "services/agent-runtime/src/durable/narratedVideoWorkflow.ts"
+      ],
       "@orbaagent/agent-runtime/durable-voice-testing": [
         "services/agent-runtime/src/durable/testing/fakeOrbaVoice.ts"
       ],

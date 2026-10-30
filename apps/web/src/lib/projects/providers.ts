@@ -1,7 +1,11 @@
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile, stat } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
 import { uploadBaseDir } from "@/lib/media";
+import {
+  type NarratedWorkflowEnv,
+  NarratedWorkflowError,
+} from "@orbaagent/agent-runtime/durable-narrated";
 import { SqliteProjectStore } from "@orbaagent/agent-runtime/durable-store";
 import { VideoWorkflowError, parseRightsManifest } from "@orbaagent/agent-runtime/durable-video";
 import {
@@ -59,10 +63,50 @@ export async function voiceWorkflowEnv(): Promise<VoiceWorkflowEnv | Response> {
   }
 }
 
+/** Narrated video = both providers + a local ffmpeg. `ORBA_FFMPEG_BIN` must point at an absolute,
+ * existing binary (the static build shipped with the MoneyPrinterTurbo venv is what the live host
+ * uses); fonts default to `<rightsRoot>/fonts`, where the rights generator copies OFL fonts. */
+export async function narratedWorkflowEnv(
+  voice: Promise<VoiceWorkflowEnv | Response>,
+  video: ReturnType<typeof videoWorkflowEnv>,
+): Promise<NarratedWorkflowEnv | Response> {
+  const ffmpegBin = process.env.ORBA_FFMPEG_BIN;
+  if (!ffmpegBin || !isAbsolute(ffmpegBin))
+    return Response.json(
+      { error: "Narrated video is not enabled", code: "NARRATED_UNAVAILABLE" },
+      { status: 503, headers: noStore },
+    );
+  const [voiceEnv, videoEnv] = await Promise.all([voice, video]);
+  if (voiceEnv instanceof Response) return voiceEnv;
+  if (videoEnv instanceof Response) return videoEnv;
+  const binOk = await stat(ffmpegBin).then(
+    (s) => s.isFile(),
+    () => false,
+  );
+  if (!binOk)
+    return Response.json(
+      { error: "Narrated video is misconfigured", code: "NARRATED_MISCONFIGURED" },
+      { status: 503, headers: noStore },
+    );
+  return {
+    voice: voiceEnv,
+    video: videoEnv,
+    compose: {
+      manifest: videoEnv.manifest,
+      rightsRoot: videoEnv.rightsRoot,
+      uploadRoot: videoEnv.uploadRoot,
+      ffmpegBin,
+      fontsDir: process.env.ORBA_FONTS_DIR || join(videoEnv.rightsRoot, "fonts"),
+      timeoutMs: 10 * 60 * 1000,
+    },
+  };
+}
+
 export interface ProviderEnvs {
   /** Lazily resolved so a request only needs the provider it actually touches. */
   video: () => ReturnType<typeof videoWorkflowEnv>;
   voice: () => Promise<VoiceWorkflowEnv | Response>;
+  narrated: () => Promise<NarratedWorkflowEnv | Response>;
   isKnownTool: (tool: string) => boolean;
 }
 
@@ -95,6 +139,7 @@ export async function withProviderMutate(
       voiceEnv ??= voiceWorkflowEnv();
       return voiceEnv;
     },
+    narrated: () => narratedWorkflowEnv(envs.voice(), envs.video()),
     isKnownTool: (tool) => tool === VIDEO_TOOL || tool === VOICE_TOOL_ID,
   };
   let store: SqliteProjectStore | undefined;
@@ -108,7 +153,11 @@ export async function withProviderMutate(
     });
     return await run(store, scope, envs);
   } catch (error) {
-    if (error instanceof VideoWorkflowError || error instanceof VoiceWorkflowError)
+    if (
+      error instanceof VideoWorkflowError ||
+      error instanceof VoiceWorkflowError ||
+      error instanceof NarratedWorkflowError
+    )
       return Response.json(
         { error: error.code, code: error.code },
         { status: error.status, headers: noStore },
@@ -136,6 +185,22 @@ export async function withVoiceMutate(
 ): Promise<Response> {
   return withProviderMutate(request, async (store, scope, envs) => {
     const env = await envs.voice();
+    if (env instanceof Response) return env;
+    return run(store, scope, env);
+  });
+}
+
+/** Narrated-video variant: requires both providers and the local compose tool. */
+export async function withNarratedMutate(
+  request: Request,
+  run: (
+    store: SqliteProjectStore,
+    scope: PrincipalScope,
+    env: NarratedWorkflowEnv,
+  ) => Promise<Response>,
+): Promise<Response> {
+  return withProviderMutate(request, async (store, scope, envs) => {
+    const env = await envs.narrated();
     if (env instanceof Response) return env;
     return run(store, scope, env);
   });

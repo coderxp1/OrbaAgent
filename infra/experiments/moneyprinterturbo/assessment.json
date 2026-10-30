@@ -158,10 +158,7 @@
         "span": "00:00:00,100 -> 00:00:10,375"
       },
       "script_json_sha256": "9f006002879fe3cb626e83e6e9e8deb77653c4caa23b7e0ebaea93295cd4fd5f",
-      "sample_frames": [
-        "/tmp/orba_mpt_frame2s.jpg",
-        "/tmp/orba_mpt_frame8s.jpg"
-      ],
+      "sample_frames": ["/tmp/orba_mpt_frame2s.jpg", "/tmp/orba_mpt_frame8s.jpg"],
       "task_dir_bytes_approx": 8074000,
       "storage_local_videos_growth": "3 CLI material copies (~1.0 MB) added to storage/local_videos"
     },
@@ -279,7 +276,7 @@
     "current_runtime": "nohup, pid file mpt-live/mpt-api.pid, no restart on failure"
   },
   "orba_voice_stage_a": {
-    "status": "implemented_and_live_tested_not_committed",
+    "status": "committed_36f0633_live_tested",
     "install_root": "/home/orba-ai/orba-phase2/orba-voice",
     "server": "Voicebox 8af7efe62fab8d33e2a5dfbedabaa45f68a5184f (MIT) + Kokoro-82M f3ff3571791e (Apache-2.0), CPU only, 127.0.0.1:17493, X-Orba-Voice-Key required",
     "voices": {
@@ -297,11 +294,73 @@
       "approveSeconds": 2.4
     },
     "supervision": "staged at orba-voice/systemd (operator-run; verify clean)",
+    "open": ["operator install", "GPL in-process sign-off before redistribution"]
+  },
+  "narrated_video": {
+    "status": "implemented_and_live_tested_not_committed",
+    "architecture": "MPT renders silent/subtitle-free/music-free bed from cleared footage; Orba Voice renders dialogue; Orba composes locally via fixed-argv ffmpeg subprocess; compose runs only after both inputs are verified and re-hashed",
+    "modules": [
+      "services/agent-runtime/src/durable/narratedVideoProvider.ts",
+      "services/agent-runtime/src/durable/narratedVideoWorkflow.ts"
+    ],
+    "routes": [
+      "POST /api/projects/narrated",
+      "POST /api/projects/:id/approvals/:approvalId (existing, per tool)",
+      "POST /api/projects/:id/sync (narrated- prefix branch)"
+    ],
+    "env": {
+      "ORBA_FFMPEG_BIN": "absolute path, must exist (503 NARRATED_UNAVAILABLE / NARRATED_MISCONFIGURED)",
+      "ORBA_FONTS_DIR": "default <rightsRoot>/fonts"
+    },
+    "tests": {
+      "runtime": "services/agent-runtime/src/durable/narratedVideoWorkflow.test.ts (10, incl. real-ffmpeg case when binary present)",
+      "web": "apps/web/src/app/api/projects/narrated.test.ts (3)",
+      "full_vitest": "777 passed, 3 failed (known Playwright-absent), 1 skipped, 60 files"
+    },
+    "failure_semantics": "failed compose -> execution failed, no artifact, project stays active; max 3 attempts then exhausted; tampered input -> COMPOSE_INPUT_TAMPERED before ffmpeg runs; wrong duration -> COMPOSE_DURATION_MISMATCH; edited request -> REQUEST_BINDING_MISMATCH",
+    "live_cycle": {
+      "executed_at": "2026-10-30 12:26 local",
+      "projectId": "narrated-35b47aa7-5ec8-4c8e-8f6c-96e9277bfa18",
+      "voice_approve_seconds": 2.3,
+      "dialogue_sha256": "db833da9e0952e8e1f21feb10d2d1d02bdc125754c7d2181a662ea5de8aeba20",
+      "mpt_task_id": "eb434528-d4a2-4641-9234-42d8eb3e0df4",
+      "composed_at_seconds": 25.2,
+      "artifact": {
+        "file": "narrated.mp4",
+        "bytes": 3942336,
+        "sha256": "a5fc6ae595fd31d7781c8e78c7ac0a04ef31711a358f4696119f1f15e0c0d20e",
+        "video": "h264 1080x1920 30fps",
+        "audio": "aac 48kHz stereo",
+        "duration_s": 11.93,
+        "expected_s": 11.93
+      },
+      "output_checks": {
+        "subtitles_burned_in": true,
+        "speech_mean_dbfs": -23.4,
+        "speech_peak_dbfs": -4.3,
+        "music_in_pause_dbfs": -48.0,
+        "music_expected_dbfs": -48.0,
+        "tail_dbfs": -62.0
+      },
+      "isolation": {
+        "owner_get": 200,
+        "other_user_get": 404,
+        "srt_sidecar_get": 404
+      },
+      "idempotent_resync": "already_done",
+      "new_voice_generations": 4,
+      "new_mpt_tasks": 1,
+      "evidence_dir": "/home/orba-ai/orba-phase2/narrated-webtest/"
+    },
+    "licensing": {
+      "ffmpeg": "GPL static build (libx264, libass) run as separate process; redistribution obligations documented in infra/experiments/orba-voice/LICENSES-AND-PROVENANCE.md 4a",
+      "pedalboard": "uninstalled from Orba Voice venv 2026-10-30; stub verified"
+    },
     "open": [
-      "operator install",
-      "pedalboard dist removal",
-      "GPL in-process sign-off before redistribution",
-      "video narration track via Orba Voice"
+      "operator install of systemd units",
+      "ffmpeg/espeak redistribution decision before packaging",
+      "human browser-level run",
+      "resource measurement under concurrency"
     ]
   }
 }

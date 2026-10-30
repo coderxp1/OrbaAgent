@@ -67,6 +67,8 @@ export interface FontRight {
   fileName: string;
   license: string;
   source: string;
+  /** Present when the generator hashed the installed file; used by the local compose step. */
+  sha256?: string;
 }
 /** A synthetic preset voice served by Orba Voice. No real person is cloned; provenance of the
  * model and voicepack is recorded so output can be traced to its licence terms. */
@@ -169,7 +171,14 @@ export function parseRightsManifest(text: string): RightsManifest {
       !nonEmpty(item.source, 2000)
     )
       throw new ProviderContractError("RIGHTS_MANIFEST_FONT_ENTRY");
-    return { fileName: item.fileName, license: item.license, source: item.source };
+    if (item.sha256 !== undefined && (typeof item.sha256 !== "string" || !DIGEST.test(item.sha256)))
+      throw new ProviderContractError("RIGHTS_MANIFEST_FONT_ENTRY");
+    return {
+      fileName: item.fileName,
+      license: item.license,
+      source: item.source,
+      ...(typeof item.sha256 === "string" ? { sha256: item.sha256 } : {}),
+    };
   });
   const VOICE_ID = /^[a-z][a-z0-9_-]{0,63}$/;
   const voices = (raw.voices === undefined ? [] : list("voices")).map((item): VoiceRight => {
@@ -936,7 +945,8 @@ export async function ingestMoneyPrinterArtifact(
 }
 
 export interface VerifiedFileInput {
-  intent: DispatchIntent;
+  /** Producer context: a dispatch intent for provider work, or just the project for local work. */
+  intent: Pick<DispatchIntent, "projectId">;
   execution: Extract<DurableRecord, { kind: "execution" }>;
   task: Extract<DurableRecord, { kind: "task" }>;
   criterion: Extract<DurableRecord, { kind: "task" }>["criteria"][number];

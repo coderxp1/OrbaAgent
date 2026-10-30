@@ -25,11 +25,39 @@ interface Details {
   }[];
   approvals: { id: string; status: string; version: number; tool: string; action: string }[];
   jobs?: { intentId: string; status: string; providerJobId: string | null; tool: string }[];
+  /** Narrated projects only: outcome of the local compose step on the last sync. */
+  compose?: {
+    outcome: string;
+    reason?: string;
+    errorCode?: string;
+    attempt?: number;
+    detail?: string;
+    durationSeconds?: number;
+  };
 }
 const VIDEO_TOOL = "moneyprinterturbo";
 const VOICE_TOOL = "orba-voice";
 const stateLabel = (state: string) => state.replaceAll("_", " ");
 const ACTIVE_JOB = ["pending", "claimed", "submitted"];
+const NARRATED_PREFIX = "narrated-";
+const composeLabel = (c: NonNullable<Details["compose"]>) => {
+  switch (c.outcome) {
+    case "not_ready":
+      return c.reason === "DIALOGUE_NOT_VERIFIED"
+        ? "Waiting for the approved dialogue to be verified."
+        : "Waiting for the approved footage to be verified.";
+    case "composed":
+      return `Narrated video composed (${(c.durationSeconds ?? 0).toFixed(1)} s) and verified.`;
+    case "already_done":
+      return "Narrated video is complete.";
+    case "failed":
+      return `Compose attempt ${c.attempt ?? "?"} failed (${c.errorCode ?? "unknown"}); it will be retried on the next check.`;
+    case "exhausted":
+      return `Compose failed after the allowed attempts (${c.errorCode ?? "unknown"}). The project stays incomplete; no video was produced.`;
+    default:
+      return `Compose could not run: ${c.detail ?? c.outcome}.`;
+  }
+};
 async function postJson(url: string, body: unknown): Promise<Response> {
   return fetch(url, {
     method: "POST",
@@ -297,6 +325,159 @@ function NewDialogueForm({ onCreated }: { onCreated: (projectId: string) => void
     </form>
   );
 }
+function NewNarratedForm({ onCreated }: { onCreated: (projectId: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState("");
+  const [script, setScript] = useState("");
+  const [pauseMs, setPauseMs] = useState(350);
+  const [aspect, setAspect] = useState<"9:16" | "16:9" | "1:1">("9:16");
+  const [subtitles, setSubtitles] = useState(true);
+  const [music, setMusic] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const lines = parseDialogueScript(script);
+    if (lines.length === 0 || lines.some((l) => l.speaker === "")) {
+      setMessage("Write one line per turn as `speaker: text`, e.g. `billionaire: You are late.`");
+      return;
+    }
+    setBusy(true);
+    setMessage("");
+    try {
+      const response = await postJson("/api/projects/narrated", {
+        title,
+        lines,
+        pauseMs,
+        aspect,
+        subtitles,
+        music,
+      });
+      if (!response.ok) {
+        setMessage(
+          await failureMessage(response, "The narrated video request could not be saved."),
+        );
+        return;
+      }
+      const created = (await response.json()) as { projectId: string };
+      setOpen(false);
+      setTitle("");
+      setScript("");
+      onCreated(created.projectId);
+    } catch {
+      setMessage("The narrated video request could not be saved.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!open)
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="mb-4 w-full rounded-md border border-dashed border-zinc-600 px-3 py-2 text-sm hover:bg-zinc-800 focus-visible:outline focus-visible:outline-2"
+      >
+        New narrated video (Orba Voice + footage)
+      </button>
+    );
+  return (
+    <form
+      onSubmit={submit}
+      aria-label="New narrated video request"
+      className="mb-4 space-y-3 rounded-md border border-zinc-700 p-3 text-sm"
+    >
+      <label className="block">
+        <span className="text-zinc-400">Title</span>
+        <input
+          required
+          maxLength={200}
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          className="mt-1 w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1"
+        />
+      </label>
+      <label className="block">
+        <span className="text-zinc-400">Lines, one per turn as `speaker: text`</span>
+        <textarea
+          required
+          maxLength={8000}
+          rows={6}
+          value={script}
+          onChange={(e) => setScript(e.target.value)}
+          placeholder={"billionaire: You are late. Again.\nmaid: The traffic, sir."}
+          className="mt-1 w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono"
+        />
+      </label>
+      <div className="flex flex-wrap gap-4">
+        <label className="block">
+          <span className="text-zinc-400">Pause between lines (ms)</span>
+          <input
+            type="number"
+            min={0}
+            max={5000}
+            step={50}
+            value={pauseMs}
+            onChange={(e) => setPauseMs(Number(e.target.value))}
+            className="mt-1 w-32 rounded border border-zinc-700 bg-zinc-900 px-2 py-1"
+          />
+        </label>
+        <label className="block">
+          <span className="text-zinc-400">Aspect</span>
+          <select
+            value={aspect}
+            onChange={(e) => setAspect(e.target.value as typeof aspect)}
+            className="mt-1 block rounded border border-zinc-700 bg-zinc-900 px-2 py-1"
+          >
+            <option value="9:16">9:16 (portrait)</option>
+            <option value="16:9">16:9 (landscape)</option>
+            <option value="1:1">1:1 (square)</option>
+          </select>
+        </label>
+      </div>
+      <div className="flex flex-wrap gap-4">
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={subtitles}
+            onChange={(e) => setSubtitles(e.target.checked)}
+          />
+          <span className="text-zinc-400">Burn in subtitles from the dialogue timeline</span>
+        </label>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={music} onChange={(e) => setMusic(e.target.checked)} />
+          <span className="text-zinc-400">Quiet rights-cleared background music</span>
+        </label>
+      </div>
+      <p className="text-xs text-zinc-500">
+        Two approvals follow: one for the dialogue (Orba Voice) and one for the footage bed
+        (MoneyPrinterTurbo). The narrated video is composed locally only after both results are
+        verified; a failed composition never produces a completed project.
+      </p>
+      {message && (
+        <p role="alert" className="text-amber-200">
+          {message}
+        </p>
+      )}
+      <div className="flex gap-2">
+        <button
+          type="submit"
+          disabled={busy}
+          className="rounded-md border border-zinc-500 px-3 py-1 hover:bg-zinc-800 disabled:opacity-50 focus-visible:outline focus-visible:outline-2"
+        >
+          {busy ? "Saving…" : "Save request"}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => setOpen(false)}
+          className="rounded-md border border-zinc-800 px-3 py-1 hover:bg-zinc-800 focus-visible:outline focus-visible:outline-2"
+        >
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
 export default function ProjectsPage() {
   const [offset, setOffset] = useState(0);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -424,9 +605,15 @@ export default function ProjectsPage() {
         if (stopped) return;
         setDetail(data);
         // Owner-driven progress: while a video job is open, the next poll reconciles via sync.
-        useSync = (data.jobs ?? []).some(
-          (j) => (j.tool === VIDEO_TOOL || j.tool === VOICE_TOOL) && ACTIVE_JOB.includes(j.status),
-        );
+        useSync =
+          (data.jobs ?? []).some(
+            (j) =>
+              (j.tool === VIDEO_TOOL || j.tool === VOICE_TOOL) && ACTIVE_JOB.includes(j.status),
+          ) ||
+          // Narrated projects also need the owner-driven compose step once both legs are verified.
+          (data.project.id.startsWith(NARRATED_PREFIX) &&
+            data.project.status === "active" &&
+            data.approvals.every((a) => a.status !== "pending"));
         if (
           ["active", "draft"].includes(data.project.status) ||
           data.executions.some((e) =>
@@ -501,6 +688,13 @@ export default function ProjectsPage() {
                 reload();
               }}
             />
+            <NewNarratedForm
+              onCreated={(id) => {
+                setOffset(0);
+                setSelected(id);
+                reload();
+              }}
+            />
             {loading && <output>Loading project list…</output>}
             {!loading && !error && projects.length === 0 && (
               <p className="text-sm text-zinc-400">
@@ -565,6 +759,20 @@ export default function ProjectsPage() {
                 {actionMessage && (
                   <output className="mt-3 block rounded-md border border-zinc-700 p-3 text-sm">
                     {actionMessage}
+                  </output>
+                )}
+                {detail.compose && (
+                  <output className="mt-3 block rounded-md border border-zinc-800 p-3 text-sm text-zinc-300">
+                    <span className="font-medium">Narrated video: </span>
+                    <span
+                      className={
+                        ["failed", "exhausted", "error"].includes(detail.compose.outcome)
+                          ? "text-amber-200"
+                          : undefined
+                      }
+                    >
+                      {composeLabel(detail.compose)}
+                    </span>
                   </output>
                 )}
                 {(detail.jobs ?? []).length > 0 && (
@@ -731,9 +939,9 @@ export default function ProjectsPage() {
               </>
             )}
             <p className="mt-8 border-t border-zinc-800 pt-4 text-xs text-zinc-500">
-              Refresh only reads. Work starts only when you approve a video or dialogue request;
-              progress checks reconcile with the provider and never resubmit. Active records refresh
-              every five seconds.
+              Refresh only reads. Work starts only when you approve a video, dialogue or narrated
+              request; progress checks reconcile with the provider and never resubmit. Active
+              records refresh every five seconds.
             </p>
           </section>
         </div>

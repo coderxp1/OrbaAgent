@@ -108,14 +108,17 @@ async function loadRequest(
   } catch {
     throw new VoiceWorkflowError("REQUEST_CORRUPT", 409);
   }
+  const request = isObject(parsed)
+    ? (parsed.request ?? (isObject(parsed.requests) ? parsed.requests[VOICE_TOOL_ID] : undefined))
+    : undefined;
   if (
     !isObject(parsed) ||
     typeof parsed.userId !== "string" ||
     parsed.userId !== scope.userId ||
-    !isObject(parsed.request)
+    !isObject(request)
   )
     throw new VoiceWorkflowError("REQUEST_SCOPE_MISMATCH", 404);
-  const validated = dialogueRequestFromInput(parsed.request, env.manifest);
+  const validated = dialogueRequestFromInput(request, env.manifest);
   if (dialogueRequestSha256(validated) !== intent.binding.argumentsSha256)
     throw new VoiceWorkflowError("REQUEST_BINDING_MISMATCH", 409);
   return validated;
