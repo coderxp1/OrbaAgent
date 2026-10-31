@@ -8,6 +8,7 @@ import { CapabilityManager } from "./capabilities.js";
 import { ConnectorProvider } from "./connectors/provider.js";
 import type { IConnector } from "./connectors/types.js";
 import { IntegrationsManager } from "./integrations.js";
+import type { HubAgentBinding, McpHub } from "./mcp/hub/hub.js";
 import { MCPProvider } from "./mcp/provider.js";
 import type { McpServerConfig } from "./mcp/transport.js";
 import { NativeProvider } from "./native/provider.js";
@@ -84,6 +85,13 @@ export class ToolRegistry implements IToolSearchableRegistry {
       this.registerTool(tool);
     }
     return tools;
+  }
+
+  /** Bind approved Hub tools to a trusted user/agent/run; retain existing ToolRouter policy. */
+  public registerMcpHub(hub: McpHub, binding: HubAgentBinding, connectionId: string): ITool[] {
+    const tools = hub.toolsFor(binding, connectionId);
+    for (const tool of tools) this.registerTool(tool);
+    return tools.filter((tool) => this.tools.get(tool.definition.name) === tool);
   }
 
   public async registerMcpServer(config: McpServerConfig): Promise<ITool[]> {

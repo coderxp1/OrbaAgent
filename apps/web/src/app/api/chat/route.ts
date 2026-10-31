@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import * as path from "node:path";
 import { containedArtifactPath } from "@/lib/artifact-path";
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
+import { getWebHubRuntime } from "@/lib/mcp-hub/runtime";
 import { openImageJournal, persistVerifiedImageOutcome } from "@/lib/projects/image-journal";
 import { ToolRegistry } from "@orbaagent/agent-runtime";
 import { AgentOrchestrator } from "@orbaagent/orchestrator";
@@ -62,6 +63,17 @@ export async function POST(request: Request) {
     // The HTTP app has no verified per-caller computer worker yet. Do not expose
     // host shell/filesystem/browser/database/Git execution through this surface.
     // Preserve the existing media backend and authenticated artifact workflows.
+    const agentRunId = `run_${randomUUID()}`;
+    // Fixed server-owned agent identity. Never accept an agent ID or grants from the request.
+    const hubTools =
+      identity.authenticated && process.env.ORBA_MCP_HUB_ENABLED === "true"
+        ? getWebHubRuntime().hub.toolsForAgent({
+            tenantId: verifiedTenantId,
+            userId: verifiedUserId,
+            agentId: "orba-web-chat",
+            agentRunId,
+          })
+        : [];
     const registry = new ToolRegistry({
       allowedToolNames: [
         "task_plan",
@@ -73,8 +85,10 @@ export async function POST(request: Request) {
         "artifact_read",
         "media_image_generate",
         "media_video_generate",
+        ...hubTools.map((tool) => tool.definition.name),
       ],
     });
+    for (const tool of hubTools) registry.registerTool(tool);
     const orchestrator = new AgentOrchestrator({ registry });
     const hydratedMessages = [...body.messages];
     const lastUserIdx = hydratedMessages.map((m) => m.role).lastIndexOf("user");
@@ -169,7 +183,7 @@ export async function POST(request: Request) {
         tenantId: verifiedTenantId,
         userId: verifiedUserId,
         conversationId: body.trace?.conversationId || "default-conversation",
-        agentRunId: `run_${randomUUID()}`,
+        agentRunId,
         githubToken: undefined,
         executionSessionId,
       },

@@ -1,0 +1,432 @@
+import { createHash, randomUUID } from "node:crypto";
+import { Ajv } from "ajv";
+import type { ITool, ToolExecutionContext } from "../../tools/base.js";
+import {
+  HubError,
+  type RemoteClient,
+  type RemoteResult,
+  type RemoteTool,
+  StreamableMcpClient,
+  createPublicHttpsPost,
+  validateEndpoint,
+} from "./http.js";
+import type { HubStore, HubVault } from "./store.js";
+
+/** Supplied only by authenticated server code, never model arguments or request JSON. */
+export interface HubPrincipal {
+  tenantId: string;
+  userId: string;
+  administrator?: boolean;
+}
+export interface HubAgentBinding extends HubPrincipal {
+  agentId: string;
+  agentRunId: string;
+}
+export interface HubConnection {
+  id: string;
+  tenantId: string;
+  ownerId: string;
+  scope: "personal" | "organization";
+  endpoint: string;
+  credentialRef?: string;
+  users: string[];
+  agents: string[];
+  enabled: boolean;
+  disconnected: boolean;
+  tools: RemoteTool[];
+  approvals: Record<string, { digest: string; cost: "non-billable" | "requires-approval" }>;
+}
+export interface HubExecution {
+  id: string;
+  connectionId: string;
+  tenantId: string;
+  userId: string;
+  agentId: string;
+  tool: string;
+  argumentDigest: string;
+  status: "dispatching" | "succeeded" | "failed" | "unknown";
+  startedAt: number;
+  finishedAt?: number;
+  error?: string;
+}
+function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+  if (v && typeof v === "object")
+    return `{${Object.entries(v)
+      .filter(([, x]) => x !== undefined)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, x]) => `${JSON.stringify(k)}:${canonical(x)}`)
+      .join(",")}}`;
+  return JSON.stringify(v);
+}
+export function toolDigest(tool: RemoteTool): string {
+  return createHash("sha256").update(canonical(tool)).digest("hex");
+}
+/** Single runtime instance; storage transactions serialize metadata. No automatic side-effect replay. */
+export class McpHub {
+  private readonly clients = new Map<string, RemoteClient>();
+  private readonly busy = new Set<string>();
+  private readonly ajv = new Ajv({ strict: false, allErrors: false, validateFormats: false });
+  constructor(
+    private store: HubStore,
+    private vault: HubVault,
+    private approvedEndpoints: readonly string[],
+    private factory: (c: HubConnection) => RemoteClient = (c) =>
+      new StreamableMcpClient(c.endpoint, createPublicHttpsPost(approvedEndpoints), async () =>
+        c.credentialRef ? vault.headers(c.tenantId, c.credentialRef, c.endpoint) : {},
+      ),
+  ) {}
+  private connection(id: string): HubConnection {
+    const c = this.store.get<HubConnection>("connections", id);
+    if (!c) throw new HubError("CONNECTION_ACCESS_DENIED");
+    return c;
+  }
+  private manage(p: HubPrincipal, c: HubConnection): void {
+    if (
+      p.tenantId !== c.tenantId ||
+      (c.scope === "organization" ? !p.administrator : p.userId !== c.ownerId)
+    )
+      throw new HubError("CONNECTION_ACCESS_DENIED");
+  }
+  private access(p: HubAgentBinding, c: HubConnection): void {
+    if (
+      p.tenantId !== c.tenantId ||
+      !c.enabled ||
+      c.disconnected ||
+      !c.agents.includes(p.agentId) ||
+      (c.scope === "personal" ? p.userId !== c.ownerId : !c.users.includes(p.userId))
+    )
+      throw new HubError("CONNECTION_ACCESS_DENIED");
+  }
+  private audit(
+    p: HubPrincipal,
+    id: string,
+    event: string,
+    details: Record<string, unknown> = {},
+  ): void {
+    const auditId = randomUUID();
+    this.store.put("audit", auditId, {
+      id: auditId,
+      tenantId: p.tenantId,
+      userId: p.userId,
+      connectionId: id,
+      event,
+      details: this.vault.redact(details),
+      at: Date.now(),
+    });
+  }
+  create(
+    p: HubPrincipal,
+    input: Pick<HubConnection, "endpoint" | "credentialRef" | "scope" | "users" | "agents">,
+  ): string {
+    validateEndpoint(input.endpoint, this.approvedEndpoints);
+    if (input.scope === "organization" && !p.administrator)
+      throw new HubError("ORGANIZATION_ADMIN_REQUIRED");
+    if (input.credentialRef) {
+      const credential = this.vault.get(p.tenantId, input.credentialRef, input.endpoint);
+      if (credential.ownerId !== p.userId && !credential.users?.includes(p.userId))
+        throw new HubError("CREDENTIAL_OWNER_DENIED");
+    }
+    const id = randomUUID();
+    this.store.transaction(() => {
+      this.store.put("connections", id, {
+        ...structuredClone(input),
+        id,
+        tenantId: p.tenantId,
+        ownerId: p.userId,
+        enabled: true,
+        disconnected: false,
+        tools: [],
+        approvals: {},
+      } satisfies HubConnection);
+      this.audit(p, id, "created");
+    });
+    return id;
+  }
+  list(p: HubPrincipal): Array<Omit<HubConnection, "credentialRef">> {
+    return this.store
+      .list<HubConnection>("connections")
+      .filter(
+        (c) =>
+          c.tenantId === p.tenantId &&
+          (c.scope === "personal"
+            ? c.ownerId === p.userId
+            : p.administrator || c.users.includes(p.userId)),
+      )
+      .map((c) => {
+        const { credentialRef, ...safe } = c;
+        return safe;
+      });
+  }
+  toolsForAgent(binding: HubAgentBinding): ITool[] {
+    return this.list(binding).flatMap((c) => {
+      if (
+        !c.enabled ||
+        c.disconnected ||
+        !c.agents.includes(binding.agentId) ||
+        (c.scope === "organization" && !c.users.includes(binding.userId))
+      )
+        return [];
+      return this.toolsFor(binding, c.id);
+    });
+  }
+  private client(c: HubConnection): RemoteClient {
+    let client = this.clients.get(c.id);
+    if (!client) {
+      client = this.factory(c);
+      this.clients.set(c.id, client);
+    }
+    return client;
+  }
+  private async locked<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    if (this.busy.has(id)) throw new HubError("CONNECTION_BUSY");
+    this.busy.add(id);
+    try {
+      return await fn();
+    } finally {
+      this.busy.delete(id);
+    }
+  }
+  private async discoverCurrent(c: HubConnection): Promise<RemoteTool[]> {
+    const tools = this.vault.redact(await this.client(c).listTools());
+    for (const tool of tools) {
+      try {
+        this.ajv.compile(tool.inputSchema);
+      } catch {
+        throw new HubError("INVALID_TOOL_SCHEMA");
+      }
+    }
+    const fresh = this.connection(c.id);
+    fresh.tools = tools;
+    for (const [name, approval] of Object.entries(fresh.approvals))
+      if (!tools.some((t) => t.name === name && toolDigest(t) === approval.digest))
+        delete fresh.approvals[name];
+    this.store.put("connections", c.id, fresh);
+    return tools;
+  }
+  async discover(p: HubPrincipal, id: string): Promise<RemoteTool[]> {
+    return this.locked(id, async () => {
+      const c = this.connection(id);
+      this.manage(p, c);
+      if (!c.enabled || c.disconnected) throw new HubError("CONNECTION_DISABLED");
+      const tools = await this.discoverCurrent(c);
+      this.audit(p, id, "discovered");
+      return tools;
+    });
+  }
+  approve(
+    p: HubPrincipal,
+    id: string,
+    name: string,
+    expectedDigest: string,
+    cost: "non-billable" | "requires-approval",
+  ): void {
+    this.store.transaction(() => {
+      const c = this.connection(id);
+      this.manage(p, c);
+      // Cost classification is operator-only, never taken from untrusted MCP annotations.
+      if (!p.administrator) throw new HubError("TOOL_APPROVAL_ADMIN_REQUIRED");
+      const tool = c.tools.find((t) => t.name === name);
+      if (!tool || toolDigest(tool) !== expectedDigest) throw new HubError("TOOL_CHANGED");
+      c.approvals[name] = { digest: expectedDigest, cost };
+      this.store.put("connections", id, c);
+      this.audit(p, id, "tool_approved", { tool: name, digest: expectedDigest, cost });
+    });
+  }
+  async setState(
+    p: HubPrincipal,
+    id: string,
+    state: "enabled" | "disabled" | "disconnected",
+  ): Promise<void> {
+    const c = this.connection(id);
+    this.manage(p, c);
+    if (c.disconnected && state !== "disconnected")
+      throw new HubError("CREATE_NEW_CONNECTION_REQUIRED");
+    c.enabled = state === "enabled";
+    c.disconnected = state === "disconnected";
+    if (c.disconnected) {
+      c.approvals = {};
+      c.credentialRef = undefined;
+    }
+    this.store.transaction(() => {
+      this.store.put("connections", id, c);
+      this.audit(p, id, state);
+    });
+    const client = this.clients.get(id);
+    this.clients.delete(id);
+    if (client) await client.disconnect();
+  }
+  setGrants(p: HubPrincipal, id: string, users: string[], agents: string[]): void {
+    this.store.transaction(() => {
+      const c = this.connection(id);
+      this.manage(p, c);
+      c.users = [...users];
+      c.agents = [...agents];
+      this.store.put("connections", id, c);
+      this.audit(p, id, "grants_updated");
+    });
+  }
+  async invoke(
+    p: HubAgentBinding,
+    id: string,
+    name: string,
+    args: Record<string, unknown>,
+    expectedDigest?: string,
+    requestId?: string,
+  ): Promise<{ executionId: string; result: RemoteResult }> {
+    return this.locked(id, async () => {
+      let c = this.connection(id);
+      this.access(p, c);
+      // Rediscovery invalidates stale approvals before every invocation.
+      await this.discoverCurrent(c);
+      c = this.connection(id);
+      this.access(p, c);
+      const tool = c.tools.find((t) => t.name === name);
+      const approval = c.approvals[name];
+      if (!tool || !approval || approval.digest !== toolDigest(tool))
+        throw new HubError("TOOL_NOT_APPROVED");
+      if (expectedDigest && expectedDigest !== toolDigest(tool))
+        throw new HubError("REGISTERED_TOOL_CHANGED");
+      // Paid and unknown-cost tools remain denied until Projects' exact approval binding is integrated.
+      if (approval.cost !== "non-billable") throw new HubError("PAID_EXECUTION_NOT_AUTHORIZED");
+      if (!this.ajv.validate(tool.inputSchema, args)) throw new HubError("INVALID_TOOL_ARGUMENTS");
+      const executionId = requestId
+        ? createHash("sha256")
+            .update(JSON.stringify([p.tenantId, p.userId, p.agentRunId, id, name, requestId]))
+            .digest("hex")
+        : randomUUID();
+      const execution: HubExecution = {
+        id: executionId,
+        connectionId: id,
+        tenantId: p.tenantId,
+        userId: p.userId,
+        agentId: p.agentId,
+        tool: name,
+        argumentDigest: toolDigest(args as unknown as RemoteTool),
+        status: "dispatching",
+        startedAt: Date.now(),
+      };
+      this.store.transaction(() => {
+        if (this.store.get("executions", execution.id))
+          throw new HubError("DUPLICATE_EXECUTION_DO_NOT_REPLAY");
+        this.store.put("executions", execution.id, execution);
+        this.audit(p, id, "dispatching", { executionId: execution.id, tool: name });
+      });
+      try {
+        const result = this.vault.redact(await this.client(c).callTool(name, args));
+        execution.status = result.isError ? "failed" : "succeeded";
+        execution.finishedAt = Date.now();
+        this.store.transaction(() => {
+          this.store.put("executions", execution.id, execution);
+          this.audit(p, id, execution.status, { executionId: execution.id, tool: name });
+        });
+        return { executionId: execution.id, result };
+      } catch {
+        execution.status = "unknown";
+        execution.error = "REMOTE_OUTCOME_UNKNOWN";
+        execution.finishedAt = Date.now();
+        this.store.transaction(() => {
+          this.store.put("executions", execution.id, execution);
+          this.audit(p, id, "unknown", { executionId: execution.id, tool: name });
+        });
+        this.clients.delete(id);
+        throw new HubError("REMOTE_OUTCOME_UNKNOWN");
+      }
+    });
+  }
+  history(p: HubPrincipal, id: string): HubExecution[] {
+    const c = this.connection(id);
+    this.manage(p, c);
+    return this.store
+      .list<HubExecution>("executions")
+      .filter((e) => e.connectionId === id && e.tenantId === p.tenantId);
+  }
+  auditLog(p: HubPrincipal, id: string): unknown[] {
+    this.manage(p, this.connection(id));
+    return this.store.list<{ connectionId: string }>("audit").filter((e) => e.connectionId === id);
+  }
+  /** Call only during exclusive startup, not while another runtime owns this store. */
+  recoverInterrupted(): number {
+    return this.store.transaction(() => {
+      let count = 0;
+      for (const e of this.store.list<HubExecution>("executions"))
+        if (e.status === "dispatching") {
+          e.status = "unknown";
+          e.error = "PROCESS_INTERRUPTED";
+          this.store.put("executions", e.id, e);
+          count++;
+        }
+      return count;
+    });
+  }
+  toolsFor(binding: HubAgentBinding, id: string): ITool[] {
+    const p = Object.freeze({ ...binding });
+    const c = this.connection(id);
+    this.access(p, c);
+    return c.tools
+      .filter((t) => c.approvals[t.name]?.digest === toolDigest(t))
+      .map((t) => {
+        const name = `mcp_hub_${id.replace(/-/g, "")}_${createHash("sha256").update(t.name).digest("hex").slice(0, 16)}`;
+        const definition = {
+          name,
+          description: `[External MCP] ${t.description || t.name}`,
+          parameters: t.inputSchema,
+        };
+        return {
+          definition,
+          metadata: {
+            ...definition,
+            category: "mcp",
+            provider: "mcp",
+            riskTier: "TIER_2_EXEC" as const,
+            keywords: ["mcp", t.name],
+            version: "0.1.0",
+            isCore: false,
+          },
+          execute: async (args: Record<string, unknown>, ctx: ToolExecutionContext) => {
+            const started = Date.now();
+            const toolCallId =
+              typeof args._toolCallId === "string" ? args._toolCallId : randomUUID();
+            try {
+              if (
+                ctx.tenantId !== p.tenantId ||
+                ctx.userId !== p.userId ||
+                ctx.agentRunId !== p.agentRunId
+              )
+                throw new HubError("BOUND_PRINCIPAL_MISMATCH");
+              const clean = Object.fromEntries(
+                Object.entries(args).filter(
+                  ([key]) => key !== "_toolCallId" && key !== "_managedPids",
+                ),
+              );
+              const { executionId, result } = await this.invoke(
+                p,
+                id,
+                t.name,
+                clean,
+                toolDigest(t),
+                toolCallId,
+              );
+              return {
+                toolCallId,
+                name,
+                success: !result.isError,
+                output: JSON.stringify(result),
+                executionTimeMs: Date.now() - started,
+                metadata: { executionId, mcpResult: result },
+              };
+            } catch (e) {
+              return {
+                toolCallId,
+                name,
+                success: false,
+                output: "",
+                error: e instanceof HubError ? e.code : "HUB_EXECUTION_FAILED",
+                executionTimeMs: Date.now() - started,
+              };
+            }
+          },
+        };
+      });
+  }
+}

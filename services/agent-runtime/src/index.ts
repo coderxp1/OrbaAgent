@@ -42,3 +42,8 @@ export * from "./permissions.js";
 export * from "./router.js";
 export * from "./registry.js";
 export * from "./capabilities.js";
+
+export * from "./mcp/hub/http.js";
+export * from "./mcp/hub/store.js";
+export * from "./mcp/hub/hub.js";
+export * from "./mcp/hub/oauth.js";

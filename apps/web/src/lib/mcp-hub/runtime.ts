@@ -1,0 +1,142 @@
+import { constants, closeSync, fstatSync, openSync, readFileSync } from "node:fs";
+import { isAbsolute } from "node:path";
+import {
+  type HubCredential,
+  HubError,
+  HubOAuth,
+  type HubOAuthConfig,
+  type HubPrincipal,
+  HubStore,
+  HubVault,
+  McpHub,
+  StreamableMcpClient,
+  createPublicHttpsPost,
+} from "@orbaagent/agent-runtime";
+
+interface ProvisionedKey {
+  tenantId: string;
+  reference: string;
+  ownerId: string;
+  users?: string[];
+  keyFile: string;
+  header: HubCredential["header"];
+  audiences: string[];
+}
+interface HubConfig {
+  version: 1;
+  databaseFile: string;
+  encryptionKeyFile: string;
+  mcpEndpoints: string[];
+  oauthEndpoints: string[];
+  oauth: HubOAuthConfig[];
+  administrators: Array<{ tenantId: string; userId: string }>;
+  apiKeys?: ProvisionedKey[];
+}
+export interface WebHubRuntime {
+  hub: McpHub;
+  oauth: HubOAuth;
+  oauthConfigIds: string[];
+  principal: (tenantId: string, userId: string) => HubPrincipal;
+}
+const globalHub = globalThis as typeof globalThis & { orbaMcpHubRuntime?: WebHubRuntime };
+/** Secrets are read only from private operator-provisioned regular files, never HTTP bodies. */
+function privateFile(path: string): Buffer {
+  if (!isAbsolute(path)) throw new HubError("PRIVATE_ABSOLUTE_FILE_REQUIRED");
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const stat = fstatSync(fd);
+    if (
+      !stat.isFile() ||
+      stat.nlink !== 1 ||
+      stat.mode & 0o077 ||
+      stat.uid !== process.getuid?.() ||
+      stat.size > 1048576
+    )
+      throw new HubError("UNSAFE_CONFIGURATION_FILE");
+    return readFileSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+/** Feature-off by default. Deployment must use one process/worker per dedicated database. */
+export function getWebHubRuntime(): WebHubRuntime {
+  if (process.env.ORBA_MCP_HUB_ENABLED !== "true") throw new HubError("MCP_HUB_DISABLED");
+  if (globalHub.orbaMcpHubRuntime) return globalHub.orbaMcpHubRuntime;
+  if (process.env.ORBA_MCP_HUB_SINGLE_PROCESS !== "true" || !process.env.ORBA_MCP_HUB_CONFIG_FILE)
+    throw new HubError("MCP_HUB_CONFIGURATION_REQUIRED");
+  const config = JSON.parse(
+    privateFile(process.env.ORBA_MCP_HUB_CONFIG_FILE).toString("utf8"),
+  ) as HubConfig;
+  if (
+    config.version !== 1 ||
+    !Array.isArray(config.mcpEndpoints) ||
+    !config.mcpEndpoints.every((v) => typeof v === "string") ||
+    !Array.isArray(config.oauthEndpoints) ||
+    !Array.isArray(config.oauth) ||
+    !Array.isArray(config.administrators)
+  )
+    throw new HubError("INVALID_HUB_CONFIGURATION");
+  const key = privateFile(config.encryptionKeyFile);
+  if (key.length !== 32) {
+    key.fill(0);
+    throw new HubError("INVALID_ENCRYPTION_KEY");
+  }
+  let store: HubStore;
+  try {
+    store = new HubStore(config.databaseFile, key);
+  } finally {
+    key.fill(0);
+  }
+  try {
+    const vault = new HubVault(store);
+    for (const item of config.apiKeys || []) {
+      if (!item.audiences.length || item.audiences.some((v) => !config.mcpEndpoints.includes(v)))
+        throw new HubError("CREDENTIAL_AUDIENCE_NOT_APPROVED");
+      const bytes = privateFile(item.keyFile);
+      try {
+        vault.put(item.tenantId, item.reference, {
+          ownerId: item.ownerId,
+          users: item.users,
+          kind: "api-key",
+          header: item.header,
+          audiences: item.audiences,
+          secret: bytes.toString("utf8").trim(),
+        });
+      } finally {
+        bytes.fill(0);
+      }
+    }
+    const oauth = new HubOAuth(store, vault, config.oauth, [
+      ...config.mcpEndpoints,
+      ...config.oauthEndpoints,
+    ]);
+    const post = createPublicHttpsPost(config.mcpEndpoints);
+    const hub = new McpHub(
+      store,
+      vault,
+      config.mcpEndpoints,
+      (c) =>
+        new StreamableMcpClient(c.endpoint, post, async () =>
+          c.credentialRef ? oauth.headers(c.tenantId, c.credentialRef, c.endpoint) : {},
+        ),
+    );
+    hub.recoverInterrupted();
+    const value: WebHubRuntime = {
+      hub,
+      oauth,
+      oauthConfigIds: config.oauth.map((c) => c.id),
+      principal: (tenantId, userId) => ({
+        tenantId,
+        userId,
+        administrator: config.administrators.some(
+          (a) => a.tenantId === tenantId && a.userId === userId,
+        ),
+      }),
+    };
+    globalHub.orbaMcpHubRuntime = value;
+    return value;
+  } catch (error) {
+    store.close();
+    throw error;
+  }
+}
