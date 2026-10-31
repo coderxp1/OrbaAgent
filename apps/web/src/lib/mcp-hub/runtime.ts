@@ -1,6 +1,9 @@
 import { constants, closeSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import {
+  HEYGEN_HUB_ENDPOINT,
+  createHeyGenHubClient,
+  type HeyGenHubConfig,
   type HubCredential,
   HubError,
   HubOAuth,
@@ -31,6 +34,7 @@ interface HubConfig {
   oauth: HubOAuthConfig[];
   administrators: Array<{ tenantId: string; userId: string }>;
   apiKeys?: ProvisionedKey[];
+  heygen?: HeyGenHubConfig;
 }
 export interface WebHubRuntime {
   hub: McpHub;
@@ -111,14 +115,12 @@ export function getWebHubRuntime(): WebHubRuntime {
       ...config.oauthEndpoints,
     ]);
     const post = createPublicHttpsPost(config.mcpEndpoints);
-    const hub = new McpHub(
-      store,
-      vault,
-      config.mcpEndpoints,
-      (c) =>
-        new StreamableMcpClient(c.endpoint, post, async () =>
-          c.credentialRef ? oauth.headers(c.tenantId, c.credentialRef, c.endpoint) : {},
-        ),
+    const hub = new McpHub(store, vault, config.mcpEndpoints, (c) =>
+      c.endpoint === HEYGEN_HUB_ENDPOINT
+        ? createHeyGenHubClient(c, config.heygen, process.env.ORBA_HEYGEN_MCP_ENABLED === "true")
+        : new StreamableMcpClient(c.endpoint, post, async () =>
+            c.credentialRef ? oauth.headers(c.tenantId, c.credentialRef, c.endpoint) : {},
+          ),
     );
     hub.recoverInterrupted();
     const value: WebHubRuntime = {

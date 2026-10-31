@@ -47,3 +47,5 @@ export * from "./mcp/hub/http.js";
 export * from "./mcp/hub/store.js";
 export * from "./mcp/hub/hub.js";
 export * from "./mcp/hub/oauth.js";
+
+export * from "./mcp/hub/heygen.js";

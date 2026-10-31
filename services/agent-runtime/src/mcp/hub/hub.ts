@@ -285,6 +285,11 @@ export class McpHub {
       this.store.put("connections", id, c);
       this.audit(p, id, "grants_updated");
     });
+    // A provider transport may be bound to an exact agent identity. Recreate it
+    // after grant changes, rather than retaining a now-incompatible scoped session.
+    const client = this.clients.get(id);
+    this.clients.delete(id);
+    if (client) void client.disconnect().catch(() => undefined);
   }
   async invoke(
     p: HubAgentBinding,

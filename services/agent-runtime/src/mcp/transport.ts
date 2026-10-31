@@ -23,6 +23,8 @@ export interface McpServerConfig {
   env?: Record<string, string>;
   cwd?: string;
   shell?: boolean;
+  /** Trusted server configuration; legacy default remains 15 seconds. */
+  requestTimeoutMs?: number;
 }
 
 export class McpStdioClient {
@@ -34,7 +36,11 @@ export class McpStdioClient {
   > = new Map();
   private buffer = "";
 
-  constructor(public readonly config: McpServerConfig) {}
+  constructor(public readonly config: McpServerConfig) {
+    const timeout = config.requestTimeoutMs ?? 15000;
+    if (!Number.isInteger(timeout) || timeout < 1000 || timeout > 120000)
+      throw new Error("INVALID_MCP_TIMEOUT");
+  }
 
   public async connect(): Promise<void> {
     const secretManager = SecretManager.getInstance();
@@ -111,9 +117,9 @@ export class McpStdioClient {
       const timer = setTimeout(() => {
         if (this.pendingRequests.has(id)) {
           this.pendingRequests.delete(id);
-          reject(new Error(`MCP request '${method}' timed out after 15s.`));
+          reject(new Error(`MCP request '${method}' timed out.`));
         }
-      }, 15000);
+      }, this.config.requestTimeoutMs ?? 15000);
 
       this.pendingRequests.set(id, {
         resolve: (val) => {
