@@ -66,7 +66,12 @@ export function toolDigest(tool: RemoteTool): string {
 export class McpHub {
   private readonly clients = new Map<string, RemoteClient>();
   private readonly busy = new Set<string>();
-  private readonly ajv = new Ajv({ strict: false, allErrors: false, validateFormats: false });
+  private readonly ajv = new Ajv({
+    strict: false,
+    allErrors: false,
+    validateFormats: false,
+    ownProperties: true,
+  });
   constructor(
     private store: HubStore,
     private vault: HubVault,
@@ -188,10 +193,25 @@ export class McpHub {
     }
   }
   private async discoverCurrent(c: HubConnection): Promise<RemoteTool[]> {
-    const tools = this.vault.redact(await this.client(c).listTools());
+    let tools: RemoteTool[];
+    try {
+      tools = this.vault.redact(await this.client(c).listTools());
+    } catch (error) {
+      // Drop a stale/expired session. A later explicit request may reconnect;
+      // never retry discovery or a side-effecting invocation in this request.
+      const client = this.clients.get(c.id);
+      this.clients.delete(c.id);
+      if (client) await client.disconnect().catch(() => undefined);
+      throw error;
+    }
+    // Discovery creates fresh schema objects: do not retain them indefinitely in AJV.
+    this.ajv.removeSchema();
     for (const tool of tools) {
       try {
-        this.ajv.compile(tool.inputSchema);
+        if (tool.inputSchema.$async || Buffer.byteLength(JSON.stringify(tool.inputSchema)) > 65536)
+          throw new HubError("INVALID_TOOL_SCHEMA");
+        const validate = this.ajv.compile(tool.inputSchema);
+        if ("$async" in validate && validate.$async) throw new HubError("INVALID_TOOL_SCHEMA");
       } catch {
         throw new HubError("INVALID_TOOL_SCHEMA");
       }
@@ -277,6 +297,29 @@ export class McpHub {
     return this.locked(id, async () => {
       let c = this.connection(id);
       this.access(p, c);
+      // Snapshot before the first await: caller mutations must not change the
+      // arguments validated, digested, and ultimately dispatched.
+      try {
+        if (
+          !args ||
+          typeof args !== "object" ||
+          Array.isArray(args) ||
+          Object.keys(args).some((key) => key.startsWith("_"))
+        )
+          throw new HubError("INVALID_TOOL_ARGUMENTS");
+        const encoded = JSON.stringify(args);
+        if (Buffer.byteLength(encoded) > 1048576) throw new HubError("INVALID_TOOL_ARGUMENTS");
+        args = JSON.parse(encoded);
+        if (
+          !args ||
+          typeof args !== "object" ||
+          Array.isArray(args) ||
+          Object.keys(args).some((key) => key.startsWith("_"))
+        )
+          throw new HubError("INVALID_TOOL_ARGUMENTS");
+      } catch {
+        throw new HubError("INVALID_TOOL_ARGUMENTS");
+      }
       // Rediscovery invalidates stale approvals before every invocation.
       await this.discoverCurrent(c);
       c = this.connection(id);
@@ -289,7 +332,8 @@ export class McpHub {
         throw new HubError("REGISTERED_TOOL_CHANGED");
       // Paid and unknown-cost tools remain denied until Projects' exact approval binding is integrated.
       if (approval.cost !== "non-billable") throw new HubError("PAID_EXECUTION_NOT_AUTHORIZED");
-      if (!this.ajv.validate(tool.inputSchema, args)) throw new HubError("INVALID_TOOL_ARGUMENTS");
+      if (this.ajv.validate(tool.inputSchema, args) !== true)
+        throw new HubError("INVALID_TOOL_ARGUMENTS");
       const executionId = requestId
         ? createHash("sha256")
             .update(JSON.stringify([p.tenantId, p.userId, p.agentRunId, id, name, requestId]))

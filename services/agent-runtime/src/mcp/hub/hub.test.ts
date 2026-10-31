@@ -117,6 +117,67 @@ function fixture() {
   };
 }
 describe("MCP Hub security and execution", () => {
+  it("rejects asynchronous remote schemas before approval", async () => {
+    const f = fixture();
+    f.setTools([{ name: "echo", inputSchema: { type: "object", $async: true } }]);
+    await expect(f.hub.discover(principal, f.id)).rejects.toThrow("INVALID_TOOL_SCHEMA");
+    expect(f.calls).not.toContain("tools/call");
+  });
+  it("rejects oversized remote schemas before compilation", async () => {
+    const f = fixture();
+    f.setTools([{ name: "echo", inputSchema: { type: "object", description: "x".repeat(65537) } }]);
+    await expect(f.hub.discover(principal, f.id)).rejects.toThrow("INVALID_TOOL_SCHEMA");
+  });
+  it("rejects reserved direct-call arguments even for permissive schemas", async () => {
+    const f = fixture();
+    f.setTools([{ name: "echo", inputSchema: { type: "object" } }]);
+    await f.approve();
+    await expect(f.hub.invoke(binding, f.id, "echo", { _internal: true })).rejects.toThrow(
+      "INVALID_TOOL_ARGUMENTS",
+    );
+    expect(f.calls).not.toContain("tools/call");
+  });
+  it("rejects oversized arguments before recording a dispatch", async () => {
+    const f = fixture();
+    await f.approve();
+    await expect(
+      f.hub.invoke(binding, f.id, "echo", { text: "x".repeat(1048577) }),
+    ).rejects.toThrow("INVALID_TOOL_ARGUMENTS");
+    expect(f.hub.history(principal, f.id)).toHaveLength(0);
+    expect(f.calls).not.toContain("tools/call");
+  });
+
+  it("snapshots arguments before asynchronous discovery", async () => {
+    const f = fixture();
+    await f.approve();
+    const args = { text: "approved-original" };
+    const pending = f.hub.invoke(binding, f.id, "echo", args);
+    args.text = "modified-after-start";
+    const out = await pending;
+    expect(out.result.structuredContent?.echo).toBe("approved-original");
+  });
+  it("reconnects on a later explicit request after discovery loses its session", async () => {
+    const f = fixture();
+    let created = 0;
+    const disconnect = vi.fn(async () => undefined);
+    const hub = new McpHub(f.store, f.vault, [endpoint], () => {
+      const number = ++created;
+      return {
+        connect: async () => undefined,
+        disconnect,
+        listTools: async () => {
+          if (number === 1) throw new HubError("HTTP_404");
+          return [{ name: "echo", inputSchema: { type: "object" } }];
+        },
+        callTool: async () => ({ content: [] }),
+      };
+    });
+    await expect(hub.discover(principal, f.id)).rejects.toThrow("HTTP_404");
+    expect(created).toBe(1);
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    await expect(hub.discover(principal, f.id)).resolves.toHaveLength(1);
+    expect(created).toBe(2);
+  });
   it("initializes, authenticates, discovers and executes with structured output", async () => {
     const f = fixture();
     await f.approve();

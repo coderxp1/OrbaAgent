@@ -74,15 +74,57 @@ The lab video is **not yet imported into Orba Projects** and is not evidence of 
 1. Provider-approved access to hosted HeyGen/HyperFrames and secure reuse of the existing credential where supported.
 2. Live OAuth registration/consent/refresh acceptance and API-key acceptance for each provider that actually supports them.
 3. Production key rotation/backup/recovery and audit retention exercises. Exclusive database ownership and cross-process lock rejection are tested; multi-worker shared-store operation is deliberately unsupported.
-4. Browser acceptance of the new management UI; no browser test is claimed from typechecking.
+4. Production-stack browser acceptance remains required. The real React management component now passes functional Chromium acceptance with a fixture API; this is not deployed login/OAuth acceptance.
 5. Bind actual provider job submission, observation and artifacts to existing Projects approvals and durable dispatch/reconciliation contracts. Paid and unknown-cost invocations currently fail closed even if a generic tool execution is pre-approved.
 6. Remote session DELETE/revocation, IPv6-only providers, legacy HTTP+SSE, resource/prompt APIs, unsolicited server messages and dynamic OAuth registration are not currently supported. Disconnect removes the local connection's credential reference and approvals; shared vault material and remote grants are not globally revoked.
-7. No production Hub service or configuration has been activated. The development bridge explicitly reports deployment disabled; GPU administrative access was used only for the separate renderer lab.
+7. No production Hub service or configuration has been activated. The development bridge explicitly reports deployment disabled; GPU administrative access was used only for the separate renderer and OpenHands labs.
 
-OpenHands remains a separate evaluation: REST/WebSocket Agent Server and SDK APIs, MCP/OAuth via FastMCP, provider-compatible LLM APIs, GitHub workflows, and per-conversation Docker are documented. Default shared workspace mounts are not tenant isolation; default host-gateway access and the same-origin editor/session-key risk require explicit controls. No OpenHands process, host Docker socket, production workspace or GPU access was granted. A dedicated restricted container/VM PoC and model-quality/context-size evaluation remain pending.
+OpenHands remains a separate evaluation: REST/WebSocket Agent Server and SDK APIs, MCP/OAuth via FastMCP, provider-compatible LLM APIs, GitHub workflows, and per-conversation Docker are documented. Default shared workspace mounts are not tenant isolation; default host-gateway access and the same-origin editor/session-key risk require explicit controls. No host Docker socket, production workspace, or GPU access was granted to OpenHands. An isolated systemd PoC of Agent Server 1.59.0 now passes authentication and workspace shell checks (details below). Docker multi-tenant isolation and model-quality/context-size evaluation remain pending.
 
 ## Rollback
 
 The pre-change source checkpoint is `/tmp/orba-mcp-hub-rollback-76vl5otl`; it includes a verified restore rehearsal and an additional original chat-route copy. It is temporary source protection, not a database or infrastructure backup. All twelve ownership-held working-copy files remained byte-identical during verification. Preserve newer concurrent work: do not blindly restore an entire checkout or reset unrelated files.
 
 The lab uses only new application/state directories and transient units. No existing service needs to be restarted to disable it. Preserve outputs/provenance before removing the lab directories, and verify no lab process remains first. No installed host package needs removal because the Debian packages were only extracted into the lab sysroot.
+
+
+## Resumed implementation: verified 2026-10-31
+
+New work extends the pre-existing `2db3312` implementation; it does not replace it.
+
+- Reproduced four validation failures, then fixed asynchronous schema acceptance, oversized schema acceptance, reserved direct-call arguments, and oversized arguments before dispatch.
+- Snapshot arguments before asynchronous discovery to prevent caller mutation changing the dispatched request; restrict validation to own properties and require a synchronous true result.
+- Clear AJV's discovery cache to avoid indefinitely retaining fresh remote schema objects.
+- Drop failed discovery sessions; only a later explicit request reconnects. No automatic invocation replay.
+- Six new regression tests. Focused Hub/web suite: **60 passed, one opt-in live test skipped**. The live test was also run separately and passed: actual DeepWiki tools `ask_wiki_question`, `read_wiki_contents`, `read_wiki_structure`; only `read_wiki_structure` invoked, against public `OpenHands/OpenHands`. Execution `499985a8-6739-486c-9c24-52f015b65b68` succeeded with one content block.
+- Runtime build, web typecheck, and test typecheck passed.
+- Installed Playwright Chromium **153.0.8010.12**, revision **1243**, in the development account's browser cache. Missing Ubuntu libraries were downloaded and extracted, NOT installed as host packages, under `/tmp/orba-browser-libs-T87o`. Package checksums are in `packages.sha256`; only the test process receives `LD_LIBRARY_PATH`.
+- Full Vitest run with those libraries: **849 passed, two opt-in live tests skipped**, zero failures. Log: `/tmp/orba-suite-browser-vGa3.log`.
+- `infra/experiments/mcp-hub/browser-smoke.cjs`: actual React component rendered in Chromium, fixture API, mobile viewport. Create/discover/fingerprint approval/grants/disable/enable/history/disconnect/non-admin controls passed without browser errors. This is functional component acceptance, not production-stack or visual styling acceptance.
+
+Reproduce browser acceptance while the extracted libraries exist:
+
+```sh
+LD_LIBRARY_PATH=/tmp/orba-browser-libs-T87o/sysroot/usr/lib/x86_64-linux-gnu node infra/experiments/mcp-hub/browser-smoke.cjs
+LD_LIBRARY_PATH=/tmp/orba-browser-libs-T87o/sysroot/usr/lib/x86_64-linux-gnu pnpm exec vitest run
+```
+
+### Separate OpenHands lab
+
+GPU host only: `/opt/orba-openhands-lab` contains setup/probe/launcher/provenance; `/var/lib/orba-openhands-lab` contains a dedicated Python 3.12 venv, pinned package inventory and `acceptance.json`. Installed from PyPI: `openhands-agent-server`, `openhands-sdk`, `openhands-tools`, all **1.59.0**. No Docker daemon, production service, or GPU/model package was installed. The bootstrap pip wheel digest is recorded; host Python packages were not changed.
+
+`/opt/orba-openhands-lab/run-probe.sh` runs a transient systemd service with DynamicUser, private network/devices/tmp, protected home/system/process visibility, no capabilities, no privilege escalation, bounded CPU/memory/tasks/runtime. No production workspace or credential is passed in. The service exits after acceptance; no persistent listener remains.
+
+Actual Agent Server ASGI handlers were exercised through TestClient: missing and wrong session keys returned **401**, correct ephemeral session key returned **200**, and a shell command wrote/read `ORBA_OPENHANDS_ISOLATED_OK` inside the dedicated workspace. Tests asserted non-root execution, absent NVIDIA devices and Docker socket, blocked external TCP and unreachable host Ollama. No LLM calls occurred. This proves the isolated API/shell PoC, NOT an autonomous engineering task or multi-user Docker isolation.
+
+Installed OpenAPI exposed 148 paths, including MCP testing/OAuth/status/callback/settings and Git changes/diff/commits. These paths were inventoried, not all invoked. Current upstream reference commits (not claimed as wheel build provenance): Agent Canvas `80ddd49ef4fe6a58c1f8d5f9e9a8a5b2069c7262`; SDK `98de8bf3aca7e59eedebd7a97c423986ea1c4c05`. The wheel build commit has not been established. Agent Canvas's documented shared-origin editor/session-key risk and native host-access model still rule out unrestricted production deployment.
+
+### Infrastructure and remaining inputs
+
+The HyperFrames lab MP4 still matches SHA-256 `e8319949740a9d0348ec07e14aafdd202eb0bfbb3f44e042975d94f8cb3decd7`; its prior local vision inspection was read, not presented as a new render or new visual review. It remains outside Projects.
+
+GPU bridge tunnel and authenticated worker remained active with the same PIDs/start timestamps during this work. No bridge files, services, host packages, firewall, reverse proxy, or shared configuration were changed. Development gateway still reports production deployment disabled.
+
+Still required: provider-approved hosted access; existing HeyGen credential file/secret-manager reference (never paste a key); registered OAuth client/callback metadata; an accessible Orba deployment target plus verified tenant/user administrator identity. Real provider job/result contracts are needed before implementing and accepting their Projects dispatch, reconciliation and playable-artifact path. Paid/unknown-cost calls remain denied. Local HyperFrames-to-Projects integration is also unfinished; this lab is not a substitute for it.
+
+Current source rollback baseline is `/tmp/orba-hub-resume-wrm3ta5y`, verified before changes (20 files). The older checkpoint predates the Hub commit and must not be restored over current work. Temporary checkpoints are not production backup/recovery or key-rotation acceptance.
