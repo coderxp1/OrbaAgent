@@ -95,6 +95,9 @@ export class MediaImageGenerateTool implements ITool {
       "pass source_version_id (the orbaVersionId returned by an earlier call - preferred, keeps the version history) or image_url " +
       "(an /api/artifacts/... URL of an image already in the workspace). mode=upscale4k produces a true 4K (3840 px long side) diffusion upscale of an existing version. " +
       "Every result returns artifactUrl, orbaVersionId, parentVersionId and the lineage (version history). " +
+      "IMPORTANT: to change or upscale an image that was generated earlier in this conversation, call this tool again with " +
+      "mode=edit or mode=upscale4k and source_version_id set to that result's orbaVersionId (or image_url set to its /api/artifacts/... link). " +
+      "The GPU service already holds the image bytes - never ask the user to upload, attach or paste an image that was generated here. " +
       "Present the image to the user in markdown: ![Description](artifactUrl) and mention the version number so the user can keep editing.",
     parameters: {
       type: "object",
