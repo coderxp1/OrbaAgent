@@ -63,9 +63,29 @@ export async function loadAccount(client: SupabaseClient, user: User): Promise<S
       .eq("user_id", user.id)
       .maybeSingle(),
   ]);
-  const role: RoleId = isRoleId(profile?.role) ? profile.role : "user";
-  const plan = isPlanId(ent?.plan) && ent?.status !== "canceled" ? ent.plan : "free";
-  const source = ent?.source === "manual" || ent?.source === "billing" ? ent.source : "default";
+  // `app_metadata` is writable only through the service-role Admin API (never by
+  // the user), so it is a trustworthy mirror of role/plan. It is consulted only
+  // while the profile/entitlement rows are absent (e.g. schema not yet migrated).
+  const meta = (user.app_metadata ?? {}) as Record<string, unknown>;
+  const metaRole = profile ? undefined : meta.orba_role;
+  const metaPlan = ent ? undefined : meta.orba_plan;
+  const role: RoleId = isRoleId(profile?.role)
+    ? profile.role
+    : isRoleId(metaRole)
+      ? metaRole
+      : "user";
+  const plan =
+    isPlanId(ent?.plan) && ent?.status !== "canceled"
+      ? ent.plan
+      : isPlanId(metaPlan)
+        ? metaPlan
+        : "free";
+  const source =
+    ent?.source === "manual" || ent?.source === "billing"
+      ? ent.source
+      : metaPlan && plan !== "free"
+        ? "manual"
+        : "default";
   return {
     id: user.id,
     email: user.email ?? "",
