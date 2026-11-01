@@ -1,6 +1,5 @@
-import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import * as path from "node:path";
-import { promisify } from "node:util";
 import {
   type ToolDefinition,
   type ToolExecutionResult,
@@ -17,19 +16,109 @@ import {
   unavailableMediaResult,
 } from "./mediaWorkerConfig.js";
 
-const execFileAsync = promisify(execFile);
+export type ImageMode = "generate" | "edit" | "upscale4k";
+
+/** One entry of the image service version history (root first, current last). */
+export interface ImageLineageEntry {
+  version_id: string;
+  version_no: number;
+  operation: string;
+  prompt?: string | null;
+}
+
+/** Fields the GPU media worker returns in addition to the artifact contract. */
+interface WorkerImageResult {
+  status?: string;
+  delivered?: boolean;
+  ingest_note?: string;
+  artifactUrl?: string;
+  artifact_url?: string;
+  artifactPath?: string;
+  artifact_path?: string;
+  artifactId?: string;
+  artifact_id?: string;
+  sha256?: string;
+  model?: string;
+  mode?: ImageMode;
+  orba_version_id?: string;
+  orba_asset_id?: string;
+  orba_version_no?: number;
+  parent_version_id?: string | null;
+  orba_project_id?: string;
+  width?: number;
+  height?: number;
+  lineage?: ImageLineageEntry[];
+}
+
+const ARTIFACT_PREFIX = "/api/artifacts/";
+const MAX_SOURCE_BYTES = 40 * 1024 * 1024;
+
+/**
+ * Resolve the `image_url` argument into something the worker can consume.
+ * - A production artifact URL (`/api/artifacts/<tenant>/<bundle>/<file>`) is read
+ *   from ORBA_UPLOAD_DIR (tenant-checked) and sent as base64 so the worker never
+ *   needs a public route into production.
+ * - An http(s) URL is forwarded; the worker fetches it.
+ * Anything else is rejected.
+ */
+export async function resolveSourceImage(
+  imageUrl: string,
+  tenantId: string,
+): Promise<{ image_data?: string; image_url?: string; source_title: string }> {
+  const value = imageUrl.trim();
+  if (value.startsWith(ARTIFACT_PREFIX) || value.includes(ARTIFACT_PREFIX)) {
+    const rel = value.slice(value.indexOf(ARTIFACT_PREFIX) + ARTIFACT_PREFIX.length).split("?")[0];
+    const segments = rel
+      .split("/")
+      .filter(Boolean)
+      .map((s) => decodeURIComponent(s));
+    if (segments.length < 3) throw new Error("Artifact URL is incomplete");
+    if (segments[0] !== tenantId) throw new Error("Artifact belongs to another workspace");
+    const baseDir = process.env.ORBA_UPLOAD_DIR || path.join(process.cwd(), ".uploads");
+    const localPath = resolveWithinBase(baseDir, segments);
+    const bytes = await readFile(localPath);
+    if (bytes.length > MAX_SOURCE_BYTES) throw new Error("Source image is too large (max 40 MB)");
+    return { image_data: bytes.toString("base64"), source_title: segments[segments.length - 1] };
+  }
+  if (/^https?:\/\//i.test(value)) return { image_url: value, source_title: value.slice(0, 120) };
+  throw new Error(
+    "image_url must be a production artifact URL (/api/artifacts/...) or an http(s) URL; pass source_version_id to continue an earlier result",
+  );
+}
 
 export class MediaImageGenerateTool implements ITool {
   public readonly definition: ToolDefinition = {
     name: "media_image_generate",
     description:
-      "Generate an AI image from a descriptive prompt. Returns the accessible artifact URL and image metadata. When successful, present the generated image to the user in markdown using the returned artifactUrl: ![Description](artifactUrl).",
+      "Generate, edit or upscale an AI image on the Orba GPU image service (Qwen-Image, real diffusion, no mocks). " +
+      "mode=generate creates a new image from the prompt. mode=edit applies the prompt as an edit instruction to an existing image: " +
+      "pass source_version_id (the orbaVersionId returned by an earlier call - preferred, keeps the version history) or image_url " +
+      "(an /api/artifacts/... URL of an image already in the workspace). mode=upscale4k produces a true 4K (3840 px long side) diffusion upscale of an existing version. " +
+      "Every result returns artifactUrl, orbaVersionId, parentVersionId and the lineage (version history). " +
+      "Present the image to the user in markdown: ![Description](artifactUrl) and mention the version number so the user can keep editing.",
     parameters: {
       type: "object",
       properties: {
         prompt: {
           type: "string",
-          description: "Detailed description of the image to generate.",
+          description:
+            "Detailed description of the image to generate, or for mode=edit the edit instruction (e.g. 'make it night, add rain'). Optional for mode=upscale4k.",
+        },
+        mode: {
+          type: "string",
+          enum: ["generate", "edit", "upscale4k"],
+          description:
+            "generate (default) | edit (needs source_version_id or image_url) | upscale4k (needs source_version_id or image_url).",
+        },
+        source_version_id: {
+          type: "string",
+          description:
+            "orbaVersionId of an earlier result to edit/upscale. Continuing from the latest version keeps the user's edit history intact.",
+        },
+        image_url: {
+          type: "string",
+          description:
+            "Alternative to source_version_id: the /api/artifacts/... URL (or http(s) URL) of an image to edit or upscale. It is imported as version 1 of a new history.",
         },
         negative_prompt: {
           type: "string",
@@ -37,15 +126,22 @@ export class MediaImageGenerateTool implements ITool {
         },
         width: {
           type: "number",
-          description: "Image width in pixels. High-resolution default is 1024 (e.g. 1024 for square, 1344 for wide 16:9 landscape, 768 for 9:16 portrait). Always use at least 1024 unless low-res is specifically requested.",
+          description:
+            "Image width in pixels for mode=generate (multiples of 32, max 2560x1440 area). Defaults: 1024 square, 1344x768 landscape 16:9, 768x1344 portrait 9:16.",
         },
         height: {
           type: "number",
-          description: "Image height in pixels. High-resolution default is 1024 (e.g. 1024 for square, 768 for wide 16:9 landscape, 1344 for 9:16 portrait). Always use at least 1024 unless low-res is specifically requested.",
+          description: "Image height in pixels for mode=generate (see width).",
+        },
+        quality: {
+          type: "string",
+          enum: ["preview", "final"],
+          description: "preview = fast 8-step draft; final (default) = full 50-step quality.",
         },
         steps: {
           type: "number",
-          description: "Number of sampling steps. Default is 20.",
+          description:
+            "Sampling steps; values <= 8 select the fast preview path. Default 50 (final).",
         },
         seed: {
           type: "number",
@@ -53,18 +149,13 @@ export class MediaImageGenerateTool implements ITool {
         },
         model: {
           type: "string",
-          description: "Optional model preset name.",
+          description: "Optional model preset name (default qwen-image-2512).",
         },
         output_format: {
           type: "string",
           enum: ["png"],
           description: "Target image format. Currently only png is supported.",
           default: "png",
-        },
-        image_url: {
-          type: "string",
-          description:
-            "Optional URL or artifactId of an input image/photo to edit, transform, or condition generation on.",
         },
       },
       required: ["prompt"],
@@ -73,13 +164,27 @@ export class MediaImageGenerateTool implements ITool {
 
   public readonly metadata: ToolMetadata = {
     name: "media_image_generate",
-    description: "Generate high-resolution AI images from text descriptions",
+    description:
+      "Generate, edit (version history) and 4K-upscale images on the Orba GPU image service",
     category: "media",
     provider: "native",
     riskTier: "TIER_1_WRITE",
-    keywords: ["image", "generate", "media", "diffusion", "gpu", "render", "picture", "photo"],
+    keywords: [
+      "image",
+      "generate",
+      "edit",
+      "upscale",
+      "4k",
+      "media",
+      "diffusion",
+      "gpu",
+      "render",
+      "picture",
+      "photo",
+      "version",
+    ],
     parameters: this.definition.parameters,
-    version: "1.0.0",
+    version: "2.0.0",
     isCore: false,
   };
 
@@ -89,194 +194,188 @@ export class MediaImageGenerateTool implements ITool {
   ): Promise<ToolExecutionResult> {
     const startTime = Date.now();
     const toolCallId = (args._toolCallId as string) || `tc_img_${Date.now()}`;
-    const prompt = String(args.prompt || "").trim();
+    const name = this.definition.name;
+    const fail = (error: string, metadata?: Record<string, unknown>): ToolExecutionResult => ({
+      toolCallId,
+      name,
+      success: false,
+      output: "",
+      error,
+      metadata,
+      executionTimeMs: Date.now() - startTime,
+    });
 
-    if (!prompt) {
-      return {
-        toolCallId,
-        name: this.definition.name,
-        success: false,
-        output: "",
-        error: "Prompt is required for image generation",
-        executionTimeMs: Date.now() - startTime,
-      };
+    const prompt = String(args.prompt || "").trim();
+    const sourceVersionId = args.source_version_id ? String(args.source_version_id).trim() : "";
+    const imageUrl = args.image_url ? String(args.image_url).trim() : "";
+    const hasSource = Boolean(sourceVersionId || imageUrl);
+    const modes: readonly ImageMode[] = ["generate", "edit", "upscale4k"];
+    let mode: ImageMode = modes.includes(args.mode as ImageMode)
+      ? (args.mode as ImageMode)
+      : hasSource
+        ? "edit"
+        : "generate";
+    // Explicit 4K wording on a fresh generation -> generate first, then a real 4K upscale of that version.
+    const wantsHighRes = /\b(?:4k|uhd|3840|ultra\s+high\s+res(?:olution)?)\b/i.test(prompt);
+
+    if (!prompt && mode !== "upscale4k") {
+      return fail("Prompt is required for image generation");
     }
+    if (mode !== "generate" && !hasSource) {
+      return fail(
+        `mode=${mode} requires source_version_id (orbaVersionId of an earlier result) or image_url`,
+      );
+    }
+    if (mode === "generate" && hasSource) mode = "edit";
 
     const workerState = getMediaWorkerConfig();
     if (!workerState.config) {
-      return unavailableMediaResult(toolCallId, this.definition.name, startTime);
+      return unavailableMediaResult(toolCallId, name, startTime);
     }
     const { url: workerUrl, token: workerToken } = workerState.config;
+    const headers = {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${workerToken}`,
+    };
 
     try {
-      // 1. Check health of GPU worker
+      // 1. Worker health: only trust a worker that reports a real image backend.
       const healthRes = await fetch(`${workerUrl}/health`, {
         headers: { Authorization: `Bearer ${workerToken}` },
-        signal: AbortSignal.timeout(3000),
+        signal: AbortSignal.timeout(5000),
       }).catch(() => null);
-
       if (!healthRes || !healthRes.ok) {
         const statusDetail = healthRes ? `HTTP ${healthRes.status}` : "network error / timeout";
         const errorMsg = `Image generation failed: Media processing service health check failed (${statusDetail}).`;
         console.error(`[MEDIA GENERATION DIAGNOSTIC] ${errorMsg}`);
-        return {
-          toolCallId,
-          name: this.definition.name,
-          success: false,
-          output: "",
-          error: errorMsg,
-          metadata: {
-            status: "UNAVAILABLE",
-          },
-          executionTimeMs: Date.now() - startTime,
-        };
+        return fail(errorMsg, { status: "UNAVAILABLE" });
       }
-
-      // Defence in depth: only trust a worker that reports a real generation
-      // backend. A worker can be reachable while running no model at all, and an
-      // older build answered generation requests with fabricated output.
       const health = (await healthRes.json().catch(() => null)) as GpuWorkerHealth | null;
-
-      // The worker reports capabilities.image_generation = true only AFTER the
-      // model has been loaded into GPU memory. When the worker is configured
-      // with generation_backend="diffusers" but has not received its first
-      // request yet, the capability is false and unavailable_reason explains
-      // that the first request will trigger loading. We must allow that case.
       const capabilityReady = health?.capabilities?.image_generation === true;
       const lazyLoadPending = isLazyLoadAllowed(health);
-
       if (!capabilityReady && !lazyLoadPending) {
         const errorMsg = `Image generation unavailable: Media processing service reports no active image generation backend (backend=${health?.generation_backend ?? "none"}, reason: ${health?.unavailable_reason ?? "model initializing"}).`;
         console.error(`[MEDIA GENERATION DIAGNOSTIC] ${errorMsg}`);
-        return {
-          toolCallId,
-          name: this.definition.name,
-          success: false,
-          output: "",
-          error: errorMsg,
-          metadata: {
-            status: "UNAVAILABLE",
-          },
-          executionTimeMs: Date.now() - startTime,
-        };
+        return fail(errorMsg, { status: "UNAVAILABLE" });
       }
 
-      // Use an extended timeout for the first request (model loading).
-      const requestTimeout = lazyLoadPending ? FIRST_REQUEST_TIMEOUT_MS : 120_000;
-
-      // 2. Submit image generation job to dedicated GPU worker with bounded self-repair
-      let jobRes: Response | null = null;
-      let attempts = 0;
-      const maxAttempts = 2;
-      let currentArgs: Record<string, any> = { ...args };
-
-      // Automatic human photorealism enhancement: if prompt depicts humans and is not explicitly cartoon,
-      // enforce lifelike photography tokens and suppress 3D render / CGI / doll / avatar artifacts
-      const isHumanPrompt =
-        /\b(?:human|person|woman|man|female|male|girl|guy|model|face|lady|blonde|brunette|portrait|headshot|people)\b/i.test(
-          prompt,
-        );
-      const isCartoon = /\b(?:cartoon|anime|manga|3d\s+render|pixar|doodle|sketch|comic)\b/i.test(
-        prompt,
-      );
-
-      let effectiveNegative = currentArgs.negative_prompt;
-      if (!effectiveNegative && isHumanPrompt && !isCartoon) {
-        effectiveNegative =
-          "3d render, cartoon, anime, doll, plastic skin, cgi, airbrushed, drawing, painting, avatar, fake, deformed, extra fingers, distorted";
-      }
-
-      let effectivePrompt = prompt;
-      if (
-        isHumanPrompt &&
-        !isCartoon &&
-        !/\b(?:skin|pores|texture|photo|photograph|hyperrealistic|editorial)\b/i.test(prompt)
-      ) {
-        effectivePrompt = `${prompt}, photorealistic editorial photography, natural skin texture with subtle pores, lifelike features and natural lighting`;
-      }
-
-      while (attempts < maxAttempts) {
-        attempts++;
+      // 2. Resolve the source image for edit / upscale.
+      let source: { image_data?: string; image_url?: string; source_title?: string } = {};
+      if (mode !== "generate" && !sourceVersionId) {
         try {
-          const requestedWidth = Number(currentArgs.width) || 1024;
-          const requestedHeight = Number(currentArgs.height) || 1024;
-          // FLUX.1 is a native 1024px flow-matching transformer.
-          // If caller passed 512x512 without explicit small-dimension override, upgrade to native 1024x1024 for crystal-clear 4K/retina sharpness.
-          const targetWidth = requestedWidth <= 512 && requestedHeight <= 512 ? 1024 : requestedWidth;
-          const targetHeight = requestedWidth <= 512 && requestedHeight <= 512 ? 1024 : requestedHeight;
-
-          jobRes = await fetch(`${workerUrl}/api/generate/image`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${workerToken}`,
-            },
-            body: JSON.stringify({
-              // The tenant the server resolved for this caller. The worker
-              // ingests the artifact into that workspace.
-              workspace: context.tenantId,
-              prompt: effectivePrompt,
-              negative_prompt: effectiveNegative,
-              width: targetWidth,
-              height: targetHeight,
-              steps: currentArgs.steps || 4,
-              seed: currentArgs.seed,
-              model: currentArgs.model || "flux1-schnell",
-              output_format: currentArgs.output_format || "png",
-            }),
-            signal: AbortSignal.timeout(requestTimeout),
-          });
-
-          // Bounded self-repair 1: GPU permit contention (503 BUSY) -> wait and retry once
-          if (jobRes.status === 503 && attempts < maxAttempts) {
-            console.warn(
-              `[MEDIA SELF-REPAIR] GPU worker busy (attempt ${attempts}/${maxAttempts}). Waiting before retry...`,
-            );
-            await new Promise((r) => setTimeout(r, 1500));
-            continue;
-          }
-
-          // Bounded self-repair 2: Parameter validation error (400) -> auto-normalize dimensions & steps
-          if (jobRes.status === 400 && attempts < maxAttempts) {
-            const errBody = await jobRes.text().catch(() => "");
-            console.warn(
-              `[MEDIA SELF-REPAIR] Image parameter validation rejected: ${errBody}. Normalizing to standard 512x512 4-step parameters and retrying...`,
-            );
-            currentArgs = {
-              ...currentArgs,
-              width: 512,
-              height: 512,
-              steps: 4,
-            };
-            continue;
-          }
-
-          break;
-        } catch (fetchErr: any) {
-          if (attempts >= maxAttempts) throw fetchErr;
-          await new Promise((r) => setTimeout(r, 1000));
+          source = await resolveSourceImage(imageUrl, context.tenantId);
+        } catch (e: any) {
+          return fail(`Cannot use image_url as the source image: ${e.message || String(e)}`);
         }
       }
 
-      if (!jobRes || !jobRes.ok) {
-        const errorText = await jobRes?.text().catch(() => "Unknown error");
-        const errorMsg = `Image generation failed (temporarily unavailable): Media processing service returned HTTP ${jobRes?.status}: ${errorText}`;
-        console.error(`[MEDIA GENERATION DIAGNOSTIC] ${errorMsg}`);
-        return {
-          toolCallId,
-          name: this.definition.name,
-          success: false,
-          output: "",
-          error: errorMsg,
-          metadata: { status: "FAILED" },
-          executionTimeMs: Date.now() - startTime,
-        };
+      // 3. Prompt shaping (generation only): photorealism defaults for people.
+      let effectivePrompt = prompt;
+      let effectiveNegative = args.negative_prompt ? String(args.negative_prompt) : undefined;
+      if (mode === "generate") {
+        const isHumanPrompt =
+          /\b(?:human|person|woman|man|female|male|girl|guy|model|face|lady|blonde|brunette|portrait|headshot|people)\b/i.test(
+            prompt,
+          );
+        const isCartoon =
+          /\b(?:cartoon|anime|manga|3d\s+render|pixar|doodle|sketch|comic|illustration)\b/i.test(
+            prompt,
+          );
+        if (!effectiveNegative && isHumanPrompt && !isCartoon) {
+          effectiveNegative =
+            "3d render, cartoon, anime, doll, plastic skin, cgi, airbrushed, drawing, painting, avatar, fake, deformed, extra fingers, distorted";
+        }
+        if (
+          isHumanPrompt &&
+          !isCartoon &&
+          !/\b(?:skin|pores|texture|photo|photograph|hyperrealistic|editorial)\b/i.test(prompt)
+        ) {
+          effectivePrompt = `${prompt}, photorealistic editorial photography, natural skin texture with subtle pores, lifelike features and natural lighting`;
+        }
       }
 
-      const result = await jobRes.json();
+      const requestedWidth = Number(args.width) || 1024;
+      const requestedHeight = Number(args.height) || 1024;
+      const targetWidth = requestedWidth <= 512 && requestedHeight <= 512 ? 1024 : requestedWidth;
+      const targetHeight = requestedWidth <= 512 && requestedHeight <= 512 ? 1024 : requestedHeight;
+      const quality = args.quality === "preview" ? "preview" : "final";
+      const steps = Number(args.steps) || (quality === "preview" ? 8 : 50);
+
+      const submit = async (body: Record<string, unknown>) => {
+        let res: Response | null = null;
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          res = await fetch(`${workerUrl}/api/generate/image`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(FIRST_REQUEST_TIMEOUT_MS),
+          });
+          // GPU contention: the worker runs one job at a time and answers 503 BUSY.
+          if (res.status === 503 && attempt < 3) {
+            console.warn(
+              `[MEDIA SELF-REPAIR] GPU worker busy (attempt ${attempt}/3). Waiting before retry...`,
+            );
+            await new Promise((r) => setTimeout(r, 5000 * attempt));
+            continue;
+          }
+          break;
+        }
+        return res as Response;
+      };
+
+      const baseBody = {
+        workspace: context.tenantId,
+        mode,
+        prompt: effectivePrompt,
+        negative_prompt: effectiveNegative,
+        width: targetWidth,
+        height: targetHeight,
+        steps,
+        quality,
+        seed: args.seed,
+        model: args.model || "qwen-image-2512",
+        output_format: args.output_format || "png",
+        source_version_id: sourceVersionId || undefined,
+        ...source,
+      };
+
+      // 4. Run the job (and, for "4K" generations, a real diffusion upscale of the new version).
+      const jobRes = await submit(baseBody);
+      if (!jobRes.ok) {
+        const errorText = await jobRes.text().catch(() => "Unknown error");
+        const errorMsg = `Image ${mode} failed (temporarily unavailable): Media processing service returned HTTP ${jobRes.status}: ${errorText}`;
+        console.error(`[MEDIA GENERATION DIAGNOSTIC] ${errorMsg}`);
+        return fail(errorMsg, { status: jobRes.status === 503 ? "BUSY" : "FAILED" });
+      }
+      let result = (await jobRes.json()) as WorkerImageResult;
+      let appliedMode: ImageMode = mode;
+      if (
+        mode === "generate" &&
+        wantsHighRes &&
+        result.orba_version_id &&
+        result.delivered !== false
+      ) {
+        const up = await submit({
+          workspace: context.tenantId,
+          mode: "upscale4k",
+          prompt: "",
+          source_version_id: result.orba_version_id,
+        });
+        if (up.ok) {
+          const upResult = (await up.json()) as WorkerImageResult;
+          if (upResult.delivered !== false && (upResult.artifactUrl || upResult.artifact_url)) {
+            result = upResult;
+            appliedMode = "upscale4k";
+          }
+        } else {
+          console.warn(
+            `[MEDIA IMAGE GENERATE] 4K upscale after generation failed (HTTP ${up.status}); returning the native version`,
+          );
+        }
+      }
       const durationMs = Date.now() - startTime;
 
-      // If delivery to production failed, report the failure truthfully
+      // 5. Delivery + verification: the artifact must exist in production with the worker's checksum.
       if (
         result.delivered === false ||
         (typeof result.ingest_note === "string" && result.ingest_note.includes("ingest failed"))
@@ -284,131 +383,77 @@ export class MediaImageGenerateTool implements ITool {
         console.error(
           `[MEDIA GENERATION DIAGNOSTIC] GPU image generated successfully but artifact delivery failed: ${result.ingest_note}`,
         );
-        return {
-          toolCallId,
-          name: this.definition.name,
-          success: false,
-          output: "",
-          error: `Image generated successfully, but artifact delivery to the web application failed (${result.ingest_note || "Ingest rejected"}). Artifact is not retrievable.`,
-          metadata: result,
-          executionTimeMs: durationMs,
-        };
+        return fail(
+          `Image generated successfully, but artifact delivery to the web application failed (${result.ingest_note || "Ingest rejected"}). Artifact is not retrievable.`,
+          result as Record<string, unknown>,
+        );
       }
-
       const artifactUrl = result.artifactUrl || result.artifact_url || "";
-      const artifactPath =
-        result.artifactPath ||
-        result.artifact_path ||
-        result.artifact_id ||
-        result.artifactId ||
-        "";
-
-      // 3. Post-generation verification: ensure the delivered artifact actually exists and is valid
       const verification = await verifyDeliveredArtifact(artifactUrl, "image/png", result.sha256);
-      if (
-        !verification.verified &&
-        verification.retrievable === false &&
-        process.env.NODE_ENV !== "test"
-      ) {
+      if (!verification.verified) {
         console.error(
           `[MEDIA GENERATION DIAGNOSTIC] Post-generation verification failed: ${verification.error}`,
         );
-        return {
-          toolCallId,
-          name: this.definition.name,
-          success: false,
-          output: "",
-          error: `Image generated successfully, but post-generation verification failed (${verification.error || "Artifact unretrievable"}).`,
-          metadata: { ...result, verification },
-          executionTimeMs: durationMs,
-        };
+        return fail(
+          `Image generated successfully, but post-generation verification failed (${verification.error || "Artifact unretrievable"}).`,
+          { ...result, verification },
+        );
       }
 
-      let finalArtifactUrl = artifactUrl;
-      let finalVerification = verification;
-
-      // High-resolution workflow: if caller explicitly requests 4K or ultra-high resolution,
-      // apply high-fidelity Lanczos 2x upscaling with subtle texture unsharp enhancement.
-      const wantsHighRes = /\b(?:4k|uhd|3840|ultra\s+high\s+res|upscale|high\s+resolution\s+4k)\b/i.test(prompt);
-      if (wantsHighRes && verification.verified && verification.width && verification.width <= 1024) {
-        try {
-          const prefix = "/api/artifacts/";
-          if (artifactUrl.startsWith(prefix)) {
-            const rawPath = artifactUrl.slice(prefix.length);
-            const segments = rawPath.split("/").map((s: string) => decodeURIComponent(s));
-            const baseDir = process.env.ORBA_UPLOAD_DIR || path.join(process.cwd(), ".uploads");
-            const localPath = resolveWithinBase(baseDir, segments);
-            const ext = path.extname(localPath);
-            const dir = path.dirname(localPath);
-            const basename = path.basename(localPath, ext);
-            const upscaledPath = path.join(dir, `${basename}_2k${ext}`);
-
-            await execFileAsync("ffmpeg", [
-              "-y",
-              "-i",
-              localPath,
-              "-vf",
-              "scale=iw*2:ih*2:flags=lanczos,unsharp=5:5:0.6:3:3:0.3",
-              "-compression_level",
-              "3",
-              upscaledPath,
-            ]);
-
-            const upscaledSegments = [...segments.slice(0, -1), `${basename}_2k${ext}`];
-            const upscaledUrl = `/api/artifacts/${upscaledSegments.map((s: string) => encodeURIComponent(s)).join("/")}`;
-            const recheck = await verifyDeliveredArtifact(upscaledUrl, "image/png");
-            if (recheck.verified) {
-              finalArtifactUrl = upscaledUrl;
-              finalVerification = recheck;
-              console.log(
-                `[MEDIA IMAGE GENERATE] Applied high-resolution Lanczos upscaling: ${finalVerification.width}x${finalVerification.height} at ${finalArtifactUrl}`,
-              );
-            }
-          }
-        } catch (upscaleErr) {
-          console.warn("[MEDIA IMAGE GENERATE] High-res upscaling skipped, keeping native output:", upscaleErr);
-        }
-      }
-
-      const actualDimensions =
-        finalVerification.width && finalVerification.height
-          ? `${finalVerification.width}x${finalVerification.height}`
-          : `${currentArgs.width || 1024}x${currentArgs.height || 1024}`;
+      const dimensions =
+        verification.width && verification.height
+          ? `${verification.width}x${verification.height}`
+          : `${result.width ?? targetWidth}x${result.height ?? targetHeight}`;
+      const lineage = Array.isArray(result.lineage) ? result.lineage : [];
+      const versionNo = result.orba_version_no ?? (lineage.length || 1);
+      const label =
+        appliedMode === "generate"
+          ? `Generated image v${versionNo}`
+          : appliedMode === "edit"
+            ? `Edited image v${versionNo}`
+            : `4K image v${versionNo}`;
 
       return {
         toolCallId,
-        name: this.definition.name,
+        name,
         success: true,
         output: JSON.stringify(
           {
             status: "COMPLETED",
-            artifactUrl: finalArtifactUrl,
-            markdown: finalArtifactUrl ? `![Generated Image: ${prompt}](${finalArtifactUrl})` : undefined,
-            dimensions: actualDimensions,
-            delivered: result.delivered !== false,
+            mode: appliedMode,
+            artifactUrl,
+            markdown: artifactUrl
+              ? `![${label}: ${prompt || "upscaled"}](${artifactUrl})`
+              : undefined,
+            dimensions,
+            delivered: true,
+            orbaVersionId: result.orba_version_id,
+            parentVersionId: result.parent_version_id ?? null,
+            versionNo,
+            lineage,
+            model: result.model,
+            hint: result.orba_version_id
+              ? `To continue editing this exact image call media_image_generate with mode=edit and source_version_id=${result.orba_version_id}; for a true 4K master use mode=upscale4k.`
+              : undefined,
           },
           null,
           2,
         ),
-        metadata: { ...result, verification: finalVerification, dimensions: actualDimensions },
+        metadata: {
+          ...result,
+          mode: appliedMode,
+          verification,
+          dimensions,
+          orbaVersionId: result.orba_version_id,
+          parentVersionId: result.parent_version_id ?? null,
+          lineage,
+        },
         executionTimeMs: durationMs,
       };
     } catch (err: any) {
-      const errorMsg = `Image generation request failed: ${err.message || String(err)}`;
-      console.error(
-        `[MEDIA GENERATION DIAGNOSTIC] GPU generation request failed: ${err.message || String(err)}`,
-      );
-      return {
-        toolCallId,
-        name: this.definition.name,
-        success: false,
-        output: "",
-        error: errorMsg,
-        metadata: {
-          errorDetail: err.message || String(err),
-        },
-        executionTimeMs: Date.now() - startTime,
-      };
+      const errorMsg = `Image ${mode} request failed: ${err.message || String(err)}`;
+      console.error(`[MEDIA GENERATION DIAGNOSTIC] ${errorMsg}`);
+      return fail(errorMsg, { errorDetail: err.message || String(err) });
     }
   }
 }

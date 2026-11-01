@@ -11,10 +11,8 @@ import {
   resolveWithinBase,
 } from "@orbaagent/shared";
 import type { ITool, ToolExecutionContext } from "./base.js";
-import {
-  verifyDeliveredArtifact,
-  verifyDeliveredVideoArtifact,
-} from "./mediaVerification.js";
+import { finalizeVideoWithAudio, isExplicitlySilent } from "./mediaAudioPipeline.js";
+import { verifyDeliveredArtifact, verifyDeliveredVideoArtifact } from "./mediaVerification.js";
 import {
   FIRST_REQUEST_TIMEOUT_MS,
   type GpuWorkerHealth,
@@ -22,10 +20,6 @@ import {
   isLazyLoadAllowed,
   unavailableMediaResult,
 } from "./mediaWorkerConfig.js";
-import {
-  finalizeVideoWithAudio,
-  isExplicitlySilent,
-} from "./mediaAudioPipeline.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -45,7 +39,7 @@ export class MediaVideoGenerateTool implements ITool {
   public readonly definition: ToolDefinition = {
     name: "media_video_generate",
     description:
-      "Generate an AI video from a descriptive prompt. Returns accessible artifact URL and video metadata. When successful, present the generated video to the user using the returned artifactUrl: [View Video](artifactUrl).",
+      "Generate an AI video (real Wan 2.2 / LTX-2.3 inference on the Orba GPU worker, 1-10 s per clip, text-to-video or image-to-video) from a descriptive prompt. Returns accessible artifact URL and video metadata. When successful, present the generated video to the user using the returned artifactUrl: [View Video](artifactUrl).",
     parameters: {
       type: "object",
       properties: {
@@ -75,7 +69,8 @@ export class MediaVideoGenerateTool implements ITool {
         },
         model: {
           type: "string",
-          description: "Optional model preset name.",
+          description:
+            "Optional model preset on the Orba GPU worker: 'wan2.2-t2v-14b' (default; Wan 2.2 14B, 16 fps, text- or image-to-video) or 'ltx-2.3-22b-distilled' (LTX-2.3, 24 fps, generates its own audio track). Use ltx-2.3 only when the user asks for it.",
         },
         logo_url: {
           type: "string",
@@ -94,7 +89,8 @@ export class MediaVideoGenerateTool implements ITool {
         },
         silent: {
           type: "boolean",
-          description: "Optional flag to produce a silent video without background ambience or music.",
+          description:
+            "Optional flag to produce a silent video without background ambience or music.",
         },
       },
       required: ["prompt"],
@@ -138,8 +134,8 @@ export class MediaVideoGenerateTool implements ITool {
     let jobRes: Response | null = null;
 
     // Always guarantee that dimensions sent to the backend are multiples of 16
-    let safeWidth = Math.max(256, Math.min(1920, Math.round(clipParams.width / 16) * 16));
-    let safeHeight = Math.max(256, Math.min(1920, Math.round(clipParams.height / 16) * 16));
+    const safeWidth = Math.max(256, Math.min(1920, Math.round(clipParams.width / 16) * 16));
+    const safeHeight = Math.max(256, Math.min(1920, Math.round(clipParams.height / 16) * 16));
 
     let current = {
       ...clipParams,
@@ -187,7 +183,11 @@ export class MediaVideoGenerateTool implements ITool {
               const hData = await hRes.json();
               const activeJob = hData?.active_job;
               // If active job has stalled (no heartbeat for > 60s or elapsed > 500s without recent progress), trigger a reset
-              if (activeJob && (activeJob.last_heartbeat_ago > 60 || (activeJob.last_heartbeat_ago > 30 && activeJob.elapsed_seconds > 500))) {
+              if (
+                activeJob &&
+                (activeJob.last_heartbeat_ago > 60 ||
+                  (activeJob.last_heartbeat_ago > 30 && activeJob.elapsed_seconds > 500))
+              ) {
                 console.warn(
                   `[MEDIA RECOVERY] Stale job detected (${activeJob.job_id}, silent ${activeJob.last_heartbeat_ago}s). Resetting worker limiter...`,
                 );
@@ -357,7 +357,7 @@ export class MediaVideoGenerateTool implements ITool {
 
     // Search for the filename anywhere in baseDir if it's a simple name like "KuikChat_Logo.png"
     const simpleName = path.basename(artifactUrl);
-    if (simpleName && simpleName.includes(".")) {
+    if (simpleName?.includes(".")) {
       try {
         const entries = await fs.readdir(baseDir, { recursive: true });
         for (const entry of entries) {
@@ -397,8 +397,6 @@ export class MediaVideoGenerateTool implements ITool {
     await fs.writeFile(tmpDest, buf);
     return tmpDest;
   }
-
-
 
   async execute(
     args: Record<string, unknown>,
@@ -475,7 +473,9 @@ export class MediaVideoGenerateTool implements ITool {
       const orientation = String(args.orientation || "").toLowerCase();
       const isVertical =
         orientation === "vertical" ||
-        /\b(?:vertical|portrait|vertikal|hochformat|9:16|9\/16|tiktok|reels?|shorts?)\b/i.test(prompt);
+        /\b(?:vertical|portrait|vertikal|hochformat|9:16|9\/16|tiktok|reels?|shorts?)\b/i.test(
+          prompt,
+        );
       const requestedDuration = Math.min(30, Math.max(1, Number(args.duration_seconds) || 5));
 
       // Calculate target dimensions and worker model dimensions.
@@ -502,15 +502,16 @@ export class MediaVideoGenerateTool implements ITool {
       }
 
       const fps = Number(args.fps) || 16;
-      const isCartoonPrompt = /\b(?:cartoon|dibujo|dibujos\s+animados|animaci[oó]n|anime|manga|pixar|doodle|sketch)\b/i.test(
-        prompt,
-      );
+      const isCartoonPrompt =
+        /\b(?:cartoon|dibujo|dibujos\s+animados|animaci[oó]n|anime|manga|pixar|doodle|sketch)\b/i.test(
+          prompt,
+        );
       const negative_prompt = args.negative_prompt
         ? String(args.negative_prompt)
         : isCartoonPrompt
           ? "photorealistic, hyperrealistic, deformed, blurry"
           : "cartoon, anime, 3d render, cgi, blurry, distorted, doodle, sketch, low quality, deformed, artificial";
-      const model = args.model ? String(args.model) : "kandinsky-6.0";
+      const model = args.model ? String(args.model) : "wan2.2-t2v-14b";
 
       let finalArtifactUrl = "";
       let finalSha256: string | undefined;
@@ -521,7 +522,12 @@ export class MediaVideoGenerateTool implements ITool {
       let inputImageUrl: string | undefined = args.image_url ? String(args.image_url) : undefined;
       let logoArtifactUrl: string | undefined = args.logo_url ? String(args.logo_url) : undefined;
 
-      if (!inputImageUrl && !logoArtifactUrl && context?.attachments && context.attachments.length > 0) {
+      if (
+        !inputImageUrl &&
+        !logoArtifactUrl &&
+        context?.attachments &&
+        context.attachments.length > 0
+      ) {
         const imageAtt = context.attachments.find(
           (a) =>
             a.type?.startsWith("image/") ||
@@ -536,9 +542,7 @@ export class MediaVideoGenerateTool implements ITool {
           } else if (imageAtt.artifactId || (imageAtt as any).id) {
             const rawId = imageAtt.artifactId || (imageAtt as any).id;
             try {
-              const decoded = JSON.parse(
-                Buffer.from(rawId, "base64url").toString("utf-8"),
-              );
+              const decoded = JSON.parse(Buffer.from(rawId, "base64url").toString("utf-8"));
               resolvedAttUrl = `/api/artifacts/${encodeURIComponent(decoded.w)}/${encodeURIComponent(decoded.b)}/${encodeURIComponent(decoded.p)}`;
             } catch {
               resolvedAttUrl = rawId;
@@ -547,7 +551,8 @@ export class MediaVideoGenerateTool implements ITool {
             resolvedAttUrl = imageAtt.name;
           }
 
-          const isLogo = /logo/i.test(imageAtt.name || "") || /\b(logo|brand|brandmark)\b/i.test(prompt);
+          const isLogo =
+            /logo/i.test(imageAtt.name || "") || /\b(logo|brand|brandmark)\b/i.test(prompt);
           if (isLogo) {
             logoArtifactUrl = resolvedAttUrl;
           } else {
@@ -586,9 +591,9 @@ export class MediaVideoGenerateTool implements ITool {
       }
 
       const isImageToVideo = Boolean(inputImageData);
-      const chosenModel = model && model !== "kandinsky-6.0" ? model : "Lightricks/LTX-Video";
+      const chosenModel = model && model !== "kandinsky-6.0" ? model : "wan2.2-t2v-14b";
 
-      const baseDuration = Math.min(requestedDuration, 5);
+      const baseDuration = Math.min(requestedDuration, 10);
       console.log(
         `[MEDIA VIDEO GENERATE] Dispatching genuine ${isImageToVideo ? "Image-to-Video" : "Text-to-Video"} inference (model: ${chosenModel}, duration: ${baseDuration}s, ${width}x${height}, silent: ${isSilent})...`,
       );
@@ -630,87 +635,95 @@ export class MediaVideoGenerateTool implements ITool {
         identityPreserved: isImageToVideo,
       };
 
-      // Complete audiovisual assembly (environmental ambience, cinematic music, branding, duration synchronization)
-      if (clip.artifactUrl) {
-          const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "orba-vid-final-"));
-          try {
-            const tmpVid = path.join(tmpDir, "raw_clip.mp4");
-            const resolvedVid = await this.resolveOrDownloadArtifact(clip.artifactUrl, tmpVid);
-            const tmpResolvedLogo = logoArtifactUrl
-              ? await this.resolveOrDownloadArtifact(logoArtifactUrl, path.join(tmpDir, "logo.png"))
-              : null;
-            const tmpFinalized = path.join(tmpDir, "finalized_video.mp4");
+      // Complete audiovisual assembly (environmental ambience, cinematic music, branding, duration synchronization).
+      // Clips that already carry a generated soundtrack (LTX-2.3 preset) are delivered as rendered; the
+      // synthetic ambience pipeline would otherwise replace the model's own audio.
+      const keepGeneratedAudio = clip.rawResult?.has_audio === true && !logoArtifactUrl;
+      if (keepGeneratedAudio) {
+        rawResultMetadata = {
+          ...rawResultMetadata,
+          audiovisualFinalized: false,
+          hasAudio: true,
+          generatedAudio: true,
+        };
+      }
+      if (clip.artifactUrl && !keepGeneratedAudio) {
+        const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "orba-vid-final-"));
+        try {
+          const tmpVid = path.join(tmpDir, "raw_clip.mp4");
+          const resolvedVid = await this.resolveOrDownloadArtifact(clip.artifactUrl, tmpVid);
+          const tmpResolvedLogo = logoArtifactUrl
+            ? await this.resolveOrDownloadArtifact(logoArtifactUrl, path.join(tmpDir, "logo.png"))
+            : null;
+          const tmpFinalized = path.join(tmpDir, "finalized_video.mp4");
 
-            const finalizeRes = await finalizeVideoWithAudio({
-              videoPath: resolvedVid,
-              outputPath: tmpFinalized,
-              prompt,
-              duration: requestedDuration,
-              fps,
-              logoPath: tmpResolvedLogo,
-              isSilent,
-              targetWidth,
-              targetHeight,
-              isVertical,
-            });
+          const finalizeRes = await finalizeVideoWithAudio({
+            videoPath: resolvedVid,
+            outputPath: tmpFinalized,
+            prompt,
+            duration: requestedDuration,
+            fps,
+            logoPath: tmpResolvedLogo,
+            isSilent,
+            targetWidth,
+            targetHeight,
+            isVertical,
+          });
 
-            const baseDir = process.env.ORBA_UPLOAD_DIR || path.join(process.cwd(), ".uploads");
-            const workspace = process.env.ORBA_TENANT_ID || "default-tenant";
-            const bundle = clip.bundle || `vid_${Date.now().toString(36)}`;
-            const filename = `${crypto.randomUUID()}.mp4`;
-            const targetDir = path.join(baseDir, workspace, bundle);
-            await fs.mkdir(targetDir, { recursive: true });
-            const targetPath = path.join(targetDir, filename);
+          const baseDir = process.env.ORBA_UPLOAD_DIR || path.join(process.cwd(), ".uploads");
+          const workspace = process.env.ORBA_TENANT_ID || "default-tenant";
+          const bundle = clip.bundle || `vid_${Date.now().toString(36)}`;
+          const filename = `${crypto.randomUUID()}.mp4`;
+          const targetDir = path.join(baseDir, workspace, bundle);
+          await fs.mkdir(targetDir, { recursive: true });
+          const targetPath = path.join(targetDir, filename);
 
-            await fs.copyFile(tmpFinalized, targetPath);
+          await fs.copyFile(tmpFinalized, targetPath);
 
-            const finalBytes = await fs.readFile(targetPath);
-            finalSha256 = crypto.createHash("sha256").update(finalBytes).digest("hex");
-            finalArtifactUrl = `/api/artifacts/${encodeURIComponent(workspace)}/${encodeURIComponent(
-              bundle,
-            )}/${encodeURIComponent(filename)}`;
+          const finalBytes = await fs.readFile(targetPath);
+          finalSha256 = crypto.createHash("sha256").update(finalBytes).digest("hex");
+          finalArtifactUrl = `/api/artifacts/${encodeURIComponent(workspace)}/${encodeURIComponent(
+            bundle,
+          )}/${encodeURIComponent(filename)}`;
 
-            rawResultMetadata = {
-              ...rawResultMetadata,
-              audiovisualFinalized: true,
-              hasAudio: finalizeRes.hasAudio,
-              hasVoice: finalizeRes.hasVoice,
-              voiceText: finalizeRes.voiceText,
-              targetDuration: requestedDuration,
-              logoApplied: Boolean(tmpResolvedLogo),
-              targetWidth,
-              targetHeight,
-              isVertical,
-              aspectRatio: isVertical ? "9:16" : `${targetWidth}:${targetHeight}`,
-            };
-            console.log(
-              `[MEDIA VIDEO GENERATE] Finalized complete audiovisual delivery (hasAudio=${finalizeRes.hasAudio}, hasVoice=${finalizeRes.hasVoice}, dimensions=${targetWidth}x${targetHeight}): ${finalArtifactUrl}`,
-            );
-          } catch (finalizeErr) {
-            console.warn(
-              "[MEDIA VIDEO GENERATE] Audiovisual finalization warning, delivering raw clip:",
-              finalizeErr,
-            );
-          } finally {
-            await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
-          }
+          rawResultMetadata = {
+            ...rawResultMetadata,
+            audiovisualFinalized: true,
+            hasAudio: finalizeRes.hasAudio,
+            hasVoice: finalizeRes.hasVoice,
+            voiceText: finalizeRes.voiceText,
+            targetDuration: requestedDuration,
+            logoApplied: Boolean(tmpResolvedLogo),
+            targetWidth,
+            targetHeight,
+            isVertical,
+            aspectRatio: isVertical ? "9:16" : `${targetWidth}:${targetHeight}`,
+          };
+          console.log(
+            `[MEDIA VIDEO GENERATE] Finalized complete audiovisual delivery (hasAudio=${finalizeRes.hasAudio}, hasVoice=${finalizeRes.hasVoice}, dimensions=${targetWidth}x${targetHeight}): ${finalArtifactUrl}`,
+          );
+        } catch (finalizeErr) {
+          console.warn(
+            "[MEDIA VIDEO GENERATE] Audiovisual finalization warning, delivering raw clip:",
+            finalizeErr,
+          );
+        } finally {
+          await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
         }
+      }
 
-        const durationMs = Date.now() - startTime;
+      const durationMs = Date.now() - startTime;
 
       const hasDialogueRequest =
         /\b(?:saying|says|speaks?|said|talking|telling)\b/i.test(prompt) ||
         /["'“][^"'”]{2,150}["'”]/.test(prompt);
 
       // Post-generation verification: ensure the delivered artifact actually exists, is 9:16 if vertical, and has audio if requested
-      const verification = await verifyDeliveredVideoArtifact(
-        finalArtifactUrl,
-        {
-          expectedSha256: finalSha256,
-          expectedVertical: isVertical,
-          expectedAudio: hasDialogueRequest || !isSilent,
-        },
-      );
+      const verification = await verifyDeliveredVideoArtifact(finalArtifactUrl, {
+        expectedSha256: finalSha256,
+        expectedVertical: isVertical,
+        expectedAudio: hasDialogueRequest || !isSilent,
+      });
       if (
         !verification.verified &&
         verification.retrievable === false &&
@@ -776,7 +789,8 @@ export class MediaVideoGenerateTool implements ITool {
     } catch (err: any) {
       let rawMsg = err.message || String(err);
       if (rawMsg.includes("divisible by 16")) {
-        rawMsg = "Video generation requires dimensions divisible by 16. Setting has been normalized.";
+        rawMsg =
+          "Video generation requires dimensions divisible by 16. Setting has been normalized.";
       }
       const errorMsg = `Video generation request failed: ${rawMsg}`;
       console.error(`[MEDIA GENERATION DIAGNOSTIC] ${errorMsg}`);

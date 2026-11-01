@@ -1,0 +1,12 @@
+{
+ "image": {"default": "qwen-image-2512-bf16", "licence": "Apache-2.0", "service": "orba-image-api 127.0.0.1:8191"},
+ "video_default": "wan2.2-t2v-14b",
+ "video": {
+  "wan2.2-t2v-14b": {"family": "wan22", "licence": "Apache-2.0", "vram_mb": 60000, "max_side": 1280, "mult": 16, "max_seconds": 10, "quality": "fast", "timeout_s": 1800,
+                     "aliases": ["wan", "wan2.2", "wan2.2-t2v", "wan2.2-i2v-14b", "Lightricks/LTX-Video", "default"],
+                     "note": "Wan 2.2 14B high/low-noise fp16 + lightx2v 4-step LoRAs (fast) or 20-step base (quality=high); 16 fps; image input switches to the I2V models"},
+  "ltx-2.3-22b-distilled": {"family": "ltx23", "licence": "LTX-2 Community License (free incl. commercial only for entities < US$10M annual revenue; owner confirmed Orba qualifies on 2026-11-01)", "enabled": true,
+                     "vram_mb": 75000, "max_side": 1280, "mult": 32, "max_seconds": 10, "timeout_s": 1800, "aliases": ["ltx", "ltx-2.3", "ltx2.3"],
+                     "note": "LTX-2.3 22B distilled fp8, 2-stage with spatial upscaler, native 24 fps + generated audio track"}
+ }
+}

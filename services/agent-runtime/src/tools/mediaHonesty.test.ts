@@ -586,7 +586,7 @@ describe("artifact delivery verification and honesty", () => {
     expect(parsed.status).toBe("COMPLETED");
     expect(parsed.artifactUrl).toBe("/api/artifacts/default-tenant/job_img_123/image.png");
     expect(parsed.markdown).toBe(
-      "![Generated Image: cyberpunk skyline](/api/artifacts/default-tenant/job_img_123/image.png)",
+      "![Generated image v1: cyberpunk skyline](/api/artifacts/default-tenant/job_img_123/image.png)",
     );
     expect(parsed.delivered).toBe(true);
   });

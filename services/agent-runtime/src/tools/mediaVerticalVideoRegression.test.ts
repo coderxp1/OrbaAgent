@@ -138,7 +138,7 @@ describe("Exact Prompt Regression: 'Generate a vertical video with 2 females hol
       expect(workerPayload).not.toBeNull();
       expect(workerPayload.width).toBe(704);
       expect(workerPayload.height).toBe(1280);
-      expect(workerPayload.model).toBe("Lightricks/LTX-Video");
+      expect(workerPayload.model).toBe("wan2.2-t2v-14b");
 
       // Verify returned result specifies 720x1280 9:16 vertical resolution
       expect(result.success).toBe(true);
