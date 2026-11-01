@@ -1,10 +1,17 @@
-import type { ToolDefinition, ToolExecutionResult, ToolMetadata } from "@orbaagent/shared";
+import type {
+  Entitlements,
+  ToolDefinition,
+  ToolExecutionResult,
+  ToolMetadata,
+} from "@orbaagent/shared";
 
 export interface ToolExecutionContext {
   workspaceDir: string;
   tenantId: string;
   userId: string;
   agentRunId: string;
+  /** Server-resolved subscription entitlements of the caller (absent for credential-only callers). */
+  entitlements?: Entitlements;
   githubToken?: string;
   env?: Record<string, string>;
   traceId?: string;

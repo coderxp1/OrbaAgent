@@ -19,7 +19,9 @@ export function Header({ activeTraceId, onClearChat }: HeaderProps) {
     try {
       // The server clears the session cookie; the browser then holds no
       // credential at all.
-      await fetch("/api/auth/session", { method: "DELETE" });
+      // Revokes the account session (Supabase) and clears every session cookie.
+      await fetch("/api/auth/logout", { method: "POST" });
+      await fetch("/api/auth/session", { method: "DELETE" }).catch(() => undefined);
     } finally {
       setSigningOut(false);
       router.replace("/login");

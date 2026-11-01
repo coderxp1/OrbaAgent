@@ -671,7 +671,8 @@ export class MediaVideoGenerateTool implements ITool {
           });
 
           const baseDir = process.env.ORBA_UPLOAD_DIR || path.join(process.cwd(), ".uploads");
-          const workspace = process.env.ORBA_TENANT_ID || "default-tenant";
+          // The finalized clip belongs to the caller's tenant, never to the deployment default.
+          const workspace = context.tenantId || process.env.ORBA_TENANT_ID || "default-tenant";
           const bundle = clip.bundle || `vid_${Date.now().toString(36)}`;
           const filename = `${crypto.randomUUID()}.mp4`;
           const targetDir = path.join(baseDir, workspace, bundle);

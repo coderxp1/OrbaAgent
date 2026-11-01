@@ -85,6 +85,12 @@ services:
       MEDIA_WORKER_ENABLED: ${MEDIA_WORKER_ENABLED:-true}
       MEDIA_WORKER_URL: ${MEDIA_WORKER_URL:-http://host.docker.internal:8300}
       MEDIA_WORKER_TOKEN: ${MEDIA_WORKER_TOKEN}
+      # --- Account authentication (Supabase). Service-role key is server-only. ---
+      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY:-}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://${DOMAIN}}
+      AUTH_PUBLIC_REGISTRATION: ${AUTH_PUBLIC_REGISTRATION:-false}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
@@ -130,6 +136,12 @@ services:
       MEDIA_WORKER_ENABLED: ${MEDIA_WORKER_ENABLED:-true}
       MEDIA_WORKER_URL: ${MEDIA_WORKER_URL:-http://host.docker.internal:8300}
       MEDIA_WORKER_TOKEN: ${MEDIA_WORKER_TOKEN}
+      # --- Account authentication (Supabase). Service-role key is server-only. ---
+      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY:-}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://${DOMAIN}}
+      AUTH_PUBLIC_REGISTRATION: ${AUTH_PUBLIC_REGISTRATION:-false}
       # Durable Projects (image journal, /api/projects, /app/projects). The SQLite file must exist
       # (created once with SqliteProjectStore.createIsolated); the app never initialises it implicitly.
       ORBA_PROJECT_PERSISTENCE_ENABLED: ${ORBA_PROJECT_PERSISTENCE_ENABLED:-false}

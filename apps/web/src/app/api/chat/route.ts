@@ -190,6 +190,11 @@ export async function POST(request: Request) {
         agentRunId,
         githubToken: undefined,
         executionSessionId,
+        // Entitlements come from the server-resolved identity only; whatever
+        // the client sent under trace.entitlements is discarded above.
+        entitlements: identity.entitlements
+          ? { ...identity.entitlements, features: [...identity.entitlements.features] }
+          : undefined,
       },
       attachments: rawAttachments.length > 0 ? rawAttachments : undefined,
     };

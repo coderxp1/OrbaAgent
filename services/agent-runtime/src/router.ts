@@ -4,6 +4,9 @@ import {
   ToolExecutionResultSchema,
   type ToolMetadata,
   ToolMetadataSchema,
+  denyFeature,
+  featureForToolCall,
+  hasFeature,
 } from "@orbaagent/shared";
 import { validateToolArguments } from "./argumentValidation.js";
 import { ChangeReviewManager } from "./changes.js";
@@ -56,6 +59,30 @@ export class ToolRouter {
           success: false,
           output: "",
           error: `Tool '${name}' is not registered in the Agent Capability Registry.`,
+          executionTimeMs: Date.now() - startTime,
+        },
+      };
+    }
+
+    // Subscription entitlement gate. The entitlement snapshot is resolved on the
+    // server from the caller's account and stamped into the execution context;
+    // a context without a snapshot belongs to a credential-only caller
+    // (API key / single-tenant deployment) and keeps the legacy behaviour.
+    const requiredFeature = featureForToolCall(name, args);
+    if (
+      requiredFeature &&
+      context.entitlements &&
+      !hasFeature(context.entitlements, requiredFeature)
+    ) {
+      const denial = denyFeature(context.entitlements, requiredFeature);
+      return {
+        result: {
+          toolCallId,
+          name,
+          success: false,
+          output: "",
+          error: denial.message,
+          metadata: { status: "ENTITLEMENT_REQUIRED", ...denial },
           executionTimeMs: Date.now() - startTime,
         },
       };

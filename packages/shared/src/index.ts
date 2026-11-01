@@ -222,6 +222,21 @@ export const TraceMetadataSchema = z.object({
   githubToken: z.string().optional(),
   executionSessionId: z.string().optional(),
   credentialId: z.string().optional(),
+  /** Server-resolved entitlement snapshot. Never accepted from the client. */
+  entitlements: z
+    .object({
+      plan: z.enum(["free", "pro", "enterprise"]),
+      features: z.array(z.string()),
+      limits: z.object({
+        imagesPerDay: z.number().nullable(),
+        videosPerDay: z.number().nullable(),
+        maxVideoSeconds: z.number(),
+        storageGb: z.number().nullable(),
+      }),
+      source: z.enum(["default", "manual", "billing"]),
+      expiresAt: z.string().optional(),
+    })
+    .optional(),
 });
 export type TraceMetadata = z.infer<typeof TraceMetadataSchema>;
 
@@ -521,3 +536,4 @@ export type {
   IdentitySource,
   SessionIdentity,
 } from "./lib/identity.js";
+export * from "./lib/entitlements.js";

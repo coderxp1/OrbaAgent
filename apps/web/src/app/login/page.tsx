@@ -1,53 +1,107 @@
 "use client";
 
-import { Bot, KeyRound, Loader2, ShieldCheck } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import {
+  AuthShell,
+  Field,
+  Notice,
+  inputClass,
+  primaryButtonClass,
+} from "@/components/auth/AuthShell";
+import { Divider, OAuthButtons } from "@/components/auth/OAuthButtons";
+import { KeyRound, Loader2 } from "lucide-react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
 
-/**
- * Owner sign-in.
- *
- * Interim implementation: the operator exchanges their API credential for a
- * signed, HttpOnly session cookie. The credential is typed into a password
- * field, sent once over TLS, and never written to localStorage,
- * sessionStorage, a cookie, a URL or the console. It is dropped from component
- * state the moment the exchange succeeds.
- *
- * This is not a multi-user account system. It exists so the deployment can
- * require an authenticated caller before the real identity layer (ADR-004:
- * Better Auth + Drizzle) replaces it.
- */
-export default function LoginPage() {
+const ERROR_TEXT: Record<string, string> = {
+  oauth_denied: "The sign-in was cancelled at the provider.",
+  oauth_code: "The provider did not return a sign-in code. Please try again.",
+  oauth_exchange: "The sign-in could not be completed. Please try again.",
+  oauth_start: "The provider sign-in could not be started.",
+  link_expired: "That link has expired. Request a new one below.",
+  link_invalid: "That link is not valid.",
+  auth_unavailable: "Sign-in is temporarily unavailable.",
+  session_expired: "Your session ended. Please sign in again.",
+};
+
+function safeNext(value: string | null): string {
+  if (!value || !value.startsWith("/") || value.startsWith("//")) return "/app";
+  return value;
+}
+
+function LoginForm() {
   const router = useRouter();
-  const [credential, setCredential] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const params = useSearchParams();
+  const next = safeNext(params.get("next"));
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(
+    params.get("error") ? (ERROR_TEXT[params.get("error") ?? ""] ?? "Sign-in failed.") : null,
+  );
+  const [unverified, setUnverified] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(true);
+  const [flags, setFlags] = useState<{ supabase: boolean; registrationOpen: boolean } | null>(null);
+  const [showCredential, setShowCredential] = useState(false);
+  const [credential, setCredential] = useState("");
 
-  // A valid session survives a page refresh, so land straight in the app
-  // instead of asking for a credential that is already held.
+  // A valid session survives a refresh: land straight in the workspace.
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch("/api/user/profile", { cache: "no-store" });
-        if (!cancelled && res.ok) {
-          router.replace("/app");
+        const res = await fetch("/api/auth/me", { cache: "no-store" });
+        const body = await res.json().catch(() => null);
+        if (cancelled) return;
+        if (body?.flags) setFlags(body.flags);
+        if (res.ok && body?.authenticated) {
+          router.replace(next);
           return;
         }
       } catch {
-        // Network failure: fall through to the sign-in form.
+        // fall through to the form
       }
       if (!cancelled) setChecking(false);
     })();
     return () => {
       cancelled = true;
     };
-  }, [router]);
+  }, [router, next]);
 
-  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!credential.trim() || busy) return;
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setUnverified(null);
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setPassword("");
+        router.replace(next);
+        router.refresh();
+        return;
+      }
+      if (body?.code === "EMAIL_NOT_VERIFIED") {
+        setUnverified(body.email ?? email);
+        return;
+      }
+      setError(body?.error || "Sign-in failed.");
+    } catch {
+      setError("Network error. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitCredential(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || !credential.trim()) return;
     setBusy(true);
     setError(null);
     try {
@@ -56,113 +110,162 @@ export default function LoginPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ credential }),
       });
-
-      if (res.status === 401) {
-        setError("That credential was not accepted. Check it and try again.");
-        return;
-      }
-      if (res.status === 403) {
-        setError("This deployment does not serve the workspace for that credential.");
-        return;
-      }
-      if (res.status === 503) {
-        setError("Sessions are not enabled on this deployment yet.");
-        return;
-      }
-      if (!res.ok) {
-        setError("Sign-in failed. Please try again.");
-        return;
-      }
-
-      // The credential is not retained anywhere: it leaves component state
-      // here and the browser keeps only the HttpOnly session cookie.
       setCredential("");
-      router.replace("/app");
-      router.refresh();
-    } catch {
-      setError("Could not reach the server. Check your connection and try again.");
+      if (res.ok) {
+        router.replace(next);
+        router.refresh();
+        return;
+      }
+      setError(res.status === 401 ? "That credential was not accepted." : "Sign-in failed.");
     } finally {
       setBusy(false);
     }
   }
 
-  return (
-    <main className="flex min-h-screen items-center justify-center bg-zinc-950 px-4 py-12 text-zinc-100">
-      <div className="w-full max-w-md">
-        <div className="mb-8 flex flex-col items-center gap-4 text-center">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-tr from-cyan-600 to-indigo-600 shadow-lg shadow-cyan-950/50">
-            <Bot className="h-7 w-7 text-white" />
-          </div>
-          <div>
-            <h1 className="font-bold text-2xl tracking-tight">Sign in to OrbaAgent</h1>
-            <p className="mt-1 text-sm text-zinc-400">Enter your owner credential to continue.</p>
-          </div>
-        </div>
-
-        <form
-          onSubmit={handleSubmit}
-          className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-6 shadow-xl shadow-black/40"
-        >
-          <label htmlFor="orba-credential" className="mb-2 block text-sm font-medium text-zinc-300">
-            Access credential
-          </label>
-          <div className="relative">
-            <KeyRound className="pointer-events-none absolute top-3 left-3 h-4 w-4 text-zinc-500" />
-            <input
-              id="orba-credential"
-              name="orba-credential"
-              type="password"
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="off"
-              spellCheck={false}
-              data-1p-ignore
-              data-lpignore="true"
-              disabled={busy || checking}
-              value={credential}
-              onChange={(event) => setCredential(event.target.value)}
-              placeholder="Paste your access credential"
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 py-2.5 pr-3 pl-9 text-sm text-zinc-100 placeholder-zinc-600 outline-none focus:border-cyan-600 focus:ring-2 focus:ring-cyan-950 disabled:opacity-60"
-            />
-          </div>
-          <p className="mt-2 text-xs text-zinc-500">
-            The credential is used once to create a session and is never stored by the browser.
-          </p>
-
-          {error && (
-            <div
-              role="alert"
-              className="mt-4 rounded-lg border border-red-900/60 bg-red-950/40 px-3 py-2.5 text-sm text-red-300"
-            >
-              {error}
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={busy || checking || !credential.trim()}
-            className="mt-6 flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-tr from-cyan-600 to-indigo-600 px-4 py-2.5 font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
-          >
-            {busy ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Signing in...
-              </>
-            ) : (
-              "Sign in"
-            )}
-          </button>
-        </form>
-
-        <div className="mt-6 flex items-start gap-2.5 rounded-xl border border-zinc-800/70 bg-zinc-900/40 px-4 py-3 text-xs text-zinc-500">
-          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-zinc-600" />
-          <p>
-            Interim single-owner sign-in. Sessions are signed, HttpOnly and scoped to your
-            workspace; they expire after one hour. Multi-user accounts, roles and API keys are on
-            the roadmap.
-          </p>
-        </div>
+  if (checking) {
+    return (
+      <div className="flex items-center justify-center gap-2 py-6 text-sm text-zinc-400">
+        <Loader2 className="h-4 w-4 animate-spin" />
+        Checking your session…
       </div>
-    </main>
+    );
+  }
+
+  const supabase = flags?.supabase ?? true;
+
+  return (
+    <>
+      {error ? (
+        <div className="mb-5">
+          <Notice tone="error">{error}</Notice>
+        </div>
+      ) : null}
+      {unverified ? (
+        <div className="mb-5">
+          <Notice tone="info">
+            Please verify <span className="font-semibold text-zinc-100">{unverified}</span> first.{" "}
+            <Link
+              href={`/verify-email?email=${encodeURIComponent(unverified)}`}
+              className="underline hover:text-white"
+            >
+              Resend the verification e-mail
+            </Link>
+            .
+          </Notice>
+        </div>
+      ) : null}
+
+      {supabase ? (
+        <>
+          <OAuthButtons next={next} />
+          <Divider label="or sign in with e-mail" />
+          <form onSubmit={submit} className="space-y-4" noValidate>
+            <Field id="email" label="E-mail">
+              <input
+                id="email"
+                type="email"
+                autoComplete="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className={inputClass}
+                placeholder="you@company.com"
+              />
+            </Field>
+            <Field
+              id="password"
+              label="Password"
+              hint={
+                <Link href="/forgot-password" className="hover:text-zinc-300">
+                  Forgot password?
+                </Link>
+              }
+            >
+              <input
+                id="password"
+                type="password"
+                autoComplete="current-password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className={inputClass}
+                placeholder="••••••••••"
+              />
+            </Field>
+            <button
+              type="submit"
+              disabled={busy || !email || !password}
+              className={primaryButtonClass}
+            >
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              Sign in
+            </button>
+          </form>
+        </>
+      ) : (
+        <Notice tone="info">Account sign-in is not enabled on this deployment yet.</Notice>
+      )}
+
+      <div className="mt-6 border-t border-zinc-800 pt-4 text-center">
+        <button
+          type="button"
+          onClick={() => setShowCredential((v) => !v)}
+          className="text-xs text-zinc-500 hover:text-zinc-300 transition-colors"
+        >
+          {showCredential ? "Hide operator credential" : "Sign in with an operator credential"}
+        </button>
+        {showCredential ? (
+          <form onSubmit={submitCredential} className="mt-4 space-y-3 text-left">
+            <Field id="orba-credential" label="Operator credential">
+              <div className="relative">
+                <KeyRound className="pointer-events-none absolute top-3 left-3 h-4 w-4 text-zinc-500" />
+                <input
+                  id="orba-credential"
+                  type="password"
+                  autoComplete="off"
+                  value={credential}
+                  onChange={(e) => setCredential(e.target.value)}
+                  className={`${inputClass} pl-9`}
+                />
+              </div>
+            </Field>
+            <button
+              type="submit"
+              disabled={busy || !credential.trim()}
+              className={primaryButtonClass}
+            >
+              Continue
+            </button>
+          </form>
+        ) : null}
+      </div>
+    </>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <AuthShell
+      title="Sign in to OrbaAgent"
+      subtitle="Your workspace, projects and generated media are waiting."
+      eyebrow={
+        <>
+          <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+          <span>Autonomous AI Workforce Platform</span>
+        </>
+      }
+      footer={
+        <>
+          New here?{" "}
+          <Link href="/register" className="text-zinc-300 underline hover:text-white">
+            Create an account
+          </Link>
+        </>
+      }
+    >
+      <Suspense fallback={null}>
+        <LoginForm />
+      </Suspense>
+    </AuthShell>
   );
 }

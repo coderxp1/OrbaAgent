@@ -1,3 +1,4 @@
+import type { Entitlements, RoleId } from "./entitlements.js";
 /**
  * Caller identity, tenant authorization and credential resolution.
  *
@@ -32,7 +33,7 @@ export const DEFAULT_USER_ID = "authenticated-user";
 export const SESSION_COOKIE_NAME = "orba_session";
 
 /** How the caller's identity was established. */
-export type IdentitySource = "session" | "api-key" | "deployment" | "anonymous";
+export type IdentitySource = "session" | "supabase" | "api-key" | "deployment" | "anonymous";
 
 /** Whether protected routes must reject unauthenticated callers. */
 export type AuthMode = "required" | "permissive";
@@ -41,6 +42,11 @@ export type AuthMode = "required" | "permissive";
 export interface SessionIdentity {
   tenantId: string;
   userId: string;
+  /** Set when the session was established by an identity provider (Supabase). */
+  source?: "session" | "supabase" | undefined;
+  role?: RoleId | undefined;
+  entitlements?: Entitlements | undefined;
+  email?: string | undefined;
 }
 
 /** A server-validated API key record. */
@@ -59,6 +65,12 @@ export interface CallerIdentity {
   authenticated: boolean;
   /** Which rule established the identity. */
   source: IdentitySource;
+  /** Account role. Absent for credential-only identities (API key, deployment). */
+  role?: RoleId | undefined;
+  /** Subscription entitlements resolved on the server for this request. */
+  entitlements?: Entitlements | undefined;
+  /** Verified e-mail address when the identity provider asserted one. */
+  email?: string | undefined;
 }
 
 /** Deployment-level identity, taken from server configuration. */
@@ -96,7 +108,10 @@ export function resolveCallerIdentity(input: IdentityResolutionInput = {}): Call
       tenantId: session.tenantId,
       userId: session.userId || session.tenantId,
       authenticated: true,
-      source: "session",
+      source: session.source ?? "session",
+      role: session.role,
+      entitlements: session.entitlements,
+      email: session.email,
     };
   }
 

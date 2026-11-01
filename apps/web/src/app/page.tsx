@@ -94,7 +94,7 @@ export default function LandingPage() {
 
           <div className="flex items-center gap-4">
             <Link
-              href="/pricing"
+              href="/login"
               className="hidden sm:inline-flex text-sm font-medium text-zinc-400 hover:text-white transition-colors"
             >
               Sign In

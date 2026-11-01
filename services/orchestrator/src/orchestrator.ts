@@ -16,6 +16,7 @@ import type {
   NormalizedEvent,
   ToolCall,
 } from "@orbaagent/shared";
+import type { Entitlements } from "@orbaagent/shared";
 import { routeUserIntent } from "./intentRouter.js";
 
 export interface AgentOrchestratorOptions {
@@ -543,6 +544,7 @@ OrbaAgent is a professional conversational AI assistant first.
             tenantId: trace.tenantId || "default-tenant",
             userId: trace.userId || "default-user",
             agentRunId: trace.agentRunId || "default-run",
+            entitlements: trace.entitlements as Entitlements | undefined,
             githubToken,
             traceId: trace.traceId,
             isPreApproved: Boolean(this.autoApprove || (trace as any)?.isPreApproved),

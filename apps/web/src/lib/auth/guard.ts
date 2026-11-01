@@ -3,10 +3,13 @@ import {
   type CallerIdentity,
   type CookieReader,
   type CredentialStore,
+  type FeatureKey,
   type HeaderReader,
   type SessionIdentity,
   canAccessTenant,
+  denyFeature,
   deploymentIdentityFromEnv,
+  hasFeature,
   readAuthMode,
   readPresentedApiKey,
   readPresentedSession,
@@ -14,6 +17,9 @@ import {
   resolveCallerIdentity,
 } from "@orbaagent/shared";
 import { cookies } from "next/headers";
+import { findSupabaseSession } from "@/lib/supabase/identity";
+import { nextCookieJar } from "@/lib/supabase/server";
+import { supabaseAuthEnabled } from "@/lib/supabase/env";
 import { getCredentialStore } from "./credentials";
 import { isTrustedOrigin, sessionCookieNames } from "./session-cookie";
 
@@ -30,6 +36,12 @@ import { isTrustedOrigin, sessionCookieNames } from "./session-cookie";
 export interface IdentitySources {
   headers: HeaderReader;
   cookies?: CookieReader | undefined;
+  /**
+   * Resolver for an identity-provider session (Supabase). Invoked only when
+   * no Orba session or API key authenticated the request. Kept injectable so
+   * the guard stays unit-testable without network access.
+   */
+  providerSession?: (() => Promise<SessionIdentity | null>) | undefined;
 }
 
 /** The resolved identity plus the policy that applies to the deployment. */
@@ -59,6 +71,17 @@ export async function resolveIdentityFromSources(
     if (!presented) continue;
     session = await store.findSession(presented);
     if (session) break;
+  }
+
+  // Identity-provider session (Supabase). Consulted only when no Orba
+  // credential authenticated the request, so the operator credential keeps
+  // working during the transition.
+  if (!session && !apiKey && sources.providerSession) {
+    try {
+      session = await sources.providerSession();
+    } catch {
+      session = null;
+    }
   }
 
   const identity = resolveCallerIdentity({
@@ -100,7 +123,42 @@ export async function resolveRequestIdentity(
     cookieStore = undefined;
   }
 
-  return resolveIdentityFromSources({ headers: request.headers, cookies: cookieStore }, store, env);
+  const providerSession = supabaseAuthEnabled(env)
+    ? async () => findSupabaseSession(await nextCookieJar())
+    : undefined;
+
+  return resolveIdentityFromSources(
+    { headers: request.headers, cookies: cookieStore, providerSession },
+    store,
+    env,
+  );
+}
+
+/** 402-style rejection for a missing subscription entitlement. */
+export function entitlementRequiredResponse(
+  identity: CallerIdentity,
+  feature: FeatureKey,
+): Response {
+  return Response.json(denyFeature(identity.entitlements, feature), { status: 403 });
+}
+
+/**
+ * Check a feature entitlement on the server. Credential-only identities (API
+ * key, deployment) carry no entitlement snapshot and keep the legacy
+ * behaviour; account identities are checked against their plan.
+ *
+ * @returns `null` when allowed, otherwise the rejection.
+ */
+export function authorizeFeature(identity: CallerIdentity, feature: FeatureKey): Response | null {
+  if (!identity.entitlements) return null;
+  if (hasFeature(identity.entitlements, feature)) return null;
+  return entitlementRequiredResponse(identity, feature);
+}
+
+/** Administrator check. */
+export function authorizeAdministrator(identity: CallerIdentity): Response | null {
+  if (identity.authenticated && identity.role === "administrator") return null;
+  return forbiddenResponse();
 }
 
 /** 401 for a request that must be authenticated but carries no valid credential. */
