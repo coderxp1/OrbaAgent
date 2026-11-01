@@ -67,7 +67,7 @@ export function detectSceneAudioProfile(prompt: string): SceneAudioProfile {
       name: "water_ocean",
       ambienceFilter: [
         // Rolling surf wash with rhythmic wave period (~4s)
-        "anoisesrc=color=pink:r=44100,bandpass=f=400:w=300,volume=0.26*exp(-1.4*mod(t\\,4.0)),aecho=0.8:0.88:100:0.5",
+        "anoisesrc=color=pink:r=44100,bandpass=f=400:w=300,volume=0.26*exp(-1.4*mod(t\\,4.0)):eval=frame,aecho=0.8:0.88:100:0.5",
         // Sea breeze
         "anoisesrc=color=brown:r=44100,lowpass=f=240,volume=0.14",
       ],

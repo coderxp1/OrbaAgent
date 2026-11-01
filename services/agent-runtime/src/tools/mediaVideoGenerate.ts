@@ -722,7 +722,11 @@ export class MediaVideoGenerateTool implements ITool {
       const verification = await verifyDeliveredVideoArtifact(finalArtifactUrl, {
         expectedSha256: finalSha256,
         expectedVertical: isVertical,
-        expectedAudio: hasDialogueRequest || !isSilent,
+        // Only expect an audio stream when the caller asked for speech or the
+        // delivered file actually carries one (LTX soundtrack / finalized ambience).
+        // Silent-by-design models (Wan 2.2) and a raw-clip fallback must not be
+        // reported as unverified for lacking audio nobody produced.
+        expectedAudio: hasDialogueRequest || (!isSilent && Boolean(rawResultMetadata?.hasAudio)),
       });
       if (
         !verification.verified &&

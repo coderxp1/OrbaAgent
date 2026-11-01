@@ -3,7 +3,11 @@ import * as path from "node:path";
 import { containedArtifactPath } from "@/lib/artifact-path";
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
 import { getWebHubRuntime } from "@/lib/mcp-hub/runtime";
-import { openImageJournal, persistVerifiedImageOutcome } from "@/lib/projects/image-journal";
+import {
+  MEDIA_TOOL_NAMES,
+  openImageJournal,
+  persistVerifiedImageOutcome,
+} from "@/lib/projects/image-journal";
 import { ToolRegistry } from "@orbaagent/agent-runtime";
 import { AgentOrchestrator } from "@orbaagent/orchestrator";
 import type { ChatCompletionRequest } from "@orbaagent/shared";
@@ -219,21 +223,43 @@ export async function POST(request: Request) {
             if (
               journal &&
               event.type === "tool_call_result" &&
-              event.toolResult?.name === "media_image_generate" &&
+              event.toolResult?.name !== undefined &&
+              MEDIA_TOOL_NAMES.has(event.toolResult.name) &&
               event.toolResult.success
             ) {
-              const provenance = await persistVerifiedImageOutcome(
-                journal,
-                { tenantId: verifiedTenantId, userId: verifiedUserId },
-                event.toolResult,
-              );
-              published = {
-                ...event,
-                toolResult: {
-                  ...event.toolResult,
-                  metadata: { ...event.toolResult.metadata, ...provenance },
-                },
-              };
+              // Retain the verified media bytes as a project artifact. A result that
+              // cannot be retained (e.g. the verifier rejected it) is still reported to
+              // the user, flagged as not retained, instead of aborting the whole stream.
+              try {
+                const provenance = await persistVerifiedImageOutcome(
+                  journal,
+                  { tenantId: verifiedTenantId, userId: verifiedUserId },
+                  event.toolResult,
+                );
+                published = {
+                  ...event,
+                  toolResult: {
+                    ...event.toolResult,
+                    metadata: { ...event.toolResult.metadata, ...provenance, retained: true },
+                  },
+                };
+              } catch (retainErr: unknown) {
+                const reason = retainErr instanceof Error ? retainErr.message : String(retainErr);
+                console.warn(
+                  `[CHAT] media artifact not retained (${event.toolResult.name}): ${reason}`,
+                );
+                published = {
+                  ...event,
+                  toolResult: {
+                    ...event.toolResult,
+                    metadata: {
+                      ...event.toolResult.metadata,
+                      retained: false,
+                      retainError: reason,
+                    },
+                  },
+                };
+              }
             }
             const payload = `data: ${JSON.stringify(published)}\n\n`;
             controller.enqueue(encoder.encode(payload));

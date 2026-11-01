@@ -89,3 +89,4 @@ infra/orbaagent-gpu/secrets/
 *.onnx
 *.gguf
 
+.local-tmp/

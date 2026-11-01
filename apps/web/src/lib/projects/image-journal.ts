@@ -20,6 +20,28 @@ interface ImageResult {
   metadata?: Record<string, unknown>;
 }
 const sha = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
+/** Media tools whose verified outputs are retained as project artifacts. */
+export const MEDIA_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "media_image_generate",
+  "media_video_generate",
+]);
+const PNG_MAGIC = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+/** Media type derived from the delivered file name plus a magic-byte check. */
+function classifyMediaBytes(
+  fileName: string,
+  bytes: Buffer,
+): { mediaType: string; valid: boolean } {
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith(".mp4"))
+    return {
+      mediaType: "video/mp4",
+      valid: bytes.length >= 12 && bytes.subarray(4, 8).toString("latin1") === "ftyp",
+    };
+  return {
+    mediaType: "image/png",
+    valid: bytes.length >= 24 && bytes.subarray(0, 8).equals(PNG_MAGIC),
+  };
+}
 export const artifactStorageKey = (workspace: string, bundle: string, parts: readonly string[]) =>
   filesystemStorageKey(workspace, bundle, parts);
 export function openImageJournal(scope: PrincipalScope): SqliteProjectStore | undefined {
@@ -38,8 +60,8 @@ export async function persistVerifiedImageOutcome(
   scope: PrincipalScope,
   result: ImageResult,
 ) {
-  if (result.name !== "media_image_generate" || !result.success)
-    throw new Error("Successful image result required");
+  if (!MEDIA_TOOL_NAMES.has(result.name) || !result.success)
+    throw new Error("Successful media result required");
   const output = JSON.parse(result.output);
   const metadata = result.metadata as Record<string, unknown> | undefined;
   const verification = metadata?.verification as Record<string, unknown> | undefined;
@@ -81,7 +103,10 @@ export async function persistVerifiedImageOutcome(
     ...base,
     kind: "project",
     id: projectId,
-    title: "Retain verified generated image",
+    title:
+      result.name === "media_video_generate"
+        ? "Retain verified generated video"
+        : "Retain verified generated image",
     status: "draft",
     taskIds: [taskId],
     requiredTaskIds: [taskId],
@@ -96,7 +121,7 @@ export async function persistVerifiedImageOutcome(
     criteria: [
       {
         id: "image",
-        description: "Capture and verify delivered image bytes",
+        description: "Capture and verify delivered media bytes",
         required: true,
         kind: "artifact",
       },
@@ -148,6 +173,7 @@ export async function persistVerifiedImageOutcome(
   ]);
   const bytes = await readFile(path);
   const digest = sha(bytes);
+  const media = classifyMediaBytes(pathParts[pathParts.length - 1] ?? "", bytes);
   now = Date.now();
   const captured: Execution = {
     ...started,
@@ -168,7 +194,7 @@ export async function persistVerifiedImageOutcome(
     producerExecutionId: captureId,
     sha256: digest,
     bytes: bytes.length,
-    mediaType: "image/png",
+    mediaType: media.mediaType,
     storageKey,
     locator: { workspace: tenant, bundle, relativePath: pathParts.join("/") },
     access: "owner",
@@ -205,10 +231,7 @@ export async function persistVerifiedImageOutcome(
     updatedAt: now,
   };
   await commit("verify-start", [{ record: checking, expectedVersion: 1 }]);
-  const valid =
-    bytes.length >= 24 &&
-    bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) &&
-    digest === verification.sha256;
+  const valid = media.valid && digest === verification.sha256;
   now = Date.now();
   if (!valid) {
     await commit("verification-failed", [
