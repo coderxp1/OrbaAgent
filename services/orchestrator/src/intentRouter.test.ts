@@ -529,6 +529,61 @@ describe("Natural-Language Intent Routing", () => {
       expect(result.systemGuidance).toContain("PHOTOREALISTIC HUMANS");
     });
 
+    it("routes a follow-up 'Edit that image: make the bicycle yellow' after a delivered image to media_image (edit)", () => {
+      const registry = new ToolRegistry();
+      registry.resetActiveToolsToCore();
+      const messages: ChatMessage[] = [
+        {
+          role: "user",
+          content: "Generate an image of a red vintage bicycle leaning against a blue wall",
+        },
+        {
+          role: "assistant",
+          content:
+            "![Generated image v1](/api/artifacts/default-tenant/img_1/a.png)\n\nVersion: **v1** (`orbaVersionId: 0bc77049355e4006`).",
+        },
+        {
+          role: "user",
+          content: "Edit that image: make the bicycle yellow, keep everything else the same.",
+        },
+      ];
+      const result = routeUserIntent(messages, registry);
+      expect(result.intent).toBe("media_image");
+      expect(result.toolsToActivate).toContain("media_image_generate");
+      expect(registry.getActiveToolNames()).toContain("media_image_generate");
+      expect(result.extractedParameters?.mode).toBe("edit");
+      expect(result.systemGuidance).toContain("source_version_id");
+      expect(result.systemGuidance).toContain("NEVER ask the user to upload");
+    });
+
+    it("routes 'Upscale it to 4K' after a delivered image to media_image (upscale4k)", () => {
+      const registry = new ToolRegistry();
+      registry.resetActiveToolsToCore();
+      const messages: ChatMessage[] = [
+        { role: "user", content: "Generate an image of a lighthouse" },
+        {
+          role: "assistant",
+          content: "![v2](/api/artifacts/default-tenant/img_2/b.png) Version v2",
+        },
+        { role: "user", content: "Great, upscale it to 4K please" },
+      ];
+      const result = routeUserIntent(messages, registry);
+      expect(result.intent).toBe("media_image");
+      expect(result.extractedParameters?.mode).toBe("upscale4k");
+    });
+
+    it("does not treat 'edit the README' as an image follow-up when no image was delivered", () => {
+      const registry = new ToolRegistry();
+      registry.resetActiveToolsToCore();
+      const messages: ChatMessage[] = [
+        { role: "user", content: "Show me the repo structure" },
+        { role: "assistant", content: "Here is the structure of the workspace: src/, docs/ ..." },
+        { role: "user", content: "Edit the README and add a usage section" },
+      ];
+      const result = routeUserIntent(messages, registry);
+      expect(result.intent).not.toBe("media_image");
+    });
+
     it("routes 'Generate a realistic adult female fashion model wearing a trenchcoat' to media_image", () => {
       const registry = new ToolRegistry();
       registry.resetActiveToolsToCore();
