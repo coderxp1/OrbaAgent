@@ -39,7 +39,7 @@ COPY --from=build /app/apps/web/node_modules ./apps/web/node_modules
 # the empty volume with this directory's contents AND ownership, which is what
 # makes the volume writable by uid 1000 without any privileged init container or
 # a blanket chmod of /app. Runs while still root, before USER node below.
-RUN mkdir -p /data/uploads && chown -R node:node /data
+RUN mkdir -p /data/uploads /data/projects && chown -R node:node /data
 
 WORKDIR /app/apps/web
 USER node

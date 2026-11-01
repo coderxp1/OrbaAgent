@@ -81,9 +81,12 @@ services:
       LANGDOCK_API_KEY: ${LANGDOCK_API_KEY}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
       ALLOWED_ORIGINS: "https://orbaagent.dev,https://www.orbaagent.dev"
-      MEDIA_WORKER_ENABLED: "true"
-      MEDIA_WORKER_URL: "http://10.77.0.2:8190"
+      # GPU media worker (coder.worker.gpu) reached through the reverse SSH tunnel on the host.
+      MEDIA_WORKER_ENABLED: ${MEDIA_WORKER_ENABLED:-true}
+      MEDIA_WORKER_URL: ${MEDIA_WORKER_URL:-http://host.docker.internal:8300}
       MEDIA_WORKER_TOKEN: ${MEDIA_WORKER_TOKEN}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       postgres:
         condition: service_healthy
@@ -123,9 +126,14 @@ services:
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID}
       GITHUB_SECRET_ID: ${GITHUB_SECRET_ID}
       ALLOWED_ORIGINS: "https://orbaagent.dev,https://www.orbaagent.dev"
-      MEDIA_WORKER_ENABLED: "true"
-      MEDIA_WORKER_URL: "http://10.77.0.2:8190"
+      # GPU media worker (coder.worker.gpu) reached through the reverse SSH tunnel on the host.
+      MEDIA_WORKER_ENABLED: ${MEDIA_WORKER_ENABLED:-true}
+      MEDIA_WORKER_URL: ${MEDIA_WORKER_URL:-http://host.docker.internal:8300}
       MEDIA_WORKER_TOKEN: ${MEDIA_WORKER_TOKEN}
+      # Durable Projects (image journal, /api/projects, /app/projects). The SQLite file must exist
+      # (created once with SqliteProjectStore.createIsolated); the app never initialises it implicitly.
+      ORBA_PROJECT_PERSISTENCE_ENABLED: ${ORBA_PROJECT_PERSISTENCE_ENABLED:-false}
+      ORBA_PROJECT_DB_FILE: ${ORBA_PROJECT_DB_FILE:-/data/projects/orba-projects.sqlite}
       # Persistent artifact/upload storage. Explicitly set so the code never
       # falls back to <cwd>/.uploads inside the read-only image layer.
       ORBA_UPLOAD_DIR: /data/uploads
@@ -158,6 +166,9 @@ services:
       # and image rebuild. Seeded with node:node ownership from the image layer
       # at apps/web/Dockerfile.
       - orba_uploads_data:/data/uploads
+      - orba_projects_data:/data/projects
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       api:
         condition: service_healthy
@@ -178,6 +189,8 @@ volumes:
   minio_data:
   # Persistent artifact/upload storage mounted into orba-web at /data/uploads.
   orba_uploads_data:
+  # Durable Projects SQLite database (image journal / Projects API).
+  orba_projects_data:
 
 networks:
   app-net:
