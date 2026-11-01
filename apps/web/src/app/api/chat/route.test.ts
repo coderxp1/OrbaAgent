@@ -104,8 +104,8 @@ describe("Authenticated chat to verified image delivery (worker/model stubs)", (
     const stream = await response.text();
     expect(jobs).toHaveLength(1);
     expect(jobs[0].workspace).toBe("a");
-    expect(jobs[0].model).toBe("sdxl-base-1.0-phase1");
-    expect(jobs[0].steps).toBe(40);
+    expect(jobs[0].model).toBe("qwen-image-2512");
+    expect(jobs[0].steps).toBe(50);
     expect(stream).toContain("/api/artifacts/a/image-job/image.png");
     expect(stream).toContain('"verified":true');
     const routeContext = {
@@ -221,7 +221,7 @@ describe("SDXL product-path negative evidence (controlled worker/model)", () => 
         const job = JSON.parse(String(init?.body));
         expect(job.workspace).toBe("a");
         expect(job.steps).toBe(40);
-        expect(job.model).toBe("sdxl-base-1.0-phase1");
+        expect(job.model).toBe("qwen-image-2512");
         if (failure === "timeout") throw new DOMException("Worker outcome unknown", "TimeoutError");
         if (failure === "invalid-json") return new Response("not-json", { status: 200 });
         if (failure === "http-422") return new Response("Unsupported settings", { status: 422 });
@@ -329,8 +329,8 @@ describe("normal SDXL chat, real ingest and opt-in durable outcome capture", () 
         if (!String(input).endsWith("/api/generate/image"))
           throw new Error("Unexpected network call");
         const job = JSON.parse(String(init?.body));
-        expect(job.model).toBe("sdxl-base-1.0-phase1");
-        expect(job.steps).toBe(40);
+        expect(job.model).toBe("qwen-image-2512");
+        expect(job.steps).toBe(50);
         const form = new FormData();
         form.append("workspace", job.workspace);
         form.append("bundle", "durable-image");
