@@ -5,6 +5,7 @@ import {
   safeSegment,
   writeArtifactExclusive,
 } from "@/lib/artifact-write";
+import { isAccountWorkspace } from "@/lib/auth/account-workspaces";
 import { servedWorkspaces } from "@/lib/auth/workspaces";
 import {
   currentWorkspace,
@@ -90,7 +91,12 @@ export async function POST(request: Request) {
   // The worker must target a workspace this deployment serves.
   const requestedWorkspace = String(form.get("workspace") || "").trim();
   const workspace = requestedWorkspace || currentWorkspace();
-  if (!safeSegment(workspace) || !allowedWorkspaces.has(workspace)) {
+  // Account-backed tenants (Supabase user ids) are accepted when the id resolves
+  // to an existing auth user; see lib/auth/account-workspaces.ts.
+  if (
+    !safeSegment(workspace) ||
+    (!allowedWorkspaces.has(workspace) && !(await isAccountWorkspace(workspace)))
+  ) {
     return Response.json({ error: "Workspace mismatch" }, { status: 403 });
   }
 

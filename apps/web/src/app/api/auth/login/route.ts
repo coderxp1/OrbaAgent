@@ -29,6 +29,12 @@ export async function POST(request: Request) {
   try {
     const client = requireClient(await nextCookieJar());
     const { data, error } = await client.auth.signInWithPassword({ email, password });
+    // Supabase (Confirm email = ON) rejects unconfirmed users itself, after the
+    // password was verified; surface that distinctly so the UI can offer a resend.
+    if (error?.code === "email_not_confirmed")
+      return jsonError(403, "EMAIL_NOT_VERIFIED", "Verify your e-mail address before signing in.", {
+        email,
+      });
     if (error || !data.user)
       return jsonError(401, "INVALID_CREDENTIALS", "E-mail or password is incorrect.");
     if (!emailIsVerified(data.user)) {
