@@ -1,16 +1,22 @@
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
+import { getMediaJobStore, resetMediaJobStores } from "@/lib/media-jobs/store";
 import { SqliteProjectStore } from "@orbaagent/agent-runtime/durable-store";
+import {
+  finalizeDeliveredVideo,
+  probeVideoFile,
+} from "@orbaagent/agent-runtime/media-video-finalize";
 import { ModelGateway } from "@orbaagent/model-gateway";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as readArtifact } from "../../artifacts/[workspace]/[bundle]/[...relPath]/route";
 import { POST as chat } from "../../chat/route";
 import { POST as ingest } from "../../internal/media/ingest/route";
 import { GET as readProject } from "../../projects/[projectId]/route";
 import { GET as jobsGet } from "./route";
-import { getMediaJobStore, resetMediaJobStores } from "@/lib/media-jobs/store";
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
 
 const png = Buffer.from(
@@ -29,6 +35,36 @@ const mp4 = Buffer.concat([
   Buffer.alloc(8, 0x11),
 ]);
 const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
+const execFileAsync = promisify(execFile);
+// A genuine (tiny) H.264 clip rendered by ffmpeg, so the real audiovisual
+// finalization pipeline can run on it. Tests depending on it are skipped
+// where ffmpeg is not installed.
+let realMp4: Buffer | undefined;
+beforeAll(async () => {
+  const dir = await mkdtemp(join(tmpdir(), "media-jobs-clip-"));
+  try {
+    const file = join(dir, "clip.mp4");
+    await execFileAsync("ffmpeg", [
+      "-y",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc=size=320x240:rate=16",
+      "-t",
+      "1",
+      "-pix_fmt",
+      "yuv420p",
+      "-c:v",
+      "libx264",
+      file,
+    ]);
+    realMp4 = await readFile(file);
+  } catch {
+    realMp4 = undefined;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 const INGEST = "synthetic-worker-ingest-secret-long-enough";
 const scopeA = { tenantId: "a", userId: "alice" };
 
@@ -260,7 +296,9 @@ describe("durable media jobs: connection-independent processing and authenticate
     expect(JSON.stringify(body)).not.toContain("serverInstance");
   });
 
-  it("recovers a video job interrupted by a server restart when the worker delivers afterwards, retains it and serves the playable MP4", async () => {
+  it("recovers a video job interrupted by a server restart when the worker delivers afterwards: finalizes, retains and serves the playable MP4", async (ctx) => {
+    if (!realMp4) return ctx.skip();
+    const clipBytes = realMp4;
     // Job accepted by a previous web process ...
     const before = getMediaJobStore()!;
     const job = before.create({
@@ -269,9 +307,10 @@ describe("durable media jobs: connection-independent processing and authenticate
       requestId: "trace_client_restart",
       toolCallId: "video-call-1",
       toolName: "media_video_generate",
-      arguments: { prompt: "a cat riding a bicycle", duration_seconds: 5 },
+      arguments: { prompt: "a cat riding a bicycle", duration_seconds: 2 },
     });
     expect(job.status).toBe("running");
+    expect(job.provider).toBe("orba-media-worker");
     // ... which restarts (new server instance opens the same journal).
     resetMediaJobStores();
     const after = getMediaJobStore()!;
@@ -287,20 +326,21 @@ describe("durable media jobs: connection-independent processing and authenticate
     });
 
     // The GPU worker is unaffected and pushes the finished clip through ingest.
-    const delivered = await deliver("a", "vid_worker42", mp4, "clip.mp4", {
+    const delivered = await deliver("a", "vid_worker42", clipBytes, "clip.mp4", {
       kind: "video",
       model: "wan2.2-i2v",
       parameters: { prompt: "a cat riding a bicycle, cinematic" },
-      sha256: hash(mp4),
+      sha256: hash(clipBytes),
     });
     expect(delivered.mediaJobId).toBe(job.jobId);
     expect(after.get(job.jobId)).toMatchObject({
       status: "delivered",
       workerJobId: "vid_worker42",
       recoveryState: "recovered_from_ingest",
+      model: "wan2.2-i2v",
     });
 
-    // Recovery read verifies, retains in Projects and reports the clip.
+    // Recovery read runs the full finalization pipeline, retains in Projects and reports the clip.
     const res = await jobs("requestId=trace_client_restart", "caller-a");
     expect(res.status).toBe(200);
     const recovered = (await res.json()).jobs[0];
@@ -309,44 +349,184 @@ describe("durable media jobs: connection-independent processing and authenticate
       kind: "video",
       terminal: true,
       workerJobId: "vid_worker42",
+      provider: "orba-media-worker",
       model: "wan2.2-i2v",
       artifact: {
-        url: delivered.url,
-        sha256: hash(mp4),
         mediaType: "video/mp4",
         verified: true,
         retained: true,
-        finalized: false,
+        finalized: true,
       },
     });
+    // The finalized file is a new artifact in the same tenant/bundle, not the raw worker clip.
+    expect(recovered.artifact.url).not.toBe(delivered.url);
+    expect(recovered.artifact.url.startsWith("/api/artifacts/a/vid_worker42/")).toBe(true);
     expect(recovered.toolResult).toMatchObject({
       toolCallId: "video-call-1",
       name: "media_video_generate",
       success: true,
+      metadata: { audiovisualFinalized: true, provider: "orba-media-worker", model: "wan2.2-i2v" },
     });
     expect(JSON.parse(recovered.toolResult.output)).toMatchObject({
-      artifactUrl: delivered.url,
+      artifactUrl: recovered.artifact.url,
       recovered: true,
+      finalized: true,
     });
-    // Idempotent: a second poll does not create another project.
+    // Idempotent: a second poll does not create another project or re-run the pipeline.
     const again = (await (await jobs("traceId=trace_restart_1", "caller-a")).json()).jobs[0];
     expect(again.artifact.projectId).toBe(recovered.artifact.projectId);
+    expect(again.artifact.url).toBe(recovered.artifact.url);
 
     const project = await readProject(authed("https://orbaagent.dev/api/projects/x", "caller-a"), {
       params: Promise.resolve({ projectId: recovered.artifact.projectId }),
     });
     expect(project.status).toBe(200);
     const projectData = await project.json();
-    expect(projectData.artifacts[0]).toMatchObject({ url: delivered.url, sha256: hash(mp4) });
+    expect(projectData.artifacts[0]).toMatchObject({
+      url: recovered.artifact.url,
+      sha256: recovered.artifact.sha256,
+    });
 
-    const clip = await artifact(delivered.url, "caller-a");
+    const clip = await artifact(recovered.artifact.url, "caller-a");
     expect(clip.status).toBe(200);
     expect(clip.headers.get("content-type")).toContain("video/mp4");
     const bytes = Buffer.from(await clip.arrayBuffer());
-    expect(bytes).toEqual(mp4);
+    expect(hash(bytes)).toBe(recovered.artifact.sha256);
     expect(bytes.subarray(4, 8).toString("latin1")).toBe("ftyp");
-    expect((await artifact(delivered.url, "caller-b")).status).toBe(403);
+    // Finalized to the requested duration and the planned 16:9 dimensions.
+    const probeFile = join(root, "probe-restart.mp4");
+    await writeFile(probeFile, bytes);
+    const probe = await probeVideoFile(probeFile);
+    expect(probe).toMatchObject({ width: 1280, height: 720 });
+    expect(probe.duration).toBeGreaterThan(1.8);
+    expect(probe.duration).toBeLessThan(2.3);
+    expect((await artifact(recovered.artifact.url, "caller-b")).status).toBe(403);
     expect((await jobs("traceId=trace_restart_1", "caller-b")).status).toBe(404);
+  });
+
+  it("produces equivalent finalized artifacts for normal completion, client-disconnect recovery and server-restart recovery", async (ctx) => {
+    if (!realMp4) return ctx.skip();
+    const clipBytes = realMp4;
+    const args = {
+      prompt: "a quiet forest stream at dawn",
+      duration_seconds: 2,
+      orientation: "vertical",
+    };
+    const probeOf = async (url: string, key: string | null = "caller-a") => {
+      let bytes: Buffer;
+      if (key) {
+        // Served through the authenticated artifact route (retained artifacts only).
+        const res = await artifact(url, key);
+        expect(res.status).toBe(200);
+        bytes = Buffer.from(await res.arrayBuffer());
+      } else {
+        // The reference run is not retained in Projects, so read it from the tenant directory.
+        bytes = await readFile(
+          join(root, ...url.slice("/api/artifacts/".length).split("/").map(decodeURIComponent)),
+        );
+      }
+      const file = join(root, `probe-${hash(url).slice(0, 8)}.mp4`);
+      await writeFile(file, bytes);
+      const probe = await probeVideoFile(file);
+      return {
+        width: probe.width,
+        height: probe.height,
+        fps: probe.fps,
+        duration: Math.round((probe.duration ?? 0) * 10) / 10,
+        hasAudioStream: probe.hasAudioStream,
+        bytes: bytes.length,
+      };
+    };
+
+    // 1. Normal completion: the tool's own pipeline on a worker delivery.
+    const normalRaw = await deliver("a", "vid_normal", clipBytes, "clip.mp4", { kind: "video" });
+    const normal = await finalizeDeliveredVideo({
+      rawArtifactUrl: normalRaw.url,
+      tenantId: "a",
+      bundle: "vid_normal",
+      prompt: args.prompt,
+      args,
+      rawHasAudio: false,
+      rawSha256: hash(clipBytes),
+    });
+    expect(normal.finalized).toBe(true);
+    expect(normal.verification.verified).toBe(true);
+
+    // 2. Client disconnected; the owning process finished the delivery but died before
+    //    finalizing (stale `delivered` job from another server instance).
+    const first = getMediaJobStore()!;
+    const disconnected = first.create({
+      ...scopeA,
+      traceId: "trace_eq_disconnect",
+      toolCallId: "call-eq-1",
+      toolName: "media_video_generate",
+      arguments: args,
+    });
+    first.markClientDisconnected("trace_eq_disconnect");
+    await deliver("a", "vid_eq_disc", clipBytes, "clip.mp4", {
+      kind: "video",
+      model: "wan2.2-t2v-14b",
+      sha256: hash(clipBytes),
+    });
+    expect(first.get(disconnected.jobId)?.status).toBe("delivered");
+    resetMediaJobStores(); // the owner is gone
+    const disconnectRecovered = (
+      await (await jobs("traceId=trace_eq_disconnect", "caller-a")).json()
+    ).jobs[0];
+
+    // 3. Server restarted while the worker was still rendering.
+    const second = getMediaJobStore()!;
+    const restarted = second.create({
+      ...scopeA,
+      traceId: "trace_eq_restart",
+      toolCallId: "call-eq-2",
+      toolName: "media_video_generate",
+      arguments: args,
+    });
+    resetMediaJobStores();
+    expect(getMediaJobStore()!.get(restarted.jobId)?.status).toBe("interrupted");
+    await deliver("a", "vid_eq_restart", clipBytes, "clip.mp4", {
+      kind: "video",
+      model: "wan2.2-t2v-14b",
+      sha256: hash(clipBytes),
+    });
+    const restartRecovered = (await (await jobs("traceId=trace_eq_restart", "caller-a")).json())
+      .jobs[0];
+
+    for (const recovered of [disconnectRecovered, restartRecovered]) {
+      expect(recovered).toMatchObject({
+        status: "completed",
+        provider: "orba-media-worker",
+        model: "wan2.2-t2v-14b",
+        artifact: { verified: true, retained: true, finalized: true },
+      });
+      expect(recovered.toolResult.metadata).toMatchObject({
+        audiovisualFinalized: true,
+        isVertical: true,
+        aspectRatio: "9:16",
+        resolution: "720x1280",
+        hasAudio: Boolean(normal.metadata.hasAudio),
+      });
+    }
+    expect(disconnectRecovered.recoveryState).toBe("client_disconnected");
+    expect(restartRecovered.recoveryState).toBe("recovered_from_ingest");
+
+    const reference = await probeOf(normal.artifactUrl, null);
+    const viaDisconnect = await probeOf(disconnectRecovered.artifact.url);
+    const viaRestart = await probeOf(restartRecovered.artifact.url);
+    expect(reference).toMatchObject({ width: 720, height: 1280, duration: 2 });
+    const { bytes: refBytes, ...refShape } = reference;
+    const { bytes: discBytes, ...discShape } = viaDisconnect;
+    const { bytes: restBytes, ...restShape } = viaRestart;
+    expect(discShape).toEqual(refShape);
+    expect(restShape).toEqual(refShape);
+    // Same encoder settings on the same input: sizes agree within container jitter.
+    expect(Math.abs(discBytes - refBytes) / refBytes).toBeLessThan(0.05);
+    expect(Math.abs(restBytes - refBytes) / refBytes).toBeLessThan(0.05);
+    // All three retained in the owner's Projects, none visible to another tenant.
+    expect(disconnectRecovered.artifact.projectId).toBeTruthy();
+    expect(restartRecovered.artifact.projectId).toBeTruthy();
+    expect((await artifact(restartRecovered.artifact.url, "caller-b")).status).toBe(403);
   });
 
   it("reports a fresh delivery of a live job as non-terminal instead of pre-empting its finalisation", async () => {

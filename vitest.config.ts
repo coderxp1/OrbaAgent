@@ -55,6 +55,10 @@ export default defineConfig({
         __dirname,
         "services/agent-runtime/src/durable/mediaJobStore.ts",
       ),
+      "@orbaagent/agent-runtime/media-video-finalize": path.resolve(
+        __dirname,
+        "services/agent-runtime/src/tools/mediaVideoFinalize.ts",
+      ),
       "@orbaagent/agent-runtime/durable-store": path.resolve(
         __dirname,
         "services/agent-runtime/src/durable/sqliteStore.ts",

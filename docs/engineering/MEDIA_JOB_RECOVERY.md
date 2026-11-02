@@ -63,9 +63,36 @@ when the web process that owned the request has died.
 guard as the artifact routes, anonymous → 401, lookup restricted to the caller's tenant
 **and** user; anything else (including another user of the same tenant) → 404.
 Reading a `delivered` job whose owner is gone (other server instance) or stalled (> 5 min),
-or an `interrupted` job that later received its delivery, verifies the bytes against the
-ingest digest, retains them in the owner's Projects and reports `completed` with
-`finalized:false`. No provider submission ever happens on this path.
+or an `interrupted` job that later received its delivery, runs **the same post-delivery
+pipeline as a normally completed tool call** (`apps/web/src/lib/media-jobs/recovery.ts`):
+
+1. verify the raw worker delivery against the ingest digest;
+2. videos: `finalizeDeliveredVideo()` from
+   `services/agent-runtime/src/tools/mediaVideoFinalize.ts` — the single implementation the
+   `media_video_generate` tool itself uses: render plan derived from the journaled tool
+   arguments (orientation, duration, fps, dimensions, silence), ambience/music/voice
+   synthesis, duration and 9:16 synchronisation, optional logo, placement of the finalized
+   file in the owner's tenant directory, post-delivery verification;
+3. retention in the owner's Projects;
+4. `completed` with the final artifact, `finalized:true`, provider and the worker-reported
+   model. Only if the finalization infrastructure itself fails (e.g. ffmpeg) is the verified
+   raw clip delivered with `finalized:false` and a `finalizeError` in the metadata.
+
+Concurrent polls (several tabs, two web instances) are serialised through an atomic
+recovery claim (`claimRecovery`, released on transient failure, stale after 10 min) so the
+pipeline runs once per job. No provider submission ever happens on this path.
+`route.test.ts` asserts that normal completion, client-disconnect recovery and
+server-restart recovery yield equivalent finalized artifacts (same dimensions, duration, fps,
+audio presence) on a real ffmpeg-rendered clip.
+
+#### Provider / model metadata
+
+Every job records `provider` at creation (`orba-media-worker`, defaulted by the store) and
+`model` as soon as it is known: from the tool arguments at creation, from the worker's
+ingest metadata when the delivery is linked, and from the tool result on completion.
+Journals written by earlier builds are upgraded additively on open (`recovery_claimed_*`
+columns, provider backfilled from the tool name); a historical `model` that was never
+recorded stays `null` rather than being invented.
 
 ### 5. Frontend (`apps/web/src/components/useAgentChat.ts`, `mediaRecovery.ts`, `RecoveryBanner.tsx`)
 

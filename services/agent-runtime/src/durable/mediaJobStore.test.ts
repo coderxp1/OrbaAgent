@@ -1,8 +1,9 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { MediaJobStore, sanitizeForJournal } from "./mediaJobStore.js";
+import { MEDIA_PROVIDER, MediaJobStore, sanitizeForJournal } from "./mediaJobStore.js";
 
 let dir: string;
 beforeEach(async () => {
@@ -182,5 +183,57 @@ describe("MediaJobStore", () => {
         nested: { image_url: `data:image/png;base64,${"A".repeat(400)}`, keep: 1 },
       }),
     ).toEqual({ prompt: "x", nested: { image_url: "[inline data omitted]", keep: 1 } });
+  });
+
+  it("serializes recovery through an atomic claim and releases it for retries", () => {
+    const store = MediaJobStore.open(join(dir, "jobs.sqlite"), { serverInstance: "web_1" });
+    const job = store.create({ ...base, toolCallId: "call_claim" });
+    // Running jobs are not recoverable yet.
+    expect(store.claimRecovery(job.jobId, 60_000)).toBe(false);
+    store.linkDelivered({
+      tenantId: "tenant-a",
+      kind: "video",
+      workerJobId: "vid_1",
+      artifact: { url: "/api/artifacts/tenant-a/vid_1/a.mp4", sha256: "aa" },
+    });
+    expect(store.get(job.jobId)?.status).toBe("delivered");
+    expect(store.claimRecovery(job.jobId, 60_000)).toBe(true);
+    // A concurrent poll loses the race ...
+    expect(store.claimRecovery(job.jobId, 60_000)).toBe(false);
+    // ... until the claim is released (bytes not on disk yet) or becomes stale.
+    store.releaseRecoveryClaim(job.jobId);
+    expect(store.claimRecovery(job.jobId, 60_000)).toBe(true);
+    expect(store.claimRecovery(job.jobId, 0)).toBe(true);
+    store.close();
+  });
+
+  it("upgrades journals written by earlier builds without rewriting their rows", () => {
+    const file = join(dir, "legacy.sqlite");
+    // Journal created by the first release: no recovery claim columns, provider/model unset.
+    const legacy = MediaJobStore.open(file, { serverInstance: "web_old" });
+    const job = legacy.create({ ...base, toolCallId: "call_legacy", provider: null });
+    legacy.close();
+    const raw = new DatabaseSync(file);
+    raw.exec("ALTER TABLE media_jobs DROP COLUMN recovery_claimed_at");
+    raw.exec("ALTER TABLE media_jobs DROP COLUMN recovery_claimed_by");
+    raw.prepare("UPDATE media_jobs SET provider=NULL, model=NULL WHERE job_id=?").run(job.jobId);
+    raw.close();
+
+    const upgraded = MediaJobStore.open(file, { serverInstance: "web_new" });
+    const columns = (
+      new DatabaseSync(file).prepare("PRAGMA table_info(media_jobs)").all() as Array<{
+        name: string;
+      }>
+    ).map((c) => c.name);
+    expect(columns).toEqual(expect.arrayContaining(["recovery_claimed_at", "recovery_claimed_by"]));
+    const row = upgraded.get(job.jobId)!;
+    // Provider is implied by the tool; the model stays unknown rather than being invented.
+    expect(row.provider).toBe(MEDIA_PROVIDER);
+    expect(row.model).toBeNull();
+    expect(row.prompt).toBe(job.prompt);
+    expect(row.status).toBe("interrupted"); // orphaned by the restart, as before
+    // Every new job records its provider even when the caller omits it.
+    expect(upgraded.create({ ...base, toolCallId: "call_new" }).provider).toBe(MEDIA_PROVIDER);
+    upgraded.close();
   });
 });

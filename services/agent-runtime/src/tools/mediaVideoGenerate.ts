@@ -1,9 +1,6 @@
-import { execFile } from "node:child_process";
-import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { promisify } from "node:util";
 import {
   type ToolDefinition,
   type ToolExecutionResult,
@@ -11,8 +8,14 @@ import {
   resolveWithinBase,
 } from "@orbaagent/shared";
 import type { ITool, ToolExecutionContext } from "./base.js";
-import { finalizeVideoWithAudio, isExplicitlySilent } from "./mediaAudioPipeline.js";
 import { verifyDeliveredArtifact, verifyDeliveredVideoArtifact } from "./mediaVerification.js";
+import {
+  DEFAULT_VIDEO_MODEL,
+  MEDIA_PROVIDER,
+  finalizeDeliveredVideo,
+  planVideoRender,
+  resolveOrDownloadArtifact as resolveOrDownloadArtifactFile,
+} from "./mediaVideoFinalize.js";
 import {
   FIRST_REQUEST_TIMEOUT_MS,
   type GpuWorkerHealth,
@@ -20,8 +23,6 @@ import {
   isLazyLoadAllowed,
   unavailableMediaResult,
 } from "./mediaWorkerConfig.js";
-
-const execFileAsync = promisify(execFile);
 
 interface ClipGenerationResult {
   success: boolean;
@@ -306,96 +307,7 @@ export class MediaVideoGenerateTool implements ITool {
    * Resolves a delivered artifact URL to a local filesystem path, or downloads it to a temp path.
    */
   private async resolveOrDownloadArtifact(artifactUrl: string, tmpDest: string): Promise<string> {
-    if (!artifactUrl) {
-      throw new Error("Cannot resolve empty artifact URL");
-    }
-
-    const baseDir = process.env.ORBA_UPLOAD_DIR || path.join(process.cwd(), ".uploads");
-
-    // 1. Direct filesystem path check
-    if (path.isAbsolute(artifactUrl)) {
-      try {
-        const st = await fs.stat(artifactUrl);
-        if (st.isFile() && st.size > 0) return artifactUrl;
-      } catch {}
-    }
-
-    // 2. Base64url encoded artifactId
-    if (!artifactUrl.includes("/") && artifactUrl.length > 10) {
-      try {
-        const decoded = JSON.parse(Buffer.from(artifactUrl, "base64url").toString("utf-8"));
-        if (decoded.w && decoded.b && decoded.p) {
-          const local = resolveWithinBase(baseDir, [decoded.w, decoded.b, decoded.p]);
-          const st = await fs.stat(local);
-          if (st.isFile() && st.size > 0) return local;
-        }
-      } catch {}
-    }
-
-    // 3. Extract path from /api/artifacts/... (works for relative /api/artifacts/... AND absolute https://.../api/artifacts/...)
-    const artIndex = artifactUrl.indexOf("/api/artifacts/");
-    if (artIndex !== -1) {
-      const relPart = artifactUrl.slice(artIndex + "/api/artifacts/".length);
-      const segments = relPart.split("/").map((s) => decodeURIComponent(s));
-      try {
-        const local = resolveWithinBase(baseDir, segments);
-        const st = await fs.stat(local);
-        if (st.isFile() && st.size > 0) {
-          return local;
-        }
-      } catch {}
-    }
-
-    // 4. Check if artifactUrl matches directly under baseDir (or relative path in uploads)
-    try {
-      const cleanRel = artifactUrl.replace(/^\/+/, "");
-      const segments = cleanRel.split("/").map((s) => decodeURIComponent(s));
-      const directLocal = resolveWithinBase(baseDir, segments);
-      const st = await fs.stat(directLocal);
-      if (st.isFile() && st.size > 0) return directLocal;
-    } catch {}
-
-    // Search for the filename anywhere in baseDir if it's a simple name like "KuikChat_Logo.png"
-    const simpleName = path.basename(artifactUrl);
-    if (simpleName?.includes(".")) {
-      try {
-        const entries = await fs.readdir(baseDir, { recursive: true });
-        for (const entry of entries) {
-          if (
-            typeof entry === "string" &&
-            (entry.endsWith(`/${simpleName}`) ||
-              entry.endsWith(`\\${simpleName}`) ||
-              entry === simpleName)
-          ) {
-            const foundPath = path.join(baseDir, entry);
-            const st = await fs.stat(foundPath);
-            if (st.isFile() && st.size > 0) return foundPath;
-          }
-        }
-      } catch {}
-    }
-
-    // 5. Network fetch fallback: ensure proper URL formatting with single slash
-    let fetchUrl: string;
-    if (artifactUrl.startsWith("http://") || artifactUrl.startsWith("https://")) {
-      fetchUrl = artifactUrl;
-    } else {
-      const appUrl = (
-        process.env.NEXT_PUBLIC_API_URL ||
-        process.env.ORBA_WEB_URL ||
-        "http://127.0.0.1:3000"
-      ).replace(/\/+$/, "");
-      const cleanPath = artifactUrl.startsWith("/") ? artifactUrl : `/${artifactUrl}`;
-      fetchUrl = `${appUrl}${cleanPath}`;
-    }
-
-    const res = await fetch(fetchUrl);
-    if (!res.ok) {
-      throw new Error(`Failed to fetch artifact from ${fetchUrl}: HTTP ${res.status}`);
-    }
-    const buf = Buffer.from(await res.arrayBuffer());
-    await fs.writeFile(tmpDest, buf);
-    return tmpDest;
+    return resolveOrDownloadArtifactFile(artifactUrl, tmpDest);
   }
 
   async execute(
@@ -470,38 +382,9 @@ export class MediaVideoGenerateTool implements ITool {
       }
 
       const requestTimeout = lazyLoadPending ? FIRST_REQUEST_TIMEOUT_MS : 600_000;
-      const orientation = String(args.orientation || "").toLowerCase();
-      const isVertical =
-        orientation === "vertical" ||
-        /\b(?:vertical|portrait|vertikal|hochformat|9:16|9\/16|tiktok|reels?|shorts?)\b/i.test(
-          prompt,
-        );
-      const requestedDuration = Math.min(30, Math.max(1, Number(args.duration_seconds) || 5));
-
-      // Calculate target dimensions and worker model dimensions.
-      // For vertical 9:16 requests, target output is 720x1280.
-      // LTX-Video spatial constraint requires both dimensions to be divisible by 32:
-      // 704 = 22 * 32, 1280 = 40 * 32.
-      let targetWidth: number;
-      let targetHeight: number;
-      let width: number;
-      let height: number;
-
-      if (isVertical) {
-        targetWidth = 720;
-        targetHeight = 1280;
-        width = 704;
-        height = 1280;
-      } else {
-        const rawWidth = Number(args.width) || 1280;
-        const rawHeight = Number(args.height) || 720;
-        targetWidth = Math.max(256, Math.min(1920, Math.round(rawWidth / 16) * 16));
-        targetHeight = Math.max(256, Math.min(1920, Math.round(rawHeight / 16) * 16));
-        width = Math.max(256, Math.min(1920, Math.round(rawWidth / 32) * 32));
-        height = Math.max(256, Math.min(1920, Math.round(rawHeight / 32) * 32));
-      }
-
-      const fps = Number(args.fps) || 16;
+      // Render plan shared with the recovery path (see mediaVideoFinalize.ts).
+      const plan = planVideoRender(prompt, args);
+      const { isVertical, requestedDuration, targetWidth, targetHeight, width, height, fps } = plan;
       const isCartoonPrompt =
         /\b(?:cartoon|dibujo|dibujos\s+animados|animaci[oó]n|anime|manga|pixar|doodle|sketch)\b/i.test(
           prompt,
@@ -511,7 +394,7 @@ export class MediaVideoGenerateTool implements ITool {
         : isCartoonPrompt
           ? "photorealistic, hyperrealistic, deformed, blurry"
           : "cartoon, anime, 3d render, cgi, blurry, distorted, doodle, sketch, low quality, deformed, artificial";
-      const model = args.model ? String(args.model) : "wan2.2-t2v-14b";
+      const model = args.model ? String(args.model) : DEFAULT_VIDEO_MODEL;
 
       let finalArtifactUrl = "";
       let finalSha256: string | undefined;
@@ -561,7 +444,7 @@ export class MediaVideoGenerateTool implements ITool {
         }
       }
 
-      const isSilent = isExplicitlySilent(prompt, args);
+      const isSilent = plan.isSilent;
 
       let inputImageData: string | undefined;
       const tmpImgDir = await fs.mkdtemp(path.join(os.tmpdir(), "orba-photo-i2v-"));
@@ -591,7 +474,7 @@ export class MediaVideoGenerateTool implements ITool {
       }
 
       const isImageToVideo = Boolean(inputImageData);
-      const chosenModel = model && model !== "kandinsky-6.0" ? model : "wan2.2-t2v-14b";
+      const chosenModel = model && model !== "kandinsky-6.0" ? model : DEFAULT_VIDEO_MODEL;
 
       const baseDuration = Math.min(requestedDuration, 10);
       console.log(
@@ -635,100 +518,37 @@ export class MediaVideoGenerateTool implements ITool {
         identityPreserved: isImageToVideo,
       };
 
-      // Complete audiovisual assembly (environmental ambience, cinematic music, branding, duration synchronization).
-      // Clips that already carry a generated soundtrack (LTX-2.3 preset) are delivered as rendered; the
-      // synthetic ambience pipeline would otherwise replace the model's own audio.
-      const keepGeneratedAudio = clip.rawResult?.has_audio === true && !logoArtifactUrl;
-      if (keepGeneratedAudio) {
-        rawResultMetadata = {
-          ...rawResultMetadata,
-          audiovisualFinalized: false,
-          hasAudio: true,
-          generatedAudio: true,
-        };
-      }
-      if (clip.artifactUrl && !keepGeneratedAudio) {
-        const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "orba-vid-final-"));
-        try {
-          const tmpVid = path.join(tmpDir, "raw_clip.mp4");
-          const resolvedVid = await this.resolveOrDownloadArtifact(clip.artifactUrl, tmpVid);
-          const tmpResolvedLogo = logoArtifactUrl
-            ? await this.resolveOrDownloadArtifact(logoArtifactUrl, path.join(tmpDir, "logo.png"))
-            : null;
-          const tmpFinalized = path.join(tmpDir, "finalized_video.mp4");
-
-          const finalizeRes = await finalizeVideoWithAudio({
-            videoPath: resolvedVid,
-            outputPath: tmpFinalized,
-            prompt,
-            duration: requestedDuration,
-            fps,
-            logoPath: tmpResolvedLogo,
-            isSilent,
-            targetWidth,
-            targetHeight,
-            isVertical,
-          });
-
-          const baseDir = process.env.ORBA_UPLOAD_DIR || path.join(process.cwd(), ".uploads");
-          // The finalized clip belongs to the caller's tenant, never to the deployment default.
-          const workspace = context.tenantId || process.env.ORBA_TENANT_ID || "default-tenant";
-          const bundle = clip.bundle || `vid_${Date.now().toString(36)}`;
-          const filename = `${crypto.randomUUID()}.mp4`;
-          const targetDir = path.join(baseDir, workspace, bundle);
-          await fs.mkdir(targetDir, { recursive: true });
-          const targetPath = path.join(targetDir, filename);
-
-          await fs.copyFile(tmpFinalized, targetPath);
-
-          const finalBytes = await fs.readFile(targetPath);
-          finalSha256 = crypto.createHash("sha256").update(finalBytes).digest("hex");
-          finalArtifactUrl = `/api/artifacts/${encodeURIComponent(workspace)}/${encodeURIComponent(
-            bundle,
-          )}/${encodeURIComponent(filename)}`;
-
-          rawResultMetadata = {
-            ...rawResultMetadata,
-            audiovisualFinalized: true,
-            hasAudio: finalizeRes.hasAudio,
-            hasVoice: finalizeRes.hasVoice,
-            voiceText: finalizeRes.voiceText,
-            targetDuration: requestedDuration,
-            logoApplied: Boolean(tmpResolvedLogo),
-            targetWidth,
-            targetHeight,
-            isVertical,
-            aspectRatio: isVertical ? "9:16" : `${targetWidth}:${targetHeight}`,
-          };
-          console.log(
-            `[MEDIA VIDEO GENERATE] Finalized complete audiovisual delivery (hasAudio=${finalizeRes.hasAudio}, hasVoice=${finalizeRes.hasVoice}, dimensions=${targetWidth}x${targetHeight}): ${finalArtifactUrl}`,
-          );
-        } catch (finalizeErr) {
-          console.warn(
-            "[MEDIA VIDEO GENERATE] Audiovisual finalization warning, delivering raw clip:",
-            finalizeErr,
-          );
-        } finally {
-          await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
-        }
+      // Complete audiovisual assembly (environmental ambience, cinematic music, branding, duration
+      // synchronization) followed by post-delivery verification. This is the same pipeline the
+      // media-job recovery path runs for deliveries whose chat request did not survive.
+      let verification: Awaited<ReturnType<typeof finalizeDeliveredVideo>>["verification"];
+      let hasDialogueRequest = false;
+      if (clip.artifactUrl) {
+        const finalized = await finalizeDeliveredVideo({
+          rawArtifactUrl: clip.artifactUrl,
+          tenantId: context.tenantId || process.env.ORBA_TENANT_ID || "default-tenant",
+          bundle: clip.bundle,
+          prompt,
+          args,
+          logoArtifactUrl,
+          rawHasAudio: clip.rawResult?.has_audio === true,
+          rawSha256: clip.sha256,
+          resolveArtifact: (url, dest) => this.resolveOrDownloadArtifact(url, dest),
+        });
+        finalArtifactUrl = finalized.artifactUrl;
+        finalSha256 = finalized.sha256;
+        rawResultMetadata = { ...rawResultMetadata, ...finalized.metadata };
+        verification = finalized.verification;
+        hasDialogueRequest = finalized.hasDialogueRequest;
+      } else {
+        verification = await verifyDeliveredVideoArtifact(finalArtifactUrl, {
+          expectedSha256: finalSha256,
+          expectedVertical: isVertical,
+          expectedAudio: false,
+        });
       }
 
       const durationMs = Date.now() - startTime;
-
-      const hasDialogueRequest =
-        /\b(?:saying|says|speaks?|said|talking|telling)\b/i.test(prompt) ||
-        /["'“][^"'”]{2,150}["'”]/.test(prompt);
-
-      // Post-generation verification: ensure the delivered artifact actually exists, is 9:16 if vertical, and has audio if requested
-      const verification = await verifyDeliveredVideoArtifact(finalArtifactUrl, {
-        expectedSha256: finalSha256,
-        expectedVertical: isVertical,
-        // Only expect an audio stream when the caller asked for speech or the
-        // delivered file actually carries one (LTX soundtrack / finalized ambience).
-        // Silent-by-design models (Wan 2.2) and a raw-clip fallback must not be
-        // reported as unverified for lacking audio nobody produced.
-        expectedAudio: hasDialogueRequest || (!isSilent && Boolean(rawResultMetadata?.hasAudio)),
-      });
       if (
         !verification.verified &&
         verification.retrievable === false &&
@@ -781,6 +601,11 @@ export class MediaVideoGenerateTool implements ITool {
         metadata: {
           status: "COMPLETED",
           artifactUrl: finalArtifactUrl,
+          provider: MEDIA_PROVIDER,
+          model: chosenModel,
+          finalized:
+            rawResultMetadata?.audiovisualFinalized === true ||
+            rawResultMetadata?.generatedAudio === true,
           duration: requestedDuration,
           resolution: `${targetWidth}x${targetHeight}`,
           aspectRatio: isVertical ? "9:16" : `${targetWidth}:${targetHeight}`,

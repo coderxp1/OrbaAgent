@@ -200,7 +200,9 @@ CREATE TABLE IF NOT EXISTS media_jobs (
   updated_at INTEGER NOT NULL,
   delivered_at INTEGER,
   completed_at INTEGER,
-  failed_at INTEGER
+  failed_at INTEGER,
+  recovery_claimed_at INTEGER,
+  recovery_claimed_by TEXT
 );
 CREATE INDEX IF NOT EXISTS media_jobs_tenant_trace ON media_jobs(tenant_id, trace_id);
 CREATE INDEX IF NOT EXISTS media_jobs_tenant_request ON media_jobs(tenant_id, request_id);
@@ -209,6 +211,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS media_jobs_tool_call ON media_jobs(tenant_id, 
 `;
 
 const OPEN_STATUSES: readonly MediaJobStatus[] = ["running", "interrupted"];
+export const MEDIA_PROVIDER = "orba-media-worker";
 
 export class MediaJobStore {
   private readonly db: DatabaseSync;
@@ -232,9 +235,58 @@ export class MediaJobStore {
     db.exec("PRAGMA busy_timeout=5000");
     db.exec("PRAGMA foreign_keys=ON");
     db.exec(SCHEMA);
+    MediaJobStore.migrate(db);
     const store = new MediaJobStore(db, options.serverInstance ?? `web_${randomUUID()}`);
     store.markOrphansInterrupted();
     return store;
+  }
+
+  /**
+   * Additive, idempotent schema upgrades for journals created by earlier
+   * builds. Historical rows are never rewritten beyond filling columns whose
+   * value is unambiguous (the provider is implied by the tool name).
+   */
+  private static migrate(db: DatabaseSync) {
+    const columns = new Set(
+      (db.prepare("PRAGMA table_info(media_jobs)").all() as Array<{ name: string }>).map(
+        (c) => c.name,
+      ),
+    );
+    if (!columns.has("recovery_claimed_at")) {
+      db.exec("ALTER TABLE media_jobs ADD COLUMN recovery_claimed_at INTEGER");
+    }
+    if (!columns.has("recovery_claimed_by")) {
+      db.exec("ALTER TABLE media_jobs ADD COLUMN recovery_claimed_by TEXT");
+    }
+    db.prepare(
+      `UPDATE media_jobs SET provider=? WHERE provider IS NULL AND tool_name IN ('media_image_generate','media_video_generate')`,
+    ).run(MEDIA_PROVIDER);
+  }
+
+  /**
+   * Atomically claim a recoverable job for finalization. Returns true for the
+   * single caller that may run the (expensive, side-effecting) pipeline; a
+   * claim older than `staleAfterMs` is considered abandoned and can be retaken.
+   */
+  claimRecovery(jobId: string, staleAfterMs: number): boolean {
+    const now = Date.now();
+    const res = this.db
+      .prepare(
+        `UPDATE media_jobs SET recovery_claimed_at=?, recovery_claimed_by=?
+         WHERE job_id=? AND status IN ('delivered','interrupted')
+           AND (recovery_claimed_at IS NULL OR recovery_claimed_at <= ?)`,
+      )
+      .run(now, this.serverInstance, jobId, now - staleAfterMs);
+    return Number(res.changes) === 1;
+  }
+
+  /** Release a claim so a later poll can retry (e.g. bytes not on disk yet). */
+  releaseRecoveryClaim(jobId: string) {
+    this.db
+      .prepare(
+        "UPDATE media_jobs SET recovery_claimed_at=NULL, recovery_claimed_by=NULL WHERE job_id=?",
+      )
+      .run(jobId);
   }
 
   close() {
@@ -278,7 +330,7 @@ export class MediaJobStore {
         input.executionSessionId ?? null,
         input.toolName,
         kind,
-        input.provider ?? null,
+        input.provider ?? MEDIA_PROVIDER,
         model,
         prompt,
         JSON.stringify(args),

@@ -18,6 +18,10 @@
       "types": "./dist/durable/mediaJobStore.d.ts",
       "default": "./dist/durable/mediaJobStore.js"
     },
+    "./media-video-finalize": {
+      "types": "./dist/tools/mediaVideoFinalize.d.ts",
+      "default": "./dist/tools/mediaVideoFinalize.js"
+    },
     "./durable-video": {
       "types": "./dist/durable/videoWorkflow.d.ts",
       "default": "./dist/durable/videoWorkflow.js"

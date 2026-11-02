@@ -348,7 +348,14 @@ export async function POST(request: Request) {
                     },
                     verified: verification?.verified === true,
                     retained,
-                    finalized: true,
+                    // Video results report whether the audiovisual pipeline ran; images are
+                    // delivered in their final form by the worker.
+                    finalized:
+                      typeof metadata.finalized === "boolean"
+                        ? (metadata.finalized as boolean)
+                        : result.name !== "media_video_generate",
+                    provider:
+                      typeof metadata.provider === "string" ? (metadata.provider as string) : null,
                     model: typeof metadata.model === "string" ? (metadata.model as string) : null,
                     workerJobId: typeof output.jobId === "string" ? (output.jobId as string) : null,
                     provenance,
