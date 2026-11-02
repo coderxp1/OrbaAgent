@@ -116,6 +116,8 @@ export interface LinkDeliveredInput {
   artifact: MediaJobArtifact;
   /** Prompt the worker reports for the delivery; disambiguates concurrent jobs. */
   promptHint?: string | null;
+  /** Model the worker reports for the delivery. */
+  model?: string | null;
 }
 
 /** Keys that must never be journaled (inline image payloads, credentials). */
@@ -364,7 +366,7 @@ export class MediaJobStore {
     this.db
       .prepare(
         `UPDATE media_jobs SET status='delivered', worker_job_id=?, raw_artifact_url=?, raw_sha256=?,
-           raw_bytes=?, raw_media_type=?, delivered_at=?, updated_at=?,
+           raw_bytes=?, raw_media_type=?, delivered_at=?, updated_at=?, model=COALESCE(?, model),
            recovery_state=CASE WHEN recovery_state='server_restarted' THEN 'recovered_from_ingest' ELSE recovery_state END
          WHERE job_id=?`,
       )
@@ -376,6 +378,7 @@ export class MediaJobStore {
         input.artifact.mediaType ?? null,
         Date.now(),
         Date.now(),
+        input.model ?? null,
         candidate.job_id,
       );
     return this.get(candidate.job_id);

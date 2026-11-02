@@ -309,6 +309,7 @@ describe("durable media jobs: connection-independent processing and authenticate
       kind: "video",
       terminal: true,
       workerJobId: "vid_worker42",
+      model: "wan2.2-i2v",
       artifact: {
         url: delivered.url,
         sha256: hash(mp4),

@@ -179,6 +179,12 @@ export async function POST(request: Request) {
           bytes: bytes.byteLength,
           mediaType: sniffed.contentType,
         },
+        model:
+          metadata &&
+          typeof metadata === "object" &&
+          typeof (metadata as { model?: unknown }).model === "string"
+            ? String((metadata as { model: string }).model).slice(0, 120)
+            : null,
         promptHint:
           metadata && typeof metadata === "object"
             ? String(
