@@ -1,9 +1,21 @@
 # Account authentication with Supabase — setup & acceptance runbook
 
-Status: code complete, **waiting for the Supabase project credentials**. Until
-`NEXT_PUBLIC_SUPABASE_URL` + `NEXT_PUBLIC_SUPABASE_ANON_KEY` are set, the
-pages render but `/api/auth/me` reports `flags.supabase=false` and the
-operator-credential sign-in remains the only working path.
+Status (2026-11-02): **live in production.** Credentials are configured on the
+production host only (root-owned `.env`, never in the repository). E-mail,
+Google and GitHub providers are enabled in the Supabase project; e-mail
+confirmation is on; public registration is closed.
+
+Interim note - role/plan storage: until `supabase/migrations` are applied (needs
+the database connection string, see section 4), role and plan live in
+`auth.users.app_metadata` (`orba_role`, `orba_plan`). That field is writable only
+through the service-role Admin API, never by the account itself, so it is a
+trustworthy mirror. `loadAccount()` consults it only when no profile/entitlement
+row exists; once the tables are migrated they take precedence automatically.
+
+Media ingest with account tenants: every account is its own tenant (auth user
+id). The GPU worker's artifact ingest accepts such a workspace only when the id
+resolves to an existing auth user (`apps/web/src/lib/auth/account-workspaces.ts`),
+in addition to the static `ORBA_TENANT_ID`/`ORBA_TENANTS` set.
 
 ## 1. Architecture (what runs where)
 
