@@ -5,12 +5,13 @@ production host only (root-owned `.env`, never in the repository). E-mail,
 Google and GitHub providers are enabled in the Supabase project; e-mail
 confirmation is on; public registration is closed.
 
-Interim note - role/plan storage: until `supabase/migrations` are applied (needs
-the database connection string, see section 4), role and plan live in
-`auth.users.app_metadata` (`orba_role`, `orba_plan`). That field is writable only
-through the service-role Admin API, never by the account itself, so it is a
-trustworthy mirror. `loadAccount()` consults it only when no profile/entitlement
-row exists; once the tables are migrated they take precedence automatically.
+Database: migrations 0001-0003 are applied in production (2026-11-02); the
+`profiles` / `entitlements` tables are the source of truth. `auth.users.app_metadata`
+(`orba_role`, `orba_plan`, service-role-writable only) is kept as a mirror by the
+provisioning script and is consulted by `loadAccount()` only if a profile or
+entitlement row is missing - verified in production: an account whose
+app_metadata claims administrator/pro but whose rows say user/free resolves to
+user/free.
 
 Media ingest with account tenants: every account is its own tenant (auth user
 id). The GPU worker's artifact ingest accepts such a workspace only when the id
@@ -77,7 +78,15 @@ SUPABASE_DB_URL='postgresql://…' scripts/supabase/apply-migrations.sh
 ```
 Creates `profiles`, `entitlements`, `organizations`, `organization_members`, `admin_audit`, the
 `handle_new_user` trigger (profile + Free entitlement for every new auth user), `is_admin()`,
-`admin_set_entitlement()`, `admin_set_role()`, and all RLS policies. Idempotent.
+`admin_set_entitlement()`, `admin_set_role()`, and all RLS policies (0001); backfills accounts
+that pre-date the trigger and sets explicit least-privilege grants - anon nothing, authenticated
+SELECT only plus UPDATE of `display_name`/`avatar_url` (0002); adds the `entitlements -> profiles`
+FK used by the admin listing (0003). Idempotent.
+
+Without `psql` on the host: `docker run --rm --network host --env-file <file with PGURL=...> \
+-v $PWD/supabase/migrations:/m:ro postgres:17-alpine sh -c 'for f in /m/*.sql; do psql "$PGURL" -v ON_ERROR_STOP=1 -f $f; done'`.
+The Supabase direct host (`db.<ref>.supabase.co:5432`) is IPv6-only; `--network host` is required
+on hosts whose Docker bridge has no IPv6 (or use the session pooler on IPv4).
 
 ## 5. Provision the administrator / Pro test account
 
