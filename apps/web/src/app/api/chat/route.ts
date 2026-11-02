@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { containedArtifactPath } from "@/lib/artifact-path";
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
 import { getWebHubRuntime } from "@/lib/mcp-hub/runtime";
+import { getMediaJobStore } from "@/lib/media-jobs/store";
 import {
   MEDIA_TOOL_NAMES,
   openImageJournal,
@@ -10,7 +11,7 @@ import {
 } from "@/lib/projects/image-journal";
 import { ToolRegistry } from "@orbaagent/agent-runtime";
 import { AgentOrchestrator } from "@orbaagent/orchestrator";
-import type { ChatCompletionRequest } from "@orbaagent/shared";
+import type { ChatCompletionRequest, NormalizedEvent } from "@orbaagent/shared";
 
 // Mutable tool discovery state is request-scoped, not shared across callers.
 
@@ -25,6 +26,12 @@ export async function POST(request: Request) {
     }
 
     const traceId = `trace_${randomUUID()}`;
+    // Client-chosen request id (the browser's own trace id). It is only a
+    // recovery/idempotency key for durable media jobs, never an identity input.
+    const clientRequestId =
+      typeof body.trace?.traceId === "string" && /^[A-Za-z0-9_.:-]{6,128}$/.test(body.trace.traceId)
+        ? body.trace.traceId
+        : null;
 
     // Server-resolved caller identity. The tenant is derived ONLY from a
     // server-validated credential or deployment configuration, never from
@@ -211,78 +218,203 @@ export async function POST(request: Request) {
       return Response.json({ error: "Project persistence unavailable" }, { status: 503 });
     }
 
-    // Establish Server-Sent Events stream with buffering disabled for proxies
-    const stream = new ReadableStream({
-      async start(controller) {
-        const encoder = new TextEncoder();
-        // Send keepalive comment lines every 3 seconds to prevent proxy / browser timeout on long generations
-        const heartbeat = setInterval(() => {
-          try {
-            controller.enqueue(encoder.encode(": keepalive\n\n"));
-          } catch {}
-        }, 3000);
+    // Durable media job journal (separate SQLite file, see lib/media-jobs). When
+    // configured it must be available: without it an accepted generation could
+    // not be recovered after a disconnect, which is the failure this guards.
+    let jobStore: ReturnType<typeof getMediaJobStore>;
+    try {
+      jobStore = getMediaJobStore();
+    } catch {
+      journal?.close();
+      return Response.json({ error: "Media job journal unavailable" }, { status: 503 });
+    }
+    const scope = { tenantId: verifiedTenantId, userId: verifiedUserId };
 
-        try {
-          for await (const event of orchestrator.executeAgentLoop(fullRequest)) {
-            let published = event;
-            if (
-              journal &&
-              event.type === "tool_call_result" &&
-              event.toolResult?.name !== undefined &&
-              MEDIA_TOOL_NAMES.has(event.toolResult.name) &&
-              event.toolResult.success
-            ) {
+    // ------------------------------------------------------------------
+    // Streaming is decoupled from processing. The orchestrator loop below
+    // runs to completion even if the browser goes away: a client disconnect
+    // only stops *publishing* events. Accepted media jobs keep being
+    // consumed, verified, retained in Projects and journaled, so the result
+    // can be recovered through GET /api/media/jobs.
+    // ------------------------------------------------------------------
+    const encoder = new TextEncoder();
+    let controllerRef: ReadableStreamDefaultController<Uint8Array> | null = null;
+    let clientGone = false;
+    const publish = (chunk: string): boolean => {
+      if (clientGone || !controllerRef) return false;
+      try {
+        controllerRef.enqueue(encoder.encode(chunk));
+        return true;
+      } catch {
+        clientGone = true;
+        return false;
+      }
+    };
+    const jobIdsByToolCall = new Map<string, string>();
+
+    const drain = async () => {
+      // Keepalive comment lines every 3 seconds so proxies/browsers keep the stream open.
+      const heartbeat = setInterval(() => publish(": keepalive\n\n"), 3000);
+      try {
+        for await (const event of orchestrator.executeAgentLoop(fullRequest)) {
+          let published: NormalizedEvent = event;
+          if (
+            jobStore &&
+            event.type === "tool_call_start" &&
+            event.toolCall &&
+            MEDIA_TOOL_NAMES.has(event.toolCall.name) &&
+            !jobIdsByToolCall.has(event.toolCall.id)
+          ) {
+            // Durable job record at tool-call start, before any provider submission.
+            try {
+              const job = jobStore.create({
+                ...scope,
+                traceId,
+                requestId: clientRequestId,
+                toolCallId: event.toolCall.id,
+                conversationId: fullRequest.trace.conversationId,
+                agentRunId,
+                executionSessionId,
+                toolName: event.toolCall.name,
+                provider: "orba-media-worker",
+                arguments: event.toolCall.arguments ?? {},
+              });
+              jobIdsByToolCall.set(event.toolCall.id, job.jobId);
+              if (clientGone) jobStore.markClientDisconnected(traceId);
+            } catch (jobErr: unknown) {
+              console.warn(
+                `[CHAT] media job not journaled: ${jobErr instanceof Error ? jobErr.message : String(jobErr)}`,
+              );
+            }
+          }
+          if (
+            event.type === "tool_call_result" &&
+            event.toolResult?.name !== undefined &&
+            MEDIA_TOOL_NAMES.has(event.toolResult.name)
+          ) {
+            const result = event.toolResult;
+            let provenance: Record<string, string> | undefined;
+            let retained = false;
+            let retainError: string | undefined;
+            if (journal && result.success) {
               // Retain the verified media bytes as a project artifact. A result that
               // cannot be retained (e.g. the verifier rejected it) is still reported to
               // the user, flagged as not retained, instead of aborting the whole stream.
               try {
-                const provenance = await persistVerifiedImageOutcome(
-                  journal,
-                  { tenantId: verifiedTenantId, userId: verifiedUserId },
-                  event.toolResult,
-                );
+                provenance = await persistVerifiedImageOutcome(journal, scope, result);
+                retained = true;
                 published = {
                   ...event,
                   toolResult: {
-                    ...event.toolResult,
-                    metadata: { ...event.toolResult.metadata, ...provenance, retained: true },
+                    ...result,
+                    metadata: { ...result.metadata, ...provenance, retained: true },
                   },
                 };
               } catch (retainErr: unknown) {
-                const reason = retainErr instanceof Error ? retainErr.message : String(retainErr);
-                console.warn(
-                  `[CHAT] media artifact not retained (${event.toolResult.name}): ${reason}`,
-                );
+                retainError = retainErr instanceof Error ? retainErr.message : String(retainErr);
+                console.warn(`[CHAT] media artifact not retained (${result.name}): ${retainError}`);
                 published = {
                   ...event,
                   toolResult: {
-                    ...event.toolResult,
-                    metadata: {
-                      ...event.toolResult.metadata,
-                      retained: false,
-                      retainError: reason,
-                    },
+                    ...result,
+                    metadata: { ...result.metadata, retained: false, retainError },
                   },
                 };
               }
             }
-            const payload = `data: ${JSON.stringify(published)}\n\n`;
-            controller.enqueue(encoder.encode(payload));
+            const jobId = jobIdsByToolCall.get(result.toolCallId);
+            if (jobStore && jobId) {
+              try {
+                const finalResult = published.toolResult ?? result;
+                let output: Record<string, unknown> = {};
+                try {
+                  output = JSON.parse(result.output || "{}");
+                } catch {}
+                const metadata = (result.metadata ?? {}) as Record<string, unknown>;
+                const verification = metadata.verification as Record<string, unknown> | undefined;
+                const artifactUrl =
+                  typeof output.artifactUrl === "string"
+                    ? (output.artifactUrl as string)
+                    : undefined;
+                if (result.success && artifactUrl) {
+                  jobStore.complete(jobId, {
+                    artifact: {
+                      url: artifactUrl,
+                      sha256:
+                        typeof verification?.sha256 === "string"
+                          ? (verification.sha256 as string)
+                          : undefined,
+                      mediaType: result.name === "media_video_generate" ? "video/mp4" : "image/png",
+                    },
+                    verified: verification?.verified === true,
+                    retained,
+                    finalized: true,
+                    model: typeof metadata.model === "string" ? (metadata.model as string) : null,
+                    workerJobId: typeof output.jobId === "string" ? (output.jobId as string) : null,
+                    provenance,
+                    result: finalResult as unknown as Record<string, unknown>,
+                  });
+                } else {
+                  jobStore.fail(jobId, {
+                    code: String(metadata.status ?? (result.success ? "NO_ARTIFACT" : "FAILED")),
+                    message:
+                      result.error || retainError || "Media generation did not deliver an artifact",
+                  });
+                }
+              } catch (jobErr: unknown) {
+                console.warn(
+                  `[CHAT] media job not updated: ${jobErr instanceof Error ? jobErr.message : String(jobErr)}`,
+                );
+              }
+            }
           }
-          controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-        } catch (err: unknown) {
-          const msg = err instanceof Error ? err.message : String(err);
-          const errPayload = `data: ${JSON.stringify({
+          publish(`data: ${JSON.stringify(published)}\n\n`);
+        }
+        publish("data: [DONE]\n\n");
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        publish(
+          `data: ${JSON.stringify({
             type: "error",
             traceId,
             error: { code: "stream_error", message: msg, retryable: true },
-          })}\n\n`;
-          controller.enqueue(encoder.encode(errPayload));
-        } finally {
-          journal?.close();
-          clearInterval(heartbeat);
-          controller.close();
+          })}\n\n`,
+        );
+        if (jobStore) {
+          for (const jobId of jobIdsByToolCall.values()) {
+            try {
+              const job = jobStore.get(jobId);
+              if (job && job.status === "running")
+                jobStore.fail(jobId, { code: "stream_error", message: msg });
+            } catch {}
+          }
         }
+      } finally {
+        journal?.close();
+        clearInterval(heartbeat);
+        if (!clientGone && controllerRef) {
+          try {
+            controllerRef.close();
+          } catch {}
+        }
+      }
+    };
+
+    // Establish Server-Sent Events stream with buffering disabled for proxies
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controllerRef = controller;
+        void drain();
+      },
+      cancel() {
+        // Browser closed the connection (e.g. iOS idle timeout on a weak link).
+        // Do NOT cancel generation: mark the trace as disconnected so the
+        // journal reflects why no client consumed the result.
+        clientGone = true;
+        try {
+          jobStore?.markClientDisconnected(traceId);
+        } catch {}
+        console.info(`[CHAT] client disconnected during ${traceId}; processing continues detached`);
       },
     });
 

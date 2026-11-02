@@ -2,6 +2,22 @@
 
 import type { AgentActivity, ChatMessage, NormalizedEvent, UsageStats } from "@orbaagent/shared";
 import { useCallback, useRef, useState } from "react";
+import {
+  type RecoveredMediaJob,
+  type RecoveryIds,
+  applyRecoveredJobs,
+  fetchMediaJobs,
+  pendingRecovery,
+  runMediaRecovery,
+} from "./mediaRecovery";
+
+export interface MediaRecoveryState {
+  status: "recovering" | "recovered" | "failed" | "exhausted";
+  message: string;
+  attempts: number;
+  messageId: string;
+  ids: RecoveryIds;
+}
 
 export function useAgentChat() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -10,8 +26,140 @@ export function useAgentChat() {
   const [latestUsage, setLatestUsage] = useState<UsageStats | null>(null);
   const [activeTraceId, setActiveTraceId] = useState<string | null>(null);
   const [activeActivity, setActiveActivity] = useState<AgentActivity | null>(null);
+  const [recovery, setRecovery] = useState<MediaRecoveryState | null>(null);
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  const recoveryAbortRef = useRef<AbortController | null>(null);
+
+  const stopRecovery = useCallback(() => {
+    if (recoveryAbortRef.current) {
+      recoveryAbortRef.current.abort();
+      recoveryAbortRef.current = null;
+    }
+    setRecovery(null);
+  }, []);
+
+  /**
+   * Connection-independent recovery: poll the durable media job journal for
+   * the original request and fold the real outcome into the assistant turn.
+   * The conversation is preserved; nothing is regenerated.
+   */
+  const startRecovery = useCallback(
+    (messageId: string, ids: RecoveryIds) => {
+      if (!ids.requestId && !ids.traceId) return;
+      stopRecovery();
+      const controller = new AbortController();
+      recoveryAbortRef.current = controller;
+      const startedAt = new Date().toISOString();
+      setRecovery({
+        status: "recovering",
+        message: "Connection lost. Recovering your media job from the server…",
+        attempts: 0,
+        messageId,
+        ids,
+      });
+      setError(null);
+      setMessages((prev) =>
+        prev.map((msg) =>
+          msg.id === messageId
+            ? applyRecoveredJobs(msg, [], {
+                requestId: ids.requestId ?? "",
+                traceId: ids.traceId,
+                status: "recovering",
+                startedAt,
+              })
+            : msg,
+        ),
+      );
+      const applyJobs = (jobs: RecoveredMediaJob[], attempts: number) => {
+        setMessages((prev) =>
+          prev.map((msg) =>
+            msg.id === messageId
+              ? applyRecoveredJobs(msg, jobs, { attempts, traceId: jobs[0]?.traceId })
+              : msg,
+          ),
+        );
+        const pending = jobs.filter((j) => !j.terminal);
+        setRecovery((current) =>
+          current && current.messageId === messageId
+            ? {
+                ...current,
+                attempts,
+                message:
+                  pending.length > 0
+                    ? `Connection lost. Your ${pending[0].kind} is still being produced on the server (${pending[0].status}); checking again shortly…`
+                    : current.message,
+              }
+            : current,
+        );
+      };
+      void runMediaRecovery({ ids, signal: controller.signal, onJobs: applyJobs }).then(
+        (result) => {
+          if (controller.signal.aborted || result.outcome === "aborted") return;
+          recoveryAbortRef.current = null;
+          const finalStatus = result.outcome;
+          const note =
+            result.outcome === "recovered"
+              ? "Media job recovered after a connection loss."
+              : result.outcome === "failed"
+                ? result.jobs.find((j) => j.error)?.error?.message || "Media generation failed."
+                : result.outcome === "exhausted"
+                  ? result.reason
+                  : "Recovery stopped.";
+          setMessages((prev) =>
+            prev.map((msg) => {
+              if (msg.id !== messageId) return msg;
+              const updated = applyRecoveredJobs(msg, result.jobs, {
+                status: finalStatus,
+                attempts: result.attempts,
+                note,
+              });
+              if (finalStatus === "recovered") return updated;
+              // Terminal without an artifact: close any orphaned media tool calls
+              // so the cards offer a retry instead of spinning forever.
+              const results = updated.toolResults ?? [];
+              const orphaned = (updated.toolCalls ?? [])
+                .filter((tc) => !results.some((tr) => tr.toolCallId === tc.id))
+                .map((tc) => ({
+                  toolCallId: tc.id,
+                  name: tc.name,
+                  success: false,
+                  error: note || "Generation could not be recovered.",
+                  output: "",
+                }));
+              return orphaned.length > 0
+                ? { ...updated, toolResults: [...results, ...orphaned] }
+                : updated;
+            }),
+          );
+          setRecovery((current) =>
+            current && current.messageId === messageId
+              ? {
+                  ...current,
+                  status: finalStatus,
+                  attempts: result.attempts,
+                  message:
+                    finalStatus === "recovered"
+                      ? "Connection was lost, but your media job completed on the server and has been recovered."
+                      : finalStatus === "failed"
+                        ? `Media job finished with an error: ${note}`
+                        : `Could not recover the media job: ${note}. You can retry; an existing job is checked first.`,
+                }
+              : current,
+          );
+          if (finalStatus === "recovered")
+            setTimeout(
+              () =>
+                setRecovery((c) =>
+                  c?.messageId === messageId && c.status === "recovered" ? null : c,
+                ),
+              8000,
+            );
+        },
+      );
+    },
+    [stopRecovery],
+  );
 
   const cancelGeneration = useCallback(() => {
     if (abortControllerRef.current) {
@@ -74,6 +222,12 @@ export function useAgentChat() {
 
       const controller = new AbortController();
       abortControllerRef.current = controller;
+      // Server trace id (authoritative job key) learned from the first event;
+      // the client request id is journaled alongside it as a fallback key.
+      let serverTraceId: string | undefined;
+      let streamOpened = false;
+      let streamCompleted = false;
+      let recovering = false;
 
       try {
         const MAX_IMAGE_SIZE = 15 * 1024 * 1024;
@@ -173,6 +327,7 @@ export function useAgentChat() {
 
         const reader = response.body?.getReader();
         if (!reader) throw new Error("No response stream reader available");
+        streamOpened = true;
 
         const decoder = new TextDecoder("utf-8");
         let buffer = "";
@@ -188,11 +343,16 @@ export function useAgentChat() {
           for (const line of lines) {
             const trimmed = line.trim();
             if (!trimmed || trimmed.startsWith(":")) continue;
-            if (trimmed === "data: [DONE]") break;
+            if (trimmed === "data: [DONE]") {
+              streamCompleted = true;
+              break;
+            }
 
             if (trimmed.startsWith("data: ")) {
               try {
                 const event = JSON.parse(trimmed.slice(6)) as NormalizedEvent;
+                if (!serverTraceId && typeof event.traceId === "string" && event.traceId)
+                  serverTraceId = event.traceId;
 
                 if (event.type === "stream_reset") {
                   setMessages((prev) =>
@@ -254,6 +414,8 @@ export function useAgentChat() {
                 } else if (event.type === "usage" && event.usage) {
                   setLatestUsage(event.usage);
                 } else if (event.type === "error" && event.error) {
+                  // A server-reported error is a deliberate end of the turn, not a lost connection.
+                  streamCompleted = true;
                   setError({ code: event.error.code, message: event.error.message });
                 }
               } catch {
@@ -262,9 +424,18 @@ export function useAgentChat() {
             }
           }
         }
+        if (!streamCompleted && !controller.signal.aborted) {
+          // The server closed the stream without [DONE]: treat like a broken connection.
+          throw new Error("stream ended before completion");
+        }
       } catch (err: unknown) {
         if (err instanceof Error && err.name === "AbortError") {
           // User explicitly cancelled generation
+        } else if (streamOpened && !controller.signal.aborted) {
+          // The request was accepted and processing continues server-side.
+          // Recover the durable media job instead of asking for a regeneration.
+          recovering = true;
+          startRecovery(assistantMsgId, { requestId: traceId, traceId: serverTraceId });
         } else {
           const msg = err instanceof Error ? err.message : String(err);
           // Normalize common fetch/network failures for clearer UX
@@ -284,10 +455,11 @@ export function useAgentChat() {
           });
         }
       } finally {
-        // Guarantee that no media tool call remains orphaned in pending state if stream ends or aborts
+        // Guarantee that no media tool call remains orphaned in pending state if stream ends or aborts.
+        // While recovering, pending cards stay pending: the recovery fills in the real result.
         setMessages((prev) =>
           prev.map((msg) => {
-            if (msg.id !== assistantMsgId) return msg;
+            if (msg.id !== assistantMsgId || recovering) return msg;
             if (!msg.toolCalls || msg.toolCalls.length === 0) return msg;
             const existingResults = msg.toolResults || [];
             const missingResults = msg.toolCalls
@@ -312,7 +484,7 @@ export function useAgentChat() {
         abortControllerRef.current = null;
       }
     },
-    [isGenerating, messages],
+    [isGenerating, messages, startRecovery],
   );
 
   const reviewFileChange = useCallback(
@@ -359,37 +531,63 @@ export function useAgentChat() {
     [],
   );
 
-  const retryLastMessage = useCallback(() => {
+  const retryLastMessage = useCallback(async () => {
     const lastUserMsg = [...messages].reverse().find((m) => m.role === "user");
-    if (lastUserMsg) {
-      setMessages((prev) => prev.slice(0, -1)); // Remove failed assistant msg
-      sendMessage(
-        typeof lastUserMsg.content === "string"
-          ? lastUserMsg.content
-          : lastUserMsg.content.map((p) => (p.type === "text" ? p.text : "")).join(""),
-      );
+    if (!lastUserMsg) return;
+    const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+    const marker = lastAssistant?.mediaRecovery;
+    // Retry checks the durable job first: a generation that is still running or
+    // already completed on the server is recovered, never submitted twice.
+    if (lastAssistant?.id && marker && marker.status !== "recovered") {
+      const ids: RecoveryIds = { requestId: marker.requestId, traceId: marker.traceId };
+      try {
+        const jobs = await fetchMediaJobs(ids);
+        if (jobs?.some((j) => j.status !== "failed")) {
+          startRecovery(lastAssistant.id, ids);
+          return;
+        }
+      } catch {
+        // journal unreachable: fall through to a fresh request
+      }
     }
-  }, [messages, sendMessage]);
+    stopRecovery();
+    setMessages((prev) => prev.slice(0, -1)); // Remove failed assistant msg
+    const attachments = Array.isArray(lastUserMsg.attachments)
+      ? lastUserMsg.attachments.filter((a) => a && typeof a.artifactId === "string")
+      : undefined;
+    sendMessage(
+      typeof lastUserMsg.content === "string"
+        ? lastUserMsg.content
+        : lastUserMsg.content.map((p) => (p.type === "text" ? p.text : "")).join(""),
+      attachments && attachments.length > 0 ? attachments : undefined,
+    );
+  }, [messages, sendMessage, startRecovery, stopRecovery]);
 
   const clearChat = useCallback(() => {
     cancelGeneration();
+    stopRecovery();
     setMessages([]);
     setError(null);
     setLatestUsage(null);
     setActiveTraceId(null);
     setActiveActivity(null);
-  }, [cancelGeneration]);
+  }, [cancelGeneration, stopRecovery]);
 
   const loadMessages = useCallback(
     (newMessages: ChatMessage[]) => {
       cancelGeneration();
+      stopRecovery();
       setMessages(newMessages);
       setError(null);
       setLatestUsage(null);
       setActiveTraceId(null);
       setActiveActivity(null);
+      // A conversation restored after a refresh may still own a pending media
+      // job; resume recovery instead of leaving the card stuck or regenerating.
+      const pending = pendingRecovery(newMessages);
+      if (pending?.message.id) startRecovery(pending.message.id, pending.ids);
     },
-    [cancelGeneration],
+    [cancelGeneration, stopRecovery, startRecovery],
   );
 
   return {
@@ -399,11 +597,13 @@ export function useAgentChat() {
     latestUsage,
     activeTraceId,
     activeActivity,
+    recovery,
     sendMessage,
     cancelGeneration,
     retryLastMessage,
     clearChat,
     loadMessages,
     reviewFileChange,
+    dismissRecovery: stopRecovery,
   };
 }

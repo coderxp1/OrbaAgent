@@ -3,6 +3,7 @@ export * from "./tools/artifacts.js";
 export * from "./tools/documentParser.js";
 export * from "./tools/mediaWorkerConfig.js";
 export * from "./tools/mediaImageGenerate.js";
+export * from "./tools/inlineArtifactImages.js";
 export * from "./tools/mediaVideoGenerate.js";
 export * from "./tools/shell.js";
 export * from "./tools/filesystem.js";

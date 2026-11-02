@@ -14,6 +14,10 @@
       "types": "./dist/durable/sqliteStore.d.ts",
       "default": "./dist/durable/sqliteStore.js"
     },
+    "./durable-media-jobs": {
+      "types": "./dist/durable/mediaJobStore.d.ts",
+      "default": "./dist/durable/mediaJobStore.js"
+    },
     "./durable-video": {
       "types": "./dist/durable/videoWorkflow.d.ts",
       "default": "./dist/durable/videoWorkflow.js"

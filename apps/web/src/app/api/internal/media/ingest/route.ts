@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   UploadBoundaryError,
   boundedFormData,
@@ -6,6 +6,7 @@ import {
   writeArtifactExclusive,
 } from "@/lib/artifact-write";
 import { isAccountWorkspace } from "@/lib/auth/account-workspaces";
+import { getMediaJobStore } from "@/lib/media-jobs/store";
 import { servedWorkspaces } from "@/lib/auth/workspaces";
 import {
   currentWorkspace,
@@ -154,6 +155,45 @@ export async function POST(request: Request) {
     }
   }
 
+  // Durable media job linkage. The worker names its ingest bundle after its own
+  // job id and executes one job at a time, so this delivery belongs to the
+  // oldest open job of the same tenant and media kind. Recording it here (with
+  // our own digest of the stored bytes) is what makes a result recoverable
+  // after the chat connection, or the web process that owned it, is gone.
+  let mediaJobId: string | undefined;
+  try {
+    const store = getMediaJobStore();
+    const kind = sniffed.contentType.startsWith("video/")
+      ? "video"
+      : sniffed.contentType.startsWith("image/")
+        ? "image"
+        : undefined;
+    if (store && kind) {
+      const linked = store.linkDelivered({
+        tenantId: workspace,
+        kind,
+        workerJobId: bundle,
+        artifact: {
+          url,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+          bytes: bytes.byteLength,
+          mediaType: sniffed.contentType,
+        },
+        promptHint:
+          metadata && typeof metadata === "object"
+            ? String(
+                (metadata as { parameters?: { prompt?: unknown } }).parameters?.prompt ?? "",
+              ).slice(0, 4000) || null
+            : null,
+      });
+      mediaJobId = linked?.jobId;
+    }
+  } catch (error) {
+    console.warn(
+      `[MEDIA INGEST] media job linkage skipped: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+
   return Response.json(
     {
       artifactId,
@@ -164,6 +204,7 @@ export async function POST(request: Request) {
       type: sniffed.contentType,
       size: bytes.byteLength,
       metadata,
+      ...(mediaJobId ? { mediaJobId } : {}),
     },
     { status: 201 },
   );

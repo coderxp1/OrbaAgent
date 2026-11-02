@@ -74,8 +74,11 @@ export async function resolveSourceImage(
       .map((s) => decodeURIComponent(s));
     if (segments.length < 3) throw new Error("Artifact URL is incomplete");
     if (segments[0] !== tenantId) throw new Error("Artifact belongs to another workspace");
+    if (segments.some((s) => s === "." || s === ".." || s.includes("/") || s.includes("\\")))
+      throw new Error("Artifact URL contains an invalid path segment");
     const baseDir = process.env.ORBA_UPLOAD_DIR || path.join(process.cwd(), ".uploads");
-    const localPath = resolveWithinBase(baseDir, segments);
+    // Containment is checked against the tenant directory, not the upload root.
+    const localPath = resolveWithinBase(path.join(baseDir, tenantId), segments.slice(1));
     const bytes = await readFile(localPath);
     if (bytes.length > MAX_SOURCE_BYTES) throw new Error("Source image is too large (max 40 MB)");
     return { image_data: bytes.toString("base64"), source_title: segments[segments.length - 1] };

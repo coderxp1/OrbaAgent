@@ -189,6 +189,22 @@ export type AgentFileChange = z.infer<typeof AgentFileChangeSchema>;
 export const ChatMessageRoleSchema = z.enum(["system", "user", "assistant", "tool"]);
 export type ChatMessageRole = z.infer<typeof ChatMessageRoleSchema>;
 
+/**
+ * Client-side recovery marker for an assistant turn whose media generation
+ * outlived the chat connection. `requestId` is the browser's trace id sent with
+ * the request; `traceId` is the server trace id learned from the stream.
+ * Persisted with the conversation so a refreshed page can resume polling.
+ */
+export const MediaRecoverySchema = z.object({
+  requestId: z.string(),
+  traceId: z.string().optional(),
+  status: z.enum(["recovering", "recovered", "failed", "exhausted"]),
+  startedAt: z.string(),
+  attempts: z.number().int().nonnegative().default(0),
+  note: z.string().optional(),
+});
+export type MediaRecovery = z.infer<typeof MediaRecoverySchema>;
+
 export const ChatMessageSchema = z.object({
   id: z.string().optional(),
   role: ChatMessageRoleSchema,
@@ -210,6 +226,7 @@ export const ChatMessageSchema = z.object({
   fileChanges: z.array(AgentFileChangeSchema).optional(),
   attachments: z.array(z.any()).optional(),
   suggestions: z.array(z.string()).optional(),
+  mediaRecovery: MediaRecoverySchema.optional(),
 });
 export type ChatMessage = z.infer<typeof ChatMessageSchema>;
 

@@ -53,6 +53,8 @@ import {
 import { type AttachedFile, AttachmentMenu } from "../../components/AttachmentMenu";
 import { ConnectionsModal } from "../../components/ConnectionsModal";
 import { ErrorBanner } from "../../components/ErrorBanner";
+import { RecoveryBanner } from "../../components/RecoveryBanner";
+import { pendingRecovery } from "../../components/mediaRecovery";
 import { GitHubConnectionModal } from "../../components/GitHubConnectionModal";
 import { HelpModal } from "../../components/HelpModal";
 import { LibraryModal } from "../../components/LibraryModal";
@@ -65,12 +67,14 @@ export default function WorkspacePage() {
     isGenerating,
     error,
     activeActivity,
+    recovery,
     sendMessage,
     cancelGeneration,
     retryLastMessage,
     clearChat,
     loadMessages,
     reviewFileChange,
+    dismissRecovery,
   } = useAgentChat();
 
   interface ChatSession {
@@ -112,7 +116,10 @@ export default function WorkspacePage() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  // Load saved sessions on mount
+  // Load saved sessions on mount. If the most recent session still owns a
+  // pending media job (the page was refreshed or the app was reopened while a
+  // generation was recovering), restore it so recovery resumes automatically.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: one-time restore on mount
   useEffect(() => {
     try {
       const stored = localStorage.getItem("orba_recent_sessions");
@@ -120,6 +127,11 @@ export default function WorkspacePage() {
         const parsed = JSON.parse(stored);
         if (Array.isArray(parsed)) {
           setSessions(parsed);
+          const latest = parsed[0] as ChatSession | undefined;
+          if (latest && Array.isArray(latest.messages) && pendingRecovery(latest.messages)) {
+            setCurrentSessionId(latest.id);
+            loadMessages(latest.messages);
+          }
         }
       }
     } catch {}
@@ -1096,7 +1108,15 @@ export default function WorkspacePage() {
         </div>
 
         {/* Error Banner */}
-        {error && <ErrorBanner error={error} onRetry={retryLastMessage} />}
+        {recovery ? (
+          <RecoveryBanner
+            recovery={recovery}
+            onRetry={retryLastMessage}
+            onDismiss={dismissRecovery}
+          />
+        ) : (
+          error && <ErrorBanner error={error} onRetry={retryLastMessage} />
+        )}
 
         {/* Fixed Bottom Input when Conversation is Active */}
         {messages.length > 0 && (

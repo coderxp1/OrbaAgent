@@ -7,6 +7,7 @@ import {
   TaskPlanManager,
   ToolRegistry,
   ToolRouter,
+  inlineArtifactImages,
   parseDocument,
 } from "@orbaagent/agent-runtime";
 import { ModelGateway } from "@orbaagent/model-gateway";
@@ -289,6 +290,7 @@ OrbaAgent is a professional conversational AI assistant first.
     };
 
     let iteration = 0;
+    const inlineImageCache = new Map<string, string | null>();
     let hasExecutedAnyTools = false;
     let isExplicitlyCompleted = false;
 
@@ -298,9 +300,16 @@ OrbaAgent is a professional conversational AI assistant first.
       // Dynamically inject only currently active tools into the model context
       const currentTools = this.registry.getActiveToolDefinitions();
 
+      // Provider copy of the conversation: protected same-tenant artifact images
+      // are inlined server-side so the model actually sees an uploaded photo.
+      // `currentMessages` keeps the artifact links for the intent router/tools.
+      const providerMessages = await inlineArtifactImages(currentMessages, {
+        tenantId: rawRequest.trace.tenantId,
+        cache: inlineImageCache,
+      });
       const stepRequest: ChatCompletionRequest = {
         ...rawRequest,
-        messages: currentMessages,
+        messages: providerMessages,
         tools: currentTools,
       };
 
@@ -342,8 +351,9 @@ OrbaAgent is a professional conversational AI assistant first.
         // Find attached image URL if available
         let attachedImageUrl = (intentResult.extractedParameters as any)?.image_url;
         if (!attachedImageUrl && rawRequest.attachments && rawRequest.attachments.length > 0) {
-          const imgAtt = rawRequest.attachments.find((a) =>
-            a.type?.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp)$/i.test(a.name || ""),
+          const imgAtt = rawRequest.attachments.find(
+            (a) =>
+              a.type?.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp)$/i.test(a.name || ""),
           );
           if (imgAtt) {
             attachedImageUrl =
