@@ -6,7 +6,7 @@ The [private marketplace](https://staging.orbaagent.dev/app/integrations/marketp
 
 The project API key was installed at `/etc/orba/secrets/composio.key` using SSH standard input after verifying the VPS host key. The root-owned directory uses mode `0700`. The root-owned file uses group 1000 and mode `0440`. The stage reads the key through a read-only bind mount. From the web image running as its ordinary service user, a real Composio metadata call returned HTTP 200. A value-only scan confirmed the project credential was absent from the runtime environment and 23 browser build files.
 
-TLS was verified over the normal public hostname. An unsigned browser is redirected to the Orba sign-in page and an unauthenticated catalog request returns 401. Tests cover the exact Supabase pilot identity, rejection of other users and API keys, and cross-tenant connector reads. Composio consent must be completed by the test account owner. The stage currently uses a 20-attempt daily budget and a short-lived operator-verified Pro pilot grant for unattended reads.
+TLS was verified over the normal public hostname. An unsigned browser is redirected to the Orba sign-in page and an unauthenticated catalog request returns 401. Tests cover the exact Supabase pilot identity, rejection of other users and API keys, and cross-tenant connector reads. The test account uses Google sign-in. A canceled OAuth test returned to production, so the Supabase account owner must add the exact staging callback `https://staging.orbaagent.dev/auth/callback?next=%2Fapp%2Fintegrations%2Fmarketplace` to the redirect allowlist. The available CLI identity received HTTP 403 from the Auth configuration endpoint. Composio consent must be completed by the test account owner after sign-in. The stage currently uses a 20-attempt daily budget and a 72-hour operator-verified Pro pilot grant for unattended reads.
 
 ## Durable connector reads
 
@@ -18,6 +18,8 @@ A worker restart preserves queued jobs. When an in-flight claim expires, the job
 
 All 52 failures reproduced on Windows at deployed baseline `8f8cf28`. The baseline Linux run used Node 22 and FFmpeg in a clean isolated container. Fifty of the original failures cleared in Linux. Three browser tests then failed with missing Chromium in that container. The browser suites passed 23 of 23 after installing Chromium and its Linux dependencies.
 
+The full Linux candidate suite at `bfa55fc` passed 906 tests with three skips and zero failures. The subsequent private sign-in change passed all 19 targeted auth tests and a production-mode image build.
+
 | Windows failures | Cause and verification | Deployment impact |
 | ---: | --- | --- |
 | 38 | The MCP Hub and HeyGen fixtures require POSIX owner and mode checks. The Hub correctly refuses to create a private store when the Windows filesystem cannot provide those guarantees. All these tests passed on Linux. | Keep the current POSIX boundary and validate MCP on Linux. Desktop uses the server Hub through the existing network path. |
@@ -26,7 +28,7 @@ All 52 failures reproduced on Windows at deployed baseline `8f8cf28`. The baseli
 
 ## Activation and rollback
 
-Stage candidate deployed from `2e9fcaa97741140d7c76c802b3c5da01c4e4ab6a`. Desktop staging source is at `fd98aa6` on the separate desktop branch. Publisher checks and real provider consent, read, background dispatch, isolation and revocation evidence are required before a public release. Keep the production overlay and public marketplace disabled until written commercial terms and explicit release approval are received.
+Stage candidate deployed from `649ab14c1d0bd21199a9963ae90d38583fd9914c`, image `sha256:06e7c3611f1ad5a7f1f2c46cd6426f078cdb097c1b1239c3a94f31c3f53ecdc7`. The live production image remains `sha256:932ab4fda6f5d1abb0730ff88070eacfb52c5ce1acc15f03d6b15ebefc8b69a8`. Desktop staging source is at `fd98aa6c59a9d8ea54670e1cb3b69c8cd541480b` on the separate desktop branch. Publisher checks and real provider consent, read, background dispatch, isolation and revocation evidence are required before a public release. Keep the production overlay and public marketplace disabled until written commercial terms and explicit release approval are received.
 
 Composio acknowledged receipt of Orba's December 2 sales inquiry about embedded commercial use on Basic and Pro, required agreements, attribution, and OAuth branding. The inquiry used the publicly listed Orba contact address for replies. Written terms are pending.
 
