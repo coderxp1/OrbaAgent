@@ -1,6 +1,8 @@
-const { BrowserWindow, ipcMain, net, session } = require('electron');
+const { BrowserWindow, ipcMain, net, session, shell } = require('electron');
 const { pathToFileURL } = require('node:url');
 const path = require('node:path');
+const { createHash, randomBytes } = require('node:crypto');
+const { createServer } = require('node:http');
 
 const media = require('./media');
 const ui = pathToFileURL(path.join(__dirname, 'index.html')).href;
@@ -42,7 +44,10 @@ function request(route, body, onFrame) {
         } catch (error) { reject(error); req.abort(); }
       });
       res.on('end', () => {
-        if (res.statusCode < 200 || res.statusCode >= 300) return reject(new Error('Orba returned HTTP ' + res.statusCode));
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          const message = res.statusCode === 402 ? 'Upgrade your subscription to continue.' : 'Orba returned HTTP ' + res.statusCode;
+          return reject(Object.assign(new Error(message), { status:res.statusCode }));
+        }
         if (res.statusCode === 204) return resolve(true);
         if (streaming) return done ? resolve(true) : reject(new Error('Chat stream interrupted.'));
         try { resolve(JSON.parse(pending + decoder.decode())); } catch (error) { reject(error); }
@@ -50,6 +55,45 @@ function request(route, body, onFrame) {
     });
     req.end(body ? JSON.stringify(body) : undefined);
   });
+}
+
+async function authorizeWithGoogle() {
+  const verifier = randomBytes(32).toString('base64url');
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  let complete;
+  let fail;
+  let redeeming = false;
+  const result = new Promise((resolve, reject) => { complete = resolve; fail = reject; });
+  const receiver = createServer(async (req, res) => {
+    const target = new URL(req.url, 'http://127.0.0.1');
+    const code = target.searchParams.get('code');
+    if (req.method !== 'GET' || target.pathname !== '/orba-callback' || !/^[A-Za-z0-9_-]{43}$/.test(code || '') || redeeming) {
+      res.writeHead(404).end();
+      return;
+    }
+    redeeming = true;
+    try {
+      const sessionResult = await request('/api/auth/desktop/redeem', {code,verifier});
+      if (!sessionResult.success) throw new Error('Sign-in was declined.');
+      res.writeHead(200, {'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store'})
+        .end('You are signed in. Return to Orba Desktop.');
+      complete(true);
+    } catch (error) {
+      res.writeHead(400, {'Content-Type':'text/plain; charset=utf-8'}).end('Sign-in failed. Try again from Orba Desktop.');
+      fail(error);
+    }
+  });
+  const timeout = setTimeout(() => fail(new Error('Google sign-in expired. Try again.')), 180000);
+  try {
+    await new Promise((resolve, reject) => {
+      receiver.once('error', reject);
+      receiver.listen(0, '127.0.0.1', resolve);
+    });
+    const target = new URL('/api/auth/oauth/google', backend);
+    target.searchParams.set('next', '/api/auth/desktop/finish?' + new URLSearchParams({port:String(receiver.address().port),challenge}));
+    await shell.openExternal(target.href);
+    return await result;
+  } finally { clearTimeout(timeout); receiver.close(); }
 }
 
 function installBackend() {
@@ -61,7 +105,39 @@ function installBackend() {
       return handler(event, ...args);
     });
   }
-  handle('save', (_, id) => saveMedia(id));
+  async function access() {
+    try {
+      const state = await request('/api/billing/status');
+      if (!state.allowed) {
+        media.clear();
+        for (const window of workspaces) window.close();
+      }
+      return state;
+    } catch (error) {
+      media.clear();
+      for (const window of workspaces) window.close();
+      return {allowed:false,state:error.status === 401 ? 'signed-out' : 'unavailable'};
+    }
+  }
+  async function requireAccess() {
+    if (!(await access()).allowed) throw new Error('Orba access is unavailable. Check your subscription.');
+  }
+  let signingIn = false;
+  handle('google', async () => {
+    if (signingIn) throw new Error('Google sign-in is already open in your browser.');
+    signingIn = true;
+    try { return await authorizeWithGoogle(); } finally { signingIn = false; }
+  });
+  handle('register', () => shell.openExternal(new URL('/register', backend).href));
+  handle('access', access);
+  handle('checkout', async (_, interval) => {
+    if (!['monthly','yearly'].includes(interval)) throw new Error('Invalid billing interval.');
+    const {url} = await request('/api/billing/checkout', {interval});
+    const target = new URL(url);
+    if (target.origin !== 'https://checkout.stripe.com' || target.username || target.password) throw new Error('Invalid checkout URL.');
+    await shell.openExternal(target.href);
+  });
+  handle('save', async (_, id) => { await requireAccess(); return saveMedia(id); });
   handle('login', async (_, email, password) => {
     const result = await request('/api/auth/login', { email, password });
     return result.success === true;
@@ -73,7 +149,9 @@ function installBackend() {
     for (const window of workspaces) window.close();
     return true;
   });
-  handle('chat', (event, messages, conversationId) => request('/api/chat', {
+  handle('chat', async (event, messages, conversationId) => {
+    await requireAccess();
+    return request('/api/chat', {
     modelId: 'auto', stream: true, trace: { conversationId }, messages,
   }, frame => {
     if (frame.type === 'error') throw new Error(frame.error?.message || 'Agent execution failed.');
@@ -84,8 +162,10 @@ function installBackend() {
       if (artifact) event.sender.send('orba:artifact', artifact);
     }
     if (frame.type === 'text_delta' && typeof frame.textDelta === 'string' && !event.sender.isDestroyed()) event.sender.send('orba:text', frame.textDelta);
-  }));
-  handle('workspace', (_, area) => {
+  });
+  });
+  handle('workspace', async (_, area) => {
+    await requireAccess();
     const page = { chat: '/app', projects: '/app/projects', integrations: '/app/integrations/mcp' }[area];
     if (typeof page !== 'string') throw new Error('Unknown workspace view.');
     const win = new BrowserWindow({ width: 1200, height: 800, webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false } });

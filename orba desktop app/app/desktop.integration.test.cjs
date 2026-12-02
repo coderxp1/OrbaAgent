@@ -1,5 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const { createServer } = require('node:http');
 const { mkdtemp, readFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
@@ -8,14 +9,36 @@ const { _electron } = require('../../services/agent-runtime/node_modules/playwri
 
 test('Electron UI signs in, streams authenticated chat, opens Projects and signs out', async () => {
   const calls = [];
+  let billing = 'trial';
+  let challenge;
+  const grant = 'A'.repeat(43);
   const server = createServer(async (req, res) => {
     calls.push(req.url);
     const authenticated = req.headers.cookie?.includes('orba-test=1');
+    if (req.url === '/api/auth/desktop/redeem') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const {code, verifier} = JSON.parse(body);
+      if (code !== grant || createHash('sha256').update(verifier).digest('base64url') !== challenge) {
+        res.writeHead(401);
+        return res.end('{}');
+      }
+      res.setHeader('Set-Cookie','orba-test=1; HttpOnly; Path=/');
+      return res.end('{"success":true}');
+    }
     if (req.url === '/api/auth/login') {
       res.setHeader('Set-Cookie', 'orba-test=1; HttpOnly; Path=/');
       return res.end('{"success":true}');
     }
     if (!authenticated) { res.statusCode = 401; return res.end('{}'); }
+    if (req.url === '/api/billing/status')
+      return res.end(JSON.stringify({state:billing,allowed:billing!=='expired'}));
+    if (req.url === '/api/billing/checkout') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      if (JSON.parse(body).interval !== 'yearly') { res.writeHead(400); return res.end('{}'); }
+      return res.end('{"url":"https://checkout.stripe.com/c/pay/fixture"}');
+    }
     if (req.url === '/api/auth/me') return res.end('{"authenticated":true}');
     if (req.url === '/app/projects') return res.end('Projects fixture');
     if (req.url === '/api/auth/logout') {
@@ -49,6 +72,21 @@ test('Electron UI signs in, streams authenticated chat, opens Projects and signs
       env: { ...process.env, ORBA_DESKTOP_BACKEND: 'http://127.0.0.1:' + port },
     });
     const page = await app.firstWindow();
+    await app.evaluate(({shell}) => { shell.openExternal = async url => { globalThis.testExternalUrl = url; }; });
+    await page.getByRole('button',{name:'Continue with Google'}).click();
+    let browserUrl;
+    for(let i=0;i<60&&!browserUrl;i++){
+      browserUrl=await app.evaluate(()=>globalThis.testExternalUrl);
+      if(!browserUrl) await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    const oauth = new URL(browserUrl);
+    assert.equal(oauth.pathname,'/api/auth/oauth/google');
+    const handoff = new URL(oauth.searchParams.get('next'),oauth.origin);
+    challenge=handoff.searchParams.get('challenge');
+    assert.equal((await fetch('http://127.0.0.1:'+handoff.searchParams.get('port')+'/orba-callback?code='+grant)).status,200);
+    await page.locator('#chat-input').waitFor();
+    await page.locator('#chat-view').getByRole('button',{name:'Sign out',exact:true}).click();
+    await page.locator('#email').waitFor();
     await page.locator('#email').fill('tester@example.invalid');
     await page.locator('#password').fill('fixture');
     await page.getByText('Sign in', {exact:true}).click();
@@ -71,7 +109,18 @@ test('Electron UI signs in, streams authenticated chat, opens Projects and signs
     const projects = await next;
     await projects.getByText('Projects fixture').waitFor();
     await projects.close();
-    await page.getByText('Sign out', {exact:true}).click();
+    billing='expired';
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await page.getByText('Yearly subscription',{exact:true}).waitFor();
+    assert.equal(await page.locator('#chat-input').isVisible(),false);
+    assert.match(await page.evaluate(()=>window.orba.chat([],'check').catch(err=>err.message)),/subscription/);
+    await page.getByText('Yearly subscription',{exact:true}).click();
+    await page.getByText('Complete checkout in your browser, then return to Orba.',{exact:true}).waitFor();
+    assert.equal(await app.evaluate(()=>globalThis.testExternalUrl),'https://checkout.stripe.com/c/pay/fixture');
+    billing='paid';
+    await page.getByText('Check access',{exact:true}).click();
+    await page.locator('#chat-input').waitFor();
+    await page.locator('#chat-view').getByRole('button',{name:'Sign out',exact:true}).click();
     await page.locator('#email').waitFor();
     assert.ok(calls.includes('/api/auth/logout'));
     assert.equal(await page.evaluate(() => window.orba.me().catch(() => false)), false);

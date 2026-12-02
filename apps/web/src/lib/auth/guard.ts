@@ -1,3 +1,7 @@
+import { accountAccess, billingEnabled } from "@/lib/billing/access";
+import { supabaseAuthEnabled } from "@/lib/supabase/env";
+import { findSupabaseSession } from "@/lib/supabase/identity";
+import { nextCookieJar } from "@/lib/supabase/server";
 import {
   type AuthMode,
   type CallerIdentity,
@@ -9,6 +13,7 @@ import {
   canAccessTenant,
   denyFeature,
   deploymentIdentityFromEnv,
+  entitlementsForPlan,
   hasFeature,
   readAuthMode,
   readPresentedApiKey,
@@ -17,9 +22,6 @@ import {
   resolveCallerIdentity,
 } from "@orbaagent/shared";
 import { cookies } from "next/headers";
-import { findSupabaseSession } from "@/lib/supabase/identity";
-import { nextCookieJar } from "@/lib/supabase/server";
-import { supabaseAuthEnabled } from "@/lib/supabase/env";
 import { getCredentialStore } from "./credentials";
 import { isTrustedOrigin, sessionCookieNames } from "./session-cookie";
 
@@ -45,8 +47,10 @@ export interface IdentitySources {
 }
 
 /** The resolved identity plus the policy that applies to the deployment. */
+type WebIdentity = CallerIdentity & { billingAccess?: "allowed" | "expired" | "unavailable" };
+
 export interface ResolvedRequest {
-  identity: CallerIdentity;
+  identity: WebIdentity;
   mode: AuthMode;
 }
 
@@ -127,11 +131,25 @@ export async function resolveRequestIdentity(
     ? async () => findSupabaseSession(await nextCookieJar())
     : undefined;
 
-  return resolveIdentityFromSources(
+  const resolved = await resolveIdentityFromSources(
     { headers: request.headers, cookies: cookieStore, providerSession },
     store,
     env,
   );
+  if (resolved.identity.source === "supabase" && billingEnabled()) {
+    try {
+      const access = await accountAccess(resolved.identity.userId);
+      resolved.identity.billingAccess = access.allowed ? "allowed" : "expired";
+      if (access.allowed && resolved.identity.entitlements?.plan === "free")
+        resolved.identity.entitlements = entitlementsForPlan("pro", {
+          source: access.state === "paid" ? "billing" : "default",
+          expiresAt: access.expiresAt,
+        });
+    } catch {
+      resolved.identity.billingAccess = "unavailable";
+    }
+  }
+  return resolved;
 }
 
 /** 402-style rejection for a missing subscription entitlement. */
@@ -185,7 +203,7 @@ export function forbiddenResponse(): Response {
  * @returns `null` when the request may proceed, otherwise the rejection.
  */
 export function authorize(
-  identity: CallerIdentity,
+  identity: WebIdentity,
   mode: AuthMode,
   request?: Request,
   env: Record<string, string | undefined> = process.env,
@@ -193,9 +211,17 @@ export function authorize(
   if ((env.NODE_ENV === "production" || mode === "required") && !identity.authenticated) {
     return unauthorizedResponse();
   }
-  if (request && identity.source === "session" && !isTrustedOrigin(request, env)) {
+  if (
+    request &&
+    (identity.source === "session" || identity.source === "supabase") &&
+    !isTrustedOrigin(request, env)
+  ) {
     return forbiddenResponse();
   }
+  if (identity.billingAccess === "expired")
+    return Response.json({ code: "SUBSCRIPTION_REQUIRED" }, { status: 402 });
+  if (identity.billingAccess === "unavailable")
+    return Response.json({ code: "BILLING_UNAVAILABLE" }, { status: 503 });
   return null;
 }
 

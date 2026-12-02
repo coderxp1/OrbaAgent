@@ -451,9 +451,22 @@
       </div>
       <p role="alert" id="login-error"></p>
       <button class="btn" onclick="signIn()">Sign in</button>
+      <button class="btn btn-secondary" type="button" onclick="signInWithGoogle()">Continue with Google</button>
+      <button class="btn btn-secondary" type="button" onclick="window.orba.register()">Create an account</button>
+
     </div>
   </div>
 
+  <section id="billing-view" hidden style="max-width:480px;margin:12vh auto;padding:24px">
+    <h1>Keep using Orba</h1>
+    <p id="billing-status" role="status"></p>
+    <div id="billing-plans">
+      <button class="btn" type="button" onclick="upgrade('monthly')">Monthly subscription</button>
+      <button class="btn" type="button" onclick="upgrade('yearly')">Yearly subscription</button>
+    </div>
+    <button class="btn btn-secondary" type="button" onclick="refreshAccess()">Check access</button>
+    <button class="btn btn-secondary" type="button" onclick="logOut()">Sign out</button>
+  </section>
   <div id="chat-view">
     <!-- Sidebar -->
     <div class="sidebar" id="sidebar">

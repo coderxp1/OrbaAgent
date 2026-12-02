@@ -2,16 +2,49 @@ const turns = [];
 let conversationId = crypto.randomUUID();
 let activeReply;
 const element = id => document.getElementById(id);
-function showChat() {
-  element('signin-view').style.display = 'none';
-  element('chat-view').style.display = 'flex';
+let signedIn = false;
+let accessRequest;
+async function refreshAccess() {
+  if (!signedIn) return;
+  if (accessRequest) return accessRequest;
+  accessRequest = (async () => {
+    const state = await window.orba.access();
+    if (!signedIn) return;
+    element('signin-view').style.display = state.state === 'signed-out' ? 'flex' : 'none';
+    element('chat-view').style.display = state.allowed ? 'flex' : 'none';
+    element('billing-view').hidden = state.allowed || state.state === 'signed-out';
+    element('billing-plans').hidden = state.state !== 'expired';
+    element('billing-status').textContent = state.state === 'expired'
+      ? 'Your seven-day trial or paid subscription has ended. Choose a subscription to continue.'
+      : 'Orba cannot verify your access right now. Try again.';
+    if (state.state === 'signed-out') signedIn = false;
+  })();
+  try { await accessRequest; } finally { accessRequest = null; }
 }
-window.orba.me().then(signedIn => { if (signedIn) showChat(); }).catch(() => {});
+async function accountSignedIn() {
+  signedIn = true;
+  await refreshAccess();
+}
+window.orba.me().then(state => { if (state) return accountSignedIn(); }).catch(() => {});
+window.addEventListener('focus', () => refreshAccess().catch(() => {}));
+setInterval(() => refreshAccess().catch(() => {}),15000);
+async function signInWithGoogle() {
+  try {
+    element('login-error').textContent = 'Finish signing in in your browser.';
+    if (await window.orba.google()) await accountSignedIn();
+  } catch (err) { element('login-error').textContent = err.message; }
+}
+async function upgrade(interval) {
+  try {
+    await window.orba.checkout(interval);
+    element('billing-status').textContent = 'Complete checkout in your browser, then return to Orba.';
+  } catch (err) { element('billing-status').textContent = err.message; }
+}
 async function signIn() {
   const password = element('password');
   try {
     element('login-error').textContent = '';
-    if (await window.orba.login(element('email').value, password.value)) showChat();
+    if (await window.orba.login(element('email').value, password.value)) await accountSignedIn();
   } catch (err) { element('login-error').textContent = err.message; }
   finally { password.value = ''; }
 }
@@ -19,6 +52,8 @@ async function logOut() {
   if (activeReply) return;
   try {
     await window.orba.logout();
+    signedIn = false;
+    element('billing-view').hidden = true;
     newChat();
     element('email').value = '';
     element('chat-view').style.display = 'none';

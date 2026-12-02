@@ -9,6 +9,7 @@ import {
   rejectUntrustedOrigin,
   requireClient,
 } from "@/lib/auth/flows";
+import { accountAccess, billingEnabled } from "@/lib/billing/access";
 import { emailIsVerified } from "@/lib/supabase/identity";
 import { nextCookieJar } from "@/lib/supabase/server";
 
@@ -42,6 +43,13 @@ export async function POST(request: Request) {
       return jsonError(403, "EMAIL_NOT_VERIFIED", "Verify your e-mail address before signing in.", {
         email,
       });
+    }
+    if (billingEnabled()) {
+      try {
+        await accountAccess(data.user.id);
+      } catch {
+        return jsonError(503, "BILLING_UNAVAILABLE", "Orba could not verify account access.");
+      }
     }
     return Response.json({ success: true, userId: data.user.id });
   } catch (err) {
