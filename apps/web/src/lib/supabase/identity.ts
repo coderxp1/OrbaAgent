@@ -132,5 +132,6 @@ export async function findSupabaseSession(jar: CookieJar): Promise<SessionIdenti
     role: account.role,
     entitlements: account.entitlements,
     email: account.email,
+    displayName: account.displayName ?? undefined,
   };
 }

@@ -87,6 +87,8 @@ export default function WorkspacePage() {
   const [currentSessionId, setCurrentSessionId] = useState<string>(() => `session_${Date.now()}`);
 
   const [inputPrompt, setInputPrompt] = useState<string>("");
+  const [accountLabel, setAccountLabel] = useState("Workspace");
+  const [accountPlan, setAccountPlan] = useState<string | null>(null);
   const [showAppsBar, setShowAppsBar] = useState<boolean>(true);
   const [isConnectionsOpen, setIsConnectionsOpen] = useState<boolean>(false);
   const [selectedInitialApp, setSelectedInitialApp] = useState<string | null>(null);
@@ -203,6 +205,16 @@ export default function WorkspacePage() {
   }, [clearChat]);
 
   // Fetch initial connection state
+  useEffect(() => {
+    fetch("/api/user/profile", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((profile) => {
+        setAccountLabel(profile?.displayName || profile?.email || "Workspace");
+        setAccountPlan(profile?.plan ?? null);
+      })
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     fetch("/api/connections")
       .then((res) => res.json())
@@ -468,12 +480,15 @@ export default function WorkspacePage() {
         <div className="flex flex-col gap-4 overflow-y-auto pr-1">
           {/* Workspace Header */}
           <div className="flex items-center justify-between px-1.5 py-1">
-            <div className="flex items-center gap-2.5">
+            <div className="flex min-w-0 items-center gap-2.5">
               <div className="w-5 h-5 rounded bg-[#2b2b2b] text-white text-xs font-bold flex items-center justify-center">
-                H
+                {accountLabel.slice(0, 1).toUpperCase()}
               </div>
-              <span className="text-xs font-semibold text-zinc-200 tracking-tight">
-                Hartmann&apos;s Space
+              <span
+                title={accountLabel}
+                className="truncate text-xs font-semibold text-zinc-200 tracking-tight"
+              >
+                {accountLabel}
               </span>
             </div>
             <button
@@ -548,7 +563,7 @@ export default function WorkspacePage() {
             <span>Projects</span>
           </a>
 
-          <AccountUsageCard isGenerating={isGenerating} />
+          <AccountUsageCard isGenerating={isGenerating} accountPlan={accountPlan} />
 
           {/* New Chat Primary Button */}
           <div className="px-1">

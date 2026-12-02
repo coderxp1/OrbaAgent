@@ -29,24 +29,28 @@ import { useEffect, useState } from "react";
 export function AccountProfileView({
   onProfileChange,
 }: { onProfileChange?: (name: string) => void }) {
-  const [displayName, setDisplayName] = useState("Hartmann");
-  const [email, setEmail] = useState("hartmann@orbaagent.dev");
-  const [workspaceName, setWorkspaceName] = useState("Hartmann's Space");
+  const [displayName, setDisplayName] = useState("");
+  const [email, setEmail] = useState("");
+  const [workspaceName, setWorkspaceName] = useState("");
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
     fetch("/api/user/profile")
-      .then((r) => r.json())
-      .then((data) => {
-        if (data.displayName) {
-          setDisplayName(data.displayName);
-          if (onProfileChange) onProfileChange(data.displayName);
-        }
-        if (data.email) setEmail(data.email);
-        if (data.workspaceName) setWorkspaceName(data.workspaceName);
+      .then((r) => {
+        if (!r.ok) throw new Error("Could not load your account. Sign in again and retry.");
+        return r.json();
       })
-      .catch(() => {});
+      .then((data) => {
+        setDisplayName(data.displayName === data.email ? "" : data.displayName || "");
+        setEmail(data.email || "");
+        setWorkspaceName(data.workspaceName || "");
+        onProfileChange?.(data.displayName || data.email || "Account");
+        setLoaded(true);
+      })
+      .catch((err) => setError(err.message));
   }, [onProfileChange]);
 
   const handleSave = async () => {
@@ -56,16 +60,17 @@ export function AccountProfileView({
       const res = await fetch("/api/user/profile", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ displayName, email, workspaceName }),
+        body: JSON.stringify({ displayName, workspaceName }),
       });
       if (res.ok) {
         setSaved(true);
-        localStorage.setItem("orba_user_name", displayName);
-        if (onProfileChange) onProfileChange(displayName);
+        onProfileChange?.(displayName || email || "Account");
         setTimeout(() => setSaved(false), 3000);
+      } else {
+        setError("Could not save your profile.");
       }
     } catch (err) {
-      console.error(err);
+      setError("Could not save your profile.");
     } finally {
       setSaving(false);
     }
@@ -80,14 +85,13 @@ export function AccountProfileView({
 
       <div className="flex items-center gap-4 p-4 rounded-2xl bg-[#18181b] border border-zinc-800">
         <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-blue-600 to-violet-600 flex items-center justify-center text-white text-xl font-bold shadow-lg shadow-blue-900/30">
-          {displayName.slice(0, 1).toUpperCase()}
+          {(displayName || email || "A").slice(0, 1).toUpperCase()}
         </div>
         <div>
-          <div className="text-sm font-semibold text-white">{displayName}</div>
-          <div className="text-xs text-zinc-400 font-mono">{email}</div>
-          <span className="inline-block mt-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-950/80 border border-emerald-800/60 text-emerald-300">
-            Workspace Owner
-          </span>
+          <div className="text-sm font-semibold text-white">
+            {displayName || email || "Account"}
+          </div>
+          {displayName && email && <div className="text-xs text-zinc-400">{email}</div>}
         </div>
       </div>
 
@@ -116,7 +120,7 @@ export function AccountProfileView({
             type="email"
             id="account-email"
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            readOnly
             className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs text-white focus:outline-none focus:border-blue-500"
           />
         </div>
@@ -140,7 +144,7 @@ export function AccountProfileView({
         <div className="pt-2 flex items-center gap-3">
           <button
             onClick={handleSave}
-            disabled={saving}
+            disabled={saving || !loaded}
             className="px-5 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white shadow-md transition-all flex items-center gap-2"
           >
             {saving ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : null}
@@ -152,6 +156,11 @@ export function AccountProfileView({
             </span>
           )}
         </div>
+        {error && (
+          <p role="status" className="text-xs text-red-300">
+            {error}
+          </p>
+        )}
       </div>
     </div>
   );
@@ -557,174 +566,161 @@ export function MeetingNotesView() {
   );
 }
 
-// --- 11. MCP Settings View ---
+const mcpEndpoint = "https://orbaagent.dev/api/mcp";
+const cursorConfig = JSON.stringify(
+  {
+    mcpServers: {
+      orba: { url: mcpEndpoint, headers: { Authorization: "Bearer ${env:ORBA_MCP_TOKEN}" } },
+    },
+  },
+  null,
+  2,
+);
+const vscodeConfig = JSON.stringify(
+  {
+    inputs: [
+      { id: "orba-token", type: "promptString", description: "Orba MCP token", password: true },
+    ],
+    servers: {
+      orba: {
+        type: "http",
+        url: mcpEndpoint,
+        headers: { Authorization: "Bearer ${input:orba-token}" },
+      },
+    },
+  },
+  null,
+  2,
+);
+
 export function McpSettingsView() {
-  const [pingStatus, setPingStatus] = useState<string | null>(null);
-  const [pinging, setPinging] = useState<boolean>(false);
-  const [selectedClient, setSelectedClient] = useState<"cursor" | "claude" | "vscode">("cursor");
+  const [status, setStatus] = useState("");
+  const [checking, setChecking] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [token, setToken] = useState("");
 
-  const testPing = async () => {
-    setPinging(true);
-    setPingStatus("Executing protocol handshake on /api/mcp...");
-    const t0 = performance.now();
+  async function checkServer() {
+    setChecking(true);
+    setStatus("");
     try {
-      // 1. Send MCP Initialize
-      const initRes = await fetch("/api/mcp", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: { protocolVersion: "2024-11-05" },
-        }),
-      });
-      const initData = await initRes.json();
-
-      // 2. Send MCP Tools List
-      const toolsRes = await fetch("/api/mcp", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 2,
-          method: "tools/list",
-        }),
-      });
-      const toolsData = await toolsRes.json();
-      const latency = Math.round(performance.now() - t0);
-
-      const serverName = initData?.result?.serverInfo?.name || "Orba MCP";
-      const toolsList = (toolsData?.result?.tools || []).map((t: any) => t.name).join(", ");
-
-      setPingStatus(
-        `✓ MCP Handshake Verified (${latency}ms round-trip). Server: ${serverName}. Protocol: ${initData?.result?.protocolVersion}. Registered Tools (${toolsData?.result?.tools?.length}): ${toolsList}`,
+      async function send(method: string, id: number, params?: object) {
+        const response = await fetch("/api/mcp", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json, text/event-stream",
+          },
+          body: JSON.stringify({ jsonrpc: "2.0", method, id, params }),
+        });
+        if (!response.ok) throw new Error(`Request failed (HTTP ${response.status}).`);
+        const data = await response.json();
+        if (data.error || !data.result)
+          throw new Error(data.error?.message || "Unexpected MCP response.");
+        return data.result;
+      }
+      const init = await send("initialize", 1, { protocolVersion: "2025-11-25", capabilities: {} });
+      const result = await send("tools/list", 2);
+      if (
+        !Array.isArray(result.tools) ||
+        !result.tools.some((tool: { name?: string }) => tool.name === "list_projects")
+      )
+        throw new Error("The project tool is unavailable.");
+      await send("tools/call", 3, { name: "list_projects", arguments: { limit: 1 } }).then(
+        (result) => {
+          if (result.isError) throw new Error("Orba could not read projects for this account.");
+        },
       );
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setPingStatus(`✕ MCP Handshake Failed: ${msg}`);
+      setStatus(`Connected. Project access verified using MCP ${init.protocolVersion}.`);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Could not check the MCP server.");
     } finally {
-      setPinging(false);
+      setChecking(false);
     }
-  };
+  }
+
+  async function createToken() {
+    setCreating(true);
+    setToken("");
+    setStatus("");
+    try {
+      const response = await fetch("/api/mcp/token", { method: "POST", cache: "no-store" });
+      if (!response.ok)
+        throw new Error("Could not create an MCP access token. Check your sign-in.");
+      const result = await response.json();
+      setToken(result.token);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Could not create an MCP access token.");
+    } finally {
+      setCreating(false);
+    }
+  }
 
   return (
     <div className="space-y-6 max-w-2xl">
       <div>
-        <h3 className="text-xl font-bold text-white mb-1">Orba MCP Architecture</h3>
+        <h3 className="text-xl font-bold text-white mb-1">Orba MCP</h3>
         <p className="text-xs text-zinc-400">
-          Connect external IDEs and agents (Cursor, Claude Desktop, VS Code) via Model Context
-          Protocol.
+          Use a supported MCP client to read projects from your Orba account.
         </p>
       </div>
-
-      <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 space-y-3">
-        <div className="text-xs font-semibold text-white">Active Server Endpoint</div>
-        <div className="p-2.5 rounded-lg bg-zinc-950 border border-zinc-800 font-mono text-xs text-emerald-400">
-          https://orbaagent.dev/api/mcp
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <span className="text-xs text-zinc-400">
-            Transport: <strong className="text-zinc-200">Streamable HTTP (JSON-RPC 2.0)</strong>
-          </span>
+      <section className="rounded-xl border border-zinc-800 bg-[#18181b] p-4 space-y-3">
+        <h4 className="text-xs font-semibold text-white">Server endpoint</h4>
+        <code className="block break-all rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs text-emerald-400">
+          {mcpEndpoint}
+        </code>
+        <div className="flex flex-wrap gap-2">
           <button
-            onClick={testPing}
-            disabled={pinging}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 text-white transition-colors border border-zinc-700 disabled:opacity-50"
+            type="button"
+            onClick={checkServer}
+            disabled={checking}
+            className="rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
           >
-            {pinging ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : null}
-            <span>Ping MCP Server</span>
+            {checking ? "Checking…" : "Check project access"}
+          </button>
+          <button
+            type="button"
+            onClick={createToken}
+            disabled={creating}
+            className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+          >
+            {creating ? "Creating…" : "Create access token"}
           </button>
         </div>
-        {pingStatus && (
-          <div
-            className={`p-3 rounded-lg border text-xs leading-relaxed font-mono ${
-              pingStatus.startsWith("✓")
-                ? "bg-emerald-950/40 border-emerald-800/60 text-emerald-300"
-                : "bg-red-950/40 border-red-800/60 text-red-300"
-            }`}
-          >
-            {pingStatus}
-          </div>
+        <p className="text-xs text-zinc-400">
+          Access tokens last one hour and can only be used with Orba MCP. Keep yours private.
+        </p>
+        {status && (
+          <p role="status" className="text-xs text-zinc-200">
+            {status}
+          </p>
         )}
-      </div>
-
-      {/* Client Setup Guide */}
-      <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 space-y-3">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold text-white">Client Configuration</span>
-          <div className="flex items-center gap-1.5">
-            {(["cursor", "claude", "vscode"] as const).map((client) => (
-              <button
-                key={client}
-                onClick={() => setSelectedClient(client)}
-                className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
-                  selectedClient === client
-                    ? "bg-blue-600 text-white"
-                    : "bg-zinc-800 text-zinc-400 hover:text-white"
-                }`}
-              >
-                {client === "cursor"
-                  ? "Cursor"
-                  : client === "claude"
-                    ? "Claude Desktop"
-                    : "VS Code"}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {selectedClient === "cursor" && (
-          <div className="space-y-1.5">
-            <p className="text-[11px] text-zinc-400">
-              Add to your project's <code className="text-zinc-200">.cursor/mcp.json</code>:
-            </p>
-            <pre className="p-2.5 rounded-lg bg-zinc-950 border border-zinc-800 font-mono text-[11px] text-zinc-300 overflow-x-auto">
-              {`{
-  "mcpServers": {
-    "orba": {
-      "url": "https://orbaagent.dev/api/mcp"
-    }
-  }
-}`}
-            </pre>
-          </div>
+        {token && (
+          <textarea
+            readOnly
+            aria-label="MCP access token"
+            value={token}
+            onFocus={(event) => event.target.select()}
+            className="w-full rounded-lg border border-zinc-700 bg-zinc-950 p-2 font-mono text-xs text-zinc-200"
+          />
         )}
-
-        {selectedClient === "claude" && (
-          <div className="space-y-1.5">
-            <p className="text-[11px] text-zinc-400">
-              Add to <code className="text-zinc-200">claude_desktop_config.json</code>:
-            </p>
-            <pre className="p-2.5 rounded-lg bg-zinc-950 border border-zinc-800 font-mono text-[11px] text-zinc-300 overflow-x-auto">
-              {`{
-  "mcpServers": {
-    "orba": {
-      "url": "https://orbaagent.dev/api/mcp"
-    }
-  }
-}`}
-            </pre>
-          </div>
-        )}
-
-        {selectedClient === "vscode" && (
-          <div className="space-y-1.5">
-            <p className="text-[11px] text-zinc-400">
-              Configure in VS Code settings under <code className="text-zinc-200">mcp.servers</code>
-              :
-            </p>
-            <pre className="p-2.5 rounded-lg bg-zinc-950 border border-zinc-800 font-mono text-[11px] text-zinc-300 overflow-x-auto">
-              {`"mcp.servers": {
-  "orba": {
-    "type": "http",
-    "url": "https://orbaagent.dev/api/mcp"
-  }
-}`}
-            </pre>
-          </div>
-        )}
-      </div>
+      </section>
+      <section className="rounded-xl border border-zinc-800 bg-[#18181b] p-4 space-y-3">
+        <h4 className="text-xs font-semibold text-white">Cursor</h4>
+        <p className="text-xs text-zinc-400">
+          Set ORBA_MCP_TOKEN in the environment Cursor starts with, then add this to
+          .cursor/mcp.json.
+        </p>
+        <pre className="overflow-x-auto rounded-lg bg-zinc-950 p-2.5 text-xs text-zinc-300">
+          {cursorConfig}
+        </pre>
+        <h4 className="text-xs font-semibold text-white">VS Code</h4>
+        <p className="text-xs text-zinc-400">
+          Add this to .vscode/mcp.json and enter the token when prompted.
+        </p>
+        <pre className="overflow-x-auto rounded-lg bg-zinc-950 p-2.5 text-xs text-zinc-300">
+          {vscodeConfig}
+        </pre>
+      </section>
     </div>
   );
 }

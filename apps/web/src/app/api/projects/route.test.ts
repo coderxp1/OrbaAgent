@@ -2,10 +2,12 @@ import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createMcpToken } from "@/lib/auth/mcp-token";
 import { SqliteProjectStore } from "@orbaagent/agent-runtime/durable-store";
 import type { DurableRecord, PrincipalScope } from "@orbaagent/shared/durable-contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
+import { POST as mcp } from "../mcp/route";
 import { GET as detail } from "./[projectId]/route";
 import { GET } from "./route";
 let root: string;
@@ -67,6 +69,28 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 describe("durable Projects HTTP reads", () => {
+  it("uses a separate MCP token for owner-only project reads", async () => {
+    vi.stubEnv("ORBA_SESSION_SECRET", "fixture-signing-key-with-at-least-thirty-two-characters");
+    const token = createMcpToken(owner)?.token;
+    expect(token).toBeTruthy();
+    await seed({ tenantId: "tenant-a", userId: "bob" }, "bob-project", "Bob outcome");
+    const send = (method: string, params?: object, bearer = token) =>
+      mcp(
+        new Request("https://orbaagent.dev/api/mcp", {
+          method: "POST",
+          headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+        }),
+      );
+    expect((await (await send("tools/list")).json()).result.tools[0].name).toBe("list_projects");
+    const response = await send("tools/call", { name: "list_projects", arguments: { limit: 5 } });
+    const payload = JSON.parse((await response.json()).result.content[0].text);
+    expect(payload.projects.map((p: { id: string }) => p.id)).toEqual(["alice-project"]);
+    expect((await send("tools/list", undefined, "orba_mcp_forged")).status).toBe(401);
+    expect((await GET(request(token))).status).toBe(401);
+    const spoof = await send("tools/call", { name: "list_projects", arguments: { userId: "bob" } });
+    expect((await spoof.json()).error.code).toBe(-32602);
+  });
   it("lists only the authenticated principal's projects", async () => {
     await seed({ tenantId: "tenant-a", userId: "bob" }, "bob-project", "Bob outcome");
     expect((await (await GET(request())).json()).projects.map((p: { id: string }) => p.id)).toEqual(

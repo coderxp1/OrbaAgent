@@ -16,7 +16,10 @@ type Billing = {
   usage: Usage | null;
 };
 
-export function AccountUsageCard({ isGenerating }: { isGenerating: boolean }) {
+export function AccountUsageCard({
+  isGenerating,
+  accountPlan,
+}: { isGenerating: boolean; accountPlan: string | null }) {
   const [account, setAccount] = useState<Billing | null>(null);
   const [loadState, setLoadState] = useState("Loading plan");
   const credits = useRef<HTMLDialogElement>(null);
@@ -43,7 +46,8 @@ export function AccountUsageCard({ isGenerating }: { isGenerating: boolean }) {
   }, [isGenerating]);
 
   const usage = account?.usage;
-  const plan = account?.plan === "pro" ? "Pro" : account?.plan === "basic" ? "Basic" : null;
+  const effectivePlan = account ? account.plan : accountPlan;
+  const plan = effectivePlan === "pro" ? "Pro" : effectivePlan === "basic" ? "Basic" : null;
   return (
     <section className="rounded-xl border border-[#2b2b2b] bg-[#1a1a1a] p-3 text-xs">
       <div className="flex items-center justify-between gap-2">

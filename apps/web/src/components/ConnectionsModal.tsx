@@ -169,7 +169,7 @@ const APPS: AppCardInfo[] = [
 
 export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsModalProps) {
   const [activeNav, setActiveNav] = useState<SettingsNavId>("connections");
-  const [userName, setUserName] = useState<string>("Hartmann");
+  const [userName, setUserName] = useState("Account");
   const [selectedApp, setSelectedApp] = useState<AppCardInfo | null>(null);
   const [activeTab, setActiveTab] = useState<"discover" | "installed" | "manage">("discover");
   const [activeFilter, setActiveFilter] = useState<string>("AI connector");
@@ -194,7 +194,7 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
     fetch("/api/user/profile")
       .then((r) => r.json())
       .then((data) => {
-        if (data?.displayName) setUserName(data.displayName);
+        if (data?.displayName || data?.email) setUserName(data.displayName || data.email);
       })
       .catch(() => {});
 

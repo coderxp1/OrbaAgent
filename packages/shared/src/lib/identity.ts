@@ -47,6 +47,7 @@ export interface SessionIdentity {
   role?: RoleId | undefined;
   entitlements?: Entitlements | undefined;
   email?: string | undefined;
+  displayName?: string | undefined;
 }
 
 /** A server-validated API key record. */
@@ -71,6 +72,7 @@ export interface CallerIdentity {
   entitlements?: Entitlements | undefined;
   /** Verified e-mail address when the identity provider asserted one. */
   email?: string | undefined;
+  displayName?: string | undefined;
 }
 
 /** Deployment-level identity, taken from server configuration. */
@@ -112,6 +114,7 @@ export function resolveCallerIdentity(input: IdentityResolutionInput = {}): Call
       role: session.role,
       entitlements: session.entitlements,
       email: session.email,
+      displayName: session.displayName,
     };
   }
 

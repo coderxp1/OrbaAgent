@@ -11,12 +11,18 @@ export async function withProjectRead(
   if (denied) return denied;
   if (!identity.authenticated)
     return Response.json({ error: "Authentication required" }, { status: 401 });
+  return readProjectsForScope({ tenantId: identity.tenantId, userId: identity.userId }, read);
+}
+
+export async function readProjectsForScope(
+  scope: PrincipalScope,
+  read: (store: SqliteProjectStore, scope: PrincipalScope) => Promise<Response>,
+): Promise<Response> {
   if (process.env.ORBA_PROJECT_PERSISTENCE_ENABLED !== "true" || !process.env.ORBA_PROJECT_DB_FILE)
     return Response.json(
       { error: "Durable Projects are not enabled", code: "PROJECTS_UNAVAILABLE" },
       { status: 503, headers: { "Cache-Control": "no-store" } },
     );
-  const scope = { tenantId: identity.tenantId, userId: identity.userId };
   let store: SqliteProjectStore | undefined;
   try {
     store = SqliteProjectStore.openExisting(process.env.ORBA_PROJECT_DB_FILE, {
