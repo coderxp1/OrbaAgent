@@ -84,18 +84,27 @@ export async function resolveIdentityFromSources(
     }
   }
 
-  const identity = resolveCallerIdentity({
+  const resolved = resolveCallerIdentity({
     session,
     apiKey,
     deployment: deploymentIdentityFromEnv(env),
   });
+  const pilotUser = env.ORBA_PRIVATE_STAGE_USER_ID;
+  const identity =
+    pilotUser === undefined ||
+    (resolved.source === "supabase" && resolved.userId === pilotUser && resolved.tenantId === pilotUser)
+      ? resolved
+      : resolveCallerIdentity({});
 
   return {
     identity,
     mode: resolveAuthMode({
       // Production never permits anonymous callers, including missing or malformed
       // configuration. Development retains the explicit local policy.
-      mode: env.NODE_ENV === "production" ? "required" : readAuthMode(env.ORBA_AUTH_MODE),
+      mode:
+        env.NODE_ENV === "production" || pilotUser !== undefined
+          ? "required"
+          : readAuthMode(env.ORBA_AUTH_MODE),
       hasCredentials: store.hasCredentials(),
     }),
   };

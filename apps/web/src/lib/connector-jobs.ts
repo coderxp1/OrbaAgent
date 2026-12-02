@@ -1,0 +1,137 @@
+import { randomUUID } from "node:crypto";
+import {
+  ConnectorAuthorizationRequired,
+  connectorOwner,
+  managedApps,
+} from "@/lib/managed-apps";
+import { emailIsVerified, loadAccount } from "@/lib/supabase/identity";
+import { connectorDataClient, supabaseAdminClient } from "@/lib/supabase/server";
+import type { CallerIdentity } from "@orbaagent/shared";
+
+type JobOwner = Pick<CallerIdentity, "tenantId" | "userId" | "source" | "entitlements">;
+type Job = {
+  id: string;
+  owner_key: string;
+  user_id: string;
+  app: string;
+  operation: string;
+  connection_id: string;
+  arguments: Record<string, unknown>;
+  claim_id: string;
+};
+
+const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const allowedPlan = (plan?: string) => plan === "pro" || plan === "enterprise";
+
+export function connectorJobsEnabled(identity: JobOwner) {
+  return (
+    process.env.ORBA_CONNECTOR_JOB_WORKER === "true" &&
+    identity.source === "supabase" &&
+    identity.tenantId === identity.userId &&
+    uuid.test(identity.userId) &&
+    allowedPlan(identity.entitlements?.plan)
+  );
+}
+
+export async function enqueueConnectorJob(
+  identity: JobOwner,
+  app: string,
+  args: Record<string, unknown>,
+) {
+  const service = connectorJobsEnabled(identity) && managedApps();
+  if (!service) throw new Error("Background connector reads are unavailable.");
+  const grant = await service.authorizedRead(identity, app);
+  const { data: id, error } = await connectorDataClient().rpc("orba_enqueue_connector_job", {
+    p_owner: connectorOwner(identity),
+    p_user: identity.userId,
+    p_app: app,
+    p_operation: grant.operation,
+    p_connection: grant.connectionId,
+    p_arguments: args,
+  });
+  if (error || !id) throw new Error("Could not queue the read. Check your connection and job limit.");
+  return { id, status: "queued" };
+}
+
+export async function connectorJobStatus(identity: JobOwner, id: unknown) {
+  if (!connectorJobsEnabled(identity) || typeof id !== "string" || !uuid.test(id))
+    throw new Error("Background job is unavailable.");
+  const { data, error } = await connectorDataClient()
+    .from("orba_connector_jobs")
+    .select("id, app, status, result, created_at, completed_at")
+    .eq("owner_key", connectorOwner(identity))
+    .eq("user_id", identity.userId)
+    .eq("id", id)
+    .maybeSingle();
+  if (error || !data) throw new Error("Background job is unavailable.");
+  return data;
+}
+
+async function dispatch(job: Job) {
+  const identity = { tenantId: job.user_id, userId: job.user_id };
+  if (connectorOwner(identity) !== job.owner_key)
+    throw new ConnectorAuthorizationRequired("Invalid job owner.");
+  const stageUser = process.env.ORBA_PRIVATE_STAGE_USER_ID;
+  if (stageUser !== undefined) {
+    // The operator verifies the single pilot account before granting this short
+    // staging window. The stage does not hold a live Supabase service-role key.
+    const expires = Date.parse(process.env.ORBA_STAGE_PRO_ACCESS_UNTIL ?? "");
+    if (identity.userId !== stageUser || !(expires > Date.now()))
+      throw new ConnectorAuthorizationRequired("The private pilot grant is unavailable.");
+  } else {
+    const admin = supabaseAdminClient();
+    const { data, error } = await admin.auth.admin.getUserById(job.user_id);
+    if (error && error.status !== 404) throw error;
+    const user = data?.user;
+    if (!user || !emailIsVerified(user) || (user.banned_until && Date.parse(user.banned_until) > Date.now()))
+      throw new ConnectorAuthorizationRequired("The account is unavailable.");
+    const account = await loadAccount(admin, user);
+    if (!connectorJobsEnabled({ ...identity, source: "supabase", entitlements: account.entitlements }))
+      throw new ConnectorAuthorizationRequired("The account can no longer run connector jobs.");
+  }
+  const service = managedApps();
+  if (!service) throw new Error("Connector provider is unavailable.");
+  return service.read(identity, job.app, job.arguments, false, {
+    id: job.id,
+    connectionId: job.connection_id,
+    operation: job.operation,
+  });
+}
+
+export async function runNextConnectorJob() {
+  const db = connectorDataClient();
+  const { data, error } = await db.rpc("orba_claim_connector_job");
+  if (error) throw new Error("Connector queue could not be claimed.");
+  const job = (data as Job[] | null)?.[0];
+  if (!job) return;
+  let status = "completed";
+  let result: string | null = null;
+  try {
+    result = JSON.stringify(await dispatch(job) ?? null).slice(0, 32000);
+  } catch (failure) {
+    status = failure instanceof ConnectorAuthorizationRequired ? "authorization_required" : "failed";
+  }
+  const { error: saveError } = await db.from("orba_connector_jobs").update({
+    status,
+    result,
+    arguments: {},
+    completed_at: new Date().toISOString(),
+  }).eq("id", job.id).eq("owner_key", job.owner_key).eq("status", "running").eq("claim_id", job.claim_id);
+  if (saveError) throw new Error("Connector job result could not be saved.");
+}
+
+let workerId: string | undefined;
+export function startConnectorJobWorker() {
+  if (workerId) return;
+  workerId = randomUUID();
+  const tick = async () => {
+    try {
+      await runNextConnectorJob();
+    } catch {
+      console.warn("Connector job polling failed.");
+    } finally {
+      setTimeout(tick, 10_000).unref();
+    }
+  };
+  setTimeout(tick, 5_000).unref();
+}

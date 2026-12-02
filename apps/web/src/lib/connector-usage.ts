@@ -1,4 +1,4 @@
-import { supabaseAdminClient } from "@/lib/supabase/server";
+import { connectorDataClient } from "@/lib/supabase/server";
 
 function dailyLimit() {
   const configured = Number(process.env.ORBA_COMPOSIO_MAX_CALLS_PER_UTC_DAY);
@@ -7,15 +7,21 @@ function dailyLimit() {
     : null;
 }
 
-export async function reserveConnectorCall(owner: string, toolkit: string, operation: string) {
+export async function reserveConnectorCall(
+  owner: string,
+  toolkit: string,
+  operation: string,
+  jobId?: string,
+) {
   const limit = dailyLimit();
   if (!limit) throw new Error("Connector execution budget is unavailable.");
-  const db = supabaseAdminClient();
-  const { data: id, error } = await db.rpc("orba_reserve_connector_call", {
+  const db = connectorDataClient();
+  const { data: id, error } = await db.rpc(jobId ? "orba_reserve_connector_job_call" : "orba_reserve_connector_call", {
     p_owner: owner,
     p_toolkit: toolkit,
     p_operation: operation,
     p_daily_limit: limit,
+    ...(jobId ? { p_job: jobId } : {}),
   });
   if (error) throw new Error("Could not reserve connector usage.");
   if (!id) throw new Error("Daily connector allowance reached.");
@@ -32,7 +38,7 @@ export async function reserveConnectorCall(owner: string, toolkit: string, opera
 export async function connectorUsage(owner: string) {
   const limit = dailyLimit();
   if (!limit) return null;
-  const { data, error } = await supabaseAdminClient()
+  const { data, error } = await connectorDataClient()
     .from("orba_connector_daily_usage")
     .select("attempts")
     .eq("owner_key", owner)

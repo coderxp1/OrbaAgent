@@ -24,7 +24,8 @@ export async function proxy(request: NextRequest) {
   const hasOrbaSession = ORBA_COOKIES.some((n) => Boolean(request.cookies.get(n)?.value));
 
   let response = NextResponse.next({ request });
-  let signedIn = hasOrbaSession;
+  const pilotUser = process.env.ORBA_PRIVATE_STAGE_USER_ID;
+  let signedIn = pilotUser === undefined && hasOrbaSession;
 
   if (url && anonKey) {
     const cookieOptions: CookieOptions = {
@@ -52,6 +53,7 @@ export async function proxy(request: NextRequest) {
       } = await supabase.auth.getUser();
       if (
         user &&
+        (pilotUser === undefined || user.id === pilotUser) &&
         (user.email_confirmed_at ||
           user.identities?.some((i) => i.identity_data?.email_verified === true))
       )

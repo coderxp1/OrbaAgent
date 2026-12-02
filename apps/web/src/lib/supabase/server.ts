@@ -74,3 +74,14 @@ export function supabaseAdminClient(): SupabaseClient {
     auth: { autoRefreshToken: false, persistSession: false },
   });
 }
+
+/** Allows a private stage to keep connector data separate from live customer data. */
+export function connectorDataClient(): SupabaseClient {
+  const url = process.env.ORBA_CONNECTOR_DATA_URL;
+  const key = process.env.ORBA_CONNECTOR_DATA_SERVICE_KEY;
+  if (!url && !key) return supabaseAdminClient();
+  if (!url || !key) throw new Error("Connector data service is not configured");
+  return createClient(url, key, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+}
