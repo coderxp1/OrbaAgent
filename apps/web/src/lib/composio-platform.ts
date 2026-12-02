@@ -5,6 +5,7 @@ export type MarketplaceToolkit = {
   slug: string;
   name: string;
   description: string;
+  logo?: string;
   categories: { id: string; name: string }[];
   managedOAuth: boolean;
 };
@@ -29,7 +30,7 @@ const cache = new WeakMap<
   Composio,
   {
     current?: { items: MarketplaceToolkit[]; syncedAt: number };
-    pending?: Promise<{ items: MarketplaceToolkit[]; syncedAt: number }>;
+    pending?: Promise<{ items: MarketplaceToolkit[]; syncedAt: number }> | undefined;
   }
 >();
 const timeToLive = 60 * 60 * 1000;
@@ -51,6 +52,10 @@ async function syncCatalog(client: Composio) {
         slug: toolkit.slug,
         name: toolkit.name,
         description: (toolkit.meta?.description ?? "").slice(0, 500),
+        logo:
+          toolkit.meta?.logo === `https://logos.composio.dev/api/${toolkit.slug}`
+            ? toolkit.meta.logo
+            : undefined,
         categories: toolkit.meta?.categories?.map(({ id, name }) => ({ id, name })) ?? [],
         managedOAuth: toolkit.composio_managed_auth_schemes?.includes("OAUTH2") === true,
       });
@@ -79,7 +84,7 @@ export async function composioCatalog(client: Composio) {
       return snapshot;
     })
     .finally(() => {
-      delete entry.pending;
+      entry.pending = undefined;
     });
   try {
     return await entry.pending;

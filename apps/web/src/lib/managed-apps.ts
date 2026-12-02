@@ -178,6 +178,8 @@ export function managedApps() {
   }
   return {
     canConnect,
+    approvedOperation: (app: string) =>
+      Object.hasOwn(operations, app) ? operations[app] : undefined,
     accounts,
     authorizedRead,
     read,

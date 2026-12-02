@@ -108,7 +108,7 @@ export default function McpHubPage() {
             href="/app/integrations/marketplace"
             className="mt-3 inline-flex text-sm text-blue-300 hover:underline"
           >
-            Browse connector marketplace
+            Browse Orba Connectors
           </a>
           <p className="mt-2 max-w-3xl text-slate-600">
             Connect approved external services. Credentials remain server-side; tools become

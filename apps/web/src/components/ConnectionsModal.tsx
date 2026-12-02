@@ -703,7 +703,7 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
                 href="/app/integrations/marketplace"
                 className="mb-4 inline-flex text-sm text-blue-300 hover:underline"
               >
-                Browse connector marketplace
+                Browse Orba Connectors
               </a>
 
               <div className="text-xs text-zinc-400 mb-6 flex items-center gap-1.5">
