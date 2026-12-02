@@ -10,16 +10,17 @@ export async function POST(request: Request) {
   if (denied) return denied;
   if (!identity.authenticated || !["session", "supabase"].includes(identity.source))
     return Response.json({ error: "Sign in to Orba to create an MCP token." }, { status: 401 });
-  const chat = new URL(request.url).searchParams.get("scope") === "chat";
-  if (
-    chat &&
-    (!mcpChatEnabled() ||
-      identity.source !== "supabase" ||
-      identity.userId !== process.env.ORBA_PRIVATE_STAGE_USER_ID ||
-      identity.tenantId !== identity.userId)
-  )
+  const requestedScope = new URL(request.url).searchParams.get("scope");
+  const chatAllowed =
+    mcpChatEnabled() &&
+    identity.source === "supabase" &&
+    identity.userId === process.env.ORBA_PRIVATE_STAGE_USER_ID &&
+    identity.tenantId === identity.userId;
+  if (requestedScope === "chat" && !chatAllowed)
     return Response.json({ error: "MCP chat is unavailable for this account." }, { status: 403 });
-  const result = createMcpToken(identity, chat);
+
+  const includeChat = chatAllowed && (requestedScope === "workspace" || requestedScope === "chat");
+  const result = createMcpToken(identity, includeChat);
   return result
     ? Response.json(result, { headers: { "Cache-Control": "no-store" } })
     : Response.json({ error: "MCP token signing is unavailable." }, { status: 503 });
