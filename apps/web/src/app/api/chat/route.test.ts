@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { resetMediaJobStores } from "@/lib/media-jobs/store";
 import { ShellTool } from "@orbaagent/agent-runtime";
 import { SqliteProjectStore } from "@orbaagent/agent-runtime/durable-store";
 import { ModelGateway } from "@orbaagent/model-gateway";
@@ -16,6 +17,7 @@ const png = Buffer.from(
   "base64",
 );
 const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
+const workerModel = "stabilityai/stable-diffusion-xl-base-1.0";
 let root: string;
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "m0-chat-image-"));
@@ -35,6 +37,7 @@ beforeEach(async () => {
   vi.stubEnv("MEDIA_WORKER_TOKEN", "synthetic-worker-token");
 });
 afterEach(async () => {
+  resetMediaJobStores();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -76,6 +79,7 @@ describe("Authenticated chat to verified image delivery (worker/model stubs)", (
           return Response.json({
             worker: "healthy",
             generation_backend: "diffusers",
+            models: { image: { model_id: workerModel } },
             capabilities: { image_generation: true, video_generation: false },
           });
         if (url.endsWith("/api/generate/image")) {
@@ -104,7 +108,7 @@ describe("Authenticated chat to verified image delivery (worker/model stubs)", (
     const stream = await response.text();
     expect(jobs).toHaveLength(1);
     expect(jobs[0].workspace).toBe("a");
-    expect(jobs[0].model).toBe("qwen-image-2512");
+    expect(jobs[0].model).toBe(workerModel);
     expect(jobs[0].steps).toBe(50);
     expect(stream).toContain("/api/artifacts/a/image-job/image.png");
     expect(stream).toContain('"verified":true');
@@ -206,7 +210,7 @@ describe("SDXL product-path negative evidence (controlled worker/model)", () => 
           textDelta: "Generation did not establish a verified artifact.",
         };
     });
-    let submissions = 0;
+    const submittedJobs: Record<string, unknown>[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -214,14 +218,12 @@ describe("SDXL product-path negative evidence (controlled worker/model)", () => 
           return Response.json({
             worker: "healthy",
             generation_backend: "diffusers",
+            models: { image: { model_id: workerModel } },
             capabilities: { image_generation: true },
           });
         if (!String(input).endsWith("/api/generate/image")) throw new Error("Unexpected request");
-        submissions++;
         const job = JSON.parse(String(init?.body));
-        expect(job.workspace).toBe("a");
-        expect(job.steps).toBe(40);
-        expect(job.model).toBe("qwen-image-2512");
+        submittedJobs.push(job);
         if (failure === "timeout") throw new DOMException("Worker outcome unknown", "TimeoutError");
         if (failure === "invalid-json") return new Response("not-json", { status: 200 });
         if (failure === "http-422") return new Response("Unsupported settings", { status: 422 });
@@ -243,7 +245,8 @@ describe("SDXL product-path negative evidence (controlled worker/model)", () => 
     );
     const stream = await response.text();
     expect(response.status).toBe(200);
-    expect(submissions).toBe(1);
+    expect(submittedJobs).toHaveLength(1);
+    expect(submittedJobs[0]).toMatchObject({ workspace: "a", steps: 40, model: workerModel });
     expect(stream).toContain('"success":false');
     expect(stream).not.toContain('"verified":true');
   });
@@ -324,12 +327,13 @@ describe("normal SDXL chat, real ingest and opt-in durable outcome capture", () 
           return Response.json({
             worker: "healthy",
             generation_backend: "diffusers",
+            models: { image: { model_id: workerModel } },
             capabilities: { image_generation: true },
           });
         if (!String(input).endsWith("/api/generate/image"))
           throw new Error("Unexpected network call");
         const job = JSON.parse(String(init?.body));
-        expect(job.model).toBe("qwen-image-2512");
+        expect(job.model).toBe(workerModel);
         expect(job.steps).toBe(50);
         const form = new FormData();
         form.append("workspace", job.workspace);

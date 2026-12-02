@@ -16,13 +16,16 @@ export async function reserveConnectorCall(
   const limit = dailyLimit();
   if (!limit) throw new Error("Connector execution budget is unavailable.");
   const db = connectorDataClient();
-  const { data: id, error } = await db.rpc(jobId ? "orba_reserve_connector_job_call" : "orba_reserve_connector_call", {
-    p_owner: owner,
-    p_toolkit: toolkit,
-    p_operation: operation,
-    p_daily_limit: limit,
-    ...(jobId ? { p_job: jobId } : {}),
-  });
+  const { data: id, error } = await db.rpc(
+    jobId ? "orba_reserve_connector_job_call" : "orba_reserve_connector_call",
+    {
+      p_owner: owner,
+      p_toolkit: toolkit,
+      p_operation: operation,
+      p_daily_limit: limit,
+      ...(jobId ? { p_job: jobId } : {}),
+    },
+  );
   if (error) throw new Error("Could not reserve connector usage.");
   if (!id) throw new Error("Daily connector allowance reached.");
   return async (outcome: "succeeded" | "failed") => {

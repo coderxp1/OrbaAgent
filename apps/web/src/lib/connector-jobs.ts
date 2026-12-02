@@ -1,9 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-  ConnectorAuthorizationRequired,
-  connectorOwner,
-  managedApps,
-} from "@/lib/managed-apps";
+import { ConnectorAuthorizationRequired, connectorOwner, managedApps } from "@/lib/managed-apps";
 import { emailIsVerified, loadAccount } from "@/lib/supabase/identity";
 import { connectorDataClient, supabaseAdminClient } from "@/lib/supabase/server";
 import type { CallerIdentity } from "@orbaagent/shared";
@@ -49,7 +45,8 @@ export async function enqueueConnectorJob(
     p_connection: grant.connectionId,
     p_arguments: args,
   });
-  if (error || !id) throw new Error("Could not queue the read. Check your connection and job limit.");
+  if (error || !id)
+    throw new Error("Could not queue the read. Check your connection and job limit.");
   return { id, status: "queued" };
 }
 
@@ -83,10 +80,16 @@ async function dispatch(job: Job) {
     const { data, error } = await admin.auth.admin.getUserById(job.user_id);
     if (error && error.status !== 404) throw error;
     const user = data?.user;
-    if (!user || !emailIsVerified(user) || (user.banned_until && Date.parse(user.banned_until) > Date.now()))
+    if (
+      !user ||
+      !emailIsVerified(user) ||
+      (user.banned_until && Date.parse(user.banned_until) > Date.now())
+    )
       throw new ConnectorAuthorizationRequired("The account is unavailable.");
     const account = await loadAccount(admin, user);
-    if (!connectorJobsEnabled({ ...identity, source: "supabase", entitlements: account.entitlements }))
+    if (
+      !connectorJobsEnabled({ ...identity, source: "supabase", entitlements: account.entitlements })
+    )
       throw new ConnectorAuthorizationRequired("The account can no longer run connector jobs.");
   }
   const service = managedApps();
@@ -107,16 +110,23 @@ export async function runNextConnectorJob() {
   let status = "completed";
   let result: string | null = null;
   try {
-    result = JSON.stringify(await dispatch(job) ?? null).slice(0, 32000);
+    result = JSON.stringify((await dispatch(job)) ?? null).slice(0, 32000);
   } catch (failure) {
-    status = failure instanceof ConnectorAuthorizationRequired ? "authorization_required" : "failed";
+    status =
+      failure instanceof ConnectorAuthorizationRequired ? "authorization_required" : "failed";
   }
-  const { error: saveError } = await db.from("orba_connector_jobs").update({
-    status,
-    result,
-    arguments: {},
-    completed_at: new Date().toISOString(),
-  }).eq("id", job.id).eq("owner_key", job.owner_key).eq("status", "running").eq("claim_id", job.claim_id);
+  const { error: saveError } = await db
+    .from("orba_connector_jobs")
+    .update({
+      status,
+      result,
+      arguments: {},
+      completed_at: new Date().toISOString(),
+    })
+    .eq("id", job.id)
+    .eq("owner_key", job.owner_key)
+    .eq("status", "running")
+    .eq("claim_id", job.claim_id);
   if (saveError) throw new Error("Connector job result could not be saved.");
 }
 

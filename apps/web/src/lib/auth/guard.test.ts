@@ -48,15 +48,21 @@ describe("resolveIdentityFromSources", () => {
   it("limits the private stage to its configured Supabase account", async () => {
     const env = { ORBA_PRIVATE_STAGE_USER_ID: "pilot" };
     for (const userId of ["pilot", "other"]) {
-      const { identity, mode } = await resolveIdentityFromSources({
-        headers: headers(),
-        providerSession: async () => ({ source: "supabase", tenantId: userId, userId }),
-      }, emptyStore, env);
+      const { identity, mode } = await resolveIdentityFromSources(
+        {
+          headers: headers(),
+          providerSession: async () => ({ source: "supabase", tenantId: userId, userId }),
+        },
+        emptyStore,
+        env,
+      );
       expect(mode).toBe("required");
       expect(identity.authenticated).toBe(userId === "pilot");
     }
     const { identity } = await resolveIdentityFromSources(
-      { headers: headers(`Bearer ${API_KEY}`) }, storeWithCredentials(), env,
+      { headers: headers(`Bearer ${API_KEY}`) },
+      storeWithCredentials(),
+      env,
     );
     expect(identity.authenticated).toBe(false);
   });

@@ -92,7 +92,9 @@ export async function resolveIdentityFromSources(
   const pilotUser = env.ORBA_PRIVATE_STAGE_USER_ID;
   const identity =
     pilotUser === undefined ||
-    (resolved.source === "supabase" && resolved.userId === pilotUser && resolved.tenantId === pilotUser)
+    (resolved.source === "supabase" &&
+      resolved.userId === pilotUser &&
+      resolved.tenantId === pilotUser)
       ? resolved
       : resolveCallerIdentity({});
 

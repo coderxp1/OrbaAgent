@@ -72,6 +72,21 @@ it("reserves usage and pins a managed tool call to the current owner's private a
   expect(appIdForToolkit("googledrive")).toBe("google_drive");
   expect(expanded.canConnect(who, "google_drive")).toBe(true);
   expect(expanded.canConnect(who, "gmail")).toBe(true);
+  await expect(
+    service.read(who, "github", {}, false, {
+      id: "job",
+      connectionId: "ca_other",
+      operation: slug,
+    }),
+  ).rejects.toThrow("No approved active connection");
+  await expect(
+    service.read(who, "github", {}, false, {
+      id: "job",
+      connectionId: "ca_owned",
+      operation: "GITHUB_UNAPPROVED_OPERATION",
+    }),
+  ).rejects.toThrow("No approved active connection");
+  expect(reserveConnectorCall).not.toHaveBeenCalled();
   await expect(service.read(who, "github", {}, false)).rejects.toThrow("Daily limit");
   expect(execute).not.toHaveBeenCalled();
   await expect(service.read(who, "github", {}, false)).resolves.toEqual({ repositories: [] });
@@ -83,4 +98,11 @@ it("reserves usage and pins a managed tool call to the current owner's private a
     }),
   );
   expect(finish).toHaveBeenCalledWith("succeeded");
+  vi.mocked(reserveConnectorCall).mockResolvedValueOnce(finish);
+  await service.read(who, "github", {}, false, {
+    id: "job",
+    connectionId: "ca_owned",
+    operation: slug,
+  });
+  expect(reserveConnectorCall).toHaveBeenLastCalledWith(owner, "github", slug, "job");
 });
