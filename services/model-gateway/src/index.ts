@@ -22,7 +22,7 @@ export function startGatewayServer(
       console.error("Failed to start Model Gateway:", err);
       process.exit(1);
     }
-    console.log(`OrbaAgent Model Gateway running on ${address}`);
+    console.log(`Orba Model Gateway running on ${address}`);
   });
 }
 

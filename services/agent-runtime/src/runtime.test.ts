@@ -19,7 +19,7 @@ import {
   type ToolsSearchTool,
 } from "./index.js";
 
-describe("OrbaAgent Runtime & Security Foundation", () => {
+describe("Orba Runtime & Security Foundation", () => {
   let tempWorkspace: string;
   let registry: ToolRegistry;
   let router: ToolRouter;
@@ -31,7 +31,7 @@ describe("OrbaAgent Runtime & Security Foundation", () => {
     // Create some initial files inside workspace
     await fs.writeFile(
       path.join(tempWorkspace, "hello.txt"),
-      "Hello OrbaAgent World!\nSecret key is sk-1234567890abcdef1234567890",
+      "Hello Orba World!\nSecret key is sk-1234567890abcdef1234567890",
     );
     await fs.mkdir(path.join(tempWorkspace, "src"), { recursive: true });
     await fs.writeFile(
@@ -312,12 +312,12 @@ describe("OrbaAgent Runtime & Security Foundation", () => {
       );
 
       expect(result.success).toBe(false);
-      expect(result.error).toContain("not an OrbaAgent-managed process");
+      expect(result.error).toContain("not an Orba-managed process");
       expect(result.error).toContain("strictly forbidden");
       expect(auditEvent?.approved).toBe(false);
     });
 
-    it("starts, lists, inspects, and safely kills an OrbaAgent-managed background process", async () => {
+    it("starts, lists, inspects, and safely kills an Orba-managed background process", async () => {
       const procTool = new ProcessManagerTool();
       const context = {
         workspaceDir: tempWorkspace,

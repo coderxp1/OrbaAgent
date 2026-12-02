@@ -190,7 +190,7 @@ export class ProcessManagerTool implements ITool {
   public readonly definition: ToolDefinition = {
     name: "process_manager",
     description:
-      "Manage background and daemon processes (start, list, inspect, kill). Strictly restricted to OrbaAgent-managed processes. External or system host PIDs cannot be affected.",
+      "Manage background and daemon processes (start, list, inspect, kill). Strictly restricted to Orba-managed processes. External or system host PIDs cannot be affected.",
     parameters: {
       type: "object",
       properties: {
@@ -275,9 +275,7 @@ export class ProcessManagerTool implements ITool {
           name: this.definition.name,
           success: true,
           output:
-            list.length > 0
-              ? JSON.stringify(list, null, 2)
-              : "No OrbaAgent-managed processes running.",
+            list.length > 0 ? JSON.stringify(list, null, 2) : "No Orba-managed processes running.",
           metadata: { count: list.length },
           executionTimeMs: Date.now() - startTime,
         };
@@ -301,7 +299,7 @@ export class ProcessManagerTool implements ITool {
             name: this.definition.name,
             success: false,
             output: "",
-            error: `Process '${procId}' not found in OrbaAgent managed registry.`,
+            error: `Process '${procId}' not found in Orba managed registry.`,
             executionTimeMs: Date.now() - startTime,
           };
         }
@@ -327,7 +325,7 @@ export class ProcessManagerTool implements ITool {
           };
         }
 
-        // Verify it is managed by OrbaAgent
+        // Verify it is managed by Orba
         const record = manager.inspectProcess(procId);
         if (!record) {
           return {
@@ -335,7 +333,7 @@ export class ProcessManagerTool implements ITool {
             name: this.definition.name,
             success: false,
             output: "",
-            error: `Action denied: '${procId}' is not an OrbaAgent-managed process. Terminating external or host processes is strictly forbidden.`,
+            error: `Action denied: '${procId}' is not an Orba-managed process. Terminating external or host processes is strictly forbidden.`,
             executionTimeMs: Date.now() - startTime,
           };
         }

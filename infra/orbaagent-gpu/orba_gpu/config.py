@@ -73,6 +73,7 @@ class Settings:
     ingest_url: str = ""
     ingest_token: str = field(default="", repr=False)
     max_concurrent_generations: int = MAX_CONCURRENT_GENERATIONS
+    preload_image: bool = False
 
     @staticmethod
     def from_env(env: Optional[dict] = None) -> "Settings":
@@ -106,6 +107,7 @@ class Settings:
             max_concurrent_generations=max(
                 1, _env_int(source, "MEDIA_MAX_CONCURRENT_GENERATIONS", MAX_CONCURRENT_GENERATIONS)
             ),
+            preload_image=get("MEDIA_PRELOAD_IMAGE") == "true",
         )
 
     @property

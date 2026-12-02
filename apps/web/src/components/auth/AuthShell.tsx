@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 
 /**
  * Frame shared by every authentication page. Mirrors the landing page's
- * header (mascot in a white disc, ORBAAGENT wordmark with the PROD tag, zinc
+ * header (mascot in a white disc, ORBA wordmark, zinc
  * palette on #09090b) so the sign-in flow reads as part of the website rather
  * than a bolted-on template.
  */
@@ -30,7 +30,7 @@ export function AuthShell({
             <div className="relative h-9 w-9 overflow-hidden rounded-full bg-white p-0.5 shadow-md shadow-white/10 group-hover:scale-105 transition-transform">
               <Image
                 src="/orba-mascot.svg"
-                alt="OrbaAgent Mascot"
+                alt="Orba Mascot"
                 width={36}
                 height={36}
                 className="h-full w-full object-contain"
@@ -38,10 +38,7 @@ export function AuthShell({
               />
             </div>
             <span className="text-lg font-bold tracking-tight text-white flex items-center gap-1.5">
-              ORBAAGENT
-              <span className="rounded bg-zinc-800/90 px-1.5 py-0.5 text-[10px] font-mono text-zinc-400 border border-zinc-700/60">
-                PROD
-              </span>
+              ORBA
             </span>
           </Link>
           <Link
@@ -85,7 +82,7 @@ export function AuthShell({
       </main>
 
       <footer className="border-t border-zinc-800/60 px-6 py-6 text-center text-xs text-zinc-600">
-        © {new Date().getFullYear()} OrbaAgent · Autonomous AI Workforce Platform
+        © {new Date().getFullYear()} Orba · Autonomous AI Workforce Platform
       </footer>
     </div>
   );

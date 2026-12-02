@@ -1,0 +1,34 @@
+[Unit]
+Description=Orba dedicated image worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=orba-image
+Group=orba-image
+WorkingDirectory=/opt/orba-image/worker
+Environment=HF_HUB_OFFLINE=1
+Environment=MEDIA_GENERATION_BACKEND=diffusers
+Environment=MEDIA_GENERATION_IMAGE_MODEL=black-forest-labs/FLUX.2-klein-4B
+Environment=MEDIA_MODELS_DIR=/opt/orba-image/models
+Environment=MEDIA_OUTPUT_DIR=/var/lib/orba-image/output
+Environment=MEDIA_PRELOAD_IMAGE=true
+Environment=MEDIA_WORKER_TOKEN_FILE=%d/worker-token
+Environment=MEDIA_INGEST_TOKEN_FILE=%d/ingest-token
+EnvironmentFile=/etc/orba-image/worker.env
+LoadCredential=worker-token:/etc/orba-image/worker-token
+LoadCredential=ingest-token:/etc/orba-image/ingest-token
+ExecStart=/opt/orba-image/venv/bin/uvicorn orba_gpu.app:create_app --factory --host 127.0.0.1 --port 8190 --no-access-log
+Restart=on-failure
+RestartSec=10
+StateDirectory=orba-image
+StateDirectoryMode=0750
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

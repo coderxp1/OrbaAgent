@@ -1,4 +1,4 @@
-# OrbaAgent
+# Orba
 
 Autonomous, auditable, and modular AI agent platform.
 

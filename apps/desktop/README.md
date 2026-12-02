@@ -1,4 +1,4 @@
-# OrbaAgent Desktop Application (`apps/desktop`)
+# Orba Desktop Application (`apps/desktop`)
 
 ## Responsibility
 The cross-platform native desktop client for macOS, Windows, and Linux:

@@ -1,0 +1,4 @@
+User-agent: *
+Disallow: /account.html
+Disallow: /auth-callback.html
+Sitemap: https://orbaagent.dev/sitemap.xml

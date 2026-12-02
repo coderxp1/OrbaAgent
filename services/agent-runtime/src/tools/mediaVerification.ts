@@ -307,9 +307,9 @@ export async function probeVideoFile(filePath: string): Promise<{
     const videoStream = (info.streams || []).find((s: any) => s.codec_type === "video");
     const audioStream = (info.streams || []).find((s: any) => s.codec_type === "audio");
 
-    let width = videoStream?.width ? Number(videoStream.width) : undefined;
-    let height = videoStream?.height ? Number(videoStream.height) : undefined;
-    let duration = info.format?.duration ? Number.parseFloat(info.format.duration) : undefined;
+    const width = videoStream?.width ? Number(videoStream.width) : undefined;
+    const height = videoStream?.height ? Number(videoStream.height) : undefined;
+    const duration = info.format?.duration ? Number.parseFloat(info.format.duration) : undefined;
     let fps: number | undefined;
     if (videoStream?.r_frame_rate) {
       const parts = String(videoStream.r_frame_rate).split("/");
@@ -429,7 +429,8 @@ export async function verifyDeliveredVideoArtifact(
         hasAudioStream: false,
         isVertical: probe.isVertical,
         aspectRatio: probe.aspectRatio,
-        error: "Audible dialogue/speech was requested, but delivered video contains no audio stream.",
+        error:
+          "Audible dialogue/speech was requested, but delivered video contains no audio stream.",
       };
     }
 

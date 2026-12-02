@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { McpStdioClient } from "../transport.js";
-import { createHeyGenHubClient, HEYGEN_HUB_ENDPOINT } from "./heygen.js";
-import { McpHub, toolDigest, type HubConnection } from "./hub.js";
+import { HEYGEN_HUB_ENDPOINT, createHeyGenHubClient } from "./heygen.js";
+import { type HubConnection, McpHub, toolDigest } from "./hub.js";
 import { HubStore, HubVault } from "./store.js";
 const p = { tenantId: "t", userId: "u", administrator: true };
 const binding = { ...p, agentId: "a", agentRunId: "run" };
@@ -110,6 +110,11 @@ it("preserves existing stdio timeout and validates overrides", () => {
     new McpStdioClient({ name: "x", command: "/bin/false" }).config.requestTimeoutMs,
   ).toBeUndefined();
   expect(
-    () => new McpStdioClient({ name: "x", command: "/bin/false", requestTimeoutMs: Infinity }),
+    () =>
+      new McpStdioClient({
+        name: "x",
+        command: "/bin/false",
+        requestTimeoutMs: Number.POSITIVE_INFINITY,
+      }),
   ).toThrow("INVALID_MCP_TIMEOUT");
 });

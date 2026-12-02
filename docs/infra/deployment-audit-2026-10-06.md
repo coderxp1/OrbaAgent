@@ -1,6 +1,6 @@
 # Production Synchronization Audit — 2026-10-06
 
-**Scope:** Read-only audit of OrbaAgent production server and GPU worker. No changes were made to either host.
+**Scope:** Read-only audit of Orba production server and GPU worker. No changes were made to either host.
 **Auditor execution mode:** Read-only SSH inspection, live HTTP probes, container log review.
 **Production host:** `85.215.156.241` (Ubuntu 24.04.4 LTS, kernel 6.8.0-139, up 31 days)
 **GPU host:** `45.84.65.76` / `migrol-ag-gpu-worker01` (Ubuntu 26.04.1 LTS, kernel 7.0.0-34)
@@ -75,7 +75,7 @@ The two share only the merge base `1c8a2f5`. The developer branch is **17 commit
 | **GPU 0 isolation** | ✅ PASS | GPU 0 holds 10,233 MiB used by PID 11416 (`python`) — the CoderXP workload; untouched by this audit | Never target GPU 0 |
 | GPU 1 availability | ✅ PASS | `0 MiB` used, 2 % util, 35 °C — clean and reserved | Safe to claim |
 | `klaus` privileges | ❌ BLOCKED | `id` → groups `klaus,sudo,users` — **no `docker`**. `docker ps` → `permission denied … /var/run/docker.sock`. `sudo -n true` → `interactive authentication is required` | Grant docker access or passwordless sudo for the deploy path |
-| `/srv/projects/orbaagent-gpu/` | ❌ BLOCKED | `ls /srv/projects/` → `Permission denied`; parent is `drwx--x--- root coderxp-media` | Grant `klaus` access to the OrbaAgent subtree |
+| `/srv/projects/orbaagent-gpu/` | ❌ BLOCKED | `ls /srv/projects/` → `Permission denied`; parent is `drwx--x--- root coderxp-media` | Grant `klaus` access to the Orba subtree |
 | GPU worker compose contract | ✅ PASS (source) | `infra/orbaagent-gpu/compose.yaml` pins `NVIDIA_VISIBLE_DEVICES=GPU-82e03c6c…` and `device_ids: ['GPU-82e03c6c…']` — GPU 1 only. **Exists locally only**; not deployed | Deploy after production passes |
 | nvidia-container-toolkit | ✅ PASS | `/usr/bin/nvidia-ctk` present | None |
 

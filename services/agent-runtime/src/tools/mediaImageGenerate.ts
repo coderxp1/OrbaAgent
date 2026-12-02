@@ -155,7 +155,7 @@ export class MediaImageGenerateTool implements ITool {
         },
         model: {
           type: "string",
-          description: "Optional model preset name (default qwen-image-2512).",
+          description: "Optional model preset when the configured image worker supports a choice.",
         },
         output_format: {
           type: "string",
@@ -264,6 +264,10 @@ export class MediaImageGenerateTool implements ITool {
         console.error(`[MEDIA GENERATION DIAGNOSTIC] ${errorMsg}`);
         return fail(errorMsg, { status: "UNAVAILABLE" });
       }
+      const localDiffusion = health?.generation_backend === "diffusers";
+      if (localDiffusion && mode !== "generate") {
+        return fail("The image worker currently supports generating new images.");
+      }
 
       // 2. Resolve the source image for edit / upscale.
       let source: { image_data?: string; image_url?: string; source_title?: string } = {};
@@ -339,7 +343,7 @@ export class MediaImageGenerateTool implements ITool {
         steps,
         quality,
         seed: args.seed,
-        model: args.model || "qwen-image-2512",
+        model: localDiffusion ? health.models?.image?.model_id : args.model || "qwen-image-2512",
         output_format: args.output_format || "png",
         source_version_id: sourceVersionId || undefined,
         ...source,

@@ -211,7 +211,6 @@ export function useAgentChat() {
         id: assistantMsgId,
         role: "assistant",
         content: "",
-        thinking: "",
         toolCalls: [],
         timestamp: new Date().toISOString(),
       };
@@ -370,18 +369,6 @@ export function useAgentChat() {
                           }
                         : msg,
                     ),
-                  );
-                } else if (event.type === "thinking_delta" && event.thinkingDelta) {
-                  setMessages((prev) =>
-                    prev.map((msg) => {
-                      if (msg.id !== assistantMsgId) return msg;
-                      const currentThinking = msg.thinking || "";
-                      const delta = event.thinkingDelta || "";
-                      if (currentThinking.endsWith(delta)) {
-                        return msg;
-                      }
-                      return { ...msg, thinking: currentThinking + delta };
-                    }),
                   );
                 } else if (event.type === "tool_call_start" && event.toolCall) {
                   const tc = event.toolCall;

@@ -6,7 +6,6 @@ import {
   writeArtifactExclusive,
 } from "@/lib/artifact-write";
 import { isAccountWorkspace } from "@/lib/auth/account-workspaces";
-import { getMediaJobStore } from "@/lib/media-jobs/store";
 import { servedWorkspaces } from "@/lib/auth/workspaces";
 import {
   currentWorkspace,
@@ -16,6 +15,7 @@ import {
   sniffMediaType,
   uploadBaseDir,
 } from "@/lib/media";
+import { getMediaJobStore } from "@/lib/media-jobs/store";
 import { resolveWithinBase } from "@orbaagent/shared";
 import { isValidAdminToken, verifyAdminAuthorization } from "@orbaagent/shared/admin-auth";
 

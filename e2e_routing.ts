@@ -3,7 +3,7 @@ import type { ChatCompletionRequest } from "@orbaagent/shared";
 import { ModelGateway } from "./services/model-gateway/src/gateway.js";
 
 async function runTests() {
-  console.log("Starting OrbaAgent Intelligence Fabric Integration Tests...");
+  console.log("Starting Orba Intelligence Fabric Integration Tests...");
 
   process.env.OLLAMA_BASE_URL = "http://10.77.0.2:11435";
   process.env.OLLAMA_ENABLED = "true";

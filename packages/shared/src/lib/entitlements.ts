@@ -151,7 +151,10 @@ export interface EntitlementDenial {
   message: string;
 }
 
-export function denyFeature(entitlements: Entitlements | undefined, feature: FeatureKey): EntitlementDenial {
+export function denyFeature(
+  entitlements: Entitlements | undefined,
+  feature: FeatureKey,
+): EntitlementDenial {
   const plan = entitlements?.plan ?? "free";
   const requiredPlans = PLAN_IDS.filter((p) => PLANS[p].features.includes(feature));
   return {

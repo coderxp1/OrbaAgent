@@ -59,7 +59,7 @@ def local_model_available(models_dir: str, model_id: str) -> bool:
 
     # Plain local directory (config.json present is the strongest cheap signal).
     candidate = root / model_id
-    if (candidate / "config.json").is_file():
+    if (candidate / "config.json").is_file() or (candidate / "model_index.json").is_file():
         return True
     if candidate.is_dir() and any(candidate.glob("*.safetensors")):
         return True

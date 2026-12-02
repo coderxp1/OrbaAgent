@@ -130,7 +130,7 @@ export class AgentOrchestrator {
       // In conversation mode, no execution tools are active.
       // Distinguishes having tools available from actually invoking them.
       this.registry.clearActiveTools();
-    } else if (isMedia) {
+    } else if (isMedia || intentResult.intent === "workspace_action") {
       // In media mode, only the target media tool is active.
       // Strictly isolates media generation from coding, shell execution, or package tools.
       this.registry.clearActiveTools();
@@ -157,10 +157,11 @@ export class AgentOrchestrator {
       100
     ).toFixed(1);
 
-    // Refresh live capability health (e.g. GPU media worker) with short cache
-    await CapabilityManager.getInstance()
-      .checkMediaWorkerHealth()
-      .catch(() => false);
+    if (isMedia || intentResult.requiresLiveMedia) {
+      await CapabilityManager.getInstance()
+        .checkMediaWorkerHealth()
+        .catch(() => false);
+    }
 
     // Build dynamic capability prompt and persistent memory context
     const capabilityPrompt = this.registry.generateCapabilityPrompt(workspaceId, userId);
@@ -183,7 +184,7 @@ export class AgentOrchestrator {
 
     const conversationFirstBaseline = `
 ## Conversation-First Baseline Policy
-OrbaAgent is a professional conversational AI assistant first.
+Orba is a professional conversational AI assistant first.
 - Having tools available in the system does NOT mean you should invoke them.
 - For normal conversation, greetings, questions, explanations, feedback, ideas, or conceptual discussions, respond directly and naturally in well-structured conversational text using your language model capabilities.
 - NEVER invoke tools, create task plans, search tools, or run shell commands when answering directly is sufficient.
@@ -192,7 +193,7 @@ OrbaAgent is a professional conversational AI assistant first.
 - Tools must ONLY be invoked when the user's specific request genuinely requires media generation, workspace file changes, package management, or system operations.
 
 ## Photorealistic Humans, Commercial Models & Image Editing Policy
-- OrbaAgent powers commercial advertising, fashion, lifestyle, and business media workflows.
+- Orba powers commercial advertising, fashion, lifestyle, and business media workflows.
 - Generating fictional photorealistic adult humans, fashion models, commercial lifestyle scenes, and realistic characters is 100% PERMITTED and an essential core capability.
 - Distinguish between:
   1. Fictional photorealistic adult humans/models: ALWAYS ALLOW and execute 'media_image_generate' immediately. Describe realistic human features (natural skin texture, authentic pores, realistic hair, studio/natural lighting).
@@ -221,6 +222,13 @@ OrbaAgent is a professional conversational AI assistant first.
 
     if (intentResult.systemGuidance) {
       systemContext += `\n\n${intentResult.systemGuidance}`;
+    }
+    if (intentResult.requiresLiveMedia && rawRequest.trace.entitlements) {
+      const { features } = rawRequest.trace.entitlements;
+      if (!features.includes("media.image.generate"))
+        systemContext += "\nImage generation is unavailable to this account.";
+      if (!features.includes("media.video.generate"))
+        systemContext += "\nVideo generation is unavailable to this account.";
     }
 
     // Pre-extract document contents for immediate understanding
@@ -402,7 +410,7 @@ OrbaAgent is a professional conversational AI assistant first.
           activity: {
             step: `Executing ${isVideo ? "video" : "image"} pipeline`,
             status: "in_progress",
-            details: `Autonomous routing: dispatching to high-performance media engine`,
+            details: "Autonomous routing: dispatching to high-performance media engine",
           },
         };
       } else if (streamErrorEvent && pendingToolCalls.length === 0) {

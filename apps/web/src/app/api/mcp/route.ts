@@ -1,154 +1,133 @@
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
-import { type NextRequest, NextResponse } from "next/server";
+import { mcpTokenScope } from "@/lib/auth/mcp-token";
+import { isTrustedOrigin } from "@/lib/auth/session-cookie";
+import { projectView, readProjectsForScope } from "@/lib/projects/http";
+import { readPresentedApiKey } from "@orbaagent/shared";
 
-// Standard MCP (Model Context Protocol - spec 2024-11-05) JSON-RPC 2.0 implementation
 export const dynamic = "force-dynamic";
-
-interface JsonRpcRequest {
-  jsonrpc: "2.0";
-  id?: string | number | null;
-  method: string;
-  params?: Record<string, any>;
-}
-
-const REGISTERED_TOOLS: Array<{ name: string }> = [];
-
-export async function GET(req: NextRequest) {
-  // MCP exposes the tool surface and can invoke generation tools, so it is a
-  // protected endpoint like the others.
-  const { identity, mode } = await resolveRequestIdentity(req);
-  const unauthenticated = authorize(identity, mode, req);
-  if (unauthenticated) return unauthenticated;
-
-  // Return MCP Discovery & Server Metadata
-  return NextResponse.json({
-    name: "OrbaAgent MCP Server",
-    version: "0.1.0",
-    protocolVersion: "2024-11-05",
-    transport: "Streamable HTTP (JSON-RPC 2.0)",
-    status: "online",
-    capabilities: {
-      tools: {
-        count: REGISTERED_TOOLS.length,
-        names: REGISTERED_TOOLS.map((t) => t.name),
+const headers = { "Cache-Control": "no-store" };
+const protocols = ["2025-11-25", "2025-06-18", "2025-03-26"] as const;
+const tools = [
+  {
+    name: "list_projects",
+    description: "List projects owned by the authenticated Orba account.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        limit: { type: "integer", minimum: 1, maximum: 100 },
+        offset: { type: "integer", minimum: 0, maximum: 10000 },
       },
-      resources: {},
-      prompts: {},
+      additionalProperties: false,
     },
-    clientConfig: {
-      cursor: {
-        command: "curl",
-        args: ["-s", "-X", "POST", "https://orbaagent.dev/api/mcp"],
-      },
-    },
-  });
-}
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+];
 
-export async function POST(req: NextRequest) {
-  try {
-    const { identity, mode } = await resolveRequestIdentity(req);
-    const unauthenticated = authorize(identity, mode, req);
-    if (unauthenticated) return unauthenticated;
-
-    const body = (await req.json()) as JsonRpcRequest;
-
-    if (!body || body.jsonrpc !== "2.0" || !body.method) {
-      return NextResponse.json(
-        {
-          jsonrpc: "2.0",
-          id: body?.id ?? null,
-          error: { code: -32600, message: "Invalid Request: expected JSON-RPC 2.0" },
-        },
-        { status: 400 },
-      );
-    }
-
-    const id = body.id ?? null;
-
-    // 1. MCP Protocol Ping
-    if (body.method === "ping") {
-      return NextResponse.json({
-        jsonrpc: "2.0",
-        id,
-        result: {},
-      });
-    }
-
-    // 2. MCP Handshake: initialize
-    if (body.method === "initialize") {
-      return NextResponse.json({
-        jsonrpc: "2.0",
-        id,
-        result: {
-          protocolVersion: "2024-11-05",
-          capabilities: {
-            tools: { listChanged: false },
-            resources: { subscribe: false, listChanged: false },
-            prompts: { listChanged: false },
-          },
-          serverInfo: {
-            name: "OrbaAgent MCP Server",
-            version: "0.1.0",
-          },
-        },
-      });
-    }
-
-    // 3. MCP Notification: initialized
-    if (body.method === "notifications/initialized") {
-      return new NextResponse(null, { status: 204 });
-    }
-
-    // 4. MCP Tools Discovery: tools/list
-    if (body.method === "tools/list") {
-      return NextResponse.json({
-        jsonrpc: "2.0",
-        id,
-        result: {
-          tools: REGISTERED_TOOLS,
-        },
-      });
-    }
-
-    // 5. MCP Tool Execution: tools/call
-    if (body.method === "tools/call") {
-      const toolName = body.params?.name;
-
-      const matchedTool = REGISTERED_TOOLS.find((t) => t.name === toolName);
-      if (!matchedTool) {
-        return NextResponse.json({
-          jsonrpc: "2.0",
-          id,
-          error: { code: -32601, message: `Tool not found: ${toolName}` },
-        });
-      }
-
-      return NextResponse.json({
-        jsonrpc: "2.0",
-        id,
-        result: {
-          isError: true,
-          content: [
-            { type: "text", text: "NOT_IMPLEMENTED: executable MCP actions are unavailable" },
-          ],
-        },
-      });
-    }
-
-    return NextResponse.json({
-      jsonrpc: "2.0",
-      id,
-      error: { code: -32601, message: `Method not found: ${body.method}` },
-    });
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return NextResponse.json(
-      {
-        jsonrpc: "2.0",
-        id: null,
-        error: { code: -32603, message: `Internal error: ${msg}` },
-      },
-      { status: 500 },
+async function authenticate(request: Request) {
+  if (request.headers.has("origin") && !isTrustedOrigin(request))
+    return new Response(null, { status: 403, headers });
+  const bearer = readPresentedApiKey(request.headers);
+  if (bearer?.startsWith("orba_mcp_")) {
+    return (
+      mcpTokenScope(bearer) ??
+      new Response(null, {
+        status: 401,
+        headers: { ...headers, "WWW-Authenticate": "Bearer" },
+      })
     );
+  }
+  const { identity, mode } = await resolveRequestIdentity(request);
+  const denied = authorize(identity, mode, request);
+  if (denied) {
+    if (denied.status === 401) denied.headers.set("WWW-Authenticate", "Bearer");
+    return denied;
+  }
+  if (!identity.authenticated)
+    return new Response(null, {
+      status: 401,
+      headers: { ...headers, "WWW-Authenticate": "Bearer" },
+    });
+  return { tenantId: identity.tenantId, userId: identity.userId };
+}
+
+export async function GET(request: Request) {
+  const scope = await authenticate(request);
+  return scope instanceof Response
+    ? scope
+    : new Response(null, {
+        status: 405,
+        headers: { ...headers, Allow: "POST" },
+      });
+}
+
+export async function POST(request: Request) {
+  const scope = await authenticate(request);
+  if (scope instanceof Response) return scope;
+
+  const body = await request.json().catch(() => null);
+  const id = body?.id ?? null;
+  const reply = (result: object) => Response.json({ jsonrpc: "2.0", id, result }, { headers });
+  const error = (code: number, message: string, status = 200) =>
+    Response.json({ jsonrpc: "2.0", id, error: { code, message } }, { status, headers });
+
+  if (
+    body?.jsonrpc !== "2.0" ||
+    typeof body.method !== "string" ||
+    (id !== null && typeof id !== "number" && typeof id !== "string")
+  )
+    return error(-32600, "Invalid JSON-RPC request", 400);
+
+  if (id === null && body.method.startsWith("notifications."))
+    return new Response(null, { status: 202, headers });
+
+  switch (body.method) {
+    case "initialize":
+      return reply({
+        protocolVersion:
+          protocols.find((version) => version === body.params?.protocolVersion) ?? protocols[0],
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: "Orba", version: "0.1.0" },
+      });
+    case "ping":
+      return reply({});
+    case "tools/list":
+      return reply({ tools });
+    case "tools/call": {
+      if (body.params?.name !== "list_projects") return error(-32602, "Unknown tool");
+      const args = body.params.arguments ?? {};
+      if (
+        !args ||
+        typeof args !== "object" ||
+        Array.isArray(args) ||
+        Object.keys(args).some((key) => key !== "limit" && key !== "offset")
+      )
+        return error(-32602, "Invalid project pagination");
+      const { limit = 20, offset = 0 } = args;
+      if (
+        !Number.isSafeInteger(limit) ||
+        limit < 1 ||
+        limit > 100 ||
+        !Number.isSafeInteger(offset) ||
+        offset < 0 ||
+        offset > 10000
+      )
+        return error(-32602, "Invalid project pagination");
+
+      const response = await readProjectsForScope(scope, async (store, principal) => {
+        const projects = await store.listProjects(principal, limit, offset);
+        return Response.json({
+          projects: projects.map((project) => projectView([project]).project),
+          limit,
+          offset,
+        });
+      });
+      const result = await response.json();
+      return reply({
+        content: [{ type: "text", text: JSON.stringify(result) }],
+        ...(response.ok ? {} : { isError: true }),
+      });
+    }
+    default:
+      return error(-32601, "Method not found");
   }
 }

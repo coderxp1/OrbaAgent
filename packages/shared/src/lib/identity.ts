@@ -2,7 +2,7 @@ import type { Entitlements, RoleId } from "./entitlements.js";
 /**
  * Caller identity, tenant authorization and credential resolution.
  *
- * OrbaAgent stores every artifact under a tenant-scoped workspace, so the
+ * Orba stores every artifact under a tenant-scoped workspace, so the
  * tenant id is a *security boundary*, not a cosmetic label: it decides which
  * files a caller can read and write.
  *
@@ -47,6 +47,7 @@ export interface SessionIdentity {
   role?: RoleId | undefined;
   entitlements?: Entitlements | undefined;
   email?: string | undefined;
+  displayName?: string | undefined;
 }
 
 /** A server-validated API key record. */
@@ -71,6 +72,7 @@ export interface CallerIdentity {
   entitlements?: Entitlements | undefined;
   /** Verified e-mail address when the identity provider asserted one. */
   email?: string | undefined;
+  displayName?: string | undefined;
 }
 
 /** Deployment-level identity, taken from server configuration. */
@@ -112,6 +114,7 @@ export function resolveCallerIdentity(input: IdentityResolutionInput = {}): Call
       role: session.role,
       entitlements: session.entitlements,
       email: session.email,
+      displayName: session.displayName,
     };
   }
 

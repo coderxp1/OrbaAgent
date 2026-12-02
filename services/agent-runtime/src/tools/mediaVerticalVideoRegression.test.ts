@@ -1,20 +1,14 @@
-import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { MediaVideoGenerateTool } from "./mediaVideoGenerate.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  extractVoiceNarrationText,
-  isExplicitlySilent,
-} from "./mediaAudioPipeline.js";
-import {
-  routeUserIntent,
   extractVideoOrientation,
+  routeUserIntent,
 } from "../../../../services/orchestrator/src/intentRouter.js";
-import {
-  probeVideoFile,
-  verifyDeliveredVideoArtifact,
-} from "./mediaVerification.js";
+import { extractVoiceNarrationText, isExplicitlySilent } from "./mediaAudioPipeline.js";
+import { probeVideoFile, verifyDeliveredVideoArtifact } from "./mediaVerification.js";
+import { MediaVideoGenerateTool } from "./mediaVideoGenerate.js";
 
 describe("Exact Prompt Regression: 'Generate a vertical video with 2 females holding a pepsi bottle saying it's delicious.'", () => {
   const EXACT_PROMPT =
@@ -34,7 +28,9 @@ describe("Exact Prompt Regression: 'Generate a vertical video with 2 females hol
       expect(result.extractedParameters?.width).toBe(720);
       expect(result.extractedParameters?.height).toBe(1280);
       expect(result.systemGuidance).toContain("CONTENT & PROMPT PRESERVATION POLICY");
-      expect(result.systemGuidance).toContain("2 females holding a pepsi bottle saying it's delicious");
+      expect(result.systemGuidance).toContain(
+        "2 females holding a pepsi bottle saying it's delicious",
+      );
     });
   });
 
@@ -74,36 +70,38 @@ describe("Exact Prompt Regression: 'Generate a vertical video with 2 females hol
       let workerPayload: any = null;
 
       // Mock worker health and video generation endpoints
-      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any, init?: any) => {
-        const urlStr = String(url);
-        if (urlStr.endsWith("/health")) {
-          return {
-            ok: true,
-            status: 200,
-            json: async () => ({
-              status: "ready",
-              capabilities: { video_generation: true },
-            }),
-          } as any;
-        }
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async (url: any, init?: any) => {
+          const urlStr = String(url);
+          if (urlStr.endsWith("/health")) {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                status: "ready",
+                capabilities: { video_generation: true },
+              }),
+            } as any;
+          }
 
-        if (urlStr.endsWith("/api/generate/video")) {
-          workerPayload = JSON.parse(init?.body || "{}");
-          return {
-            ok: true,
-            status: 200,
-            json: async () => ({
-              success: true,
-              delivered: true,
-              artifactUrl: "/api/artifacts/test-tenant/vid_test/raw.mp4",
-              bundle: "vid_test",
-              sha256: "fake-sha256",
-            }),
-          } as any;
-        }
+          if (urlStr.endsWith("/api/generate/video")) {
+            workerPayload = JSON.parse(init?.body || "{}");
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                success: true,
+                delivered: true,
+                artifactUrl: "/api/artifacts/test-tenant/vid_test/raw.mp4",
+                bundle: "vid_test",
+                sha256: "fake-sha256",
+              }),
+            } as any;
+          }
 
-        return { ok: false, status: 404 } as any;
-      });
+          return { ok: false, status: 404 } as any;
+        });
 
       // Create a valid 1s 704x1280 MP4 for realistic testing of finalizer and verification
       const dummyRawPath = path.join(tempDir, "fake_raw.mp4");
@@ -113,10 +111,14 @@ describe("Exact Prompt Regression: 'Generate a vertical video with 2 females hol
       try {
         await execAsync("ffmpeg", [
           "-y",
-          "-f", "lavfi",
-          "-i", "color=c=black:s=704x1280:r=16:d=1",
-          "-c:v", "libx264",
-          "-pix_fmt", "yuv420p",
+          "-f",
+          "lavfi",
+          "-i",
+          "color=c=black:s=704x1280:r=16:d=1",
+          "-c:v",
+          "libx264",
+          "-pix_fmt",
+          "yuv420p",
           dummyRawPath,
         ]);
       } catch {
@@ -154,10 +156,9 @@ describe("Exact Prompt Regression: 'Generate a vertical video with 2 females hol
     it("fails verification if an expected vertical video is horizontal", async () => {
       // Mock verifyDeliveredArtifact to succeed
       // But mock probeVideoFile to return 1280x720 (horizontal)
-      const res = await verifyDeliveredVideoArtifact(
-        "/api/artifacts/test-tenant/bundle/test.mp4",
-        { expectedVertical: true },
-      );
+      const res = await verifyDeliveredVideoArtifact("/api/artifacts/test-tenant/bundle/test.mp4", {
+        expectedVertical: true,
+      });
       // Since file doesn't exist locally, baseResult will return not verified
       expect(res.verified).toBe(false);
     });

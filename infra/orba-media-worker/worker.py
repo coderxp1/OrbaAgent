@@ -1,4 +1,4 @@
-"""Orba GPU media worker (contract-compatible with the OrbaAgent `media_*_generate` tools).
+"""Orba GPU media worker (contract-compatible with the Orba `media_*_generate` tools).
 
   GET  /health                  bearer; capabilities derived from live backend state
   POST /api/generate/image      -> Orba image service (127.0.0.1:8191, Qwen-Image), ingest to production

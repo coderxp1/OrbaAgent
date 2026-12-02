@@ -2,7 +2,6 @@ import { constants, closeSync, fstatSync, openSync, readFileSync } from "node:fs
 import { isAbsolute } from "node:path";
 import {
   HEYGEN_HUB_ENDPOINT,
-  createHeyGenHubClient,
   type HeyGenHubConfig,
   type HubCredential,
   HubError,
@@ -13,6 +12,7 @@ import {
   HubVault,
   McpHub,
   StreamableMcpClient,
+  createHeyGenHubClient,
   createPublicHttpsPost,
 } from "@orbaagent/agent-runtime";
 

@@ -1,9 +1,9 @@
 #!/bin/sh
-# OrbaAgent GPU worker lifecycle wrapper  —  /usr/local/sbin/orbaagent-gpu
+# Orba GPU worker lifecycle wrapper  —  /usr/local/sbin/orbaagent-gpu
 #
 # PURPOSE
 #   Give the developer account (klaus) the minimum ability to manage ONLY the
-#   OrbaAgent GPU worker, without Docker socket access, Docker API access, or
+#   Orba GPU worker, without Docker socket access, Docker API access, or
 #   membership of the `docker` group.
 #
 # THREAT MODEL
@@ -118,7 +118,7 @@ validate_isolation() {
 
 usage() {
     cat <<'USAGE'
-OrbaAgent GPU worker control
+Orba GPU worker control
 
 Usage: orbaagent-gpu <command> [args]
 

@@ -168,7 +168,7 @@ export default function RegisterPage() {
               Create account
             </button>
             <p className="text-center text-[11px] text-zinc-600">
-              By continuing you agree to the OrbaAgent terms and privacy policy.
+              By continuing you agree to the Orba terms and privacy policy.
             </p>
           </form>
         </>

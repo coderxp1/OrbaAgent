@@ -2,9 +2,10 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "OrbaAgent — Autonomous Software Engineering Platform",
+  title: "Orba: AI teammates that get work done",
   description:
-    "OrbaAgent plans, writes code, executes shell commands, runs tests, and creates GitHub pull requests autonomously.",
+    "Orba plans, writes code, executes shell commands, runs tests, and creates GitHub pull requests autonomously.",
+  icons: { icon: "/brand/orba-mark-32.png", apple: "/brand/orba-mark-180.png" },
   metadataBase: new URL("https://orbaagent.dev"),
   keywords: [
     "Autonomous AI Agent",
@@ -15,17 +16,17 @@ export const metadata: Metadata = {
     "DevOps Automation",
   ],
   openGraph: {
-    title: "OrbaAgent — Autonomous Software Engineering Platform",
+    title: "Orba: AI teammates that get work done",
     description:
       "Production-grade autonomous AI software engineering agent that plans, builds, tests, and deploys applications.",
     url: "https://orbaagent.dev",
-    siteName: "OrbaAgent",
+    siteName: "Orba",
     images: [
       {
-        url: "https://orbaagent.dev/og-image.png",
+        url: "https://orbaagent.dev/marketing/assets/img/og.png",
         width: 1200,
         height: 630,
-        alt: "OrbaAgent Autonomous Software Engineering Platform",
+        alt: "Orba Autonomous Software Engineering Platform",
       },
     ],
     locale: "en_US",
@@ -33,10 +34,10 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "OrbaAgent — Autonomous Software Engineering Platform",
+    title: "Orba: AI teammates that get work done",
     description:
       "Production-grade autonomous AI software engineering agent that plans, builds, tests, and deploys applications.",
-    images: ["https://orbaagent.dev/og-image.png"],
+    images: ["https://orbaagent.dev/marketing/assets/img/og.png"],
   },
   robots: {
     index: true,

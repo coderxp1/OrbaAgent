@@ -1,4 +1,4 @@
-import { McpStdioClient, type McpServerConfig } from "../transport.js";
+import { type McpServerConfig, McpStdioClient } from "../transport.js";
 import { HubError, type RemoteClient, type RemoteTool } from "./http.js";
 import type { HubConnection } from "./hub.js";
 

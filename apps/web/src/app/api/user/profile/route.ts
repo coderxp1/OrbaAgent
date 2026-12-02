@@ -46,10 +46,10 @@ async function getStoredProfile(identity: CallerIdentity): Promise<UserProfile> 
     if (identity.source === "supabase") return withAccount(null, identity);
     const defaultProfile: UserProfile = {
       id: userId,
-      email: process.env.ORBA_USER_EMAIL || "hartmann@orbaagent.dev",
-      displayName: "Hartmann",
+      email: identity.email ?? "",
+      displayName: identity.displayName ?? "",
       role: "owner",
-      workspaceName: "Hartmann's Space",
+      workspaceName: "Workspace",
       createdAt: "2026-09-01T00:00:00.000Z",
       updatedAt: new Date().toISOString(),
       preferences: {
@@ -66,14 +66,14 @@ async function getStoredProfile(identity: CallerIdentity): Promise<UserProfile> 
 /** Account-derived fields always win over whatever was stored. */
 function withAccount(stored: UserProfile | null, identity: CallerIdentity): UserProfile {
   const email = identity.email ?? stored?.email ?? "";
-  const name = stored?.displayName || email.split("@")[0] || "User";
+  const name = stored?.displayName || identity.displayName || email;
   return {
     id: identity.userId,
     email,
     displayName: name,
     avatarUrl: stored?.avatarUrl,
     role: identity.role === "administrator" ? "admin" : "member",
-    workspaceName: stored?.workspaceName || `${name}'s Space`,
+    workspaceName: stored?.workspaceName || name || "Workspace",
     createdAt: stored?.createdAt || new Date().toISOString(),
     updatedAt: stored?.updatedAt || new Date().toISOString(),
     preferences: stored?.preferences || {
@@ -92,7 +92,7 @@ export async function GET(req: Request) {
   const unauthenticated = authorize(identity, mode, req);
   if (unauthenticated) return unauthenticated;
   const profile = await getStoredProfile(identity);
-  return NextResponse.json(profile);
+  return NextResponse.json(profile, { headers: { "Cache-Control": "private, no-store" } });
 }
 
 export async function POST(req: NextRequest) {

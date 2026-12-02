@@ -82,7 +82,7 @@ export class GitHubTool implements ITool {
       }
 
       const headers: Record<string, string> = {
-        "User-Agent": "OrbaAgent-Runtime/0.1.0",
+        "User-Agent": "Orba-Runtime/0.1.0",
         Accept: "application/vnd.github.v3+json",
       };
       if (token) {

@@ -22,7 +22,7 @@ def main():
     print("=== Step 1: MCP initialize handshake ===")
     init_res, t_init = rpc("initialize", {"protocolVersion": "2024-11-05"}, 1)
     print(f"[{t_init}ms] Server: {init_res.get('result', {}).get('serverInfo')} Protocol: {init_res.get('result', {}).get('protocolVersion')}")
-    assert init_res.get("result", {}).get("serverInfo", {}).get("name") == "OrbaAgent MCP Server"
+    assert init_res.get("result", {}).get("serverInfo", {}).get("name") == "Orba MCP Server"
 
     print("\n=== Step 2: MCP tools/list discovery ===")
     tools_res, t_tools = rpc("tools/list", None, 2)
@@ -35,7 +35,7 @@ def main():
     print("\n=== Step 3: MCP tools/call (workspace_search) ===")
     search_res, t_search = rpc("tools/call", {
         "name": "workspace_search",
-        "arguments": {"query": "OrbaAgent Architecture"}
+        "arguments": {"query": "Orba Architecture"}
     }, 3)
     print(f"[{t_search}ms] Result:", search_res.get("result", {}).get("content"))
     assert search_res.get("result", {}).get("content") is not None

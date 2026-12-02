@@ -104,7 +104,7 @@ describe("ArtifactListTool & ArtifactReadTool", () => {
     it("reads a text artifact within byte limit", async () => {
       const bundleDir = path.join(tmpDir, "tenant-a", "docs_bundle");
       await fs.mkdir(bundleDir, { recursive: true });
-      await fs.writeFile(path.join(bundleDir, "notes.txt"), "Hello, OrbaAgent workspace!", "utf-8");
+      await fs.writeFile(path.join(bundleDir, "notes.txt"), "Hello, Orba workspace!", "utf-8");
 
       const artifactId = Buffer.from(
         JSON.stringify({ w: "tenant-a", b: "docs_bundle", p: "notes.txt" }),
@@ -115,7 +115,7 @@ describe("ArtifactListTool & ArtifactReadTool", () => {
 
       const result = await tool.execute({ artifactId }, context);
       expect(result.success).toBe(true);
-      expect(result.output).toBe("Hello, OrbaAgent workspace!");
+      expect(result.output).toBe("Hello, Orba workspace!");
     });
 
     it("returns structured metadata and URL for binary media files", async () => {

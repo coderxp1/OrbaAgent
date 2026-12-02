@@ -123,7 +123,7 @@ export class PermissionEngine {
           (!Number.isNaN(numPid) && managedPids.has(numPid)) || rawId.startsWith("p_");
         if (!isManaged) {
           allowed = false;
-          denialReason = `Target PID '${rawId}' is not an OrbaAgent-managed process. Terminating external or host processes is strictly forbidden.`;
+          denialReason = `Target PID '${rawId}' is not an Orba-managed process. Terminating external or host processes is strictly forbidden.`;
         }
       }
     }

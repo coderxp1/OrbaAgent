@@ -10,7 +10,7 @@ export class ToolsSearchTool implements ITool {
   public readonly definition: ToolDefinition = {
     name: "tools_search",
     description:
-      "Search and dynamically discover tools from the OrbaAgent capability registry. Use this to find capabilities for filesystem manipulation, git operations, process management, packages, testing, browser, or external services.",
+      "Search and dynamically discover tools from the Orba capability registry. Use this to find capabilities for filesystem manipulation, git operations, process management, packages, testing, browser, or external services.",
     parameters: {
       type: "object",
       properties: {

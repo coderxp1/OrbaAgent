@@ -9,7 +9,6 @@ import {
   Calendar,
   Compass,
   FileText,
-  Gift,
   Grid,
   HelpCircle,
   Home,
@@ -33,6 +32,7 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AccountUsageCard } from "../../components/AccountUsageCard";
 import { AgentsModal } from "../../components/AgentsModal";
 import {
   AsanaIcon,
@@ -53,12 +53,11 @@ import {
 import { type AttachedFile, AttachmentMenu } from "../../components/AttachmentMenu";
 import { ConnectionsModal } from "../../components/ConnectionsModal";
 import { ErrorBanner } from "../../components/ErrorBanner";
-import { RecoveryBanner } from "../../components/RecoveryBanner";
-import { pendingRecovery } from "../../components/mediaRecovery";
-import { GitHubConnectionModal } from "../../components/GitHubConnectionModal";
 import { HelpModal } from "../../components/HelpModal";
 import { LibraryModal } from "../../components/LibraryModal";
 import { MessageItem } from "../../components/MessageItem";
+import { RecoveryBanner } from "../../components/RecoveryBanner";
+import { pendingRecovery } from "../../components/mediaRecovery";
 import { useAgentChat } from "../../components/useAgentChat";
 
 export default function WorkspacePage() {
@@ -88,15 +87,14 @@ export default function WorkspacePage() {
   const [currentSessionId, setCurrentSessionId] = useState<string>(() => `session_${Date.now()}`);
 
   const [inputPrompt, setInputPrompt] = useState<string>("");
-  const [showPlanBanner, setShowPlanBanner] = useState<boolean>(true);
+  const [accountLabel, setAccountLabel] = useState("Workspace");
+  const [accountPlan, setAccountPlan] = useState<string | null>(null);
   const [showAppsBar, setShowAppsBar] = useState<boolean>(true);
   const [isConnectionsOpen, setIsConnectionsOpen] = useState<boolean>(false);
   const [selectedInitialApp, setSelectedInitialApp] = useState<string | null>(null);
 
   // GitHub connection states
-  const [isGitHubModalOpen, setIsGitHubModalOpen] = useState<boolean>(false);
   const [gitHubConnected, setGitHubConnected] = useState<boolean>(false);
-  const [gitHubAccount, setGitHubAccount] = useState<string | undefined>();
 
   // Modals state
   const [isHelpOpen, setIsHelpOpen] = useState<boolean>(false);
@@ -208,29 +206,24 @@ export default function WorkspacePage() {
 
   // Fetch initial connection state
   useEffect(() => {
-    fetch("/api/connections")
-      .then((res) => res.json())
-      .then((data) => {
-        const gh = data.integrations?.find((i: { name: string }) => i.name === "github");
-        if (gh?.connected) {
-          setGitHubConnected(true);
-          setGitHubAccount(gh.accountName);
-        }
+    fetch("/api/user/profile", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((profile) => {
+        setAccountLabel(profile?.displayName || profile?.email || "Workspace");
+        setAccountPlan(profile?.plan ?? null);
       })
       .catch(() => {});
   }, []);
 
-  // Listen for GitHub OAuth postMessage event
   useEffect(() => {
-    const handleMsg = (e: MessageEvent) => {
-      if (e.data?.type === "ORBA_GITHUB_CONNECTED") {
-        setGitHubConnected(true);
-        setGitHubAccount(e.data.username || "GitHub User");
-      }
-    };
-    window.addEventListener("message", handleMsg);
-    return () => window.removeEventListener("message", handleMsg);
-  }, []);
+    fetch("/api/connections")
+      .then((res) => res.json())
+      .then((data) => {
+        const gh = data.integrations?.find((i: { name: string }) => i.name === "github");
+        setGitHubConnected(gh?.connected === true);
+      })
+      .catch(() => {});
+  }, [isConnectionsOpen]);
 
   const isNearBottomRef = useRef<boolean>(true);
   const prevMessagesLengthRef = useRef(messages.length);
@@ -460,10 +453,6 @@ export default function WorkspacePage() {
   };
 
   const openAppConnection = (appName: string) => {
-    if (appName.toLowerCase() === "github") {
-      setIsGitHubModalOpen(true);
-      return;
-    }
     setSelectedInitialApp(appName);
     setIsConnectionsOpen(true);
   };
@@ -491,12 +480,15 @@ export default function WorkspacePage() {
         <div className="flex flex-col gap-4 overflow-y-auto pr-1">
           {/* Workspace Header */}
           <div className="flex items-center justify-between px-1.5 py-1">
-            <div className="flex items-center gap-2.5">
+            <div className="flex min-w-0 items-center gap-2.5">
               <div className="w-5 h-5 rounded bg-[#2b2b2b] text-white text-xs font-bold flex items-center justify-center">
-                H
+                {accountLabel.slice(0, 1).toUpperCase()}
               </div>
-              <span className="text-xs font-semibold text-zinc-200 tracking-tight">
-                Hartmann&apos;s Space
+              <span
+                title={accountLabel}
+                className="truncate text-xs font-semibold text-zinc-200 tracking-tight"
+              >
+                {accountLabel}
               </span>
             </div>
             <button
@@ -571,28 +563,7 @@ export default function WorkspacePage() {
             <span>Projects</span>
           </a>
 
-          {/* Explore Your Plan Card */}
-          {showPlanBanner && (
-            <div className="relative rounded-xl border border-[#2b2b2b] bg-[#1a1a1a] p-3 text-xs flex flex-col gap-2">
-              <div className="flex items-center justify-between text-zinc-300 font-semibold text-[11px]">
-                <span>Explore your plan</span>
-                <button
-                  onClick={() => setShowPlanBanner(false)}
-                  type="button"
-                  className="text-zinc-500 hover:text-zinc-300 transition-colors"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-              <div className="flex items-center gap-2 pt-1">
-                <span className="text-sm">🌴</span>
-                <div className="flex-1 h-1 bg-zinc-800 rounded-full overflow-hidden">
-                  <div className="w-1/3 h-full bg-blue-500 rounded-full" />
-                </div>
-                <Gift className="w-3.5 h-3.5 text-blue-400" />
-              </div>
-            </div>
-          )}
+          <AccountUsageCard isGenerating={isGenerating} accountPlan={accountPlan} />
 
           {/* New Chat Primary Button */}
           <div className="px-1">
@@ -775,8 +746,8 @@ export default function WorkspacePage() {
             <Menu className="w-5 h-5" />
           </button>
           <div className="flex items-center gap-2">
-            <img src="/orba-mascot.svg" alt="OrbaAgent" className="w-5 h-5" />
-            <span className="font-bold text-sm text-white tracking-tight">OrbaAgent</span>
+            <img src="/orba-mascot.svg" alt="Orba" className="w-5 h-5" />
+            <span className="font-bold text-sm text-white tracking-tight">Orba</span>
           </div>
           <button
             onClick={() => {
@@ -800,7 +771,7 @@ export default function WorkspacePage() {
                 <div className="w-16 h-16 rounded-full bg-white flex items-center justify-center shadow-2xl shadow-white/10 ring-1 ring-white/20">
                   <img
                     src="/orba-mascot.svg"
-                    alt="OrbaAgent Mascot"
+                    alt="Orba Mascot"
                     className="w-12 h-12 object-contain"
                   />
                 </div>
@@ -823,7 +794,7 @@ export default function WorkspacePage() {
                     value={inputPrompt}
                     onChange={(e) => setInputPrompt(e.target.value)}
                     onKeyDown={handleKeyDown}
-                    placeholder="Ask OrbaAgent AI"
+                    placeholder="Ask Orba AI"
                     className="w-full bg-transparent text-sm text-zinc-100 placeholder-zinc-500 resize-none focus:outline-none"
                   />
 
@@ -980,11 +951,7 @@ export default function WorkspacePage() {
                         onClick={() => openAppConnection("github")}
                         type="button"
                         className="relative text-white hover:scale-110 transition-transform shrink-0"
-                        title={
-                          gitHubConnected
-                            ? `GitHub (Connected as @${gitHubAccount || "user"})`
-                            : "GitHub"
-                        }
+                        title={gitHubConnected ? "GitHub (connected)" : "GitHub"}
                       >
                         <GitHubIcon className="w-4 h-4" />
                         {gitHubConnected && (
@@ -1085,10 +1052,11 @@ export default function WorkspacePage() {
             </div>
           ) : (
             <div className="max-w-3xl mx-auto flex flex-col gap-6 pb-32 w-full">
-              {messages.map((msg: ChatMessage) => (
+              {messages.map((msg: ChatMessage, index) => (
                 <MessageItem
                   key={msg.id || Math.random().toString()}
                   message={msg}
+                  pending={isGenerating && index === messages.length - 1}
                   onAcceptChange={(changeId, runId) => reviewFileChange("accept", changeId, runId)}
                   onRejectChange={(changeId, runId) => reviewFileChange("reject", changeId, runId)}
                   onAcceptAllChanges={(runId) => reviewFileChange("accept_all", undefined, runId)}
@@ -1132,7 +1100,7 @@ export default function WorkspacePage() {
                     value={inputPrompt}
                     onChange={(e) => setInputPrompt(e.target.value)}
                     onKeyDown={handleKeyDown}
-                    placeholder="Reply to OrbaAgent AI..."
+                    placeholder="Reply to Orba AI..."
                     className="w-full bg-transparent text-sm text-zinc-100 placeholder-zinc-500 resize-none focus:outline-none"
                   />
 
@@ -1208,11 +1176,7 @@ export default function WorkspacePage() {
                         onClick={() => openAppConnection("github")}
                         type="button"
                         className="relative text-white hover:scale-110 transition-transform shrink-0"
-                        title={
-                          gitHubConnected
-                            ? `GitHub (Connected as @${gitHubAccount || "user"})`
-                            : "GitHub"
-                        }
+                        title={gitHubConnected ? "GitHub (connected)" : "GitHub"}
                       >
                         <GitHubIcon className="w-3.5 h-3.5" />
                         {gitHubConnected && (
@@ -1269,20 +1233,6 @@ export default function WorkspacePage() {
         isOpen={isConnectionsOpen}
         onClose={() => setIsConnectionsOpen(false)}
         initialApp={selectedInitialApp}
-      />
-
-      {/* =========================================================================
-          DEDICATED GITHUB OAUTH CONNECTION MODAL (Exact match to media_1791124877493.png)
-      ========================================================================= */}
-      <GitHubConnectionModal
-        isOpen={isGitHubModalOpen}
-        onClose={() => setIsGitHubModalOpen(false)}
-        isConnected={gitHubConnected}
-        connectedAccount={gitHubAccount}
-        onConnectedChange={(connected, account) => {
-          setGitHubConnected(connected);
-          setGitHubAccount(account);
-        }}
       />
 
       {/* =========================================================================

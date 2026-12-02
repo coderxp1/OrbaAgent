@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Provision (or update) an OrbaAgent account in Supabase.
+ * Provision (or update) an Orba account in Supabase.
  *
  *   SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... \
  *   node scripts/supabase/provision-account.mjs \
@@ -104,7 +104,7 @@ if (schemaApplied) {
     p_user: user.id,
     p_plan: plan,
     p_expires_at: null,
-    p_note: `provisioned by scripts/supabase/provision-account.mjs`,
+    p_note: "provisioned by scripts/supabase/provision-account.mjs",
   });
   if (error) fail(`entitlement set failed: ${error.message}`);
   const [{ data: p, error: pErr }, { data: e, error: eErr }] = await Promise.all([

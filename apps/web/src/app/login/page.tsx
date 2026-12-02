@@ -246,14 +246,8 @@ function LoginForm() {
 export default function LoginPage() {
   return (
     <AuthShell
-      title="Sign in to OrbaAgent"
+      title="Sign in to Orba"
       subtitle="Your workspace, projects and generated media are waiting."
-      eyebrow={
-        <>
-          <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-          <span>Autonomous AI Workforce Platform</span>
-        </>
-      }
       footer={
         <>
           New here?{" "}

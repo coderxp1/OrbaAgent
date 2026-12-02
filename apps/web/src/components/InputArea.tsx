@@ -256,7 +256,7 @@ export function InputArea({ onSendMessage, isGenerating, onCancelGeneration }: I
             onChange={handleTextChange}
             onKeyDown={handleKeyDown}
             placeholder={
-              isRecording ? "Recording voice note..." : "Ask OrbaAgent anything or issue a goal..."
+              isRecording ? "Recording voice note..." : "Ask Orba anything or issue a goal..."
             }
             rows={1}
             className="max-h-48 min-h-[40px] flex-1 resize-none bg-transparent px-3 py-2 text-sm text-zinc-100 placeholder-zinc-500 outline-none"
@@ -304,7 +304,7 @@ export function InputArea({ onSendMessage, isGenerating, onCancelGeneration }: I
             <kbd className="rounded bg-zinc-800 px-1 text-zinc-400">Shift + Enter</kbd> for line
             break
           </span>
-          <span>OrbaAgent Phase 1 & 2 — Powered by Model Gateway</span>
+          <span>Orba Phase 1 & 2 — Powered by Model Gateway</span>
         </div>
       </div>
     </div>

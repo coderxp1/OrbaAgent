@@ -189,7 +189,7 @@ export function GitHubConnectionModal({
         {/* Top Connecting Logos (Orba Mascot <-> GitHub) */}
         <div className="flex items-center justify-center gap-3.5 mb-5 mt-1">
           <div className="w-12 h-12 rounded-xl bg-[#222222] border border-[#333] flex items-center justify-center shadow-md">
-            <img src="/orba-mascot.svg" alt="OrbaAgent" className="w-7 h-7" />
+            <img src="/orba-mascot.svg" alt="Orba" className="w-7 h-7" />
           </div>
 
           <div className="text-zinc-500 font-mono text-base select-none">⇄</div>
@@ -201,9 +201,7 @@ export function GitHubConnectionModal({
 
         {/* Heading */}
         <h2 className="text-base sm:text-lg font-bold text-white text-center mb-6 leading-snug px-2">
-          {isConnected
-            ? "GitHub is connected to OrbaAgent"
-            : "To start, install the OrbaAgent app in GitHub"}
+          {isConnected ? "GitHub is connected to Orba" : "To start, install the Orba app in GitHub"}
         </h2>
 
         {errorMsg && (
@@ -234,7 +232,7 @@ export function GitHubConnectionModal({
             </div>
 
             <p className="text-xs text-zinc-400 leading-relaxed">
-              OrbaAgent has permission to inspect pull requests, inspect repositories, and execute
+              Orba has permission to inspect pull requests, inspect repositories, and execute
               autonomous git operations on your behalf.
             </p>
           </div>
@@ -280,7 +278,7 @@ export function GitHubConnectionModal({
               </div>
               <div>
                 <h4 className="text-xs sm:text-sm font-semibold text-white">
-                  OrbaAgent does not train models on your GitHub data
+                  Orba does not train models on your GitHub data
                 </h4>
               </div>
             </div>
@@ -297,7 +295,7 @@ export function GitHubConnectionModal({
               </li>
               <li>Sign in to GitHub if you are not already logged in.</li>
               <li>Select your organization or personal repositories to grant access.</li>
-              <li>Click &ldquo;Authorize OrbaAgent&rdquo; to complete integration.</li>
+              <li>Click &ldquo;Authorize Orba&rdquo; to complete integration.</li>
             </ol>
           </div>
         )}
