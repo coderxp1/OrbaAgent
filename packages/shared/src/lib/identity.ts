@@ -2,7 +2,7 @@ import type { Entitlements, RoleId } from "./entitlements.js";
 /**
  * Caller identity, tenant authorization and credential resolution.
  *
- * OrbaAgent stores every artifact under a tenant-scoped workspace, so the
+ * Orba stores every artifact under a tenant-scoped workspace, so the
  * tenant id is a *security boundary*, not a cosmetic label: it decides which
  * files a caller can read and write.
  *

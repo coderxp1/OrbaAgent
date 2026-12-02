@@ -70,7 +70,7 @@ describe("DocumentParser", () => {
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:body>
     <w:p>
-      <w:r><w:t>OrbaAgent Commercial Strategy</w:t></w:r>
+      <w:r><w:t>Orba Commercial Strategy</w:t></w:r>
     </w:p>
     <w:p>
       <w:r><w:t>Viral campaign target: 15 seconds multi-clip video.</w:t></w:r>
@@ -84,13 +84,13 @@ describe("DocumentParser", () => {
 
     const result = await parseDocument(docxPath, "strategy.docx");
     expect(result.kind).toBe("docx");
-    expect(result.text).toContain("OrbaAgent Commercial Strategy");
+    expect(result.text).toContain("Orba Commercial Strategy");
     expect(result.text).toContain("Viral campaign target: 15 seconds multi-clip video.");
   });
 
   it("extracts readable text from PDF streams", async () => {
     // Generate a valid minimal PDF with FlateDecode text stream
-    const textStream = "BT /F1 12 Tf 72 712 Td (OrbaAgent Multimodal Intelligence) Tj ET";
+    const textStream = "BT /F1 12 Tf 72 712 Td (Orba Multimodal Intelligence) Tj ET";
     const compressedStream = zlib.deflateSync(Buffer.from(textStream, "utf8"));
 
     const pdfContent = Buffer.concat([
@@ -108,7 +108,7 @@ describe("DocumentParser", () => {
 
     const result = await parseDocument(pdfPath, "contract.pdf");
     expect(result.kind).toBe("pdf");
-    expect(result.text).toContain("OrbaAgent Multimodal Intelligence");
+    expect(result.text).toContain("Orba Multimodal Intelligence");
   });
 
   it("throws clear error for corrupt or invalid PDF", async () => {

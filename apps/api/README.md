@@ -1,4 +1,4 @@
-# OrbaAgent Core API (`apps/api`)
+# Orba Core API (`apps/api`)
 
 ## Responsibility
 The central HTTP and WebSocket backend API service:

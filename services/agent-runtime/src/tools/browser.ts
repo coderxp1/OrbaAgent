@@ -80,7 +80,7 @@ export class BrowserManager {
 
       this.context = await this.browser.newContext({
         viewport: { width: 1280, height: 800 },
-        userAgent: "OrbaAgent-PlaywrightBot/1.0",
+        userAgent: "Orba-PlaywrightBot/1.0",
       });
 
       this.pages = [];

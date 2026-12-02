@@ -376,14 +376,14 @@ export async function finalizeVideoWithAudio(
     if (audioInputCount - 1 > 1) {
       filterSteps.push(
         `${bgTags}amix=inputs=${audioInputCount - 1}:duration=first:dropout_transition=2[bg_mixed]`,
-        `[1:a]volume=2.2,speechnorm=e=4:r=0.0001:l=1[vocal]`,
-        `[bg_mixed]volume=0.25,afade=t=in:ss=0:d=0.5[bgpad]`,
+        "[1:a]volume=2.2,speechnorm=e=4:r=0.0001:l=1[vocal]",
+        "[bg_mixed]volume=0.25,afade=t=in:ss=0:d=0.5[bgpad]",
         `[vocal][bgpad]amix=inputs=2:duration=first:dropout_transition=2,loudnorm=I=-16:TP=-1.5:LRA=11,afade=t=in:ss=0:d=0.4,afade=t=out:st=${fadeOutStart}:d=${fadeOutDuration}[aout]`,
       );
     } else {
       filterSteps.push(
-        `[1:a]volume=2.2,speechnorm=e=4:r=0.0001:l=1[vocal]`,
-        `[2:a]volume=0.25,afade=t=in:ss=0:d=0.5[bgpad]`,
+        "[1:a]volume=2.2,speechnorm=e=4:r=0.0001:l=1[vocal]",
+        "[2:a]volume=0.25,afade=t=in:ss=0:d=0.5[bgpad]",
         `[vocal][bgpad]amix=inputs=2:duration=first:dropout_transition=2,loudnorm=I=-16:TP=-1.5:LRA=11,afade=t=in:ss=0:d=0.4,afade=t=out:st=${fadeOutStart}:d=${fadeOutDuration}[aout]`,
       );
     }
@@ -497,8 +497,10 @@ export async function synthesizeVoiceNarration(
  */
 export function detectLanguage(text: string): string {
   const lower = text.toLowerCase();
-  if (/\b(?:con|para|esta|foto|video|persona|crea|genera|hacer|voz|sonido)\b/i.test(lower)) return "es";
-  if (/\b(?:mit|diesem|dieser|foto|video|erstelle|generiere|stimme|ton)\b/i.test(lower)) return "de";
+  if (/\b(?:con|para|esta|foto|video|persona|crea|genera|hacer|voz|sonido)\b/i.test(lower))
+    return "es";
+  if (/\b(?:mit|diesem|dieser|foto|video|erstelle|generiere|stimme|ton)\b/i.test(lower))
+    return "de";
   if (/\b(?:avec|cette|photo|vidéo|génère|voix|son)\b/i.test(lower)) return "fr";
   return "en";
 }
@@ -528,7 +530,10 @@ export function extractVoiceNarrationText(prompt: string): { text: string; lang:
   if (lang === "fr") {
     return { text: "Voici votre vidéo animée à partir de votre photo originale.", lang };
   }
-  return { text: "Here is your animated video generated directly from your original photograph.", lang };
+  return {
+    text: "Here is your animated video generated directly from your original photograph.",
+    lang,
+  };
 }
 
 export interface ImageConditionedVideoOptions {
@@ -550,7 +555,8 @@ export interface ImageConditionedVideoOptions {
 export async function renderImageConditionedVideo(
   options: ImageConditionedVideoOptions,
 ): Promise<void> {
-  const { imagePath, outputPath, prompt, duration, fps, width, height, logoPath, isSilent } = options;
+  const { imagePath, outputPath, prompt, duration, fps, width, height, logoPath, isSilent } =
+    options;
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "orba-img-vid-"));
   const tmpVoice = path.join(tmpDir, "voice.mp3");
 
@@ -565,12 +571,7 @@ export async function renderImageConditionedVideo(
   const fadeOutDuration = Math.min(1.5, duration - fadeOutStart);
 
   let inputIndexCount = 0;
-  const inputs: string[] = [
-    "-y",
-    "-loop", "1",
-    "-t", String(duration),
-    "-i", imagePath,
-  ];
+  const inputs: string[] = ["-y", "-loop", "1", "-t", String(duration), "-i", imagePath];
   inputIndexCount++; // 0: imagePath
 
   let voiceInputIndex = -1;
@@ -584,7 +585,14 @@ export async function renderImageConditionedVideo(
   let ambienceInputIndex = -1;
   if (!isSilent && profile.musicExpr) {
     const filter = profile.musicFilter ? `,${profile.musicFilter}` : "";
-    inputs.push("-f", "lavfi", "-t", String(duration), "-i", `aevalsrc=${profile.musicExpr}:s=44100${filter}`);
+    inputs.push(
+      "-f",
+      "lavfi",
+      "-t",
+      String(duration),
+      "-i",
+      `aevalsrc=${profile.musicExpr}:s=44100${filter}`,
+    );
     ambienceInputIndex = inputIndexCount++;
   }
 
@@ -635,24 +643,26 @@ export async function renderImageConditionedVideo(
   inputs.push("-map", currentVideoStream);
 
   if (!isSilent && (hasVoice || ambienceInputIndex > 0)) {
-    inputs.push(
-      "-map", "[aout]",
-      "-c:a", "aac",
-      "-b:a", "192k",
-      "-ar", "44100",
-    );
+    inputs.push("-map", "[aout]", "-c:a", "aac", "-b:a", "192k", "-ar", "44100");
   } else {
     inputs.push("-an");
   }
 
   inputs.push(
-    "-t", String(duration),
-    "-c:v", "libx264",
-    "-preset", "veryfast",
-    "-crf", "18",
-    "-pix_fmt", "yuv420p",
-    "-r", String(fps),
-    "-movflags", "+faststart",
+    "-t",
+    String(duration),
+    "-c:v",
+    "libx264",
+    "-preset",
+    "veryfast",
+    "-crf",
+    "18",
+    "-pix_fmt",
+    "yuv420p",
+    "-r",
+    String(fps),
+    "-movflags",
+    "+faststart",
     outputPath,
   );
 
@@ -662,4 +672,3 @@ export async function renderImageConditionedVideo(
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
 }
-

@@ -364,10 +364,10 @@ export class LangdockAdapter implements IModelProviderAdapter {
     yield {
       type: "thinking_delta",
       traceId: request.trace.traceId,
-      thinkingDelta: "[OrbaAgent Engine] Analyzing task requirements and routing execution plan...",
+      thinkingDelta: "[Orba Engine] Analyzing task requirements and routing execution plan...",
     };
 
-    const responseText = "OrbaAgent executing task via primary Langdock provider pipeline.";
+    const responseText = "Orba executing task via primary Langdock provider pipeline.";
     for (const char of responseText) {
       yield {
         type: "text_delta",

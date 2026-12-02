@@ -217,16 +217,12 @@ export function MessageItem({
     <div className="group/msg flex w-full gap-4 px-2 sm:px-0 py-2">
       {/* Orba Mascot Avatar */}
       <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 ring-1 ring-white/15 p-1.5 shadow-sm mt-0.5">
-        <img
-          src="/orba-mascot.svg"
-          alt="OrbaAgent Mascot"
-          className="h-full w-full object-contain"
-        />
+        <img src="/orba-mascot.svg" alt="Orba Mascot" className="h-full w-full object-contain" />
       </div>
 
       <div className="flex flex-1 flex-col gap-3 min-w-0 text-[15px] leading-relaxed text-zinc-200">
         <div className="flex items-center gap-2">
-          <span className="font-semibold text-xs tracking-tight text-white">OrbaAgent</span>
+          <span className="font-semibold text-xs tracking-tight text-white">Orba</span>
           {message.timestamp && (
             <time className="text-[11px] text-zinc-500 font-normal">
               {new Date(message.timestamp).toLocaleTimeString([], {

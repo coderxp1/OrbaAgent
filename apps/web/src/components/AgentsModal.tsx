@@ -73,7 +73,7 @@ export function AgentsModal({ isOpen, onClose, onSelectAgent }: AgentsModalProps
               <Bot className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-white">OrbaAgent Workforce Roster</h2>
+              <h2 className="text-sm font-bold text-white">Orba Workforce Roster</h2>
               <p className="text-[11px] text-zinc-400">
                 Select specialized autonomous agents for your objective
               </p>

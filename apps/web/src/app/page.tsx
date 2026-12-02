@@ -40,7 +40,7 @@ export default function LandingPage() {
       <div className="border-b border-zinc-800/60 bg-[#0d0d11] px-4 py-2.5 text-center text-xs font-medium text-zinc-400">
         <div className="mx-auto flex max-w-7xl items-center justify-center gap-2">
           <span className="inline-flex items-center gap-1 rounded-full bg-zinc-800 px-2.5 py-0.5 text-[11px] font-semibold text-zinc-200 border border-zinc-700">
-            OrbaAgent v1.0 Live
+            Orba v1.0 Live
           </span>
           <span>Autonomous AI Workforce Platform is officially operational.</span>
           <a
@@ -59,7 +59,7 @@ export default function LandingPage() {
             <div className="relative h-9 w-9 overflow-hidden rounded-full bg-white p-0.5 shadow-md shadow-white/10 group-hover:scale-105 transition-transform">
               <Image
                 src="/orba-mascot.svg"
-                alt="OrbaAgent Mascot"
+                alt="Orba Mascot"
                 width={36}
                 height={36}
                 className="h-full w-full object-contain"
@@ -67,10 +67,7 @@ export default function LandingPage() {
               />
             </div>
             <span className="text-lg font-bold tracking-tight text-white flex items-center gap-1.5">
-              ORBAAGENT
-              <span className="rounded bg-zinc-800/90 px-1.5 py-0.5 text-[10px] font-mono text-zinc-400 border border-zinc-700/60">
-                PROD
-              </span>
+              ORBA
             </span>
           </Link>
 
@@ -128,7 +125,7 @@ export default function LandingPage() {
               <span className="relative inline-block h-12 w-12 sm:h-16 sm:w-16 overflow-hidden rounded-full bg-white p-1 shadow-2xl shadow-white/20 align-middle transform -translate-y-1">
                 <Image
                   src="/orba-mascot.svg"
-                  alt="OrbaAgent Mascot"
+                  alt="Orba Mascot"
                   width={64}
                   height={64}
                   className="h-full w-full object-contain"
@@ -136,13 +133,13 @@ export default function LandingPage() {
                 />
               </span>
               <span className="bg-gradient-to-r from-white via-zinc-200 to-zinc-400 bg-clip-text text-transparent">
-                OrbaAgent
+                Orba
               </span>
             </span>
           </h1>
 
           <p className="mx-auto max-w-3xl text-lg sm:text-2xl text-zinc-300 font-normal leading-relaxed mb-10">
-            Give OrbaAgent the task. Let the agent do the work.
+            Give Orba the task. Let the agent do the work.
           </p>
 
           <p className="mx-auto max-w-2xl text-sm sm:text-base text-zinc-400 mb-10 leading-normal">
@@ -170,8 +167,8 @@ export default function LandingPage() {
           {/* Key Principle Banner */}
           <div className="mx-auto max-w-2xl rounded-2xl border border-zinc-800/80 bg-zinc-900/40 p-4 text-xs sm:text-sm text-zinc-400 backdrop-blur-md">
             <span className="font-semibold text-white">No Model Picker. No API Key Overhead.</span>{" "}
-            You describe the objective — OrbaAgent automatically selects internal intelligence
-            routes and manages container sandboxes.
+            You describe the objective — Orba automatically selects internal intelligence routes and
+            manages container sandboxes.
           </div>
         </div>
 
@@ -185,7 +182,7 @@ export default function LandingPage() {
                 <span className="h-3 w-3 rounded-full bg-amber-500/80" />
                 <span className="h-3 w-3 rounded-full bg-emerald-500/80" />
                 <span className="ml-4 text-xs font-mono text-zinc-400">
-                  OrbaAgent Workspace / Production Operations
+                  Orba Workspace / Production Operations
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -417,7 +414,7 @@ export default function LandingPage() {
                     <input
                       type="text"
                       readOnly
-                      value="Give OrbaAgent a new objective..."
+                      value="Give Orba a new objective..."
                       className="bg-transparent text-zinc-400 w-full focus:outline-none"
                     />
                     <button
@@ -434,7 +431,7 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* SECTION 2: "You give the objective. OrbaAgent does the work." */}
+      {/* SECTION 2: "You give the objective. Orba does the work." */}
       <section id="how-it-works" className="py-24 px-6 border-t border-zinc-800/80 bg-[#0b0b0e]">
         <div className="mx-auto max-w-4xl text-center">
           <div className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 px-3.5 py-1 text-xs font-semibold text-zinc-300 border border-zinc-800 mb-6">
@@ -444,13 +441,13 @@ export default function LandingPage() {
 
           <h2 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white mb-6">
             You give the objective. <br />
-            OrbaAgent does the work.
+            Orba does the work.
           </h2>
 
           <p className="text-base sm:text-lg text-zinc-400 leading-relaxed mb-12">
-            Stop micro-managing prompts and switching between AI models. Tell OrbaAgent what you
-            need to accomplish, and the agent plans the steps, executes commands in an isolated
-            environment, and verifies the outcome.
+            Stop micro-managing prompts and switching between AI models. Tell Orba what you need to
+            accomplish, and the agent plans the steps, executes commands in an isolated environment,
+            and verifies the outcome.
           </p>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-left">
@@ -471,7 +468,7 @@ export default function LandingPage() {
               </div>
               <h3 className="text-lg font-bold text-white mb-2">Internal Intelligence</h3>
               <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-                OrbaAgent automatically selects optimal intelligence routes and operates tools in a
+                Orba automatically selects optimal intelligence routes and operates tools in a
                 secure, isolated container.
               </p>
             </div>
@@ -498,7 +495,7 @@ export default function LandingPage() {
               The Autonomous Execution Pipeline
             </h2>
             <p className="text-sm sm:text-base text-zinc-400 max-w-2xl mx-auto">
-              How OrbaAgent turns high-level user directives into verified, production-ready work.
+              How Orba turns high-level user directives into verified, production-ready work.
             </p>
           </div>
 
@@ -628,7 +625,7 @@ export default function LandingPage() {
             Internal Intelligence Routing
           </h2>
           <p className="text-sm sm:text-base text-zinc-400 leading-relaxed max-w-2xl mx-auto mb-10">
-            OrbaAgent operates a server-side Model Gateway that automatically selects the optimal
+            Orba operates a server-side Model Gateway that automatically selects the optimal
             provider route (Langdock, OpenRouter) with automatic circuit breaker failover.
           </p>
 
@@ -701,8 +698,8 @@ export default function LandingPage() {
                 Desktop & Local Machine Authorization
               </h3>
               <p className="text-sm text-zinc-400 leading-relaxed mb-6">
-                Connect OrbaAgent to your authorized local machine for hands-on desktop workflows,
-                local terminal tasks, and local browser interactions with explicit permissions.
+                Connect Orba to your authorized local machine for hands-on desktop workflows, local
+                terminal tasks, and local browser interactions with explicit permissions.
               </p>
               <div className="text-xs text-zinc-500 font-mono">
                 Status: Planned for Desktop Bridge release
@@ -836,7 +833,7 @@ export default function LandingPage() {
           </div>
 
           <h2 className="text-4xl sm:text-6xl font-extrabold text-white tracking-tight mb-6">
-            Give OrbaAgent the task. <br />
+            Give Orba the task. <br />
             Let the agent do the work.
           </h2>
 
@@ -867,8 +864,8 @@ export default function LandingPage() {
                 className="h-full w-full object-contain"
               />
             </div>
-            <span className="font-bold text-zinc-300">ORBAAGENT</span>
-            <span>© {new Date().getFullYear()} OrbaAgent Inc. All rights reserved.</span>
+            <span className="font-bold text-zinc-300">ORBA</span>
+            <span>© {new Date().getFullYear()} Orba Inc. All rights reserved.</span>
           </div>
 
           <div className="flex items-center gap-6 text-zinc-400">

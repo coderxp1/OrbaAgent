@@ -541,7 +541,7 @@ export class CapabilitiesInspectTool implements ITool {
   public readonly definition: ToolDefinition = {
     name: "capabilities_inspect",
     description:
-      "Inspect the live, verified runtime capability state of OrbaAgent. Returns real-time status across coding, browser, connected services, memory, and media worker availability.",
+      "Inspect the live, verified runtime capability state of Orba. Returns real-time status across coding, browser, connected services, memory, and media worker availability.",
     parameters: {
       type: "object",
       properties: {

@@ -246,7 +246,7 @@ function LoginForm() {
 export default function LoginPage() {
   return (
     <AuthShell
-      title="Sign in to OrbaAgent"
+      title="Sign in to Orba"
       subtitle="Your workspace, projects and generated media are waiting."
       eyebrow={
         <>

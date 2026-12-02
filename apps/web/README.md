@@ -1,7 +1,7 @@
-# OrbaAgent Web Application (`apps/web`)
+# Orba Web Application (`apps/web`)
 
 ## Responsibility
-The primary web interface for OrbaAgent, delivering:
+The primary web interface for Orba, delivering:
 - Organization, workspace, and team management dashboards.
 - Real-time agent collaboration, chat, and prompt interfaces.
 - Live agent computer observation canvas (VNC/streaming/interactive terminal view).

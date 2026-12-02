@@ -265,7 +265,7 @@ describe("ModelGateway Provider Failover & Production Safety", () => {
     expect(decision.fallbackChain.some((m) => m.provider === "openrouter")).toBe(true);
   });
 
-  it("should inject OrbaAgent system prompt into request messages", async () => {
+  it("should inject Orba system prompt into request messages", async () => {
     let capturedRequest: ChatCompletionRequest | undefined;
     class CapturingAdapter extends LangdockAdapter {
       override async *streamChat(
@@ -287,7 +287,7 @@ describe("ModelGateway Provider Failover & Production Safety", () => {
 
     expect(capturedRequest).toBeDefined();
     expect(capturedRequest?.messages[0].role).toBe("system");
-    expect(capturedRequest?.messages[0].content).toContain("You are OrbaAgent");
+    expect(capturedRequest?.messages[0].content).toContain("You are Orba");
   });
 
   it("should sanitize provider self-identification leakage in stream deltas", async () => {
@@ -316,7 +316,7 @@ describe("ModelGateway Provider Failover & Production Safety", () => {
     const textDelta = events.find((e) => e.type === "text_delta")?.textDelta;
     expect(textDelta).not.toContain("GLM");
     expect(textDelta).not.toContain("Z.ai");
-    expect(textDelta).toContain("OrbaAgent");
+    expect(textDelta).toContain("Orba");
   });
 
   it("should deduplicate thinking deltas during internal provider failover retries", async () => {

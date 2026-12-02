@@ -1,3 +1,6 @@
+import { supabaseAuthEnabled } from "@/lib/supabase/env";
+import { findSupabaseSession } from "@/lib/supabase/identity";
+import { nextCookieJar } from "@/lib/supabase/server";
 import {
   type AuthMode,
   type CallerIdentity,
@@ -17,9 +20,6 @@ import {
   resolveCallerIdentity,
 } from "@orbaagent/shared";
 import { cookies } from "next/headers";
-import { findSupabaseSession } from "@/lib/supabase/identity";
-import { nextCookieJar } from "@/lib/supabase/server";
-import { supabaseAuthEnabled } from "@/lib/supabase/env";
 import { getCredentialStore } from "./credentials";
 import { isTrustedOrigin, sessionCookieNames } from "./session-cookie";
 

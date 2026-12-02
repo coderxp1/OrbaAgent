@@ -53,12 +53,12 @@ import {
 import { type AttachedFile, AttachmentMenu } from "../../components/AttachmentMenu";
 import { ConnectionsModal } from "../../components/ConnectionsModal";
 import { ErrorBanner } from "../../components/ErrorBanner";
-import { RecoveryBanner } from "../../components/RecoveryBanner";
-import { pendingRecovery } from "../../components/mediaRecovery";
 import { GitHubConnectionModal } from "../../components/GitHubConnectionModal";
 import { HelpModal } from "../../components/HelpModal";
 import { LibraryModal } from "../../components/LibraryModal";
 import { MessageItem } from "../../components/MessageItem";
+import { RecoveryBanner } from "../../components/RecoveryBanner";
+import { pendingRecovery } from "../../components/mediaRecovery";
 import { useAgentChat } from "../../components/useAgentChat";
 
 export default function WorkspacePage() {
@@ -775,8 +775,8 @@ export default function WorkspacePage() {
             <Menu className="w-5 h-5" />
           </button>
           <div className="flex items-center gap-2">
-            <img src="/orba-mascot.svg" alt="OrbaAgent" className="w-5 h-5" />
-            <span className="font-bold text-sm text-white tracking-tight">OrbaAgent</span>
+            <img src="/orba-mascot.svg" alt="Orba" className="w-5 h-5" />
+            <span className="font-bold text-sm text-white tracking-tight">Orba</span>
           </div>
           <button
             onClick={() => {
@@ -800,7 +800,7 @@ export default function WorkspacePage() {
                 <div className="w-16 h-16 rounded-full bg-white flex items-center justify-center shadow-2xl shadow-white/10 ring-1 ring-white/20">
                   <img
                     src="/orba-mascot.svg"
-                    alt="OrbaAgent Mascot"
+                    alt="Orba Mascot"
                     className="w-12 h-12 object-contain"
                   />
                 </div>
@@ -823,7 +823,7 @@ export default function WorkspacePage() {
                     value={inputPrompt}
                     onChange={(e) => setInputPrompt(e.target.value)}
                     onKeyDown={handleKeyDown}
-                    placeholder="Ask OrbaAgent AI"
+                    placeholder="Ask Orba AI"
                     className="w-full bg-transparent text-sm text-zinc-100 placeholder-zinc-500 resize-none focus:outline-none"
                   />
 
@@ -1132,7 +1132,7 @@ export default function WorkspacePage() {
                     value={inputPrompt}
                     onChange={(e) => setInputPrompt(e.target.value)}
                     onKeyDown={handleKeyDown}
-                    placeholder="Reply to OrbaAgent AI..."
+                    placeholder="Reply to Orba AI..."
                     className="w-full bg-transparent text-sm text-zinc-100 placeholder-zinc-500 resize-none focus:outline-none"
                   />
 

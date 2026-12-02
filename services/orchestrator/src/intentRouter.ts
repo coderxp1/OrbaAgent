@@ -397,7 +397,7 @@ DO NOT ask for further confirmation or explain how to run it. Call '${toolToActi
           : "";
     return (
       /\b(?:image|photo|picture|flux|portrait|avatar|jewelry|dress)\b/i.test(txt) ||
-      (m.toolCalls && m.toolCalls.some((c) => c.name === "media_image_generate"))
+      m.toolCalls?.some((c) => c.name === "media_image_generate")
     );
   });
 

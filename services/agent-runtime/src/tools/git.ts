@@ -293,9 +293,9 @@ export class GitTool implements ITool {
         env: {
           ...process.env,
           ...context.env,
-          GIT_AUTHOR_NAME: "OrbaAgent Workbot",
+          GIT_AUTHOR_NAME: "Orba Workbot",
           GIT_AUTHOR_EMAIL: "bot@orbaagent.dev",
-          GIT_COMMITTER_NAME: "OrbaAgent Workbot",
+          GIT_COMMITTER_NAME: "Orba Workbot",
           GIT_COMMITTER_EMAIL: "bot@orbaagent.dev",
         },
       });

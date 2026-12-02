@@ -38,7 +38,7 @@ describe("Phase 3B: Autonomous Infrastructure, Databases, CI/CD, Connectors & Jo
     tempWorkspace = await fs.mkdtemp(path.join(os.tmpdir(), "orbaagent-phase3b-test-"));
     await execAsync("git init", { cwd: tempWorkspace });
     await execAsync('git config user.email "test@orbaagent.dev"', { cwd: tempWorkspace });
-    await execAsync('git config user.name "OrbaAgent Test"', { cwd: tempWorkspace });
+    await execAsync('git config user.name "Orba Test"', { cwd: tempWorkspace });
     secretManager = SecretManager.getInstance();
     permissionEngine = PermissionEngine.getInstance();
     permissionEngine.clearAuditLog();

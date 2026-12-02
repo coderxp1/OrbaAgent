@@ -1,4 +1,4 @@
-"""FastAPI application for the OrbaAgent GPU media worker.
+"""FastAPI application for the Orba GPU media worker.
 
 The endpoints use ``def`` (not ``async def``) deliberately: generation is
 CPU/GPU-bound and blocking, so FastAPI runs these in its worker threadpool. An
@@ -114,7 +114,7 @@ def create_app(
             raise HTTPException(status_code=403, detail="Invalid token")
         return presented
 
-    app = FastAPI(title="OrbaAgent GPU Media Worker", version="2.0.0")
+    app = FastAPI(title="Orba GPU Media Worker", version="2.0.0")
 
     @app.get("/health")
     def health(token: str = Depends(verify_auth)):

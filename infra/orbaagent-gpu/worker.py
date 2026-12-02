@@ -1,4 +1,4 @@
-"""OrbaAgent GPU media worker — entrypoint.
+"""Orba GPU media worker — entrypoint.
 
 The implementation lives in the ``orba_gpu`` package so each concern is unit
 testable in isolation. This file only boots uvicorn.
@@ -34,7 +34,7 @@ app = create_app()
 if __name__ == "__main__":
     settings = Settings.from_env()
     logger.info(
-        "starting OrbaAgent GPU media worker on port %s (target GPU %s, backend '%s')",
+        "starting Orba GPU media worker on port %s (target GPU %s, backend '%s')",
         settings.port,
         settings.target_gpu_uuid,
         settings.backend or "unset",

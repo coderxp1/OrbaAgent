@@ -22,7 +22,7 @@ export async function GET(req: NextRequest) {
 
   // Return MCP Discovery & Server Metadata
   return NextResponse.json({
-    name: "OrbaAgent MCP Server",
+    name: "Orba MCP Server",
     version: "0.1.0",
     protocolVersion: "2024-11-05",
     transport: "Streamable HTTP (JSON-RPC 2.0)",
@@ -87,7 +87,7 @@ export async function POST(req: NextRequest) {
             prompts: { listChanged: false },
           },
           serverInfo: {
-            name: "OrbaAgent MCP Server",
+            name: "Orba MCP Server",
             version: "0.1.0",
           },
         },

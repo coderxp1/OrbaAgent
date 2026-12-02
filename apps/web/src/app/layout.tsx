@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "OrbaAgent — Autonomous Software Engineering Platform",
+  title: "Orba — Autonomous Software Engineering Platform",
   description:
-    "OrbaAgent plans, writes code, executes shell commands, runs tests, and creates GitHub pull requests autonomously.",
+    "Orba plans, writes code, executes shell commands, runs tests, and creates GitHub pull requests autonomously.",
   metadataBase: new URL("https://orbaagent.dev"),
   keywords: [
     "Autonomous AI Agent",
@@ -15,17 +15,17 @@ export const metadata: Metadata = {
     "DevOps Automation",
   ],
   openGraph: {
-    title: "OrbaAgent — Autonomous Software Engineering Platform",
+    title: "Orba — Autonomous Software Engineering Platform",
     description:
       "Production-grade autonomous AI software engineering agent that plans, builds, tests, and deploys applications.",
     url: "https://orbaagent.dev",
-    siteName: "OrbaAgent",
+    siteName: "Orba",
     images: [
       {
         url: "https://orbaagent.dev/og-image.png",
         width: 1200,
         height: 630,
-        alt: "OrbaAgent Autonomous Software Engineering Platform",
+        alt: "Orba Autonomous Software Engineering Platform",
       },
     ],
     locale: "en_US",
@@ -33,7 +33,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "OrbaAgent — Autonomous Software Engineering Platform",
+    title: "Orba — Autonomous Software Engineering Platform",
     description:
       "Production-grade autonomous AI software engineering agent that plans, builds, tests, and deploys applications.",
     images: ["https://orbaagent.dev/og-image.png"],

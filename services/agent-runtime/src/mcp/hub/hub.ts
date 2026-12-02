@@ -302,6 +302,7 @@ export class McpHub {
     return this.locked(id, async () => {
       let c = this.connection(id);
       this.access(p, c);
+      let validatedArgs: Record<string, unknown>;
       // Snapshot before the first await: caller mutations must not change the
       // arguments validated, digested, and ultimately dispatched.
       try {
@@ -314,12 +315,12 @@ export class McpHub {
           throw new HubError("INVALID_TOOL_ARGUMENTS");
         const encoded = JSON.stringify(args);
         if (Buffer.byteLength(encoded) > 1048576) throw new HubError("INVALID_TOOL_ARGUMENTS");
-        args = JSON.parse(encoded);
+        validatedArgs = JSON.parse(encoded);
         if (
-          !args ||
-          typeof args !== "object" ||
-          Array.isArray(args) ||
-          Object.keys(args).some((key) => key.startsWith("_"))
+          !validatedArgs ||
+          typeof validatedArgs !== "object" ||
+          Array.isArray(validatedArgs) ||
+          Object.keys(validatedArgs).some((key) => key.startsWith("_"))
         )
           throw new HubError("INVALID_TOOL_ARGUMENTS");
       } catch {
@@ -337,7 +338,7 @@ export class McpHub {
         throw new HubError("REGISTERED_TOOL_CHANGED");
       // Paid and unknown-cost tools remain denied until Projects' exact approval binding is integrated.
       if (approval.cost !== "non-billable") throw new HubError("PAID_EXECUTION_NOT_AUTHORIZED");
-      if (this.ajv.validate(tool.inputSchema, args) !== true)
+      if (this.ajv.validate(tool.inputSchema, validatedArgs) !== true)
         throw new HubError("INVALID_TOOL_ARGUMENTS");
       const executionId = requestId
         ? createHash("sha256")
@@ -351,7 +352,7 @@ export class McpHub {
         userId: p.userId,
         agentId: p.agentId,
         tool: name,
-        argumentDigest: toolDigest(args as unknown as RemoteTool),
+        argumentDigest: toolDigest(validatedArgs as unknown as RemoteTool),
         status: "dispatching",
         startedAt: Date.now(),
       };
@@ -362,7 +363,7 @@ export class McpHub {
         this.audit(p, id, "dispatching", { executionId: execution.id, tool: name });
       });
       try {
-        const result = this.vault.redact(await this.client(c).callTool(name, args));
+        const result = this.vault.redact(await this.client(c).callTool(name, validatedArgs));
         execution.status = result.isError ? "failed" : "succeeded";
         execution.finishedAt = Date.now();
         this.store.transaction(() => {

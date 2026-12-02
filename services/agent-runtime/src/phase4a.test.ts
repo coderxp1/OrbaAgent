@@ -46,7 +46,7 @@ describe("Phase 4A: Production Capability Verification & Autonomous Workflow", (
     tempWorkspace = await fs.mkdtemp(path.join(os.tmpdir(), "orbaagent-phase4a-test-"));
     await execAsync("git init", { cwd: tempWorkspace });
     await execAsync('git config user.email "test@orbaagent.dev"', { cwd: tempWorkspace });
-    await execAsync('git config user.name "OrbaAgent Test"', { cwd: tempWorkspace });
+    await execAsync('git config user.name "Orba Test"', { cwd: tempWorkspace });
 
     secretManager = SecretManager.getInstance();
     permissionEngine = PermissionEngine.getInstance();
@@ -335,7 +335,7 @@ All checks passed!`;
       // Copying the assistant message produces clean readable text
       expect(rawAssistantMarkdown).toContain("## Implementation Overview");
       expect(rawAssistantMarkdown).toContain("export function calculateDiscount");
-      expect(rawAssistantMarkdown).not.toContain("OrbaAgent Mascot");
+      expect(rawAssistantMarkdown).not.toContain("Orba Mascot");
       expect(rawAssistantMarkdown).not.toContain("3:44:13 PM");
       expect(rawAssistantMarkdown).not.toContain("Copy message");
     });

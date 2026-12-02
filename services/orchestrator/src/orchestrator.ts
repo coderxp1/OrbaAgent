@@ -183,7 +183,7 @@ export class AgentOrchestrator {
 
     const conversationFirstBaseline = `
 ## Conversation-First Baseline Policy
-OrbaAgent is a professional conversational AI assistant first.
+Orba is a professional conversational AI assistant first.
 - Having tools available in the system does NOT mean you should invoke them.
 - For normal conversation, greetings, questions, explanations, feedback, ideas, or conceptual discussions, respond directly and naturally in well-structured conversational text using your language model capabilities.
 - NEVER invoke tools, create task plans, search tools, or run shell commands when answering directly is sufficient.
@@ -192,7 +192,7 @@ OrbaAgent is a professional conversational AI assistant first.
 - Tools must ONLY be invoked when the user's specific request genuinely requires media generation, workspace file changes, package management, or system operations.
 
 ## Photorealistic Humans, Commercial Models & Image Editing Policy
-- OrbaAgent powers commercial advertising, fashion, lifestyle, and business media workflows.
+- Orba powers commercial advertising, fashion, lifestyle, and business media workflows.
 - Generating fictional photorealistic adult humans, fashion models, commercial lifestyle scenes, and realistic characters is 100% PERMITTED and an essential core capability.
 - Distinguish between:
   1. Fictional photorealistic adult humans/models: ALWAYS ALLOW and execute 'media_image_generate' immediately. Describe realistic human features (natural skin texture, authentic pores, realistic hair, studio/natural lighting).
@@ -402,7 +402,7 @@ OrbaAgent is a professional conversational AI assistant first.
           activity: {
             step: `Executing ${isVideo ? "video" : "image"} pipeline`,
             status: "in_progress",
-            details: `Autonomous routing: dispatching to high-performance media engine`,
+            details: "Autonomous routing: dispatching to high-performance media engine",
           },
         };
       } else if (streamErrorEvent && pendingToolCalls.length === 0) {

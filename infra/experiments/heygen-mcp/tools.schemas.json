@@ -58,9 +58,7 @@
           "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
         }
       },
-      "required": [
-        "voice_id"
-      ],
+      "required": ["voice_id"],
       "additionalProperties": false
     },
     "annotations": {
@@ -138,20 +136,10 @@
         },
         "aspect_ratio": {
           "type": "string",
-          "enum": [
-            "16:9",
-            "9:16",
-            "1:1"
-          ]
+          "enum": ["16:9", "9:16", "1:1"]
         }
       },
-      "required": [
-        "project_id",
-        "execution_id",
-        "avatar_id",
-        "voice_id",
-        "script"
-      ],
+      "required": ["project_id", "execution_id", "avatar_id", "voice_id", "script"],
       "additionalProperties": false
     },
     "annotations": {
@@ -197,11 +185,7 @@
         },
         "aspect_ratio": {
           "type": "string",
-          "enum": [
-            "16:9",
-            "9:16",
-            "1:1"
-          ]
+          "enum": ["16:9", "9:16", "1:1"]
         },
         "approval_id": {
           "type": "string",
@@ -210,14 +194,7 @@
           "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
         }
       },
-      "required": [
-        "project_id",
-        "execution_id",
-        "avatar_id",
-        "voice_id",
-        "script",
-        "approval_id"
-      ],
+      "required": ["project_id", "execution_id", "avatar_id", "voice_id", "script", "approval_id"],
       "additionalProperties": false
     },
     "annotations": {
@@ -239,9 +216,7 @@
           "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
         }
       },
-      "required": [
-        "execution_id"
-      ],
+      "required": ["execution_id"],
       "additionalProperties": false
     },
     "annotations": {
@@ -263,9 +238,7 @@
           "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
         }
       },
-      "required": [
-        "execution_id"
-      ],
+      "required": ["execution_id"],
       "additionalProperties": false
     },
     "annotations": {

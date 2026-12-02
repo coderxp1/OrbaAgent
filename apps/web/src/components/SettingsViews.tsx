@@ -311,7 +311,7 @@ export function GeneralWorkspaceView() {
         <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 space-y-2">
           <div className="text-xs font-semibold text-white">Workspace Identifier</div>
           <div className="text-xs font-mono text-zinc-400 bg-zinc-900 p-2 rounded-lg border border-zinc-800">
-            default-tenant / orbaagent-prod
+            default-tenant / orba-prod
           </div>
         </div>
 
@@ -369,7 +369,7 @@ export function PeopleView() {
               A
             </div>
             <div>
-              <div className="text-xs font-semibold text-white">OrbaAgent Autonomous Worker</div>
+              <div className="text-xs font-semibold text-white">Orba Autonomous Worker</div>
               <div className="text-[11px] text-zinc-500">system@orbaagent.dev</div>
             </div>
           </div>
@@ -469,7 +469,7 @@ export function AiSettingsView() {
   return (
     <div className="space-y-6 max-w-2xl">
       <div>
-        <h3 className="text-xl font-bold text-white mb-1">OrbaAgent AI Engine</h3>
+        <h3 className="text-xl font-bold text-white mb-1">Orba AI Engine</h3>
         <p className="text-xs text-zinc-400">
           Manage underlying inference routes, model limits, and policies.
         </p>
@@ -584,7 +584,7 @@ export function McpSettingsView() {
       const toolsData = await toolsRes.json();
       const latency = Math.round(performance.now() - t0);
 
-      const serverName = initData?.result?.serverInfo?.name || "OrbaAgent MCP";
+      const serverName = initData?.result?.serverInfo?.name || "Orba MCP";
       const toolsList = (toolsData?.result?.tools || []).map((t: any) => t.name).join(", ");
 
       setPingStatus(
@@ -601,7 +601,7 @@ export function McpSettingsView() {
   return (
     <div className="space-y-6 max-w-2xl">
       <div>
-        <h3 className="text-xl font-bold text-white mb-1">OrbaAgent MCP Architecture</h3>
+        <h3 className="text-xl font-bold text-white mb-1">Orba MCP Architecture</h3>
         <p className="text-xs text-zinc-400">
           Connect external IDEs and agents (Cursor, Claude Desktop, VS Code) via Model Context
           Protocol.
@@ -672,7 +672,7 @@ export function McpSettingsView() {
             <pre className="p-2.5 rounded-lg bg-zinc-950 border border-zinc-800 font-mono text-[11px] text-zinc-300 overflow-x-auto">
               {`{
   "mcpServers": {
-    "orbaagent": {
+    "orba": {
       "url": "https://orbaagent.dev/api/mcp"
     }
   }
@@ -689,7 +689,7 @@ export function McpSettingsView() {
             <pre className="p-2.5 rounded-lg bg-zinc-950 border border-zinc-800 font-mono text-[11px] text-zinc-300 overflow-x-auto">
               {`{
   "mcpServers": {
-    "orbaagent": {
+    "orba": {
       "url": "https://orbaagent.dev/api/mcp"
     }
   }
@@ -706,7 +706,7 @@ export function McpSettingsView() {
             </p>
             <pre className="p-2.5 rounded-lg bg-zinc-950 border border-zinc-800 font-mono text-[11px] text-zinc-300 overflow-x-auto">
               {`"mcp.servers": {
-  "orbaagent": {
+  "orba": {
     "type": "http",
     "url": "https://orbaagent.dev/api/mcp"
   }

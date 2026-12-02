@@ -143,7 +143,7 @@ const host = process.env.HOST || "0.0.0.0";
 export async function start() {
   try {
     await server.listen({ port, host });
-    console.log(`OrbaAgent API listening on ${host}:${port}`);
+    console.log(`Orba API listening on ${host}:${port}`);
   } catch (err) {
     server.log.error(err);
     process.exit(1);

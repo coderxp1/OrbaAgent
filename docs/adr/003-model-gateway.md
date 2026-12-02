@@ -1,14 +1,14 @@
 # ADR-003: Model Gateway Architecture & LLM Provider Abstraction
 
 **Status:** Accepted  
-**Deciders:** Paul Hartmann, OrbaAgent Core Team  
+**Deciders:** Paul Hartmann, Orba Core Team
 **Date:** 2026-09-04  
 
 ---
 
 ## Context and Problem Statement
 
-OrbaAgent relies heavily on foundation models across different modalities and capabilities:
+Orba relies heavily on foundation models across different modalities and capabilities:
 - Complex planning and tool orchestration (Anthropic Claude 3.5 Sonnet, OpenAI GPT-4o)
 - High-context reasoning and multimodal analysis (Google Gemini 1.5 Pro)
 - Fast code generation and tool execution (xAI Grok, open-weights via vLLM / Ollama)
@@ -36,19 +36,19 @@ We evaluated whether to adopt [LiteLLM Proxy](https://github.com/BerriAI/litellm
 
 | Evaluation Dimension | LiteLLM Proxy (Python) | Custom TypeScript Gateway (`services/model-gateway`) |
 | :--- | :--- | :--- |
-| **Language & Runtime** | Requires Python 3.10+ runtime, pip/poetry dependencies, and a standalone Python container. | Native TypeScript / Node.js 22 LTS (matches 100% of the OrbaAgent codebase). |
+| **Language & Runtime** | Requires Python 3.10+ runtime, pip/poetry dependencies, and a standalone Python container. | Native TypeScript / Node.js 22 LTS (matches 100% of the Orba codebase). |
 | **Type Safety & Schemas** | Pydantic / OpenAPI schema sync required. Schema drift between Zod and Pydantic is a recurring risk. | Direct consumption of shared Zod schemas (`@orbaagent/shared`) for tool definitions and structured outputs. |
 | **Tool Calling Normalization**| Supported, but translates across provider formats through internal heuristics. | First-class TypeScript type checking and validation directly against tool contracts. |
 | **Memory & Cold Start** | Elevated footprint (~200MB–350MB RAM per replica); slower Python container initialization (~3–5s). | Lightweight Fastify service (~40MB–60MB RAM); instantaneous sub-second startup (<200ms). |
-| **Audit Ledger Integration**| Bundles its own database schema and UI dashboard; requires webhook sync to central DB. | Native, zero-latency atomic writes into OrbaAgent's central PostgreSQL `audit_log` table. |
+| **Audit Ledger Integration**| Bundles its own database schema and UI dashboard; requires webhook sync to central DB. | Native, zero-latency atomic writes into Orba's central PostgreSQL `audit_log` table. |
 | **Streaming Latency** | Additional proxy hop with Python async loop chunk re-serialization. | Direct Node.js stream piping with minimal buffer allocation overhead. |
 | **Operational Maintenance**| Two package management ecosystems (pnpm + pip), separate CVE tracking and security patching. | Single unified `pnpm` workspace, single security scanning pipeline (`gitleaks` + `biome`). |
 
 ### Why LiteLLM Was Rejected
 
 1. **Ecosystem Fragmentation:** Adopting LiteLLM breaks the "TypeScript end-to-end" architectural principle (ADR-001). Introducing a Python service into core orchestrator infrastructure creates operational friction, dual Docker build pipelines, and separate vulnerability scanning tooling.
-2. **Schema Friction for Tool Calling:** In OrbaAgent, agent tools are defined as typed TypeScript classes with Zod schemas. LiteLLM requires either serializing these to JSON Schema and parsing untyped dictionaries on the other side, or maintaining duplicate Pydantic models. A native TypeScript gateway preserves end-to-end type safety from tool declaration to model dispatch.
-3. **Auditability & Tenancy Coupling:** OrbaAgent requires strict multi-tenant attribution (organization ID, user ID, agent run ID, and billing project ID) for every model token consumed. LiteLLM's internal database model is designed for generic API proxying, requiring custom database triggers or complex webhook relays to reconcile with OrbaAgent's billing and audit ledgers.
+2. **Schema Friction for Tool Calling:** In Orba, agent tools are defined as typed TypeScript classes with Zod schemas. LiteLLM requires either serializing these to JSON Schema and parsing untyped dictionaries on the other side, or maintaining duplicate Pydantic models. A native TypeScript gateway preserves end-to-end type safety from tool declaration to model dispatch.
+3. **Auditability & Tenancy Coupling:** Orba requires strict multi-tenant attribution (organization ID, user ID, agent run ID, and billing project ID) for every model token consumed. LiteLLM's internal database model is designed for generic API proxying, requiring custom database triggers or complex webhook relays to reconcile with Orba's billing and audit ledgers.
 4. **Future Fallback Option:** If self-hosted open-weights model routing (e.g., vLLM cluster pooling) ever requires LiteLLM's specialized routing heuristics in Phase 2, LiteLLM can be deployed as an internal backend adapter behind the `ModelGateway` interface without exposing Python dependencies to the rest of the system.
 
 ---

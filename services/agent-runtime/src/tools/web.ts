@@ -51,7 +51,7 @@ export class WebFetchTool implements ITool {
 
     try {
       const response = await fetch(url, {
-        headers: { "User-Agent": "OrbaAgent-WebBot/0.1.0" },
+        headers: { "User-Agent": "Orba-WebBot/0.1.0" },
       });
       if (!response.ok) {
         return {

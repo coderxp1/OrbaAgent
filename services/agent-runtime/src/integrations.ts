@@ -23,7 +23,7 @@ export class IntegrationsManager {
         name: "github",
         displayName: "GitHub",
         connected: Boolean(process.env.GITHUB_TOKEN), // Auto-detected from server environment or user OAuth
-        accountName: process.env.GITHUB_TOKEN ? "OrbaAgent Server Bot" : undefined,
+        accountName: process.env.GITHUB_TOKEN ? "Orba Server Bot" : undefined,
         scopes: ["repo", "read:user"],
       },
       slack: {
