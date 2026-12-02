@@ -444,6 +444,17 @@ h1,h2,h3{margin:0;font-weight:500;letter-spacing:-.03em}
 @media (prefers-reduced-motion:reduce){.vc-bot .vc-mark{animation:none}}
 .vc:not(.vc-bot)::after{content:"";position:absolute;inset:auto 0 0 0;height:40%;background:linear-gradient(transparent,rgba(0,0,0,.55));pointer-events:none}
 .vc figcaption{z-index:1}
+@media (max-width: 900px) {
+  .feature:has(.vcall) { min-height: 0; padding-bottom: 24px; }
+  .f-stage:has(.vcall) { flex: none; margin-top: 24px; }
+  .panel.open.vcall { height: auto; border: 1px solid var(--line); border-radius: 16px; }
+  .vc-bot { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+  .vc-bot .vc-mark { height: 60%; }
+  .vc-bot figcaption { position: static; line-height: 1.2; text-align: center; }
+}
+@media (max-width: 600px) {
+  .vgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .p-head .bot{width:22px;height:22px}
 .p-head b,.p-head .muted{white-space:nowrap}
 /* ---------- about: intro, mission, founder ---------- */
