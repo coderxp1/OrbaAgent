@@ -64,6 +64,8 @@ export async function withVideoMutate(
   const { identity, mode } = await resolveRequestIdentity(request);
   const denied = authorize(identity, mode, request);
   if (denied) return denied;
+  if (identity.billingAccess === "allowed")
+    return Response.json({ code: "MEDIA_ADD_ON_UNAVAILABLE" }, { status: 403 });
   if (!identity.authenticated)
     return Response.json({ error: "Authentication required" }, { status: 401 });
   if (process.env.ORBA_PROJECT_PERSISTENCE_ENABLED !== "true" || !process.env.ORBA_PROJECT_DB_FILE)

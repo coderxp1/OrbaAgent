@@ -32,11 +32,14 @@ test('Electron UI signs in, streams authenticated chat, opens Projects and signs
     }
     if (!authenticated) { res.statusCode = 401; return res.end('{}'); }
     if (req.url === '/api/billing/status')
-      return res.end(JSON.stringify({state:billing,allowed:billing!=='expired'}));
+      return res.end(JSON.stringify({state:billing,allowed:billing!=='expired',canManage:billing==='paid'}));
+    if (req.url === '/api/billing/portal' && req.method === 'POST' && billing === 'paid')
+      return res.end('{"url":"https://billing.stripe.com/p/session/fixture"}');
     if (req.url === '/api/billing/checkout') {
       let body = '';
       for await (const chunk of req) body += chunk;
-      if (JSON.parse(body).interval !== 'yearly') { res.writeHead(400); return res.end('{}'); }
+      const {plan, interval} = JSON.parse(body);
+      if (plan !== 'pro' || interval !== 'yearly') { res.writeHead(400); return res.end('{}'); }
       return res.end('{"url":"https://checkout.stripe.com/c/pay/fixture"}');
     }
     if (req.url === '/api/auth/me') return res.end('{"authenticated":true}');
@@ -111,15 +114,23 @@ test('Electron UI signs in, streams authenticated chat, opens Projects and signs
     await projects.close();
     billing='expired';
     await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
-    await page.getByText('Yearly subscription',{exact:true}).waitFor();
+    await page.getByText('Pro yearly',{exact:true}).waitFor();
     assert.equal(await page.locator('#chat-input').isVisible(),false);
     assert.match(await page.evaluate(()=>window.orba.chat([],'check').catch(err=>err.message)),/subscription/);
-    await page.getByText('Yearly subscription',{exact:true}).click();
+    await page.getByText('Pro yearly',{exact:true}).click();
     await page.getByText('Complete checkout in your browser, then return to Orba.',{exact:true}).waitFor();
     assert.equal(await app.evaluate(()=>globalThis.testExternalUrl),'https://checkout.stripe.com/c/pay/fixture');
     billing='paid';
     await page.getByText('Check access',{exact:true}).click();
     await page.locator('#chat-input').waitFor();
+    await page.locator('#billing-manage-active').click();
+    let portalUrl;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      portalUrl = await app.evaluate(()=>globalThis.testExternalUrl);
+      if (portalUrl?.startsWith('https://billing.stripe.com/')) break;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    assert.equal(portalUrl,'https://billing.stripe.com/p/session/fixture');
     await page.locator('#chat-view').getByRole('button',{name:'Sign out',exact:true}).click();
     await page.locator('#email').waitFor();
     assert.ok(calls.includes('/api/auth/logout'));

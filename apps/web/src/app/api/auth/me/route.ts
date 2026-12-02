@@ -1,4 +1,5 @@
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
+import { accountBilling, billingEnabled } from "@/lib/billing/access";
 import { publicRegistrationEnabled, supabaseAuthEnabled } from "@/lib/supabase/env";
 import { currentAccount } from "@/lib/supabase/identity";
 import { nextCookieJar } from "@/lib/supabase/server";
@@ -13,6 +14,9 @@ export async function GET(request: Request) {
   if (flags.supabase) {
     const account = await currentAccount(await nextCookieJar());
     if (account) {
+      const usesBilling = account.emailVerified && billingEnabled();
+      const access = usesBilling ? await accountBilling(account.id).catch(() => null) : null;
+      const entitlements = usesBilling ? access?.entitlements : account.entitlements;
       return Response.json({
         authenticated: account.emailVerified,
         account: {
@@ -22,9 +26,10 @@ export async function GET(request: Request) {
           displayName: account.displayName,
           avatarUrl: account.avatarUrl,
           role: account.role,
-          plan: account.entitlements.plan,
-          features: account.entitlements.features,
-          limits: account.entitlements.limits,
+          plan: entitlements?.plan ?? null,
+          features: entitlements?.features ?? [],
+          limits: entitlements?.limits ?? null,
+          billingState: usesBilling ? (access?.state ?? "unavailable") : null,
           providers: account.providers,
         },
         flags,

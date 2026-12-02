@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import * as path from "node:path";
 import { containedArtifactPath } from "@/lib/artifact-path";
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
+import { accountUsage } from "@/lib/billing/usage";
 import { getWebHubRuntime } from "@/lib/mcp-hub/runtime";
 import { getMediaJobStore } from "@/lib/media-jobs/store";
 import {
@@ -11,7 +12,7 @@ import {
   openImageJournal,
   persistVerifiedImageOutcome,
 } from "@/lib/projects/image-journal";
-import { ToolRegistry } from "@orbaagent/agent-runtime";
+import { ToolRegistry, ToolRouter } from "@orbaagent/agent-runtime";
 import { AgentOrchestrator } from "@orbaagent/orchestrator";
 import type { ChatCompletionRequest, NormalizedEvent } from "@orbaagent/shared";
 
@@ -43,6 +44,9 @@ export async function POST(request: Request) {
     if (unauthenticated) return unauthenticated;
     const verifiedTenantId = identity.tenantId;
     const verifiedUserId = identity.userId;
+    const metered = identity.billingAccess === "allowed";
+    if (metered && JSON.stringify(body.messages).length > 96_000)
+      return Response.json({ code: "INPUT_TOO_LARGE" }, { status: 413 });
 
     // Do not accept account credentials from client trace/header or an unbound
     // legacy cookie. The scoped credential store is not integrated yet. Held
@@ -103,12 +107,29 @@ export async function POST(request: Request) {
         "artifact_list",
         "artifact_read",
         "media_image_generate",
-        "media_video_generate",
+        ...(metered ? [] : ["media_video_generate"]),
         ...webTools.map((tool) => tool.definition.name),
       ],
     });
     for (const tool of webTools) registry.registerTool(tool);
-    const orchestrator = new AgentOrchestrator({ registry });
+    const orchestrator = metered
+      ? new AgentOrchestrator({
+          registry,
+          maxIterations: identity.entitlements?.plan === "pro" ? 6 : 4,
+          router: new ToolRouter({
+            registry,
+            authorizeExecution: async (name) => {
+              if (name !== "media_image_generate") return null;
+              try {
+                const usage = await accountUsage(verifiedUserId, "image");
+                return usage.allowed ? null : "Image allowance or access has ended.";
+              } catch {
+                return "Image usage is temporarily unavailable.";
+              }
+            },
+          }),
+        })
+      : new AgentOrchestrator({ registry });
     const hydratedMessages = [...body.messages];
     const lastUserIdx = hydratedMessages.map((m) => m.role).lastIndexOf("user");
 
@@ -197,6 +218,7 @@ export async function POST(request: Request) {
       ...body,
       messages: hydratedMessages,
       modelId: "auto", // Always enforce automatic intelligence routing
+      ...(metered ? { maxTokens: 2000 } : {}),
       trace: {
         traceId,
         tenantId: verifiedTenantId,
@@ -237,6 +259,22 @@ export async function POST(request: Request) {
       return Response.json({ error: "Media job journal unavailable" }, { status: 503 });
     }
     const scope = { tenantId: verifiedTenantId, userId: verifiedUserId };
+    if (metered) {
+      try {
+        const usage = await accountUsage(verifiedUserId, "run");
+        if (!usage.allowed) {
+          journal?.close();
+          const code = usage.resetsAt ? "USAGE_LIMIT_REACHED" : "SUBSCRIPTION_REQUIRED";
+          return Response.json(
+            { code, resetsAt: usage.resetsAt },
+            { status: usage.resetsAt ? 429 : 402 },
+          );
+        }
+      } catch {
+        journal?.close();
+        return Response.json({ code: "BILLING_UNAVAILABLE" }, { status: 503 });
+      }
+    }
 
     // ------------------------------------------------------------------
     // Streaming is decoupled from processing. The orchestrator loop below

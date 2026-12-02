@@ -130,11 +130,18 @@ function installBackend() {
   });
   handle('register', () => shell.openExternal(new URL('/register', backend).href));
   handle('access', access);
-  handle('checkout', async (_, interval) => {
+  handle('checkout', async (_, plan, interval) => {
+    if (!['basic','pro'].includes(plan)) throw new Error('Invalid subscription plan.');
     if (!['monthly','yearly'].includes(interval)) throw new Error('Invalid billing interval.');
-    const {url} = await request('/api/billing/checkout', {interval});
+    const {url} = await request('/api/billing/checkout', {plan, interval});
     const target = new URL(url);
     if (target.origin !== 'https://checkout.stripe.com' || target.username || target.password) throw new Error('Invalid checkout URL.');
+    await shell.openExternal(target.href);
+  });
+  handle('billingPortal', async () => {
+    const {url} = await request('/api/billing/portal', {});
+    const target = new URL(url);
+    if (target.origin !== 'https://billing.stripe.com' || target.username || target.password) throw new Error('Invalid billing portal URL.');
     await shell.openExternal(target.href);
   });
   handle('save', async (_, id) => { await requireAccess(); return saveMedia(id); });

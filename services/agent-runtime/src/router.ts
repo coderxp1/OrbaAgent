@@ -21,17 +21,20 @@ export interface ToolRouterOptions {
   registry: ToolRegistry;
   permissionEngine?: PermissionEngine;
   secretManager?: SecretManager;
+  authorizeExecution?: (name: string) => Promise<string | null>;
 }
 
 export class ToolRouter {
   private readonly registry: ToolRegistry;
   private readonly permissionEngine: PermissionEngine;
   private readonly secretManager: SecretManager;
+  private readonly authorizeExecution: ToolRouterOptions["authorizeExecution"];
 
   constructor(options: ToolRouterOptions) {
     this.registry = options.registry;
     this.permissionEngine = options.permissionEngine || PermissionEngine.getInstance();
     this.secretManager = options.secretManager || SecretManager.getInstance();
+    this.authorizeExecution = options.authorizeExecution;
   }
 
   public getPermissionEngine(): PermissionEngine {
@@ -167,6 +170,16 @@ export class ToolRouter {
     this.registry.activateTools([name]);
 
     try {
+      const usageDenial = await this.authorizeExecution?.(name);
+      if (usageDenial) {
+        decision.auditEvent.approved = false;
+        decision.auditEvent.success = false;
+        decision.auditEvent.reason = usageDenial;
+        return {
+          result: { toolCallId, name, success: false, output: "", error: usageDenial },
+          auditEvent: decision.auditEvent,
+        };
+      }
       const fullArgs = { ...args, _toolCallId: toolCallId };
       const rawResult = await tool.execute(fullArgs, context);
       const checked = ToolExecutionResultSchema.safeParse(rawResult);

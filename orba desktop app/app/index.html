@@ -461,10 +461,13 @@
     <h1>Keep using Orba</h1>
     <p id="billing-status" role="status"></p>
     <div id="billing-plans">
-      <button class="btn" type="button" onclick="upgrade('monthly')">Monthly subscription</button>
-      <button class="btn" type="button" onclick="upgrade('yearly')">Yearly subscription</button>
+      <button class="btn" type="button" onclick="upgrade('basic', 'monthly')">Basic monthly</button>
+      <button class="btn" type="button" onclick="upgrade('basic', 'yearly')">Basic yearly</button>
+      <button class="btn" type="button" onclick="upgrade('pro', 'monthly')">Pro monthly</button>
+      <button class="btn" type="button" onclick="upgrade('pro', 'yearly')">Pro yearly</button>
     </div>
     <button class="btn btn-secondary" type="button" onclick="refreshAccess()">Check access</button>
+    <button class="btn btn-secondary" id="billing-manage-expired" type="button" onclick="manageSubscription()" hidden>Manage subscription</button>
     <button class="btn btn-secondary" type="button" onclick="logOut()">Sign out</button>
   </section>
   <div id="chat-view">
@@ -518,6 +521,7 @@
         <img src="orba-mascot.svg" alt="Orba Mascot">
         <h2>Orba Chat</h2>
         <button class="btn" onclick="openWorkspace('chat')">Open workspace</button>
+        <button class="btn" id="billing-manage-active" type="button" onclick="manageSubscription()" hidden>Manage subscription</button>
         <button class="btn" onclick="logOut()">Sign out</button>
       </div>
       

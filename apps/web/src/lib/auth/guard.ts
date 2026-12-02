@@ -1,4 +1,4 @@
-import { accountAccess, billingEnabled } from "@/lib/billing/access";
+import { accountBilling, billingEnabled } from "@/lib/billing/access";
 import { supabaseAuthEnabled } from "@/lib/supabase/env";
 import { findSupabaseSession } from "@/lib/supabase/identity";
 import { nextCookieJar } from "@/lib/supabase/server";
@@ -13,7 +13,6 @@ import {
   canAccessTenant,
   denyFeature,
   deploymentIdentityFromEnv,
-  entitlementsForPlan,
   hasFeature,
   readAuthMode,
   readPresentedApiKey,
@@ -138,13 +137,9 @@ export async function resolveRequestIdentity(
   );
   if (resolved.identity.source === "supabase" && billingEnabled()) {
     try {
-      const access = await accountAccess(resolved.identity.userId);
+      const access = await accountBilling(resolved.identity.userId);
       resolved.identity.billingAccess = access.allowed ? "allowed" : "expired";
-      if (access.allowed && resolved.identity.entitlements?.plan === "free")
-        resolved.identity.entitlements = entitlementsForPlan("pro", {
-          source: access.state === "paid" ? "billing" : "default",
-          expiresAt: access.expiresAt,
-        });
+      if (access.entitlements) resolved.identity.entitlements = access.entitlements;
     } catch {
       resolved.identity.billingAccess = "unavailable";
     }

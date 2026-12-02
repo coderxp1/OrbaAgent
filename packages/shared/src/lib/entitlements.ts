@@ -12,7 +12,7 @@
  * mirrors it.
  */
 
-export const PLAN_IDS = ["free", "pro", "enterprise"] as const;
+export const PLAN_IDS = ["free", "basic", "pro", "enterprise"] as const;
 export type PlanId = (typeof PLAN_IDS)[number];
 
 export const ROLE_IDS = ["user", "administrator"] as const;
@@ -55,6 +55,19 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
     name: "Free",
     features: ["workspace.access", "projects.read", "projects.write", "agent.code"],
     limits: { imagesPerDay: 0, videosPerDay: 0, maxVideoSeconds: 0, storageGb: 1 },
+  },
+  basic: {
+    id: "basic",
+    name: "Basic",
+    features: [
+      "workspace.access",
+      "projects.read",
+      "projects.write",
+      "agent.code",
+      "integrations.github",
+      "media.image.generate",
+    ],
+    limits: { imagesPerDay: 10, videosPerDay: 0, maxVideoSeconds: 0, storageGb: 1 },
   },
   pro: {
     id: "pro",
@@ -151,7 +164,10 @@ export interface EntitlementDenial {
   message: string;
 }
 
-export function denyFeature(entitlements: Entitlements | undefined, feature: FeatureKey): EntitlementDenial {
+export function denyFeature(
+  entitlements: Entitlements | undefined,
+  feature: FeatureKey,
+): EntitlementDenial {
   const plan = entitlements?.plan ?? "free";
   const requiredPlans = PLAN_IDS.filter((p) => PLANS[p].features.includes(feature));
   return {

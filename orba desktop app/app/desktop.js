@@ -14,6 +14,8 @@ async function refreshAccess() {
     element('chat-view').style.display = state.allowed ? 'flex' : 'none';
     element('billing-view').hidden = state.allowed || state.state === 'signed-out';
     element('billing-plans').hidden = state.state !== 'expired';
+    element('billing-manage-active').hidden = !state.canManage;
+    element('billing-manage-expired').hidden = !state.canManage;
     element('billing-status').textContent = state.state === 'expired'
       ? 'Your seven-day trial or paid subscription has ended. Choose a subscription to continue.'
       : 'Orba cannot verify your access right now. Try again.';
@@ -34,11 +36,14 @@ async function signInWithGoogle() {
     if (await window.orba.google()) await accountSignedIn();
   } catch (err) { element('login-error').textContent = err.message; }
 }
-async function upgrade(interval) {
+async function upgrade(plan, interval) {
   try {
-    await window.orba.checkout(interval);
+    await window.orba.checkout(plan, interval);
     element('billing-status').textContent = 'Complete checkout in your browser, then return to Orba.';
   } catch (err) { element('billing-status').textContent = err.message; }
+}
+async function manageSubscription() {
+  try { await window.orba.billingPortal(); } catch (err) { alert(err.message); }
 }
 async function signIn() {
   const password = element('password');

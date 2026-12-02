@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { resetMediaJobStores } from "@/lib/media-jobs/store";
 import { ShellTool } from "@orbaagent/agent-runtime";
 import { SqliteProjectStore } from "@orbaagent/agent-runtime/durable-store";
 import { ModelGateway } from "@orbaagent/model-gateway";
@@ -35,6 +36,7 @@ beforeEach(async () => {
   vi.stubEnv("MEDIA_WORKER_TOKEN", "synthetic-worker-token");
 });
 afterEach(async () => {
+  resetMediaJobStores();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();

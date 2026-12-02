@@ -1,6 +1,11 @@
-import { absoluteUrl, rejectUntrustedOrigin } from "@/lib/auth/flows";
+import { absoluteUrl, readJson, rejectUntrustedOrigin } from "@/lib/auth/flows";
 import { accountAccess, billingEnabled } from "@/lib/billing/access";
-import { stripe, subscriptionPrices } from "@/lib/billing/stripe";
+import {
+  SUBSCRIPTION_AMOUNTS,
+  isSubscriptionPlan,
+  stripe,
+  subscriptionPrices,
+} from "@/lib/billing/stripe";
 import { currentAccount } from "@/lib/supabase/identity";
 import { nextCookieJar, supabaseAdminClient } from "@/lib/supabase/server";
 
@@ -11,11 +16,23 @@ export async function POST(request: Request) {
   try {
     const account = await currentAccount(await nextCookieJar());
     if (!account?.emailVerified) return new Response(null, { status: 401 });
-    const { interval } = await request.json();
+    const body = await readJson<{ plan?: unknown; interval?: unknown }>(request);
+    const { plan, interval } = body ?? {};
+    if (!isSubscriptionPlan(plan)) return new Response(null, { status: 400 });
     if (interval !== "monthly" && interval !== "yearly") return new Response(null, { status: 400 });
-    const price = subscriptionPrices()[interval as "monthly" | "yearly"];
+    const price = subscriptionPrices()[plan][interval];
     if (!price) return new Response(null, { status: 503 });
     const payment = stripe();
+    const configuredPrice = await payment.prices.retrieve(price);
+    if (
+      !configuredPrice.active ||
+      configuredPrice.currency !== "usd" ||
+      configuredPrice.unit_amount !== SUBSCRIPTION_AMOUNTS[plan][interval] ||
+      configuredPrice.recurring?.interval !== (interval === "monthly" ? "month" : "year") ||
+      configuredPrice.recurring.interval_count !== 1 ||
+      configuredPrice.recurring.usage_type !== "licensed"
+    )
+      return Response.json({ error: "This price is temporarily unavailable." }, { status: 503 });
     const access = await accountAccess(account.id);
     const admin = supabaseAdminClient();
     const now = new Date();
@@ -60,27 +77,22 @@ export async function POST(request: Request) {
           { status: 409 },
         );
       const open = await payment.checkout.sessions.list({ customer, status: "open", limit: 1 });
-      if (open.data.length) {
-        if (open.data[0].metadata?.orba_interval !== interval)
-          return Response.json(
-            { error: "You have a checkout open for another billing interval." },
-            { status: 409 },
-          );
-        return Response.json(
-          { url: open.data[0].url },
-          { headers: { "Cache-Control": "no-store" } },
-        );
+      const current = open.data[0];
+      if (current?.metadata?.orba_price === price && current.url) {
+        return Response.json({ url: current.url }, { headers: { "Cache-Control": "no-store" } });
       }
+      if (current) await payment.checkout.sessions.expire(current.id);
       const session = await payment.checkout.sessions.create(
         {
           mode: "subscription",
-          metadata: { orba_interval: interval },
+          integration_identifier: "orba-subscription-htwqdzmp",
+          metadata: { orba_price: price },
           customer,
           line_items: [{ price, quantity: 1 }],
           success_url: absoluteUrl("/api/billing/return"),
-          cancel_url: absoluteUrl("/api/billing/return"),
+          cancel_url: absoluteUrl("/pricing#billing"),
         },
-        { idempotencyKey: `orba-checkout-${account.id}-${Math.floor(Date.now() / 3600000)}` },
+        { idempotencyKey: `orba-checkout-${account.id}-${lease}` },
       );
       if (!session.url) return new Response(null, { status: 503 });
       return Response.json({ url: session.url }, { headers: { "Cache-Control": "no-store" } });
@@ -93,10 +105,7 @@ export async function POST(request: Request) {
     }
   } catch {
     return Response.json(
-      {
-        error:
-          "Checkout could not start. If you already opened Checkout, finish or close that session first.",
-      },
+      { error: "Checkout could not start. Refresh your subscription status and try again." },
       { status: 503 },
     );
   }

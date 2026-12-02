@@ -1,4 +1,6 @@
 import { supabaseAdminClient } from "@/lib/supabase/server";
+import { entitlementsForPlan } from "@orbaagent/shared";
+import { isSubscriptionPlan } from "./stripe";
 
 export const billingEnabled = () => process.env.ORBA_BILLING_ENABLED === "true";
 const weekMs = 7 * 24 * 60 * 60 * 1000;
@@ -21,12 +23,29 @@ export async function accountAccess(userId: string) {
   if (inserted.error) throw inserted.error;
   const { data, error } = await admin
     .from("orba_account_access")
-    .select("trial_started_at, stripe_customer_id, paid_until")
+    .select("trial_started_at, stripe_customer_id, paid_until, paid_plan")
     .eq("user_id", userId)
     .single();
   if (error || !data) throw error || new Error("Missing access record");
+  const paidPlan = isSubscriptionPlan(data.paid_plan) ? data.paid_plan : null;
+  const access = resolveAccess(data.trial_started_at, paidPlan ? data.paid_until : null);
   return {
-    ...resolveAccess(data.trial_started_at, data.paid_until),
+    ...access,
+    plan: access.state === "paid" ? paidPlan : access.state === "trial" ? ("basic" as const) : null,
     customer: data.stripe_customer_id as string | null,
   };
+}
+
+export async function accountBilling(userId: string) {
+  const access = await accountAccess(userId);
+  const plan = access.plan
+    ? entitlementsForPlan(access.plan, {
+        source: access.state === "paid" ? "billing" : "default",
+        expiresAt: access.expiresAt,
+      })
+    : null;
+  const entitlements = plan
+    ? { ...plan, features: plan.features.filter((feature) => !feature.startsWith("media.video.")) }
+    : null;
+  return { ...access, entitlements };
 }
