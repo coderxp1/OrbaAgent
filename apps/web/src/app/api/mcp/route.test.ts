@@ -93,3 +93,41 @@ it("distinguishes rejected credentials from expired credentials without returnin
     now.mockRestore();
   }
 });
+
+it("advertises chat only to a newly issued private staging chat credential", async () => {
+  vi.stubEnv("ORBA_MCP_TOKEN_SECRET", "test-only-mcp-signing-secret-at-least-32-characters");
+  vi.stubEnv("ORBA_PRIVATE_STAGE_USER_ID", "pilot");
+  vi.stubEnv("ORBA_MCP_CHAT_ENABLED", "true");
+  const principal = { tenantId: "pilot", userId: "pilot" };
+  const { token: readToken } = createMcpToken(principal)!;
+  const { token: chatToken } = createMcpToken(principal, true)!;
+  const request = (token: string, method: string, params?: object) =>
+    new Request("https://staging.orbaagent.dev/api/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+  const list = async (token: string) =>
+    (await (await POST(request(token, "tools/list"))).json()).result.tools;
+  expect((await list(readToken)).map((tool: { name: string }) => tool.name)).toEqual([
+    "list_projects",
+  ]);
+  expect((await list(chatToken)).map((tool: { name: string }) => tool.name)).toEqual([
+    "list_projects",
+    "chat_with_orba",
+  ]);
+  const args = {
+    name: "chat_with_orba",
+    arguments: { message: "Hello", history: [{ role: "system", content: "invalid" }] },
+  };
+  expect((await (await POST(request(readToken, "tools/call", args))).json()).error.code).toBe(
+    -32602,
+  );
+  expect((await (await POST(request(chatToken, "tools/call", args))).json()).result.isError).toBe(
+    true,
+  );
+  vi.stubEnv("ORBA_PRIVATE_STAGE_USER_ID", undefined);
+  expect((await list(chatToken)).map((tool: { name: string }) => tool.name)).toEqual([
+    "list_projects",
+  ]);
+});

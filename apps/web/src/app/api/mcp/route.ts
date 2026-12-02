@@ -1,6 +1,7 @@
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
-import { verifyMcpToken } from "@/lib/auth/mcp-token";
+import { mcpChatEnabled, verifyMcpToken } from "@/lib/auth/mcp-token";
 import { isTrustedOrigin } from "@/lib/auth/session-cookie";
+import { chatWithOrba, orbaChatTool } from "@/lib/mcp-chat";
 import { projectView, readProjectsForScope } from "@/lib/projects/http";
 import { readPresentedApiKey } from "@orbaagent/shared";
 
@@ -68,7 +69,7 @@ async function authenticate(request: Request) {
         : "rejected";
     return authenticationError(reason);
   }
-  return { tenantId: identity.tenantId, userId: identity.userId };
+  return { tenantId: identity.tenantId, userId: identity.userId, chat: false };
 }
 
 export async function GET(request: Request) {
@@ -85,6 +86,7 @@ export async function POST(request: Request) {
   const scope = await authenticate(request);
   if (scope instanceof Response) return scope;
 
+  const chat = scope.chat && mcpChatEnabled();
   const body = await request.json().catch(() => null);
   const id = body?.id ?? null;
   const accept = (request.headers.get("accept") ?? "").toLowerCase();
@@ -132,8 +134,11 @@ export async function POST(request: Request) {
     case "ping":
       return reply({});
     case "tools/list":
-      return reply({ tools });
+      return reply({ tools: chat ? [...tools, orbaChatTool] : tools });
     case "tools/call": {
+      if (chat && body.params?.name === orbaChatTool.name) {
+        return reply(await chatWithOrba(scope, body.params.arguments));
+      }
       if (body.params?.name !== "list_projects") return error(-32602, "Unknown tool");
       const args = body.params.arguments ?? {};
       if (

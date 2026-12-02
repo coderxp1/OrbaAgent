@@ -596,10 +596,17 @@ export function McpSettingsView({ showHeading = true }: { showHeading?: boolean 
   const [checking, setChecking] = useState(false);
   const [creating, setCreating] = useState(false);
   const [credential, setCredential] = useState<{ token: string; expiresAt: string } | null>(null);
+  const [chatAvailable, setChatAvailable] = useState(false);
   const [endpoint, setEndpoint] = useState(mcpEndpoint);
 
   useEffect(() => {
     setEndpoint(new URL("/api/mcp", window.location.origin).href);
+    const controller = new AbortController();
+    fetch("/api/mcp/token", { cache: "no-store", signal: controller.signal })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((options) => setChatAvailable(options?.chat === true))
+      .catch(() => {});
+    return () => controller.abort();
   }, []);
 
   async function checkServer() {
@@ -652,12 +659,15 @@ export function McpSettingsView({ showHeading = true }: { showHeading?: boolean 
     }
   }
 
-  async function createToken() {
+  async function createToken(chat = false) {
     setCreating(true);
     setCredential(null);
     setStatus("");
     try {
-      const response = await fetch("/api/mcp/token", { method: "POST", cache: "no-store" });
+      const response = await fetch(chat ? "/api/mcp/token?scope=chat" : "/api/mcp/token", {
+        method: "POST",
+        cache: "no-store",
+      });
       const result = await response.json().catch(() => null);
       if (
         !response.ok ||
@@ -705,7 +715,7 @@ export function McpSettingsView({ showHeading = true }: { showHeading?: boolean 
           </button>
           <button
             type="button"
-            onClick={createToken}
+            onClick={() => createToken()}
             disabled={creating}
             className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
           >

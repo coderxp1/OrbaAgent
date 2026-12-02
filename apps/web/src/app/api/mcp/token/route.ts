@@ -1,6 +1,6 @@
 import { rejectUntrustedOrigin } from "@/lib/auth/flows";
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
-import { createMcpToken } from "@/lib/auth/mcp-token";
+import { createMcpToken, mcpChatEnabled } from "@/lib/auth/mcp-token";
 
 export async function POST(request: Request) {
   const originError = rejectUntrustedOrigin(request);
@@ -10,8 +10,21 @@ export async function POST(request: Request) {
   if (denied) return denied;
   if (!identity.authenticated || !["session", "supabase"].includes(identity.source))
     return Response.json({ error: "Sign in to Orba to create an MCP token." }, { status: 401 });
-  const result = createMcpToken(identity);
+  const chat = new URL(request.url).searchParams.get("scope") === "chat";
+  if (
+    chat &&
+    (!mcpChatEnabled() ||
+      identity.source !== "supabase" ||
+      identity.userId !== process.env.ORBA_PRIVATE_STAGE_USER_ID ||
+      identity.tenantId !== identity.userId)
+  )
+    return Response.json({ error: "MCP chat is unavailable for this account." }, { status: 403 });
+  const result = createMcpToken(identity, chat);
   return result
     ? Response.json(result, { headers: { "Cache-Control": "no-store" } })
     : Response.json({ error: "MCP token signing is unavailable." }, { status: 503 });
+}
+
+export function GET() {
+  return Response.json({ chat: mcpChatEnabled() }, { headers: { "Cache-Control": "no-store" } });
 }
