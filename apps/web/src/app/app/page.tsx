@@ -1,5 +1,6 @@
 "use client";
 
+import { type ChatConnector, chatApps } from "@/lib/connector-directory";
 import type { ChatMessage } from "@orbaagent/shared";
 import {
   AlertCircle,
@@ -52,6 +53,7 @@ import {
 } from "../../components/AppIcons";
 import { type AttachedFile, AttachmentMenu } from "../../components/AttachmentMenu";
 import { ConnectionsModal } from "../../components/ConnectionsModal";
+import ConnectorDirectory from "../../components/ConnectorDirectory";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { HelpModal } from "../../components/HelpModal";
 import { LibraryModal } from "../../components/LibraryModal";
@@ -59,6 +61,9 @@ import { MessageItem } from "../../components/MessageItem";
 import { RecoveryBanner } from "../../components/RecoveryBanner";
 import { pendingRecovery } from "../../components/mediaRecovery";
 import { useAgentChat } from "../../components/useAgentChat";
+
+const appShortcutClass =
+  "relative shrink-0 rounded-sm focus-visible:ring-2 focus-visible:ring-blue-400 hover:bg-white/10 active:bg-blue-400/25 motion-safe:transition-transform motion-safe:hover:scale-110 motion-safe:active:scale-90";
 
 export default function WorkspacePage() {
   const {
@@ -91,7 +96,8 @@ export default function WorkspacePage() {
   const [accountPlan, setAccountPlan] = useState<string | null>(null);
   const [showAppsBar, setShowAppsBar] = useState<boolean>(true);
   const [isConnectionsOpen, setIsConnectionsOpen] = useState<boolean>(false);
-  const [selectedInitialApp, setSelectedInitialApp] = useState<string | null>(null);
+  const [connectorApp, setConnectorApp] = useState<ChatConnector | null | undefined>(undefined);
+  const connectorDialog = useRef<HTMLDialogElement>(null);
 
   // GitHub connection states
   const [gitHubConnected, setGitHubConnected] = useState<boolean>(false);
@@ -216,6 +222,7 @@ export default function WorkspacePage() {
   }, []);
 
   useEffect(() => {
+    if (isConnectionsOpen || connectorApp !== undefined) return;
     fetch("/api/connections")
       .then((res) => res.json())
       .then((data) => {
@@ -223,7 +230,12 @@ export default function WorkspacePage() {
         setGitHubConnected(gh?.connected === true);
       })
       .catch(() => {});
-  }, [isConnectionsOpen]);
+  }, [isConnectionsOpen, connectorApp]);
+
+  useEffect(() => {
+    const dialog = connectorDialog.current;
+    if (connectorApp !== undefined && dialog && !dialog.open) dialog.showModal();
+  }, [connectorApp]);
 
   const isNearBottomRef = useRef<boolean>(true);
   const prevMessagesLengthRef = useRef(messages.length);
@@ -452,9 +464,8 @@ export default function WorkspacePage() {
     }
   };
 
-  const openAppConnection = (appName: string) => {
-    setSelectedInitialApp(appName);
-    setIsConnectionsOpen(true);
+  const openAppConnection = (appName: ChatConnector | null) => {
+    setConnectorApp(appName);
   };
 
   return (
@@ -661,7 +672,6 @@ export default function WorkspacePage() {
 
             <button
               onClick={() => {
-                setSelectedInitialApp(null);
                 setIsConnectionsOpen(true);
               }}
               type="button"
@@ -870,7 +880,8 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("slack")}
                         type="button"
-                        className="hover:scale-110 transition-transform shrink-0"
+                        aria-haspopup="dialog"
+                        className={appShortcutClass}
                         title="Slack"
                       >
                         <SlackIcon className="w-4 h-4" />
@@ -878,7 +889,8 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("gmail")}
                         type="button"
-                        className="hover:scale-110 transition-transform shrink-0"
+                        aria-haspopup="dialog"
+                        className={appShortcutClass}
                         title="Gmail"
                       >
                         <GmailIcon className="w-4 h-4" />
@@ -886,15 +898,17 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("google_calendar")}
                         type="button"
-                        className="hover:scale-110 transition-transform shrink-0"
+                        aria-haspopup="dialog"
+                        className={appShortcutClass}
                         title="Google Calendar"
                       >
                         <GoogleCalendarIcon className="w-4 h-4" />
                       </button>
                       <button
-                        onClick={() => openAppConnection("outlook")}
+                        onClick={() => openAppConnection("outlook_calendar")}
                         type="button"
-                        className="hover:scale-110 transition-transform shrink-0"
+                        aria-haspopup="dialog"
+                        className={appShortcutClass}
                         title="Outlook Calendar"
                       >
                         <OutlookCalendarIcon className="w-4 h-4" />
@@ -902,7 +916,8 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("google_drive")}
                         type="button"
-                        className="hover:scale-110 transition-transform shrink-0"
+                        aria-haspopup="dialog"
+                        className={appShortcutClass}
                         title="Google Drive"
                       >
                         <GoogleDriveIcon className="w-4 h-4" />
@@ -910,7 +925,8 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("teams")}
                         type="button"
-                        className="hover:scale-110 transition-transform shrink-0"
+                        aria-haspopup="dialog"
+                        className={appShortcutClass}
                         title="Microsoft Teams"
                       >
                         <TeamsIcon className="w-4 h-4" />
@@ -918,7 +934,8 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("outlook")}
                         type="button"
-                        className="hover:scale-110 transition-transform shrink-0"
+                        aria-haspopup="dialog"
+                        className={appShortcutClass}
                         title="Outlook"
                       >
                         <OutlookIcon className="w-4 h-4" />
@@ -926,7 +943,8 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("sharepoint")}
                         type="button"
-                        className="hover:scale-110 transition-transform shrink-0"
+                        aria-haspopup="dialog"
+                        className={appShortcutClass}
                         title="SharePoint & OneDrive"
                       >
                         <SharePointIcon className="w-4 h-4" />
@@ -934,7 +952,8 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("asana")}
                         type="button"
-                        className="hover:scale-110 transition-transform shrink-0"
+                        aria-haspopup="dialog"
+                        className={appShortcutClass}
                         title="Asana"
                       >
                         <AsanaIcon className="w-4 h-4" />
@@ -942,7 +961,8 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("box")}
                         type="button"
-                        className="hover:scale-110 transition-transform shrink-0"
+                        aria-haspopup="dialog"
+                        className={appShortcutClass}
                         title="Box"
                       >
                         <BoxIcon className="w-4 h-4" />
@@ -950,7 +970,8 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("github")}
                         type="button"
-                        className="relative text-white hover:scale-110 transition-transform shrink-0"
+                        aria-haspopup="dialog"
+                        className={appShortcutClass}
                         title={gitHubConnected ? "GitHub (connected)" : "GitHub"}
                       >
                         <GitHubIcon className="w-4 h-4" />
@@ -961,7 +982,8 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("linear")}
                         type="button"
-                        className="hover:scale-110 transition-transform shrink-0"
+                        aria-haspopup="dialog"
+                        className={appShortcutClass}
                         title="Linear"
                       >
                         <LinearIcon className="w-4 h-4" />
@@ -969,7 +991,8 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("notion")}
                         type="button"
-                        className="hover:scale-110 transition-transform shrink-0"
+                        aria-haspopup="dialog"
+                        className={appShortcutClass}
                         title="Notion"
                       >
                         <NotionIcon className="w-4 h-4" />
@@ -977,7 +1000,8 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("salesforce")}
                         type="button"
-                        className="hover:scale-110 transition-transform shrink-0"
+                        aria-haspopup="dialog"
+                        className={appShortcutClass}
                         title="Salesforce"
                       >
                         <SalesforceIcon className="w-4 h-4" />
@@ -1175,7 +1199,8 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("github")}
                         type="button"
-                        className="relative text-white hover:scale-110 transition-transform shrink-0"
+                        aria-haspopup="dialog"
+                        className={appShortcutClass}
                         title={gitHubConnected ? "GitHub (connected)" : "GitHub"}
                       >
                         <GitHubIcon className="w-3.5 h-3.5" />
@@ -1186,7 +1211,8 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("slack")}
                         type="button"
-                        className="hover:scale-110 transition-transform shrink-0"
+                        aria-haspopup="dialog"
+                        className={appShortcutClass}
                         title="Slack"
                       >
                         <SlackIcon className="w-3.5 h-3.5" />
@@ -1194,7 +1220,8 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("linear")}
                         type="button"
-                        className="hover:scale-110 transition-transform shrink-0"
+                        aria-haspopup="dialog"
+                        className={appShortcutClass}
                         title="Linear"
                       >
                         <LinearIcon className="w-3.5 h-3.5" />
@@ -1202,17 +1229,16 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("google_drive")}
                         type="button"
-                        className="hover:scale-110 transition-transform shrink-0"
+                        aria-haspopup="dialog"
+                        className={appShortcutClass}
                         title="Google Drive"
                       >
                         <GoogleDriveIcon className="w-3.5 h-3.5" />
                       </button>
                       <button
-                        onClick={() => {
-                          setSelectedInitialApp(null);
-                          setIsConnectionsOpen(true);
-                        }}
+                        onClick={() => openAppConnection(null)}
                         type="button"
+                        aria-haspopup="dialog"
                         className="text-blue-400 text-[11px] hover:underline ml-2 shrink-0"
                       >
                         All apps...
@@ -1229,11 +1255,20 @@ export default function WorkspacePage() {
       {/* =========================================================================
           CONNECTIONS SETTINGS MODAL
       ========================================================================= */}
-      <ConnectionsModal
-        isOpen={isConnectionsOpen}
-        onClose={() => setIsConnectionsOpen(false)}
-        initialApp={selectedInitialApp}
-      />
+      <ConnectionsModal isOpen={isConnectionsOpen} onClose={() => setIsConnectionsOpen(false)} />
+      <dialog
+        ref={connectorDialog}
+        aria-label="Orba Connectors"
+        onClose={() => setConnectorApp(undefined)}
+        className="m-auto max-h-[85dvh] w-[calc(100%-1.5rem)] max-w-4xl overflow-y-auto rounded-2xl border border-[#303033] bg-[#111112] text-zinc-100 backdrop:bg-black/65"
+      >
+        {connectorApp !== undefined && (
+          <ConnectorDirectory
+            {...(connectorApp ? { initialApp: chatApps[connectorApp] } : {})}
+            onClose={() => connectorDialog.current?.close()}
+          />
+        )}
+      </dialog>
 
       {/* =========================================================================
           WORKFORCE HELP & SHORTCUTS MODAL

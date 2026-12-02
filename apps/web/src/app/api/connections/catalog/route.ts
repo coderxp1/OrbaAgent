@@ -4,6 +4,7 @@ import {
   appDescriptions,
   featuredApps,
   popularCategories,
+  previewApps,
   readCapabilities,
 } from "@/lib/connector-directory";
 import { connectorUsage } from "@/lib/connector-usage";
@@ -19,6 +20,7 @@ export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const search = (params.get("q") || "").trim().toLowerCase().slice(0, 120);
   const category = params.get("category") || "";
+  const slug = params.get("slug") || "";
   const connectedOnly = params.get("view") === "connected";
   const page = Number(params.get("page") || 1);
   if (!Number.isSafeInteger(page) || page < 1 || page > 1000)
@@ -27,15 +29,21 @@ export async function GET(request: Request) {
   try {
     const client = composioClient();
     const service = managedApps();
-    if (!client || !service)
-      return Response.json(
-        { error: "Connector catalog is unavailable." },
-        { status: 503, headers },
-      );
     const [snapshot, accounts, usage] = await Promise.all([
-      composioCatalog(client),
-      service.accounts(identity),
-      connectorUsage(connectorOwner(identity)).catch(() => null),
+      client
+        ? composioCatalog(client)
+        : {
+            items: previewApps.map(({ slug, name }) => ({
+              slug,
+              name,
+              description: "",
+              categories: [],
+              managedOAuth: false,
+              logo: undefined,
+            })),
+          },
+      service?.accounts(identity) ?? [],
+      service ? connectorUsage(connectorOwner(identity)).catch(() => null) : null,
     ]);
     const categories = new Map(
       snapshot.items.flatMap((item) => item.categories.map(({ id, name }) => [id, name] as const)),
@@ -44,9 +52,9 @@ export async function GET(request: Request) {
     const bySlug = new Map(snapshot.items.map((item) => [item.slug, item]));
     const present = (toolkit: (typeof snapshot.items)[number]) => {
       const app = appIdForToolkit(toolkit.slug);
-      const connectable = Boolean(app && service.canConnect(identity, app, toolkit.managedOAuth));
+      const connectable = Boolean(app && service?.canConnect(identity, app, toolkit.managedOAuth));
       const connected = Boolean(app && accountApps.has(app));
-      const operation = app && service.approvedOperation(app);
+      const operation = app && service?.approvedOperation(app);
       return {
         slug: toolkit.slug,
         name: toolkit.name,
@@ -81,9 +89,11 @@ export async function GET(request: Request) {
             ({ id, name }) =>
               id === category || (popular && name.toLowerCase().includes(popular.toLowerCase())),
           )) &&
-        [item.name, item.slug, item.description].some((value) =>
-          value.toLowerCase().includes(search),
-        ),
+        (slug
+          ? item.slug === slug
+          : [item.name, item.slug, item.description].some((value) =>
+              value.toLowerCase().includes(search),
+            )),
     );
     const perPage = 36;
     return Response.json(
@@ -99,7 +109,6 @@ export async function GET(request: Request) {
         usage,
         page,
         pages: Math.ceil(filtered.length / perPage),
-        syncedAt: new Date(snapshot.syncedAt).toISOString(),
       },
       { headers },
     );

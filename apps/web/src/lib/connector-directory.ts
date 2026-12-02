@@ -10,8 +10,19 @@ export const featuredApps = [
 ] as const;
 
 export const popularCategories = {
-  Productivity: ["notion", "slack", "googlecalendar", "gmail", "googledrive"],
-  Development: ["github"],
+  Productivity: [
+    "notion",
+    "slack",
+    "googlecalendar",
+    "gmail",
+    "googledrive",
+    "outlook",
+    "microsoft_teams",
+    "share_point",
+    "asana",
+    "box",
+  ],
+  Development: ["github", "linear"],
   "Social media": ["instagram", "facebook", "linkedin", "youtube", "discord"],
   Business: ["shopify", "salesforce", "heygen"],
 } as const;
@@ -25,7 +36,38 @@ export const appDescriptions: Record<string, string> = {
   googledrive: "Browse files and documents.",
   shopify: "Connect your store and commerce data.",
   instagram: "Connect your Instagram business account.",
+  outlook: "Work with Outlook mail and calendars.",
+  microsoft_teams: "Find conversations in Microsoft Teams.",
+  share_point: "Find files and sites in your workspace.",
+  asana: "Find projects and tasks.",
+  box: "Find shared files.",
+  linear: "Find issues and projects.",
+  salesforce: "Find records in your workspace.",
 };
+
+export const chatApps = {
+  slack: { slug: "slack", name: "Slack" },
+  gmail: { slug: "gmail", name: "Gmail" },
+  google_calendar: { slug: "googlecalendar", name: "Google Calendar" },
+  outlook_calendar: { slug: "outlook", name: "Outlook Calendar" },
+  google_drive: { slug: "googledrive", name: "Google Drive" },
+  teams: { slug: "microsoft_teams", name: "Microsoft Teams" },
+  outlook: { slug: "outlook", name: "Outlook" },
+  sharepoint: { slug: "share_point", name: "SharePoint & OneDrive" },
+  asana: { slug: "asana", name: "Asana" },
+  box: { slug: "box", name: "Box" },
+  github: { slug: "github", name: "GitHub" },
+  linear: { slug: "linear", name: "Linear" },
+  notion: { slug: "notion", name: "Notion" },
+  salesforce: { slug: "salesforce", name: "Salesforce" },
+} as const;
+
+export type ChatConnector = keyof typeof chatApps;
+export const previewApps = [
+  ...Object.values(chatApps).filter(({ name }) => name !== "Outlook Calendar"),
+  { slug: "shopify", name: "Shopify" },
+  { slug: "instagram", name: "Instagram" },
+];
 
 export const readCapabilities: Record<string, string> = {
   GITHUB_LIST_REPOSITORIES_FOR_THE_AUTHENTICATED_USER: "List repositories you can access",
