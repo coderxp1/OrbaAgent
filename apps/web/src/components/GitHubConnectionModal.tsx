@@ -189,7 +189,7 @@ export function GitHubConnectionModal({
         {/* Top Connecting Logos (Orba Mascot <-> GitHub) */}
         <div className="flex items-center justify-center gap-3.5 mb-5 mt-1">
           <div className="w-12 h-12 rounded-xl bg-[#222222] border border-[#333] flex items-center justify-center shadow-md">
-            <img src="/orba-mascot.svg" alt="OrbaAgent" className="w-7 h-7" />
+            <img src="/brand/orba-mark-512.png" alt="OrbaAgent" className="w-7 h-7" />
           </div>
 
           <div className="text-zinc-500 font-mono text-base select-none">⇄</div>

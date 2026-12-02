@@ -757,7 +757,7 @@ export default function WorkspacePage() {
             <Menu className="w-5 h-5" />
           </button>
           <div className="flex items-center gap-2">
-            <img src="/orba-mascot.svg" alt="OrbaAgent" className="w-5 h-5" />
+            <img src="/brand/orba-mark-512.png" alt="OrbaAgent" className="w-5 h-5" />
             <span className="font-bold text-sm text-white tracking-tight">OrbaAgent</span>
           </div>
           <button
@@ -781,7 +781,7 @@ export default function WorkspacePage() {
               <div className="mb-6 relative">
                 <div className="w-16 h-16 rounded-full bg-white flex items-center justify-center shadow-2xl shadow-white/10 ring-1 ring-white/20">
                   <img
-                    src="/orba-mascot.svg"
+                    src="/brand/orba-mark-512.png"
                     alt="OrbaAgent Mascot"
                     className="w-12 h-12 object-contain"
                   />

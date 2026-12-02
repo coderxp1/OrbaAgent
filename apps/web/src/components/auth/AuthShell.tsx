@@ -29,7 +29,7 @@ export function AuthShell({
           <Link href="/" className="flex items-center gap-3 group">
             <div className="relative h-9 w-9 overflow-hidden rounded-full bg-white p-0.5 shadow-md shadow-white/10 group-hover:scale-105 transition-transform">
               <Image
-                src="/orba-mascot.svg"
+                src="/brand/orba-mark-512.png"
                 alt="OrbaAgent Mascot"
                 width={36}
                 height={36}

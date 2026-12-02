@@ -218,7 +218,7 @@ export function MessageItem({
       {/* Orba Mascot Avatar */}
       <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 ring-1 ring-white/15 p-1.5 shadow-sm mt-0.5">
         <img
-          src="/orba-mascot.svg"
+          src="/brand/orba-mark-512.png"
           alt="OrbaAgent Mascot"
           className="h-full w-full object-contain"
         />
