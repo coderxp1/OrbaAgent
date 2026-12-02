@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your account | Orba</title>
+<meta name="description" content="Manage your Orba account.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#131313">
+<link rel="canonical" href="https://orbaagent.dev/account">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Orba">
+<meta property="og:title" content="Your account | Orba">
+<meta property="og:description" content="Manage your Orba account.">
+<meta property="og:url" content="https://orbaagent.dev/account">
+<meta property="og:image" content="https://orbaagent.dev/assets/img/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/img/favicon.ico" sizes="any">
+<link rel="icon" href="assets/img/orba-mark-64.png" type="image/png">
+<link rel="apple-touch-icon" href="assets/img/orba-mark-180.png">
+<link rel="stylesheet" href="assets/css/styles.css">
+<script src="assets/js/config.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" defer></script>
+<script src="assets/js/auth.js" defer></script>
+<script src="assets/js/main.js" defer></script>
+</head>
+<body data-page="account">
+<a class="skip" href="#main">Skip to content</a>
+<header class="hdr">
+  <div class="wrap hdr-in">
+    <a class="logo" href="index.html" aria-label="Orba home"><img src="assets/img/orba-logo.png" width="80" height="28" alt="Orba"></a>
+    <button class="menu-btn" type="button" aria-label="Menu" aria-expanded="false" aria-controls="site-nav"><span></span></button>
+    <nav class="nav" id="site-nav" aria-label="Main"><a href="index.html">Product</a><a href="pricing.html">Pricing</a><a href="download.html">Download</a><a href="about.html">About</a></nav>
+    <div class="hdr-cta">
+      <a class="btn btn-text" href="login.html" data-auth="signin">Sign in</a>
+      <a class="btn btn-primary" href="download.html?start=1">Download</a>
+    </div>
+  </div>
+</header>
+<main id="main">
+<section class="sec" style="padding-top:72px"><div class="wrap acct">
+  <div class="form-msg" role="alert" aria-live="polite"></div>
+  <p class="kicker">Your account</p>
+  <div class="profile"><div class="ph" data-u="avatar"></div><div><h1 class="h2" style="font-size:32px" data-u="name"><span class="skeleton">Loading name</span></h1><p class="muted" style="margin:4px 0 0" data-u="email"><span class="skeleton">loading@email.com</span></p></div></div>
+  <dl class="kv">
+    <dt>Plan</dt><dd data-u="plan" class="skeleton">Starter</dd>
+    <dt>Signed in with</dt><dd data-u="provider" class="skeleton">Google</dd>
+    <dt>Member since</dt><dd data-u="created" class="skeleton">January 1, 2026</dd>
+  </dl>
+  <div class="acct-actions">
+    <a class="btn btn-primary" href="download.html?start=1"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M3 5.1 10.4 4v7.1H3V5.1Zm0 13.8 7.4 1.1v-7.1H3v6Zm8.3 1.2L21 21.5v-8.6h-9.7v7.2Zm0-16.2v7.2H21V2.5l-9.7 1.4Z"/></svg>Download Orba Desktop</a>
+    <a class="btn btn-secondary" data-app-link hidden href="#">Open web app</a>
+    <a class="btn btn-secondary" href="pricing.html">Upgrade plan</a>
+    <button class="btn btn-text" type="button" data-signout>Sign out</button>
+  </div>
+</div></section>
+</main>
+<footer class="ftr">
+  <div class="wrap">
+    <div class="ftr-grid">
+      <div class="ftr-brand"><a href="index.html" aria-label="Orba home"><img src="assets/img/orba-logo.png" width="80" height="28" alt="Orba"></a><p>AI teammates that get work done.</p></div>
+      <div><h4>Product</h4><ul><li><a href="index.html">Orba</a></li><li><a href="pricing.html">Pricing</a></li><li><a href="download.html">Download</a></li></ul></div>
+      <div><h4>Company</h4><ul><li><a href="about.html">About us</a></li><li><a href="#" data-contact data-subject="Hello Orba">Contact</a></li></ul></div>
+      <div><h4>Legal</h4><ul><li><a href="terms.html">Terms &amp; Conditions</a></li><li><a href="privacy.html">Privacy Policy</a></li></ul></div>
+      <div><h4>Account</h4><ul><li><a href="login.html">Sign in</a></li><li><a href="signup.html">Create account</a></li></ul></div>
+    </div>
+    <div class="ftr-base"><span>&copy; <span data-year>2026</span> Orba. All rights reserved.</span><span>orbaagent.dev</span></div>
+  </div>
+</footer>
+</body>
+</html>
