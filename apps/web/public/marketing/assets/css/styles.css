@@ -456,7 +456,19 @@ h1,h2,h3{margin:0;font-weight:500;letter-spacing:-.03em}
   .vgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .p-head .bot{width:22px;height:22px}
-.p-head b,.p-head .muted{white-space:nowrap}
+.p-head b,.p-head .status.rec{white-space:nowrap}
+@media (max-width: 600px) {
+  .p-head:has(> .status.rec) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 2px 8px;
+  }
+  .p-head:has(> .status.rec) b { white-space: normal; }
+  .p-head:has(> .status.rec) .muted { grid-area: 2 / 2 / 3 / -1; }
+  .p-head > .status.rec { grid-area: 1 / 3; }
+  .rec-frame > :first-child { flex-wrap: wrap; justify-content: space-between; gap: 6px 8px; }
+  .rec-frame .sel { flex-wrap: wrap; gap: 6px; margin-left: 0; }
+}
 /* ---------- about: intro, mission, founder ---------- */
 .eyebrow{font-size:14px;font-weight:600;color:var(--fg);margin:0 0 10px}
 .prose .ab-title{font-size:clamp(30px,4vw,44px);line-height:1.1;margin:0 0 20px;letter-spacing:-.03em}
