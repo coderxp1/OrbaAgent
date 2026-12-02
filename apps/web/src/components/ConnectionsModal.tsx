@@ -497,7 +497,7 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
                 }`}
               >
                 <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                <span>OrbaAgent AI</span>
+                <span>Orba AI</span>
               </button>
 
               <button
@@ -548,13 +548,13 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
                 }`}
               >
                 <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                <span>OrbaAgent MCP</span>
+                <span>Orba MCP</span>
               </button>
             </div>
           </div>
 
           <div className="pt-3 border-t border-zinc-800/60 text-[11px] text-zinc-500">
-            OrbaAgent v0.1.0 • Phase 1
+            Orba v0.1.0 • Phase 1
           </div>
         </div>
 
@@ -598,7 +598,7 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
                     <div>
                       <h3 className="text-xl font-bold text-white">{selectedApp.name}</h3>
                       <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400">
-                        <ShieldCheck className="w-3 h-3 text-emerald-400" /> OrbaAgent Verified AI
+                        <ShieldCheck className="w-3 h-3 text-emerald-400" /> Orba Verified AI
                         Connector
                       </span>
                     </div>
@@ -697,18 +697,16 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
             <div className="flex-1 p-4 sm:p-8 overflow-y-auto min-w-0">
               <h2 className="text-2xl font-bold text-white mb-2">Connections</h2>
               <p className="text-xs text-zinc-400 max-w-2xl leading-relaxed mb-4">
-                Connect apps to use in OrbaAgent. Let OrbaAgent and OrbaAgent AI search, sync, and
-                take actions across your workspace tools.{" "}
-                <span className="text-blue-400 hover:underline cursor-pointer">Learn more</span>
+                Connect an account to read its workspace content in Orba.
               </p>
 
               <div className="text-xs text-zinc-400 mb-6 flex items-center gap-1.5">
-                <span>Use OrbaAgent in ChatGPT, Claude, and Cursor:</span>
+                <span>Configure Orba for an MCP client.</span>
                 <span
                   onClick={() => setActiveNav("mcp")}
                   className="text-blue-400 hover:underline cursor-pointer flex items-center gap-1"
                 >
-                  OrbaAgent MCP <ArrowRight className="w-3 h-3" />
+                  Orba MCP <ArrowRight className="w-3 h-3" />
                 </span>
               </div>
 

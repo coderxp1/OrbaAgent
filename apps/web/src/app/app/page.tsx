@@ -93,7 +93,6 @@ export default function WorkspacePage() {
 
   // GitHub connection states
   const [gitHubConnected, setGitHubConnected] = useState<boolean>(false);
-  const [gitHubAccount, setGitHubAccount] = useState<string | undefined>();
 
   // Modals state
   const [isHelpOpen, setIsHelpOpen] = useState<boolean>(false);
@@ -209,13 +208,10 @@ export default function WorkspacePage() {
       .then((res) => res.json())
       .then((data) => {
         const gh = data.integrations?.find((i: { name: string }) => i.name === "github");
-        if (gh?.connected) {
-          setGitHubConnected(true);
-          setGitHubAccount(gh.accountName);
-        }
+        setGitHubConnected(gh?.connected === true);
       })
       .catch(() => {});
-  }, []);
+  }, [isConnectionsOpen]);
 
   const isNearBottomRef = useRef<boolean>(true);
   const prevMessagesLengthRef = useRef(messages.length);
@@ -940,11 +936,7 @@ export default function WorkspacePage() {
                         onClick={() => openAppConnection("github")}
                         type="button"
                         className="relative text-white hover:scale-110 transition-transform shrink-0"
-                        title={
-                          gitHubConnected
-                            ? `GitHub (Connected as @${gitHubAccount || "user"})`
-                            : "GitHub"
-                        }
+                        title={gitHubConnected ? "GitHub (connected)" : "GitHub"}
                       >
                         <GitHubIcon className="w-4 h-4" />
                         {gitHubConnected && (
@@ -1169,11 +1161,7 @@ export default function WorkspacePage() {
                         onClick={() => openAppConnection("github")}
                         type="button"
                         className="relative text-white hover:scale-110 transition-transform shrink-0"
-                        title={
-                          gitHubConnected
-                            ? `GitHub (Connected as @${gitHubAccount || "user"})`
-                            : "GitHub"
-                        }
+                        title={gitHubConnected ? "GitHub (connected)" : "GitHub"}
                       >
                         <GitHubIcon className="w-3.5 h-3.5" />
                         {gitHubConnected && (
