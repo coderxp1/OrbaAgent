@@ -555,7 +555,7 @@ Use 'artifact_list' to discover available workspace artifacts and display them w
       systemGuidance: `[Intent Router: Detected Media Capability Inquiry]
 The user is asking about your image or video generation capabilities.
 Derive your response truthfully and conversationally from the LIVE RUNTIME CAPABILITY MANIFEST above.
-If the capability is AVAILABLE, explain clearly that you can generate high-quality AI images and AI videos, and invite the user to describe what they would like you to generate (e.g., "Generate an image of a black obsidian sphere" or "Create a two-second video of an ocean wave").
+Report image and video generation independently. For a capability that is AVAILABLE, invite the user to describe what they want to generate. If it is unavailable, state that clearly.
 Do NOT execute any tools or task plans for this capability inquiry.`,
     };
   }

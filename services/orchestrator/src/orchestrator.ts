@@ -223,6 +223,13 @@ Orba is a professional conversational AI assistant first.
     if (intentResult.systemGuidance) {
       systemContext += `\n\n${intentResult.systemGuidance}`;
     }
+    if (intentResult.requiresLiveMedia && rawRequest.trace.entitlements) {
+      const { features } = rawRequest.trace.entitlements;
+      if (!features.includes("media.image.generate"))
+        systemContext += "\nImage generation is unavailable to this account.";
+      if (!features.includes("media.video.generate"))
+        systemContext += "\nVideo generation is unavailable to this account.";
+    }
 
     // Pre-extract document contents for immediate understanding
     if (rawRequest.attachments && rawRequest.attachments.length > 0) {
