@@ -110,7 +110,14 @@ export default function ConnectorDirectory({
   const [loadError, setLoadError] = useState(false);
   const [actionError, setActionError] = useState("");
   const [refresh, setRefresh] = useState(0);
-  const details = useRef<HTMLDialogElement>(null);
+  const backToConnectors = useRef<HTMLButtonElement>(null);
+  const detailsTrigger = useRef<HTMLButtonElement>(null);
+  const hasSelection = selected !== null;
+
+  useEffect(() => {
+    if (hasSelection) backToConnectors.current?.focus();
+    else detailsTrigger.current?.focus();
+  }, [hasSelection]);
 
   useEffect(() => {
     const reload = () => setRefresh((current) => current + 1);
@@ -171,11 +178,11 @@ export default function ConnectorDirectory({
     };
   }, [query, category, page, refresh, connectedOnly, initialSlug]);
 
-  function open(item: Connector) {
+  function open(item: Connector, trigger: HTMLButtonElement) {
+    detailsTrigger.current = trigger;
     setSelected(item);
     setActionError("");
     setConfirmDisconnect(false);
-    details.current?.showModal();
   }
 
   async function changeConnection(action: Action) {
@@ -249,7 +256,7 @@ export default function ConnectorDirectory({
         )}
         <button
           type="button"
-          onClick={() => open(item)}
+          onClick={(event) => open(item, event.currentTarget)}
           aria-label={`${item.connected ? "Manage" : item.connectable ? "Connect" : "View"} ${item.name}`}
           className={`${primary} mt-auto w-full`}
         >
@@ -264,7 +271,7 @@ export default function ConnectorDirectory({
       aria-label="Orba Connectors"
       className={`${onClose ? "" : "min-h-screen"} bg-[#111112] px-4 pb-12 text-zinc-100 sm:px-6`}
     >
-      <div className="mx-auto max-w-[48rem]">
+      <div className="mx-auto max-w-[48rem]" hidden={hasSelection}>
         <header className="flex items-center justify-between gap-4 py-4">
           {onClose ? (
             <img
@@ -491,14 +498,29 @@ export default function ConnectorDirectory({
         </a>
       </div>
 
-      <dialog
-        ref={details}
-        aria-labelledby="connector-title"
-        onClose={() => setSelected(null)}
-        className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-[#343437] bg-[#19191b] p-5 text-zinc-100 backdrop:bg-black/70"
-      >
-        {selected && (
-          <>
+      {selected && (
+        <article aria-labelledby="connector-title" className="mx-auto max-w-[48rem] py-5">
+          <div className="mb-4 flex items-center justify-between gap-3">
+            <button
+              ref={backToConnectors}
+              type="button"
+              onClick={() => setSelected(null)}
+              className="inline-flex items-center gap-2 rounded-lg px-2 py-1 text-sm text-zinc-300 hover:bg-zinc-800"
+            >
+              <ArrowLeft aria-hidden="true" size={16} /> Back to Connectors
+            </button>
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close Connectors"
+                className="rounded-lg p-2 hover:bg-zinc-800"
+              >
+                <X aria-hidden="true" size={18} />
+              </button>
+            )}
+          </div>
+          <div className="rounded-2xl border border-[#343437] bg-[#19191b] p-5">
             <header className="flex items-center justify-between gap-3">
               <span className="flex items-center gap-2">
                 <AppLogo key={selected.slug} item={selected} />
@@ -506,14 +528,6 @@ export default function ConnectorDirectory({
                   {selected.name}
                 </h2>
               </span>
-              <button
-                type="button"
-                className="rounded-lg p-2 hover:bg-zinc-800"
-                aria-label="Close connector details"
-                onClick={() => details.current?.close()}
-              >
-                <X aria-hidden="true" size={18} />
-              </button>
             </header>
             <p className="mt-3 text-sm text-zinc-300">{selected.description}</p>
             <dl className="mt-4 space-y-3 rounded-xl border border-[#303033] p-3 text-sm">
@@ -522,7 +536,7 @@ export default function ConnectorDirectory({
                 <dd className="mt-1 text-zinc-300">
                   {selected.connectable || selected.connected
                     ? status(selected)
-                    : "Listed for discovery. Setup and validation are pending."}
+                    : `${selected.name} connections aren’t enabled in this workspace yet.`}
                 </dd>
               </div>
               {selected.capability && (
@@ -603,9 +617,9 @@ export default function ConnectorDirectory({
                 </button>
               ) : null}
             </div>
-          </>
-        )}
-      </dialog>
+          </div>
+        </article>
+      )}
     </section>
   );
 }

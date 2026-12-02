@@ -32,7 +32,7 @@ import {
   X,
 } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AccountUsageCard } from "../../components/AccountUsageCard";
 import { AgentsModal } from "../../components/AgentsModal";
 import {
@@ -232,7 +232,7 @@ export default function WorkspacePage() {
       .catch(() => {});
   }, [isConnectionsOpen, connectorApp]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = connectorDialog.current;
     if (connectorApp !== undefined && dialog && !dialog.open) dialog.showModal();
   }, [connectorApp]);
@@ -1274,19 +1274,21 @@ export default function WorkspacePage() {
           CONNECTIONS SETTINGS MODAL
       ========================================================================= */}
       <ConnectionsModal isOpen={isConnectionsOpen} onClose={() => setIsConnectionsOpen(false)} />
-      <dialog
-        ref={connectorDialog}
-        aria-label="Orba Connectors"
-        onClose={() => setConnectorApp(undefined)}
-        className="m-auto max-h-[85dvh] w-[calc(100%-1.5rem)] max-w-4xl overflow-y-auto rounded-2xl border border-[#303033] bg-[#111112] text-zinc-100 backdrop:bg-black/65"
-      >
-        {connectorApp !== undefined && (
+      {connectorApp !== undefined && (
+        <dialog
+          ref={connectorDialog}
+          aria-label="Orba Connectors"
+          onClose={(event) => {
+            if (!event.currentTarget.open) setConnectorApp(undefined);
+          }}
+          className="m-auto max-h-[85dvh] min-h-40 w-[calc(100%-1.5rem)] max-w-4xl overflow-y-auto rounded-2xl border border-[#303033] bg-[#111112] text-zinc-100 backdrop:bg-black/30"
+        >
           <ConnectorDirectory
             {...(connectorApp ? { initialApp: chatApps[connectorApp] } : {})}
             onClose={() => connectorDialog.current?.close()}
           />
-        )}
-      </dialog>
+        </dialog>
+      )}
 
       {/* =========================================================================
           WORKFORCE HELP & SHORTCUTS MODAL
