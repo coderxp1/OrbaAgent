@@ -9,7 +9,7 @@ import {
   rejectUntrustedOrigin,
   requireClient,
 } from "@/lib/auth/flows";
-import { emailIsVerified } from "@/lib/supabase/identity";
+import { allowsPrivateStageAccount, emailIsVerified } from "@/lib/supabase/identity";
 import { nextCookieJar } from "@/lib/supabase/server";
 
 /** E-mail + password sign-in. Sets HttpOnly session cookies on success. */
@@ -37,6 +37,14 @@ export async function POST(request: Request) {
       });
     if (error || !data.user)
       return jsonError(401, "INVALID_CREDENTIALS", "E-mail or password is incorrect.");
+    if (!allowsPrivateStageAccount(data.user.id)) {
+      await client.auth.signOut({ scope: "local" });
+      return jsonError(
+        403,
+        "PRIVATE_PILOT",
+        "This staging site is reserved for the pilot account.",
+      );
+    }
     if (!emailIsVerified(data.user)) {
       await client.auth.signOut({ scope: "local" });
       return jsonError(403, "EMAIL_NOT_VERIFIED", "Verify your e-mail address before signing in.", {

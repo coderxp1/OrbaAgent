@@ -50,6 +50,11 @@ export function emailIsVerified(user: User): boolean {
   );
 }
 
+export function allowsPrivateStageAccount(userId: string): boolean {
+  const pilotUser = process.env.ORBA_PRIVATE_STAGE_USER_ID;
+  return pilotUser === undefined || userId === pilotUser;
+}
+
 export async function loadAccount(client: SupabaseClient, user: User): Promise<SupabaseAccount> {
   const [{ data: profile }, { data: ent }] = await Promise.all([
     client
@@ -113,7 +118,7 @@ export async function currentAccount(jar: CookieJar): Promise<SupabaseAccount | 
     data: { user },
     error,
   } = await client.auth.getUser();
-  if (error || !user) return null;
+  if (error || !user || !allowsPrivateStageAccount(user.id)) return null;
   return loadAccount(client, user);
 }
 

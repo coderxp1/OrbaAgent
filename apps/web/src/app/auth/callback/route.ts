@@ -1,5 +1,5 @@
 import { absoluteUrl, requireClient, safeNextPath } from "@/lib/auth/flows";
-import { emailIsVerified } from "@/lib/supabase/identity";
+import { allowsPrivateStageAccount, emailIsVerified } from "@/lib/supabase/identity";
 import { nextCookieJar } from "@/lib/supabase/server";
 
 /**
@@ -22,6 +22,10 @@ export async function GET(request: Request) {
     const { data, error } = await client.auth.exchangeCodeForSession(code);
     if (error || !data.user)
       return Response.redirect(absoluteUrl("/login?error=oauth_exchange"), 303);
+    if (!allowsPrivateStageAccount(data.user.id)) {
+      await client.auth.signOut({ scope: "local" });
+      return Response.redirect(absoluteUrl("/login?error=private_pilot"), 303);
+    }
     if (!emailIsVerified(data.user)) {
       const email = data.user.email ?? "";
       await client.auth.signOut({ scope: "local" });

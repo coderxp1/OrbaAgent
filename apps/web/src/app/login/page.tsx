@@ -17,6 +17,7 @@ const ERROR_TEXT: Record<string, string> = {
   oauth_denied: "The sign-in was cancelled at the provider.",
   oauth_code: "The provider did not return a sign-in code. Please try again.",
   oauth_exchange: "The sign-in could not be completed. Please try again.",
+  private_pilot: "This staging site is reserved for the pilot account.",
   oauth_start: "The provider sign-in could not be started.",
   link_expired: "That link has expired. Request a new one below.",
   link_invalid: "That link is not valid.",
