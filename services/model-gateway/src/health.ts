@@ -150,7 +150,7 @@ export class ModelHealthTracker {
 
 /**
  * Returns provider configuration/authentication status and eligible model counts without exposing secrets.
- * Performs lightweight auth checks against provider /models endpoint where available.
+ * Probes provider endpoints that require authentication.
  */
 export async function getProvidersAuthStatus(): Promise<{
   langdockConfigured: boolean;
@@ -172,20 +172,22 @@ export async function getProvidersAuthStatus(): Promise<{
     (m) => m.enabled && m.provider === "openrouter",
   ).length;
 
-  async function check(baseUrl: string, key: string): Promise<"PASS" | "FAIL" | "UNKNOWN"> {
+  async function check(url: string, key: string): Promise<"PASS" | "FAIL" | "UNKNOWN"> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3000);
-      const res = await fetch(`${baseUrl}/models`, {
+      const res = await fetch(url, {
+        redirect: "error",
         headers: { Authorization: `Bearer ${key}` },
         signal: controller.signal,
       });
-      clearTimeout(timer);
       if (res.status === 200) return "PASS";
       if (res.status === 401 || res.status === 403) return "FAIL";
       return "UNKNOWN";
     } catch {
       return "UNKNOWN";
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -196,9 +198,11 @@ export async function getProvidersAuthStatus(): Promise<{
   const openrouterBase = process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1";
 
   const [langdockAuth, openrouterAuth] = await Promise.all([
-    langdockConfigured ? check(langdockBase, langdockKey) : Promise.resolve("UNKNOWN" as const),
+    langdockConfigured
+      ? check(`${langdockBase.replace(/\/$/, "")}/models`, langdockKey)
+      : Promise.resolve("UNKNOWN" as const),
     openrouterConfigured
-      ? check(openrouterBase, openrouterKey)
+      ? check(`${openrouterBase.replace(/\/$/, "")}/key`, openrouterKey)
       : Promise.resolve("UNKNOWN" as const),
   ]);
 
