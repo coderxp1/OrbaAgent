@@ -20,9 +20,12 @@ export function createMcpToken(scope: { tenantId: string; userId: string }) {
   };
 }
 
-export function mcpTokenScope(credential: string) {
+export function verifyMcpToken(credential: string) {
   const key = signingKey();
-  if (!key || !credential.startsWith(prefix) || credential.length > 4096) return null;
-  const session = verifySessionToken(key, credential.slice(prefix.length));
-  return session ? { tenantId: session.tenantId, userId: session.userId } : null;
+  if (!key || !credential.startsWith(prefix) || credential.length > 4096) return { status: "invalid" } as const;
+  const session = verifySessionToken(key, credential.slice(prefix.length), 0);
+  if (!session) return { status: "invalid" } as const;
+  if (session.expiresAt * 1000 <= Date.now()) return { status: "expired" } as const;
+  const { tenantId, userId } = session;
+  return { status: "valid", scope: { tenantId, userId } } as const;
 }

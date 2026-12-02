@@ -1,5 +1,5 @@
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
-import { mcpTokenScope } from "@/lib/auth/mcp-token";
+import { verifyMcpToken } from "@/lib/auth/mcp-token";
 import { isTrustedOrigin } from "@/lib/auth/session-cookie";
 import { projectView, readProjectsForScope } from "@/lib/projects/http";
 import { readPresentedApiKey } from "@orbaagent/shared";
@@ -23,34 +23,51 @@ const tools = [
   },
 ];
 
+const credentialErrors = {
+  missing: "Supply an Orba access token in the Authorization Bearer header.",
+  malformed: "Supply a single Bearer credential in the Authorization header.",
+  expired: "Create a new Orba MCP access token. The supplied token has expired.",
+  rejected: "Use an Orba access token created on this server.",
+} as const;
+
+function authenticationError(reason: keyof typeof credentialErrors) {
+  const message = credentialErrors[reason];
+  const challenge =
+    reason === "missing"
+      ? "Bearer"
+      : `Bearer error="${reason === "malformed" ? "invalid_request" : "invalid_token"}", error_description="${message}"`;
+  return Response.json(
+    { error: message, reason },
+    { status: 401, headers: { ...headers, "WWW-Authenticate": challenge } },
+  );
+}
+
 async function authenticate(request: Request) {
   if (request.headers.has("origin") && !isTrustedOrigin(request, process.env, true))
     return new Response(null, { status: 403, headers });
   const bearer = readPresentedApiKey(request.headers);
   if (bearer?.startsWith("orba_mcp_")) {
-    const scope = mcpTokenScope(bearer);
+    const result = verifyMcpToken(bearer);
+    if (result.status === "expired") return authenticationError("expired");
+    if (result.status !== "valid") return authenticationError("rejected");
+    const { scope } = result;
     const stageUser = process.env.ORBA_PRIVATE_STAGE_USER_ID;
-    if (
-      scope &&
-      (stageUser === undefined || (scope.tenantId === stageUser && scope.userId === stageUser))
-    )
+    if (stageUser === undefined || (scope.tenantId === stageUser && scope.userId === stageUser))
       return scope;
-    return new Response(null, {
-      status: 401,
-      headers: { ...headers, "WWW-Authenticate": "Bearer" },
-    });
+    return authenticationError("rejected");
   }
+
   const { identity, mode } = await resolveRequestIdentity(request);
   const denied = authorize(identity, mode, request);
-  if (denied) {
-    if (denied.status === 401) denied.headers.set("WWW-Authenticate", "Bearer");
-    return denied;
+  if (denied && denied.status !== 401) return denied;
+  if (denied || !identity.authenticated) {
+    const reason = !request.headers.has("authorization")
+      ? "missing"
+      : !bearer || /[\s,]/.test(bearer)
+        ? "malformed"
+        : "rejected";
+    return authenticationError(reason);
   }
-  if (!identity.authenticated)
-    return new Response(null, {
-      status: 401,
-      headers: { ...headers, "WWW-Authenticate": "Bearer" },
-    });
   return { tenantId: identity.tenantId, userId: identity.userId };
 }
 

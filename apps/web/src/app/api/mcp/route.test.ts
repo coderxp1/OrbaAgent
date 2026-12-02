@@ -64,3 +64,32 @@ it("uses the independent MCP signing key and supports authenticated SSE and JSON
   );
   expect(rejectedScope.status).toBe(401);
 });
+
+it("distinguishes rejected credentials from expired credentials without returning a token", async () => {
+  vi.stubEnv("ORBA_MCP_TOKEN_SECRET", "another-deployment-secret-at-least-32-characters");
+  const foreign = createMcpToken({ tenantId: "test", userId: "test" })!;
+  vi.stubEnv("ORBA_MCP_TOKEN_SECRET", "test-only-mcp-signing-secret-at-least-32-characters");
+  const own = createMcpToken({ tenantId: "test", userId: "test" })!;
+  const request = (authorization: string) =>
+    new Request("https://orbaagent.dev/api/mcp", { headers: { authorization } });
+
+  for (const [authorization, reason] of [
+    [`Bearer ${foreign.token}`, "rejected"],
+    [`Bearer Bearer ${own.token}`, "malformed"],
+  ]) {
+    const response = await GET(request(authorization));
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({ reason });
+    expect(response.headers.get("www-authenticate")).not.toContain(own.token);
+  }
+
+  const now = vi.spyOn(Date, "now").mockReturnValue(Date.parse(own.expiresAt));
+  try {
+    const expired = await GET(request(`Bearer ${own.token}`));
+    expect(expired.status).toBe(401);
+    expect(expired.headers.get("www-authenticate")).toContain('error="invalid_token"');
+    expect(await expired.json()).toMatchObject({ reason: "expired" });
+  } finally {
+    now.mockRestore();
+  }
+});

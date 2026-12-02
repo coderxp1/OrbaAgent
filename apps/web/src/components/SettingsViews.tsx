@@ -595,7 +595,7 @@ export function McpSettingsView({ showHeading = true }: { showHeading?: boolean 
   const [status, setStatus] = useState("");
   const [checking, setChecking] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [token, setToken] = useState("");
+  const [credential, setCredential] = useState<{ token: string; expiresAt: string } | null>(null);
   const [endpoint, setEndpoint] = useState(mcpEndpoint);
 
   useEffect(() => {
@@ -654,12 +654,12 @@ export function McpSettingsView({ showHeading = true }: { showHeading?: boolean 
 
   async function createToken() {
     setCreating(true);
-    setToken("");
+    setCredential(null);
     setStatus("");
     try {
       const response = await fetch("/api/mcp/token", { method: "POST", cache: "no-store" });
       const result = await response.json().catch(() => null);
-      if (!response.ok || typeof result?.token !== "string") {
+      if (!response.ok || typeof result?.token !== "string" || typeof result?.expiresAt !== "string") {
         const errors: Record<number, string> = {
           401: "Sign in to Orba again to create an access token.",
           403: "Open Orba MCP directly in your browser, then try again.",
@@ -667,7 +667,7 @@ export function McpSettingsView({ showHeading = true }: { showHeading?: boolean 
         };
         throw new Error(errors[response.status] ?? "Could not create an MCP access token.");
       }
-      setToken(result.token);
+      setCredential({ token: result.token, expiresAt: result.expiresAt });
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Could not create an MCP access token.");
     } finally {
@@ -717,14 +717,28 @@ export function McpSettingsView({ showHeading = true }: { showHeading?: boolean 
           header.
         </p>
         {status && <output className="block text-xs text-zinc-200">{status}</output>}
-        {token && (
-          <textarea
-            readOnly
-            aria-label="MCP access token"
-            value={token}
-            onFocus={(event) => event.target.select()}
-            className="w-full rounded-lg border border-zinc-700 bg-zinc-950 p-2 font-mono text-xs text-zinc-200"
-          />
+        {credential && (
+          <div className="space-y-2">
+            <p className="break-words text-xs text-zinc-300">
+              Use this token with <strong>{endpoint}</strong>. It expires at{" "}
+              <time dateTime={credential.expiresAt}>
+                {new Date(credential.expiresAt).toLocaleString()}
+              </time>
+              .
+            </p>
+            <p className="text-xs text-zinc-400">
+              In Langdock, add a connection with this token as the API key. Choose{" "}
+              <strong>Authorization: Bearer</strong> as the header type. Paste the value below
+              as shown.
+            </p>
+            <textarea
+              readOnly
+              aria-label="MCP access token"
+              value={credential.token}
+              onFocus={(event) => event.target.select()}
+              className="w-full rounded-lg border border-zinc-700 bg-zinc-950 p-2 font-mono text-xs text-zinc-200"
+            />
+          </div>
         )}
       </section>
       <section className="rounded-xl border border-zinc-800 bg-[#18181b] p-4 space-y-3">
