@@ -104,6 +104,12 @@ export default function McpHubPage() {
             Back to Orba
           </a>
           <h1 className="mt-5 text-3xl font-semibold">MCP connections</h1>
+          <a
+            href="/app/integrations/marketplace"
+            className="mt-3 inline-flex text-sm text-blue-300 hover:underline"
+          >
+            Browse connector marketplace
+          </a>
           <p className="mt-2 max-w-3xl text-slate-600">
             Connect approved external services. Credentials remain server-side; tools become
             available only after administrator review and explicit user and agent grants.

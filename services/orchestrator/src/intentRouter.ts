@@ -563,7 +563,7 @@ Do NOT execute any tools or task plans for this capability inquiry.`,
   if (
     registry?.getTool("read_connected_app") &&
     /\b(list|search|check|find|read|summarize|show|fetch|retrieve|look up)\b/.test(lower) &&
-    /\b(slack|notion|github|gmail|outlook|google calendar|microsoft teams|salesforce|asana|jira|box files|google drive|linear issues|sharepoint)\b/.test(
+    /\b(connectors|connected apps|slack|notion|github|gmail|outlook|google calendar|microsoft teams|salesforce|asana|jira|box files|google drive|linear issues|sharepoint)\b/.test(
       lower,
     )
   ) {

@@ -24,7 +24,7 @@ export async function GET(req: Request) {
         integrations: disconnectedCatalog().map((item) => ({
           ...item,
           connected: rows.some((r) => r.app === item.name),
-          configured: isApp(item.name) && Boolean(service.configs[item.name]),
+          configured: isApp(item.name) && service.canConnect(identity, item.name),
         })),
       },
       { headers },
@@ -45,7 +45,7 @@ export async function POST(req: Request) {
     const { app, action } = await req.json();
     if (!isApp(app) || !["connect", "disconnect"].includes(action))
       return Response.json({ error: "Unknown app or operation." }, { status: 400, headers });
-    if (!service.configs[app])
+    if (!service.canConnect(identity, app))
       return Response.json(
         { error: "An administrator must configure this provider before connecting." },
         { status: 503, headers },

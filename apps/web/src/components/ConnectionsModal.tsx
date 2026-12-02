@@ -699,6 +699,12 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
               <p className="text-xs text-zinc-400 max-w-2xl leading-relaxed mb-4">
                 Connect an account to read its workspace content in Orba.
               </p>
+              <a
+                href="/app/integrations/marketplace"
+                className="mb-4 inline-flex text-sm text-blue-300 hover:underline"
+              >
+                Browse connector marketplace
+              </a>
 
               <div className="text-xs text-zinc-400 mb-6 flex items-center gap-1.5">
                 <span>Configure Orba for an MCP client.</span>

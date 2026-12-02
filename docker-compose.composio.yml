@@ -1,0 +1,15 @@
+services:
+  web:
+    environment:
+      ORBA_COMPOSIO_API_KEY_FILE: /run/secrets/orba_composio_api_key
+      ORBA_COMPOSIO_PILOT_TENANTS: ${ORBA_COMPOSIO_PILOT_TENANTS:-}
+      ORBA_COMPOSIO_APPROVED_READS: ${ORBA_COMPOSIO_APPROVED_READS:-}
+      ORBA_COMPOSIO_MAX_CALLS_PER_UTC_DAY: ${ORBA_COMPOSIO_MAX_CALLS_PER_UTC_DAY:-}
+      ORBA_CONNECTOR_AUTH_CONFIGS: ${ORBA_CONNECTOR_AUTH_CONFIGS:-}
+    volumes:
+      - type: bind
+        source: ${ORBA_COMPOSIO_KEY_HOST_FILE:-/etc/orba/secrets/composio.key}
+        target: /run/secrets/orba_composio_api_key
+        read_only: true
+        bind:
+          create_host_path: false
