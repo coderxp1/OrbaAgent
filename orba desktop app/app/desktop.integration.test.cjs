@@ -1,0 +1,83 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { createServer } = require('node:http');
+const { mkdtemp, readFile } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
+const { _electron } = require('../../services/agent-runtime/node_modules/playwright');
+
+test('Electron UI signs in, streams authenticated chat, opens Projects and signs out', async () => {
+  const calls = [];
+  const server = createServer(async (req, res) => {
+    calls.push(req.url);
+    const authenticated = req.headers.cookie?.includes('orba-test=1');
+    if (req.url === '/api/auth/login') {
+      res.setHeader('Set-Cookie', 'orba-test=1; HttpOnly; Path=/');
+      return res.end('{"success":true}');
+    }
+    if (!authenticated) { res.statusCode = 401; return res.end('{}'); }
+    if (req.url === '/api/auth/me') return res.end('{"authenticated":true}');
+    if (req.url === '/app/projects') return res.end('Projects fixture');
+    if (req.url === '/api/auth/logout') {
+      res.setHeader('Set-Cookie', 'orba-test=; Max-Age=0; Path=/');
+      res.writeHead(204); return res.end();
+    }
+    if (req.url === '/api/artifacts/test/bundle/pixel.png') {
+      res.setHeader('content-type', 'image/png');
+      return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0z8AAAAASUVORK5CYII=', 'base64'));
+    }
+    if (req.url === '/api/chat') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      if (JSON.parse(body).messages.at(-1).content !== 'test prompt') { res.writeHead(400); return res.end(); }
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.write(': keepalive\n\ndata: {"type":"text_delta","textDel');
+      const result = { type: 'tool_call_result', toolResult: { name: 'media_image_generate', success: true, output: { artifactUrl: '/api/artifacts/test/bundle/pixel.png' } } };
+      setImmediate(() => res.end('ta":"hello"}\n\ndata: ' + JSON.stringify(result) + '\n\ndata: [DONE]\n\n'));
+      return;
+    }
+    res.writeHead(404); res.end();
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const profile = await mkdtemp(path.join(tmpdir(), 'orba-desktop-test-'));
+  let app;
+  try {
+    app = await _electron.launch({
+      executablePath: process.env.ORBA_TEST_ELECTRON || require('electron'),
+      args: [...(process.env.ORBA_TEST_PACKAGED ? [] : [__dirname]), '--user-data-dir=' + profile],
+      env: { ...process.env, ORBA_DESKTOP_BACKEND: 'http://127.0.0.1:' + port },
+    });
+    const page = await app.firstWindow();
+    await page.locator('#email').fill('tester@example.invalid');
+    await page.locator('#password').fill('fixture');
+    await page.getByText('Sign in', {exact:true}).click();
+    await page.locator('#chat-input').fill('test prompt', { timeout: 8000 });
+    await page.getByText('Send', {exact:true}).click();
+    await page.getByText('hello', {exact:true}).waitFor({timeout:8000});
+    await page.waitForFunction(() => document.querySelector('img[alt="Generated image"]')?.naturalWidth === 1, null, {timeout:8000});
+    if (process.env.ORBA_TEST_SCREENSHOT) await page.screenshot({path: process.env.ORBA_TEST_SCREENSHOT});
+    const destination = path.join(profile, 'preview.png');
+    await app.evaluate(({dialog}, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, destination);
+    await page.getByText('Download', {exact:true}).click();
+    let downloaded;
+    for (let attempt = 0; attempt < 50 && !downloaded; attempt++) {
+      try { downloaded = await readFile(destination); }
+      catch { await new Promise(resolve => setTimeout(resolve, 100)); }
+    }
+    assert.equal(downloaded?.readUInt32BE(0), 0x89504e47);
+    const next = app.waitForEvent('window');
+    await page.locator('[title=History]').click();
+    const projects = await next;
+    await projects.getByText('Projects fixture').waitFor();
+    await projects.close();
+    await page.getByText('Sign out', {exact:true}).click();
+    await page.locator('#email').waitFor();
+    assert.ok(calls.includes('/api/auth/logout'));
+    assert.equal(await page.evaluate(() => window.orba.me().catch(() => false)), false);
+  } catch (error) { console.error(error.message); throw error; } finally {
+    if (app) await app.close();
+    server.closeAllConnections();
+    server.close();
+  }
+});

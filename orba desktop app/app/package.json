@@ -12,5 +12,17 @@
   },
   "dependencies": {
     "pngjs": "^7.0.0"
+  },
+  "build": {
+    "files": [
+      "main.js",
+      "backend.js",
+      "preload.js",
+      "desktop.js",
+      "media.js",
+      "index.html",
+      "mascot.html",
+      "orba-mascot.svg"
+    ]
   }
 }

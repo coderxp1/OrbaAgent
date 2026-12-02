@@ -449,6 +449,7 @@
         <label for="password">Password</label>
         <input type="password" id="password" placeholder="Enter your password">
       </div>
+      <p role="alert" id="login-error"></p>
       <button class="btn" onclick="signIn()">Sign in</button>
     </div>
   </div>
@@ -471,7 +472,7 @@
             </svg>
           </button>
         </div>
-        <button class="sidebar-nav-item" title="New Chat">
+        <button class="sidebar-nav-item" onclick="newChat()" title="New Chat">
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
             <line x1="9" y1="10" x2="15" y2="10"></line>
@@ -479,7 +480,7 @@
           </svg>
           <span class="nav-label">New Chat</span>
         </button>
-        <button class="sidebar-nav-item" title="History">
+        <button class="sidebar-nav-item" onclick="openWorkspace('projects')" title="History" >
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="10"></circle>
             <polyline points="12 6 12 12 16 14"></polyline>
@@ -503,6 +504,8 @@
       <div class="chat-header">
         <img src="orba-mascot.svg" alt="Orba Mascot">
         <h2>Orba Chat</h2>
+        <button class="btn" onclick="openWorkspace('chat')">Open workspace</button>
+        <button class="btn" onclick="logOut()">Sign out</button>
       </div>
       
       <div class="chat-messages" id="messages">
@@ -559,32 +562,7 @@
         
         <div class="connector-section">
           <h4>App connectors</h4>
-          <div class="form-group">
-            <select id="app-service-select">
-              <option value="github">GitHub</option>
-              <option value="google_drive">Google Drive</option>
-              <option value="slack">Slack</option>
-              <option value="notion">Notion</option>
-            </select>
-          </div>
-          <button class="btn btn-secondary" onclick="authorizeApp()">Authorize Application</button>
-          
-          <div id="connected-apps">
-            <!-- Dynamically populated -->
-          </div>
-        </div>
-
-        <div class="connector-section">
-          <h4>Custom MCP</h4>
-          <div class="form-group">
-            <label>MCP Server URL</label>
-            <input type="url" id="mcp-url" placeholder="https://api.yourmcp.com">
-          </div>
-          <div class="form-group">
-            <label>API Credentials (Secret)</label>
-            <input type="password" id="mcp-creds" placeholder="Enter API Key or Token">
-          </div>
-          <button class="btn btn-secondary" onclick="saveMCP()">Save MCP Configuration</button>
+          <button class="btn btn-secondary" onclick="openWorkspace('integrations')">Manage connections in workspace</button>
         </div>
 
       </div>
@@ -597,42 +575,6 @@
       sidebar.classList.toggle('expanded');
     }
 
-    function signIn() {
-      document.getElementById('signin-view').style.display = 'none';
-      document.getElementById('chat-view').style.display = 'flex';
-    }
-
-    function handleKeyPress(e) {
-      if (e.key === 'Enter') {
-        sendMessage();
-      }
-    }
-
-    function sendMessage(textParam = null) {
-      const input = document.getElementById('chat-input');
-      const text = textParam || input.value.trim();
-      if (!text) return;
-
-      const messages = document.getElementById('messages');
-      
-      const userMsg = document.createElement('div');
-      userMsg.className = 'message user';
-      userMsg.textContent = text;
-      messages.appendChild(userMsg);
-      
-      input.value = '';
-      
-      setTimeout(() => {
-        const botMsg = document.createElement('div');
-        botMsg.className = 'message bot';
-        botMsg.textContent = 'I am processing your request regarding: ' + text;
-        messages.appendChild(botMsg);
-        messages.scrollTop = messages.scrollHeight;
-      }, 500);
-
-      messages.scrollTop = messages.scrollHeight;
-    }
-
     // Plus Menu Logic
     function togglePlusMenu() {
       const menu = document.getElementById('plus-menu');
@@ -641,7 +583,7 @@
 
     function handlePlusAction(action) {
       togglePlusMenu();
-      sendMessage(`[Action Triggered]: ${action}`);
+      openWorkspace('chat');
     }
 
     // Close menu when clicking outside
@@ -719,46 +661,7 @@
       document.getElementById('settings-modal').style.display = 'none';
     }
 
-    // Connectors Logic
-    const connectedAppsList = document.getElementById('connected-apps');
-    
-    function authorizeApp() {
-      const select = document.getElementById('app-service-select');
-      const appName = select.options[select.selectedIndex].text;
-      const appId = select.value;
-      
-      // Simulate auth flow
-      const existing = document.getElementById(`conn-${appId}`);
-      if (!existing) {
-        const div = document.createElement('div');
-        div.className = 'connected-item';
-        div.id = `conn-${appId}`;
-        div.innerHTML = `
-          <span>${appName} connected</span>
-          <button onclick="disconnectApp('${appId}')">Disconnect</button>
-        `;
-        connectedAppsList.appendChild(div);
-      }
-    }
-
-    function disconnectApp(appId) {
-      const el = document.getElementById(`conn-${appId}`);
-      if (el) el.remove();
-    }
-
-    function saveMCP() {
-      const url = document.getElementById('mcp-url').value;
-      const creds = document.getElementById('mcp-creds').value;
-      if (url && creds) {
-        // Securely handle in a real app, here we just log success to the user 
-        // without exposing credentials.
-        alert("Custom MCP Configuration saved securely.");
-        document.getElementById('mcp-url').value = '';
-        document.getElementById('mcp-creds').value = '';
-      } else {
-        alert("Please provide both URL and Credentials.");
-      }
-    }
   </script>
+<script src="desktop.js"></script>
 </body>
 </html>

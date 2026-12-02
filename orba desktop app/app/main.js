@@ -2,6 +2,7 @@ const { app, BrowserWindow } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
+const { installBackend } = require('./backend');
 app.disableHardwareAcceleration();
 
 function createWindow() {
@@ -21,8 +22,10 @@ function createWindow() {
     frame: !isScreenshot,
     backgroundColor: isScreenshot ? '#00000000' : '#09090b',
     webPreferences: {
-      nodeIntegration: true,
-      contextIsolation: false,
+      nodeIntegration: false,
+      sandbox: true,
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
       backgroundThrottling: false
     }
   };
@@ -33,6 +36,8 @@ function createWindow() {
 
   const mainWindow = new BrowserWindow(windowOptions);
 
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', event => event.preventDefault());
   mainWindow.once('ready-to-show', () => {
     if (isScreenshot) {
       mainWindow.setContentSize(1254, 1254);
@@ -65,6 +70,7 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  installBackend();
   setTimeout(createWindow, 500);
 });
 
