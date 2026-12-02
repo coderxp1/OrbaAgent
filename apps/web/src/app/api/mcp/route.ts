@@ -83,10 +83,12 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const scope = await authenticate(request);
-  if (scope instanceof Response) return scope;
+  const credential = await authenticate(request);
+  if (credential instanceof Response) return credential;
 
-  const chat = scope.chat && mcpChatEnabled();
+  const { tenantId, userId } = credential;
+  const scope = { tenantId, userId };
+  const chat = credential.chat && mcpChatEnabled();
   const body = await request.json().catch(() => null);
   const id = body?.id ?? null;
   const accept = (request.headers.get("accept") ?? "").toLowerCase();

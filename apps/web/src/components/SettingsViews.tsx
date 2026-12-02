@@ -713,15 +713,30 @@ export function McpSettingsView({ showHeading = true }: { showHeading?: boolean 
           >
             {checking ? "Checking…" : "Check project access"}
           </button>
+          {chatAvailable && (
+            <button
+              type="button"
+              onClick={() => createToken(true)}
+              disabled={creating}
+              className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+            >
+              Create chat access token
+            </button>
+          )}
           <button
             type="button"
             onClick={() => createToken()}
             disabled={creating}
-            className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+            className="rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
           >
-            {creating ? "Creating…" : "Create access token"}
+            {chatAvailable ? "Create project-only token" : "Create access token"}
           </button>
         </div>
+        {chatAvailable && (
+          <p className="text-xs text-zinc-400">
+            A chat access token gives your MCP client both Chat with Orba and List projects.
+          </p>
+        )}
         <p className="text-xs text-zinc-400">
           Access tokens last one hour and can only be used with Orba MCP. Keep yours private.
         </p>
