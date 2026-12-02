@@ -1,6 +1,6 @@
 import { createMcpToken } from "@/lib/auth/mcp-token";
 import { afterEach, expect, it, vi } from "vitest";
-import { POST } from "./route";
+import { GET, POST } from "./route";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -25,4 +25,42 @@ it("accepts the MCP initialization notification for an authenticated client", as
       annotations: { readOnlyHint: true, openWorldHint: false },
     }),
   ]);
+});
+
+it("uses the independent MCP signing key and supports authenticated SSE and JSON", async () => {
+  vi.stubEnv("ORBA_SESSION_SECRET", "");
+  vi.stubEnv("ORBA_MCP_TOKEN_SECRET", "test-only-mcp-signing-secret-at-least-32-characters");
+  vi.stubEnv("ORBA_PRIVATE_STAGE_USER_ID", "pilot");
+  const { token } = createMcpToken({ tenantId: "pilot", userId: "pilot" })!;
+  const endpoint = "https://orbaagent.dev/api/mcp";
+  const request = (stream: boolean) =>
+    new Request(endpoint + (stream ? "?stream=1" : ""), {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "ping" }),
+    });
+  const json = await POST(request(false));
+  expect(await json.json()).toEqual({ jsonrpc: "2.0", id: 9, result: {} });
+  const stream = await POST(request(true));
+  expect(stream.headers.get("Content-Type")).toBe("text/event-stream");
+  expect(await stream.text()).toBe(
+    'event: message\ndata: {"jsonrpc":"2.0","id":9,"result":{}}\n\n',
+  );
+  const rejectedOrigin = await GET(
+    new Request(endpoint, {
+      headers: { Authorization: `Bearer ${token}`, Origin: "https://other.test" },
+    }),
+  );
+  expect(rejectedOrigin.status).toBe(403);
+  const other = createMcpToken({ tenantId: "other", userId: "other" })!;
+  const rejectedScope = await GET(
+    new Request(endpoint, {
+      headers: { Authorization: `Bearer ${other.token}` },
+    }),
+  );
+  expect(rejectedScope.status).toBe(401);
 });

@@ -24,17 +24,21 @@ const tools = [
 ];
 
 async function authenticate(request: Request) {
-  if (request.headers.has("origin") && !isTrustedOrigin(request))
+  if (request.headers.has("origin") && !isTrustedOrigin(request, process.env, true))
     return new Response(null, { status: 403, headers });
   const bearer = readPresentedApiKey(request.headers);
   if (bearer?.startsWith("orba_mcp_")) {
-    return (
-      mcpTokenScope(bearer) ??
-      new Response(null, {
-        status: 401,
-        headers: { ...headers, "WWW-Authenticate": "Bearer" },
-      })
-    );
+    const scope = mcpTokenScope(bearer);
+    const stageUser = process.env.ORBA_PRIVATE_STAGE_USER_ID;
+    if (
+      scope &&
+      (stageUser === undefined || (scope.tenantId === stageUser && scope.userId === stageUser))
+    )
+      return scope;
+    return new Response(null, {
+      status: 401,
+      headers: { ...headers, "WWW-Authenticate": "Bearer" },
+    });
   }
   const { identity, mode } = await resolveRequestIdentity(request);
   const denied = authorize(identity, mode, request);
@@ -66,7 +70,24 @@ export async function POST(request: Request) {
 
   const body = await request.json().catch(() => null);
   const id = body?.id ?? null;
-  const reply = (result: object) => Response.json({ jsonrpc: "2.0", id, result }, { headers });
+  const accept = (request.headers.get("accept") ?? "").toLowerCase();
+  const stream =
+    accept.includes("text/event-stream") &&
+    (!accept.includes("application/json") ||
+      new URL(request.url).searchParams.get("stream") === "1");
+  const reply = (result: object) => {
+    const message = { jsonrpc: "2.0", id, result };
+    return stream
+      ? new Response(`event: message\ndata: ${JSON.stringify(message)}\n\n`, {
+          headers: {
+            ...headers,
+            "Content-Type": "text/event-stream",
+            Vary: "Accept",
+            "X-Accel-Buffering": "no",
+          },
+        })
+      : Response.json(message, { headers: { ...headers, Vary: "Accept" } });
+  };
   const error = (code: number, message: string, status = 200) =>
     Response.json({ jsonrpc: "2.0", id, error: { code, message } }, { status, headers });
 

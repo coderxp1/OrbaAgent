@@ -56,8 +56,9 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 export function isTrustedOrigin(
   request: Request,
   env: Record<string, string | undefined> = process.env,
+  checkSafeMethods = false,
 ): boolean {
-  if (SAFE_METHODS.has(request.method.toUpperCase())) return true;
+  if (!checkSafeMethods && SAFE_METHODS.has(request.method.toUpperCase())) return true;
 
   const origin = request.headers.get("origin");
   if (!origin) {

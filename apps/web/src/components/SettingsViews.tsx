@@ -563,37 +563,44 @@ export function MeetingNotesView() {
 }
 
 const mcpEndpoint = "https://orbaagent.dev/api/mcp";
-const cursorConfig = JSON.stringify(
-  {
-    mcpServers: {
-      orba: { url: mcpEndpoint, headers: { Authorization: "Bearer ${env:ORBA_MCP_TOKEN}" } },
-    },
-  },
-  null,
-  2,
-);
-const vscodeConfig = JSON.stringify(
-  {
-    inputs: [
-      { id: "orba-token", type: "promptString", description: "Orba MCP token", password: true },
-    ],
-    servers: {
-      orba: {
-        type: "http",
-        url: mcpEndpoint,
-        headers: { Authorization: "Bearer ${input:orba-token}" },
+const cursorConfig = (endpoint: string) =>
+  JSON.stringify(
+    {
+      mcpServers: {
+        orba: { url: endpoint, headers: { Authorization: "Bearer ${env:ORBA_MCP_TOKEN}" } },
       },
     },
-  },
-  null,
-  2,
-);
+    null,
+    2,
+  );
+const vscodeConfig = (endpoint: string) =>
+  JSON.stringify(
+    {
+      inputs: [
+        { id: "orba-token", type: "promptString", description: "Orba MCP token", password: true },
+      ],
+      servers: {
+        orba: {
+          type: "http",
+          url: endpoint,
+          headers: { Authorization: "Bearer ${input:orba-token}" },
+        },
+      },
+    },
+    null,
+    2,
+  );
 
 export function McpSettingsView({ showHeading = true }: { showHeading?: boolean }) {
   const [status, setStatus] = useState("");
   const [checking, setChecking] = useState(false);
   const [creating, setCreating] = useState(false);
   const [token, setToken] = useState("");
+  const [endpoint, setEndpoint] = useState(mcpEndpoint);
+
+  useEffect(() => {
+    setEndpoint(new URL("/api/mcp", window.location.origin).href);
+  }, []);
 
   async function checkServer() {
     setChecking(true);
@@ -651,9 +658,15 @@ export function McpSettingsView({ showHeading = true }: { showHeading?: boolean 
     setStatus("");
     try {
       const response = await fetch("/api/mcp/token", { method: "POST", cache: "no-store" });
-      if (!response.ok)
-        throw new Error("Could not create an MCP access token. Check your sign-in.");
-      const result = await response.json();
+      const result = await response.json().catch(() => null);
+      if (!response.ok || typeof result?.token !== "string") {
+        const errors: Record<number, string> = {
+          401: "Sign in to Orba again to create an access token.",
+          403: "Open Orba MCP directly in your browser, then try again.",
+          503: "Token signing is unavailable on this deployment.",
+        };
+        throw new Error(errors[response.status] ?? "Could not create an MCP access token.");
+      }
       setToken(result.token);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Could not create an MCP access token.");
@@ -675,7 +688,7 @@ export function McpSettingsView({ showHeading = true }: { showHeading?: boolean 
       <section className="rounded-xl border border-zinc-800 bg-[#18181b] p-4 space-y-3">
         <h4 className="text-xs font-semibold text-white">Server endpoint</h4>
         <code className="block break-all rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs text-emerald-400">
-          {mcpEndpoint}
+          {endpoint}
         </code>
         <div className="flex flex-wrap gap-2">
           <button
@@ -698,6 +711,11 @@ export function McpSettingsView({ showHeading = true }: { showHeading?: boolean 
         <p className="text-xs text-zinc-400">
           Access tokens last one hour and can only be used with Orba MCP. Keep yours private.
         </p>
+        <p className="text-xs text-zinc-400">
+          Streamable HTTP returns JSON by default. To receive SSE on POST, add{" "}
+          <code>?stream=1</code> and include <code>text/event-stream</code> in your client's Accept
+          header.
+        </p>
         {status && <output className="block text-xs text-zinc-200">{status}</output>}
         {token && (
           <textarea
@@ -716,14 +734,14 @@ export function McpSettingsView({ showHeading = true }: { showHeading?: boolean 
           .cursor/mcp.json.
         </p>
         <pre className="overflow-x-auto rounded-lg bg-zinc-950 p-2.5 text-xs text-zinc-300">
-          {cursorConfig}
+          {cursorConfig(endpoint)}
         </pre>
         <h4 className="text-xs font-semibold text-white">VS Code</h4>
         <p className="text-xs text-zinc-400">
           Add this to .vscode/mcp.json and enter the token when prompted.
         </p>
         <pre className="overflow-x-auto rounded-lg bg-zinc-950 p-2.5 text-xs text-zinc-300">
-          {vscodeConfig}
+          {vscodeConfig(endpoint)}
         </pre>
       </section>
     </div>

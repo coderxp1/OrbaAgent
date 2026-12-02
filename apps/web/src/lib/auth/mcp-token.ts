@@ -4,7 +4,7 @@ import { signSessionToken, verifySessionToken } from "./session";
 const prefix = "orba_mcp_";
 
 function signingKey() {
-  const secret = process.env.ORBA_SESSION_SECRET?.trim();
+  const secret = (process.env.ORBA_MCP_TOKEN_SECRET ?? process.env.ORBA_SESSION_SECRET)?.trim();
   return secret && secret.length >= 32
     ? createHmac("sha256", secret).update("orba-mcp-read-only-v1").digest("hex")
     : null;

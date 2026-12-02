@@ -70,6 +70,13 @@ export const previewApps = [
 ];
 
 export const readCapabilities: Record<string, string> = {
+  MICROSOFT_TEAMS_LIST_USER_JOINED_TEAMS: "List the Microsoft Teams you’ve joined",
+  SALESFORCE_EXECUTE_SOSL_SEARCH: "Search Salesforce records you can access",
+  OUTLOOK_LIST_EVENTS: "List events in your Outlook calendar",
+  ASANA_GET_MULTIPLE_PROJECTS: "List Asana projects you can access",
+  BOX_SEARCH_FOR_CONTENT: "Search Box files you can access",
+  LINEAR_SEARCH_ISSUES: "Search Linear issues you can access",
+  SHARE_POINT_GET_SITE_BY_ID: "Look up a SharePoint site by ID",
   GMAIL_FETCH_EMAILS: "Find email messages you can access",
   GOOGLEDRIVE_FIND_FILE: "Find files by name in Google Drive",
   GITHUB_LIST_REPOSITORIES_FOR_THE_AUTHENTICATED_USER: "List repositories you can access",
