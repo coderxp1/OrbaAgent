@@ -659,7 +659,11 @@ export function McpSettingsView({ showHeading = true }: { showHeading?: boolean 
     try {
       const response = await fetch("/api/mcp/token", { method: "POST", cache: "no-store" });
       const result = await response.json().catch(() => null);
-      if (!response.ok || typeof result?.token !== "string" || typeof result?.expiresAt !== "string") {
+      if (
+        !response.ok ||
+        typeof result?.token !== "string" ||
+        typeof result?.expiresAt !== "string"
+      ) {
         const errors: Record<number, string> = {
           401: "Sign in to Orba again to create an access token.",
           403: "Open Orba MCP directly in your browser, then try again.",
@@ -728,8 +732,8 @@ export function McpSettingsView({ showHeading = true }: { showHeading?: boolean 
             </p>
             <p className="text-xs text-zinc-400">
               In Langdock, add a connection with this token as the API key. Choose{" "}
-              <strong>Authorization: Bearer</strong> as the header type. Paste the value below
-              as shown.
+              <strong>Authorization: Bearer</strong> as the header type. Paste the value below as
+              shown.
             </p>
             <textarea
               readOnly

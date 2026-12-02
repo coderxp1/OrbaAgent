@@ -22,7 +22,8 @@ export function createMcpToken(scope: { tenantId: string; userId: string }) {
 
 export function verifyMcpToken(credential: string) {
   const key = signingKey();
-  if (!key || !credential.startsWith(prefix) || credential.length > 4096) return { status: "invalid" } as const;
+  if (!key || !credential.startsWith(prefix) || credential.length > 4096)
+    return { status: "invalid" } as const;
   const session = verifySessionToken(key, credential.slice(prefix.length), 0);
   if (!session) return { status: "invalid" } as const;
   if (session.expiresAt * 1000 <= Date.now()) return { status: "expired" } as const;
