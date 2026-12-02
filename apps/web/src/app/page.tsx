@@ -160,10 +160,10 @@ export default function LandingPage() {
               <ArrowRight className="h-4 w-4" />
             </Link>
             <a
-              href="#how-it-works"
+              href="https://github.com/coderxp1/OrbaAgent/releases/download/desktop-v1.0.0-preview.1/Orba-Desktop-Windows-x64.exe"
               className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-full border border-zinc-800 bg-zinc-900/90 px-8 py-3.5 text-sm font-semibold text-zinc-200 hover:bg-zinc-800 hover:border-zinc-700 transition-all"
             >
-              See How It Works
+              Download for Windows (preview)
             </a>
           </div>
 

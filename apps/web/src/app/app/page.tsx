@@ -55,7 +55,6 @@ import { ConnectionsModal } from "../../components/ConnectionsModal";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { RecoveryBanner } from "../../components/RecoveryBanner";
 import { pendingRecovery } from "../../components/mediaRecovery";
-import { GitHubConnectionModal } from "../../components/GitHubConnectionModal";
 import { HelpModal } from "../../components/HelpModal";
 import { LibraryModal } from "../../components/LibraryModal";
 import { MessageItem } from "../../components/MessageItem";
@@ -94,7 +93,6 @@ export default function WorkspacePage() {
   const [selectedInitialApp, setSelectedInitialApp] = useState<string | null>(null);
 
   // GitHub connection states
-  const [isGitHubModalOpen, setIsGitHubModalOpen] = useState<boolean>(false);
   const [gitHubConnected, setGitHubConnected] = useState<boolean>(false);
   const [gitHubAccount, setGitHubAccount] = useState<string | undefined>();
 
@@ -218,18 +216,6 @@ export default function WorkspacePage() {
         }
       })
       .catch(() => {});
-  }, []);
-
-  // Listen for GitHub OAuth postMessage event
-  useEffect(() => {
-    const handleMsg = (e: MessageEvent) => {
-      if (e.data?.type === "ORBA_GITHUB_CONNECTED") {
-        setGitHubConnected(true);
-        setGitHubAccount(e.data.username || "GitHub User");
-      }
-    };
-    window.addEventListener("message", handleMsg);
-    return () => window.removeEventListener("message", handleMsg);
   }, []);
 
   const isNearBottomRef = useRef<boolean>(true);
@@ -460,10 +446,6 @@ export default function WorkspacePage() {
   };
 
   const openAppConnection = (appName: string) => {
-    if (appName.toLowerCase() === "github") {
-      setIsGitHubModalOpen(true);
-      return;
-    }
     setSelectedInitialApp(appName);
     setIsConnectionsOpen(true);
   };
@@ -1033,7 +1015,7 @@ export default function WorkspacePage() {
                 <button
                   onClick={() =>
                     sendMessage(
-                      "Generate an executive slide presentation outline for this project.",
+                      "Create a downloadable PowerPoint presentation for this project using create_office_file.",
                     )
                   }
                   type="button"
@@ -1046,7 +1028,7 @@ export default function WorkspacePage() {
                 <button
                   onClick={() =>
                     sendMessage(
-                      "Create a financial / metrics tracking spreadsheet model for this project.",
+                      "Create a downloadable Excel metrics tracker for this project using create_office_file.",
                     )
                   }
                   type="button"
@@ -1274,16 +1256,6 @@ export default function WorkspacePage() {
       {/* =========================================================================
           DEDICATED GITHUB OAUTH CONNECTION MODAL (Exact match to media_1791124877493.png)
       ========================================================================= */}
-      <GitHubConnectionModal
-        isOpen={isGitHubModalOpen}
-        onClose={() => setIsGitHubModalOpen(false)}
-        isConnected={gitHubConnected}
-        connectedAccount={gitHubAccount}
-        onConnectedChange={(connected, account) => {
-          setGitHubConnected(connected);
-          setGitHubAccount(account);
-        }}
-      />
 
       {/* =========================================================================
           WORKFORCE HELP & SHORTCUTS MODAL

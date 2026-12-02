@@ -130,7 +130,7 @@ export class AgentOrchestrator {
       // In conversation mode, no execution tools are active.
       // Distinguishes having tools available from actually invoking them.
       this.registry.clearActiveTools();
-    } else if (isMedia) {
+    } else if (isMedia || intentResult.intent === "workspace_action") {
       // In media mode, only the target media tool is active.
       // Strictly isolates media generation from coding, shell execution, or package tools.
       this.registry.clearActiveTools();

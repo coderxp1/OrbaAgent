@@ -71,7 +71,31 @@ export async function persistVerifiedImageOutcome(
     !output.artifactUrl?.startsWith("/api/artifacts/")
   )
     throw new Error("Verified image reference required");
-  const parts = String(output.artifactUrl)
+  return persistGeneratedArtifact(store, scope, {
+    artifactUrl: output.artifactUrl,
+    sha256: verification.sha256,
+    toolCallId: result.toolCallId,
+    title:
+      result.name === "media_video_generate"
+        ? "Retain verified generated video"
+        : "Retain verified generated image",
+  });
+}
+
+/** Server-produced content is captured and verified against its original digest. */
+export async function persistGeneratedArtifact(
+  store: SqliteProjectStore,
+  scope: PrincipalScope,
+  generated: {
+    artifactUrl: string;
+    sha256: string;
+    toolCallId: string;
+    title: string;
+    mediaType?: string;
+  },
+) {
+  if (!generated.artifactUrl.startsWith("/api/artifacts/")) throw new Error("Invalid artifact URL");
+  const parts = generated.artifactUrl
     .slice("/api/artifacts/".length)
     .split("/")
     .map(decodeURIComponent);
@@ -103,10 +127,7 @@ export async function persistVerifiedImageOutcome(
     ...base,
     kind: "project",
     id: projectId,
-    title:
-      result.name === "media_video_generate"
-        ? "Retain verified generated video"
-        : "Retain verified generated image",
+    title: generated.title,
     status: "draft",
     taskIds: [taskId],
     requiredTaskIds: [taskId],
@@ -121,7 +142,7 @@ export async function persistVerifiedImageOutcome(
     criteria: [
       {
         id: "image",
-        description: "Capture and verify delivered media bytes",
+        description: "Capture and verify delivered artifact bytes",
         required: true,
         kind: "artifact",
       },
@@ -137,9 +158,9 @@ export async function persistVerifiedImageOutcome(
     taskSpecVersion: 1,
     operation: "execute",
     status: "queued",
-    idempotencyKey: result.toolCallId,
+    idempotencyKey: generated.toolCallId,
     requestSha256: sha(
-      JSON.stringify({ toolCallId: result.toolCallId, artifactUrl: output.artifactUrl }),
+      JSON.stringify({ toolCallId: generated.toolCallId, artifactUrl: generated.artifactUrl }),
     ),
     attempt: 1,
     verifiedArtifactIds: [],
@@ -173,7 +194,9 @@ export async function persistVerifiedImageOutcome(
   ]);
   const bytes = await readFile(path);
   const digest = sha(bytes);
-  const media = classifyMediaBytes(pathParts[pathParts.length - 1] ?? "", bytes);
+  const media = generated.mediaType
+    ? { mediaType: generated.mediaType, valid: bytes.length > 0 }
+    : classifyMediaBytes(pathParts[pathParts.length - 1] ?? "", bytes);
   now = Date.now();
   const captured: Execution = {
     ...started,
@@ -213,7 +236,7 @@ export async function persistVerifiedImageOutcome(
     criterionId: "image",
     status: "queued",
     idempotencyKey: "verify-image",
-    requestSha256: sha(JSON.stringify({ digest, expected: verification.sha256 })),
+    requestSha256: sha(JSON.stringify({ digest, expected: generated.sha256 })),
     attempt: 1,
     verifiedArtifactIds: [],
   };
@@ -231,7 +254,7 @@ export async function persistVerifiedImageOutcome(
     updatedAt: now,
   };
   await commit("verify-start", [{ record: checking, expectedVersion: 1 }]);
-  const valid = media.valid && digest === verification.sha256;
+  const valid = media.valid && digest === generated.sha256;
   now = Date.now();
   if (!valid) {
     await commit("verification-failed", [

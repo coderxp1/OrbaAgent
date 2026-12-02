@@ -255,7 +255,7 @@ export function NotificationsView() {
 }
 
 // --- 4. Mail & Calendar View ---
-export function MailCalendarView() {
+export function MailCalendarView({ onConnect }: { onConnect: (id: string) => void }) {
   return (
     <div className="space-y-6 max-w-2xl">
       <div>
@@ -274,7 +274,10 @@ export function MailCalendarView() {
           <p className="text-[11px] text-zinc-400 leading-relaxed">
             Sync meeting agendas, check scheduling conflicts, and generate calendar invitations.
           </p>
-          <button className="w-full py-1.5 rounded-lg text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 text-white transition-colors">
+          <button
+            onClick={() => onConnect("google_calendar")}
+            className="w-full py-1.5 rounded-lg text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 text-white transition-colors"
+          >
             Connect Google Calendar
           </button>
         </div>
@@ -287,7 +290,10 @@ export function MailCalendarView() {
           <p className="text-[11px] text-zinc-400 leading-relaxed">
             Index enterprise inbox context and create calendar events directly in Office 365.
           </p>
-          <button className="w-full py-1.5 rounded-lg text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 text-white transition-colors">
+          <button
+            onClick={() => onConnect("outlook")}
+            className="w-full py-1.5 rounded-lg text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 text-white transition-colors"
+          >
             Connect Outlook
           </button>
         </div>

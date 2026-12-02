@@ -1,3 +1,5 @@
+import { connectedAppTool } from "@/lib/managed-apps";
+import { officeFileTool } from "@/lib/office-file";
 import { randomUUID } from "node:crypto";
 import * as path from "node:path";
 import { containedArtifactPath } from "@/lib/artifact-path";
@@ -85,6 +87,12 @@ export async function POST(request: Request) {
             agentRunId,
           })
         : [];
+    const appTool = identity.authenticated ? connectedAppTool(identity) : undefined;
+    const webTools = [
+      ...hubTools,
+      ...(appTool ? [appTool] : []),
+      ...(identity.authenticated ? [officeFileTool] : []),
+    ];
     const registry = new ToolRegistry({
       allowedToolNames: [
         "task_plan",
@@ -96,10 +104,10 @@ export async function POST(request: Request) {
         "artifact_read",
         "media_image_generate",
         "media_video_generate",
-        ...hubTools.map((tool) => tool.definition.name),
+        ...webTools.map((tool) => tool.definition.name),
       ],
     });
-    for (const tool of hubTools) registry.registerTool(tool);
+    for (const tool of webTools) registry.registerTool(tool);
     const orchestrator = new AgentOrchestrator({ registry });
     const hydratedMessages = [...body.messages];
     const lastUserIdx = hydratedMessages.map((m) => m.role).lastIndexOf("user");

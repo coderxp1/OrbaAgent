@@ -259,6 +259,31 @@ export function MessageItem({
           </div>
         )}
 
+        {message.toolResults
+          ?.filter((result) => result.name === "create_office_file" && result.success)
+          .map((result) => {
+            const file = result.metadata?.officeFile as
+              | { filename?: string; url?: string }
+              | undefined;
+            if (
+              !file ||
+              typeof file.url !== "string" ||
+              !file.url.startsWith("/api/artifacts/") ||
+              typeof file.filename !== "string"
+            )
+              return null;
+            return (
+              <a
+                key={result.toolCallId}
+                className="inline-flex items-center gap-2 rounded-lg border px-3 py-2"
+                download={file.filename}
+                href={file.url}
+              >
+                <Download size={16} />
+                Download {file.filename}
+              </a>
+            );
+          })}
         {/* Media Generation Items (Images and Videos rendered directly, no terminal window) */}
         {mediaToolCalls.map((call) => {
           const result = message.toolResults?.find((r) => r.toolCallId === call.id);

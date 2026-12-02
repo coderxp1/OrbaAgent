@@ -5,6 +5,7 @@ export type UserIntent =
   | "conversation"
   | "media_image"
   | "media_video"
+  | "workspace_action"
   | "artifact_management"
   | "software_engineering"
   | "system_operation"
@@ -329,6 +330,28 @@ export function routeUserIntent(
   }
 
   const lower = content.toLowerCase().trim();
+
+  const wantsDocument =
+    /\b(create|make|build|export|generate|prepare)\b/.test(lower) &&
+    /\b(presentation|slides|deck|powerpoint|spreadsheet|workbook|xlsx|pptx|excel|docx|pdf|csv|word document)\b/.test(
+      lower,
+    );
+  const wantsApp =
+    /\b(slack|notion|github|gmail|outlook|calendar|teams|salesforce|asana|jira|box|drive|linear|sharepoint)\b/.test(
+      lower,
+    ) && /\b(list|search|check|find|read|summarize|show|fetch|retrieve|look up)\b/.test(lower);
+  const workspaceTools = [
+    ...(wantsDocument && registry?.getTool("create_office_file") ? ["create_office_file"] : []),
+    ...(wantsApp && registry?.getTool("read_connected_app") ? ["read_connected_app"] : []),
+  ];
+  if (workspaceTools.length)
+    return {
+      intent: "workspace_action",
+      confidence: 0.95,
+      toolsToActivate: workspaceTools,
+      systemGuidance:
+        "Use the selected workspace tools to deliver the requested result. If the tool reports an error, explain it. Never claim a file or account result before the tool succeeds.",
+    };
 
   // 0. Multi-Turn Follow-Up / Task Confirmation Check (e.g. "go", "yes", "use that prompt", "ok, use that suggested promtp")
   // If the user confirms a pending media generation task, resume and execute with the proposed prompt
