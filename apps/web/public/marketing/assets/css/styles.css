@@ -279,7 +279,7 @@ h1,h2,h3{margin:0;font-weight:500;letter-spacing:-.03em}
 .phone-cap{margin-top:16px;color:var(--muted);font-size:14px;text-align:center}
 .ph-chat{transition:opacity .25s}
 .ph-chat.swap{opacity:0}
-@media (max-width:1000px){.jobs{grid-template-columns:1fr}.phone-col{position:relative;top:0;display:flex;flex-direction:column;align-items:center}.jobs-track{grid-auto-columns:min(340px,86vw)}}
+@media (max-width:1000px){.jobs{grid-template-columns:minmax(0,1fr)}.phone-col{position:relative;top:0;display:flex;flex-direction:column;align-items:center}.jobs-track{grid-auto-columns:min(340px,86vw)}}
 
 /* ---------- security ---------- */
 .secure{display:grid;grid-template-columns:repeat(3,1fr);gap:24px}
@@ -474,3 +474,10 @@ h1,h2,h3{margin:0;font-weight:500;letter-spacing:-.03em}
 .f-links small{display:block;font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:220px}
 .ab-close{padding-top:40px}
 @media (max-width:700px){.mv,.prose .f-links{grid-template-columns:1fr}.founder{padding:24px}}
+/* Keep page scrolling vertical while the carousel handles horizontal swipes. */
+@media (max-width: 700px) {
+  body { overflow-x: clip; overscroll-behavior-x: none; }
+  .parade .bot { flex-shrink: 1; min-width: 0; height: auto; aspect-ratio: 1; }
+  .phone { max-width: 100%; }
+  .jobs-track, .cmp-wrap { overscroll-behavior-x: contain; }
+}
