@@ -880,6 +880,7 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("slack")}
                         type="button"
+                        aria-label={chatApps.slack.name}
                         aria-haspopup="dialog"
                         className={appShortcutClass}
                         title="Slack"
@@ -889,6 +890,7 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("gmail")}
                         type="button"
+                        aria-label={chatApps.gmail.name}
                         aria-haspopup="dialog"
                         className={appShortcutClass}
                         title="Gmail"
@@ -898,6 +900,7 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("google_calendar")}
                         type="button"
+                        aria-label={chatApps.google_calendar.name}
                         aria-haspopup="dialog"
                         className={appShortcutClass}
                         title="Google Calendar"
@@ -907,6 +910,7 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("outlook_calendar")}
                         type="button"
+                        aria-label={chatApps.outlook_calendar.name}
                         aria-haspopup="dialog"
                         className={appShortcutClass}
                         title="Outlook Calendar"
@@ -916,6 +920,7 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("google_drive")}
                         type="button"
+                        aria-label={chatApps.google_drive.name}
                         aria-haspopup="dialog"
                         className={appShortcutClass}
                         title="Google Drive"
@@ -925,6 +930,7 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("teams")}
                         type="button"
+                        aria-label={chatApps.teams.name}
                         aria-haspopup="dialog"
                         className={appShortcutClass}
                         title="Microsoft Teams"
@@ -934,6 +940,7 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("outlook")}
                         type="button"
+                        aria-label={chatApps.outlook.name}
                         aria-haspopup="dialog"
                         className={appShortcutClass}
                         title="Outlook"
@@ -943,6 +950,7 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("sharepoint")}
                         type="button"
+                        aria-label={chatApps.sharepoint.name}
                         aria-haspopup="dialog"
                         className={appShortcutClass}
                         title="SharePoint & OneDrive"
@@ -952,6 +960,7 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("asana")}
                         type="button"
+                        aria-label={chatApps.asana.name}
                         aria-haspopup="dialog"
                         className={appShortcutClass}
                         title="Asana"
@@ -961,6 +970,7 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("box")}
                         type="button"
+                        aria-label={chatApps.box.name}
                         aria-haspopup="dialog"
                         className={appShortcutClass}
                         title="Box"
@@ -970,6 +980,7 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("github")}
                         type="button"
+                        aria-label={chatApps.github.name}
                         aria-haspopup="dialog"
                         className={appShortcutClass}
                         title={gitHubConnected ? "GitHub (connected)" : "GitHub"}
@@ -982,6 +993,7 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("linear")}
                         type="button"
+                        aria-label={chatApps.linear.name}
                         aria-haspopup="dialog"
                         className={appShortcutClass}
                         title="Linear"
@@ -991,6 +1003,7 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("notion")}
                         type="button"
+                        aria-label={chatApps.notion.name}
                         aria-haspopup="dialog"
                         className={appShortcutClass}
                         title="Notion"
@@ -1000,6 +1013,7 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("salesforce")}
                         type="button"
+                        aria-label={chatApps.salesforce.name}
                         aria-haspopup="dialog"
                         className={appShortcutClass}
                         title="Salesforce"
@@ -1199,6 +1213,7 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("github")}
                         type="button"
+                        aria-label={chatApps.github.name}
                         aria-haspopup="dialog"
                         className={appShortcutClass}
                         title={gitHubConnected ? "GitHub (connected)" : "GitHub"}
@@ -1211,6 +1226,7 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("slack")}
                         type="button"
+                        aria-label={chatApps.slack.name}
                         aria-haspopup="dialog"
                         className={appShortcutClass}
                         title="Slack"
@@ -1220,6 +1236,7 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("linear")}
                         type="button"
+                        aria-label={chatApps.linear.name}
                         aria-haspopup="dialog"
                         className={appShortcutClass}
                         title="Linear"
@@ -1229,6 +1246,7 @@ export default function WorkspacePage() {
                       <button
                         onClick={() => openAppConnection("google_drive")}
                         type="button"
+                        aria-label={chatApps.google_drive.name}
                         aria-haspopup="dialog"
                         className={appShortcutClass}
                         title="Google Drive"
