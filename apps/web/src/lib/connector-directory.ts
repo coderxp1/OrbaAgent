@@ -70,6 +70,8 @@ export const previewApps = [
 ];
 
 export const readCapabilities: Record<string, string> = {
+  GMAIL_FETCH_EMAILS: "Find email messages you can access",
+  GOOGLEDRIVE_FIND_FILE: "Find files by name in Google Drive",
   GITHUB_LIST_REPOSITORIES_FOR_THE_AUTHENTICATED_USER: "List repositories you can access",
   NOTION_SEARCH_NOTION_PAGE: "Find pages you share with the integration",
   SLACK_SEARCH_MESSAGES: "Search workspace messages you can access",

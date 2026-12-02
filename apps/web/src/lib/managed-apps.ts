@@ -17,7 +17,7 @@ const builtInReads: Record<string, string> = {
   atlassian: "JIRA_SEARCH_ISSUES",
   box: "BOX_SEARCH_FOR_CONTENT",
   gmail: "GMAIL_FETCH_EMAILS",
-  google_drive: "GOOGLEDRIVE_LIST_FILES",
+  google_drive: "GOOGLEDRIVE_FIND_FILE",
   linear: "LINEAR_SEARCH_ISSUES",
   sharepoint: "SHARE_POINT_GET_SITE_BY_ID",
 };
@@ -64,7 +64,7 @@ export function connectorOwner(p: Owner) {
 }
 function toolkit(app: string) {
   return Object.hasOwn(builtInReads, app)
-    ? builtInReads[app].split(/_(?=LIST|GET|SEARCH|FETCH|EVENTS)/)[0].toLowerCase()
+    ? builtInReads[app].split(/_(?=LIST|GET|SEARCH|FETCH|FIND|EVENTS)/)[0].toLowerCase()
     : app;
 }
 

@@ -156,11 +156,7 @@ export function AccountProfileView({
             </span>
           )}
         </div>
-        {error && (
-          <p role="status" className="text-xs text-red-300">
-            {error}
-          </p>
-        )}
+        {error && <output className="block text-xs text-red-300">{error}</output>}
       </div>
     </div>
   );
@@ -593,7 +589,7 @@ const vscodeConfig = JSON.stringify(
   2,
 );
 
-export function McpSettingsView() {
+export function McpSettingsView({ showHeading = true }: { showHeading?: boolean }) {
   const [status, setStatus] = useState("");
   const [checking, setChecking] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -619,6 +615,17 @@ export function McpSettingsView() {
         return data.result;
       }
       const init = await send("initialize", 1, { protocolVersion: "2025-11-25", capabilities: {} });
+      const initialized = await fetch("/api/mcp", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          "MCP-Protocol-Version": init.protocolVersion,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+      });
+      if (initialized.status !== 202)
+        throw new Error("The MCP server did not accept initialization.");
       const result = await send("tools/list", 2);
       if (
         !Array.isArray(result.tools) ||
@@ -657,12 +664,14 @@ export function McpSettingsView() {
 
   return (
     <div className="space-y-6 max-w-2xl">
-      <div>
-        <h3 className="text-xl font-bold text-white mb-1">Orba MCP</h3>
-        <p className="text-xs text-zinc-400">
-          Use a supported MCP client to read projects from your Orba account.
-        </p>
-      </div>
+      {showHeading && (
+        <div>
+          <h3 className="text-xl font-bold text-white mb-1">Orba MCP</h3>
+          <p className="text-xs text-zinc-400">
+            Use a supported MCP client to read projects from your Orba account.
+          </p>
+        </div>
+      )}
       <section className="rounded-xl border border-zinc-800 bg-[#18181b] p-4 space-y-3">
         <h4 className="text-xs font-semibold text-white">Server endpoint</h4>
         <code className="block break-all rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs text-emerald-400">
@@ -689,11 +698,7 @@ export function McpSettingsView() {
         <p className="text-xs text-zinc-400">
           Access tokens last one hour and can only be used with Orba MCP. Keep yours private.
         </p>
-        {status && (
-          <p role="status" className="text-xs text-zinc-200">
-            {status}
-          </p>
-        )}
+        {status && <output className="block text-xs text-zinc-200">{status}</output>}
         {token && (
           <textarea
             readOnly

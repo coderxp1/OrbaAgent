@@ -1,4 +1,7 @@
 "use client";
+
+import { McpSettingsView } from "@/components/SettingsViews";
+import { ArrowLeft } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 type RemoteTool = { name: string; description?: string; digest: string; inputSchema: unknown };
@@ -93,34 +96,50 @@ export default function McpHubPage() {
       setBusy(false);
     }
   }
-  const field = "block w-full rounded border border-slate-300 bg-white px-3 py-2 text-slate-950";
+  const field = "block w-full rounded border border-zinc-700 bg-[#19191b] px-3 py-2 text-zinc-100";
   const button =
-    "rounded border border-slate-300 px-3 py-2 text-sm hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-40 disabled:cursor-not-allowed";
+    "rounded border border-zinc-700 px-3 py-2 text-sm hover:bg-zinc-800 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-40 disabled:cursor-not-allowed";
   return (
-    <main className="min-h-screen bg-slate-50 px-4 py-10 text-slate-900">
+    <main className="min-h-screen scheme-dark bg-[#111112] px-4 py-10 text-zinc-100">
       <div className="mx-auto max-w-5xl space-y-7">
         <header>
-          <a href="/app" className="text-sm text-blue-700 underline">
-            Back to Orba
+          <a
+            href="/app"
+            aria-label="Back to Orba"
+            className="inline-flex items-center gap-3 text-zinc-400 hover:text-white"
+          >
+            <ArrowLeft size={16} aria-hidden="true" />
+            <img
+              src="/brand/orba-logo.webp"
+              width={96}
+              height={35}
+              className="h-9 w-auto"
+              alt="Orba"
+            />
           </a>
-          <h1 className="mt-5 text-3xl font-semibold">MCP connections</h1>
+          <h1 className="mt-5 text-3xl font-semibold tracking-tight">Orba MCP</h1>
           <a
             href="/app/integrations/marketplace"
             className="mt-3 inline-flex text-sm text-blue-300 hover:underline"
           >
             Browse Orba Connectors
           </a>
-          <p className="mt-2 max-w-3xl text-slate-600">
-            Connect approved external services. Credentials remain server-side; tools become
-            available only after administrator review and explicit user and agent grants.
+          <p className="mt-2 max-w-3xl text-zinc-300">
+            Connect an MCP client to read your Orba projects, or manage approved external servers
+            that your Orba agents can use.
           </p>
         </header>
-        <div className="border-l-4 border-amber-500 bg-amber-50 p-4 text-sm">
+        <McpSettingsView showHeading={false} />
+        <h2 className="text-2xl font-semibold tracking-tight">External servers</h2>
+        <div className="border-l-4 border-amber-500 bg-amber-950/40 p-4 text-amber-200 text-sm">
           Paid and unknown-cost tool execution is blocked. This interface does not authorize video
           generation or purchase credits.
         </div>
         {error && (
-          <p role="alert" className="rounded border border-red-300 bg-red-50 p-4">
+          <p
+            role="alert"
+            className="rounded border border-red-900/60 bg-red-950/40 text-red-200 p-4"
+          >
             {error === "MCP_HUB_DISABLED"
               ? "The MCP Hub is not enabled on this deployment. An operator must provision its private configuration and encrypted store first."
               : error === "UNAUTHENTICATED"
@@ -128,8 +147,8 @@ export default function McpHubPage() {
                 : error}
           </p>
         )}
-        {notice && <output className="block text-green-800">{notice}</output>}
-        <section className="rounded border border-slate-200 bg-white p-5">
+        {notice && <output className="block text-emerald-300">{notice}</output>}
+        <section className="rounded-xl border border-zinc-800 bg-[#19191b] p-5">
           <h2 className="text-xl font-medium">New connection</h2>
           <form onSubmit={connect} className="mt-4 grid gap-4 sm:grid-cols-2">
             <label className="sm:col-span-2">
@@ -160,25 +179,23 @@ export default function McpHubPage() {
             <label>
               Allowed agent IDs
               <input name="agents" required placeholder="orba-web-chat" className={field} />
-              <span className="text-xs text-slate-500">Comma-separated; no wildcard grants.</span>
+              <span className="text-xs text-zinc-400">Comma-separated; no wildcard grants.</span>
             </label>
             <label>
               Allowed organizational user IDs
               <input name="users" className={field} />
-              <span className="text-xs text-slate-500">
-                Personal connections remain owner-only.
-              </span>
+              <span className="text-xs text-zinc-400">Personal connections remain owner-only.</span>
             </label>
             <button
               disabled={busy}
-              className={`${button} bg-slate-900 text-white hover:bg-slate-800 sm:col-span-2`}
+              className={`${button} bg-zinc-800 text-white hover:bg-zinc-700 sm:col-span-2`}
             >
               Create connection
             </button>
           </form>
         </section>
         {view.oauthConfigs.length > 0 && (
-          <section className="rounded border bg-white p-5">
+          <section className="rounded-xl border border-zinc-800 bg-[#19191b] p-5">
             <h2 className="text-xl font-medium">Authorize with OAuth</h2>
             <form
               className="mt-4 flex flex-wrap gap-3"
@@ -208,7 +225,7 @@ export default function McpHubPage() {
                 Continue to provider
               </button>
             </form>
-            <p className="mt-2 text-sm text-slate-500">
+            <p className="mt-2 text-sm text-zinc-400">
               After consent, create a connection using this reference.
             </p>
           </section>
@@ -217,19 +234,19 @@ export default function McpHubPage() {
           <h2 className="text-xl font-medium">Connections</h2>
           {busy && <output className="mt-3 block">Loading…</output>}
           {!busy && !view.connections.length && (
-            <p className="mt-3 text-slate-500">No connections available to your account.</p>
+            <p className="mt-3 text-zinc-400">No connections available to your account.</p>
           )}
           <div className="mt-4 space-y-4">
             {view.connections.map((c) => (
-              <article key={c.id} className="rounded border bg-white p-5">
+              <article key={c.id} className="rounded-xl border border-zinc-800 bg-[#19191b] p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <h3 className="break-all font-medium">{c.endpoint}</h3>
-                    <p className="mt-1 text-sm text-slate-500">
+                    <p className="mt-1 text-sm text-zinc-400">
                       {c.scope} ·{" "}
                       {c.disconnected ? "Disconnected" : c.enabled ? "Enabled" : "Disabled"}
                     </p>
-                    <p className="mt-1 break-all text-xs text-slate-500">{c.id}</p>
+                    <p className="mt-1 break-all text-xs text-zinc-400">{c.id}</p>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <button
@@ -307,25 +324,25 @@ export default function McpHubPage() {
                     </button>
                   </form>
                 </details>
-                <ul className="mt-4 divide-y">
+                <ul className="mt-4 divide-y divide-zinc-800">
                   {c.tools.map((t) => (
                     <li key={t.name} className="py-4">
                       <div className="flex flex-wrap justify-between gap-2">
                         <strong className="break-all font-medium">{t.name}</strong>
-                        <span className="text-sm text-slate-500">
+                        <span className="text-sm text-zinc-400">
                           {c.approvals[t.name]?.digest === t.digest
                             ? `Approved · ${c.approvals[t.name].cost}`
                             : "Not approved"}
                         </span>
                       </div>
-                      <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-600">
+                      <p className="mt-1 whitespace-pre-wrap break-words text-sm text-zinc-300">
                         {t.description}
                       </p>
                       <details className="mt-2 text-xs">
                         <summary className="cursor-pointer">
                           Review input schema and fingerprint
                         </summary>
-                        <pre className="mt-2 overflow-auto bg-slate-50 p-3">
+                        <pre className="mt-2 overflow-auto bg-[#111112] p-3">
                           {JSON.stringify(t.inputSchema, null, 2)}
                         </pre>
                         <p className="break-all">{t.digest}</p>
@@ -360,7 +377,7 @@ export default function McpHubPage() {
           </div>
         </section>
         {history !== null && (
-          <section className="rounded border bg-white p-5">
+          <section className="rounded-xl border border-zinc-800 bg-[#19191b] p-5">
             <div className="flex justify-between">
               <h2 className="text-xl font-medium">Execution history and audit</h2>
               <button className={button} onClick={() => setHistory(null)}>

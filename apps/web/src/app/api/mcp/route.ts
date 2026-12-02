@@ -77,7 +77,10 @@ export async function POST(request: Request) {
   )
     return error(-32600, "Invalid JSON-RPC request", 400);
 
-  if (id === null && body.method.startsWith("notifications."))
+  if (
+    id === null &&
+    (body.method.startsWith("notifications/") || body.method.startsWith("notifications."))
+  )
     return new Response(null, { status: 202, headers });
 
   switch (body.method) {
