@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { containedArtifactPath } from "@/lib/artifact-path";
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
 import { getWebHubRuntime } from "@/lib/mcp-hub/runtime";
+import { connectedAppTool } from "@/lib/managed-apps";
 import { getMediaJobStore } from "@/lib/media-jobs/store";
 import {
   MEDIA_TOOL_NAMES,
@@ -85,6 +86,8 @@ export async function POST(request: Request) {
             agentRunId,
           })
         : [];
+    const appTool = identity.authenticated ? connectedAppTool(identity) : undefined;
+    const connectionTools = appTool ? [...hubTools, appTool] : hubTools;
     const registry = new ToolRegistry({
       allowedToolNames: [
         "task_plan",
@@ -96,10 +99,10 @@ export async function POST(request: Request) {
         "artifact_read",
         "media_image_generate",
         "media_video_generate",
-        ...hubTools.map((tool) => tool.definition.name),
+        ...connectionTools.map((tool) => tool.definition.name),
       ],
     });
-    for (const tool of hubTools) registry.registerTool(tool);
+    for (const tool of connectionTools) registry.registerTool(tool);
     const orchestrator = new AgentOrchestrator({ registry });
     const hydratedMessages = [...body.messages];
     const lastUserIdx = hydratedMessages.map((m) => m.role).lastIndexOf("user");
@@ -257,6 +260,7 @@ export async function POST(request: Request) {
       const heartbeat = setInterval(() => publish(": keepalive\n\n"), 3000);
       try {
         for await (const event of orchestrator.executeAgentLoop(fullRequest)) {
+          if (event.type === "thinking_delta") continue;
           let published: NormalizedEvent = event;
           if (
             jobStore &&

@@ -13,6 +13,7 @@ export interface GpuWorkerHealth {
     media_processing?: boolean;
   };
   generation_backend?: string | null;
+  models?: { image?: { model_id?: string; requested?: boolean; load_error?: string | null } };
   unavailable_reason?: string | null;
 }
 

@@ -10,7 +10,9 @@ hashes and generation metadata.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from contextlib import asynccontextmanager
 from typing import Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException
@@ -114,7 +116,13 @@ def create_app(
             raise HTTPException(status_code=403, detail="Invalid token")
         return presented
 
-    app = FastAPI(title="Orba GPU Media Worker", version="2.0.0")
+    @asynccontextmanager
+    async def lifespan(_app):
+        if settings.preload_image:
+            await asyncio.to_thread(model_manager.load_image)
+        yield
+
+    app = FastAPI(title="Orba GPU Media Worker", version="2.0.0", lifespan=lifespan)
 
     @app.get("/health")
     def health(token: str = Depends(verify_auth)):
@@ -182,6 +190,9 @@ def create_app(
                 else "No generation backend is configured on this worker.",
                 settings.backend,
             )
+        if settings.backend == "diffusers" and payload.get("mode", "generate") != "generate":
+            raise HTTPException(status_code=400, detail="This worker generates new images only.")
+        steps = 4 if settings.image_model_id == "black-forest-labs/FLUX.2-klein-4B" else payload.get("steps", 20)
         try:
             outcome = generate_image(
                 prompt=str(payload.get("prompt", "")),
@@ -190,9 +201,9 @@ def create_app(
                 negative_prompt=payload.get("negative_prompt"),
                 width=int(payload.get("width", 1024)),
                 height=int(payload.get("height", 1024)),
-                steps=int(payload.get("steps", 20)),
+                steps=int(steps),
                 seed=payload.get("seed"),
-                model=str(payload.get("model") or ""),
+                model="" if settings.backend == "diffusers" else str(payload.get("model") or ""),
                 output_format=str(payload.get("output_format") or "png"),
                 infer=image_infer,
             )

@@ -5,7 +5,6 @@ import {
   AlertCircle,
   ArrowDownToLine,
   Bot,
-  Brain,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -38,6 +37,7 @@ import { TerminalSession } from "./TerminalSession";
 
 interface MessageItemProps {
   message: ChatMessage;
+  pending?: boolean;
   onAcceptChange?: (changeId: string, runId?: string) => void;
   onRejectChange?: (changeId: string, runId?: string) => void;
   onAcceptAllChanges?: (runId?: string) => void;
@@ -47,6 +47,7 @@ interface MessageItemProps {
 
 export function MessageItem({
   message,
+  pending = false,
   onAcceptChange,
   onRejectChange,
   onAcceptAllChanges,
@@ -55,7 +56,6 @@ export function MessageItem({
 }: MessageItemProps) {
   const isUser = message.role === "user";
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
-  const [showThinking, setShowThinking] = useState<boolean>(true);
   const [messageCopied, setMessageCopied] = useState(false);
   const [feedback, setFeedback] = useState<"up" | "down" | null>(null);
 
@@ -233,28 +233,6 @@ export function MessageItem({
           )}
         </div>
 
-        {/* Thinking / Planning Block */}
-        {message.thinking && (
-          <div className="rounded-xl border border-indigo-900/50 bg-indigo-950/20 p-3 text-xs text-indigo-200">
-            <button
-              onClick={() => setShowThinking(!showThinking)}
-              type="button"
-              className="flex items-center gap-2 font-medium text-indigo-400 hover:text-indigo-300 transition-colors w-full text-left"
-            >
-              <Brain className="h-4 w-4 text-indigo-400 animate-pulse" />
-              <span>Agent Thought &amp; Planning Process</span>
-              <span className="ml-auto text-[10px] uppercase tracking-wider text-indigo-500 font-mono">
-                {showThinking ? "Hide" : "Show"}
-              </span>
-            </button>
-            {showThinking && (
-              <pre className="mt-2 whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-indigo-300/90 border-t border-indigo-900/40 pt-2">
-                {message.thinking}
-              </pre>
-            )}
-          </div>
-        )}
-
         {/* Media Generation Items (Images and Videos rendered directly, no terminal window) */}
         {mediaToolCalls.map((call) => {
           const result = message.toolResults?.find((r) => r.toolCallId === call.id);
@@ -358,10 +336,10 @@ export function MessageItem({
             );
           }
 
-          if (!message.thinking && (!message.toolCalls || message.toolCalls.length === 0)) {
+          if (pending && !message.toolCalls?.length) {
             return (
-              <span className="inline-block animate-pulse text-zinc-500 text-xs italic">
-                Thinking...
+              <span role="status" className="inline-block text-zinc-400 text-xs">
+                orba thinking
               </span>
             );
           }
@@ -371,7 +349,7 @@ export function MessageItem({
 
         {/* Message Action Bar — appears on hover / focus (hidden during generation) */}
         {!mediaToolCalls.some((c) => !message.toolResults?.find((r) => r.toolCallId === c.id)) &&
-          (message.content || message.thinking) && (
+          message.content && (
             <div className="flex items-center gap-1.5 pt-1 opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 transition-opacity duration-150">
               <ActionIconButton
                 onClick={handleCopyMessage}

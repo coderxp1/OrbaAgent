@@ -9,7 +9,6 @@ import {
   Calendar,
   Compass,
   FileText,
-  Gift,
   Grid,
   HelpCircle,
   Home,
@@ -33,6 +32,7 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AccountUsageCard } from "../../components/AccountUsageCard";
 import { AgentsModal } from "../../components/AgentsModal";
 import {
   AsanaIcon,
@@ -53,7 +53,6 @@ import {
 import { type AttachedFile, AttachmentMenu } from "../../components/AttachmentMenu";
 import { ConnectionsModal } from "../../components/ConnectionsModal";
 import { ErrorBanner } from "../../components/ErrorBanner";
-import { GitHubConnectionModal } from "../../components/GitHubConnectionModal";
 import { HelpModal } from "../../components/HelpModal";
 import { LibraryModal } from "../../components/LibraryModal";
 import { MessageItem } from "../../components/MessageItem";
@@ -88,13 +87,11 @@ export default function WorkspacePage() {
   const [currentSessionId, setCurrentSessionId] = useState<string>(() => `session_${Date.now()}`);
 
   const [inputPrompt, setInputPrompt] = useState<string>("");
-  const [showPlanBanner, setShowPlanBanner] = useState<boolean>(true);
   const [showAppsBar, setShowAppsBar] = useState<boolean>(true);
   const [isConnectionsOpen, setIsConnectionsOpen] = useState<boolean>(false);
   const [selectedInitialApp, setSelectedInitialApp] = useState<string | null>(null);
 
   // GitHub connection states
-  const [isGitHubModalOpen, setIsGitHubModalOpen] = useState<boolean>(false);
   const [gitHubConnected, setGitHubConnected] = useState<boolean>(false);
   const [gitHubAccount, setGitHubAccount] = useState<string | undefined>();
 
@@ -218,18 +215,6 @@ export default function WorkspacePage() {
         }
       })
       .catch(() => {});
-  }, []);
-
-  // Listen for GitHub OAuth postMessage event
-  useEffect(() => {
-    const handleMsg = (e: MessageEvent) => {
-      if (e.data?.type === "ORBA_GITHUB_CONNECTED") {
-        setGitHubConnected(true);
-        setGitHubAccount(e.data.username || "GitHub User");
-      }
-    };
-    window.addEventListener("message", handleMsg);
-    return () => window.removeEventListener("message", handleMsg);
   }, []);
 
   const isNearBottomRef = useRef<boolean>(true);
@@ -460,10 +445,6 @@ export default function WorkspacePage() {
   };
 
   const openAppConnection = (appName: string) => {
-    if (appName.toLowerCase() === "github") {
-      setIsGitHubModalOpen(true);
-      return;
-    }
     setSelectedInitialApp(appName);
     setIsConnectionsOpen(true);
   };
@@ -571,28 +552,7 @@ export default function WorkspacePage() {
             <span>Projects</span>
           </a>
 
-          {/* Explore Your Plan Card */}
-          {showPlanBanner && (
-            <div className="relative rounded-xl border border-[#2b2b2b] bg-[#1a1a1a] p-3 text-xs flex flex-col gap-2">
-              <div className="flex items-center justify-between text-zinc-300 font-semibold text-[11px]">
-                <span>Explore your plan</span>
-                <button
-                  onClick={() => setShowPlanBanner(false)}
-                  type="button"
-                  className="text-zinc-500 hover:text-zinc-300 transition-colors"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-              <div className="flex items-center gap-2 pt-1">
-                <span className="text-sm">🌴</span>
-                <div className="flex-1 h-1 bg-zinc-800 rounded-full overflow-hidden">
-                  <div className="w-1/3 h-full bg-blue-500 rounded-full" />
-                </div>
-                <Gift className="w-3.5 h-3.5 text-blue-400" />
-              </div>
-            </div>
-          )}
+          <AccountUsageCard isGenerating={isGenerating} />
 
           {/* New Chat Primary Button */}
           <div className="px-1">
@@ -1085,10 +1045,11 @@ export default function WorkspacePage() {
             </div>
           ) : (
             <div className="max-w-3xl mx-auto flex flex-col gap-6 pb-32 w-full">
-              {messages.map((msg: ChatMessage) => (
+              {messages.map((msg: ChatMessage, index) => (
                 <MessageItem
                   key={msg.id || Math.random().toString()}
                   message={msg}
+                  pending={isGenerating && index === messages.length - 1}
                   onAcceptChange={(changeId, runId) => reviewFileChange("accept", changeId, runId)}
                   onRejectChange={(changeId, runId) => reviewFileChange("reject", changeId, runId)}
                   onAcceptAllChanges={(runId) => reviewFileChange("accept_all", undefined, runId)}
@@ -1269,20 +1230,6 @@ export default function WorkspacePage() {
         isOpen={isConnectionsOpen}
         onClose={() => setIsConnectionsOpen(false)}
         initialApp={selectedInitialApp}
-      />
-
-      {/* =========================================================================
-          DEDICATED GITHUB OAUTH CONNECTION MODAL (Exact match to media_1791124877493.png)
-      ========================================================================= */}
-      <GitHubConnectionModal
-        isOpen={isGitHubModalOpen}
-        onClose={() => setIsGitHubModalOpen(false)}
-        isConnected={gitHubConnected}
-        connectedAccount={gitHubAccount}
-        onConnectedChange={(connected, account) => {
-          setGitHubConnected(connected);
-          setGitHubAccount(account);
-        }}
       />
 
       {/* =========================================================================

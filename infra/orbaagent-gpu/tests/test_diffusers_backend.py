@@ -62,6 +62,7 @@ class TestDiffusersPipelineLoaders:
                 "/models/local-flux-path",
                 torch_dtype="bfloat16",
                 local_files_only=True,
+                use_safetensors=True,
             )
             mock_pipeline_instance.to.assert_called_once_with("cuda")
             assert pipe is mock_pipeline_instance
