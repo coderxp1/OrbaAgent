@@ -106,7 +106,7 @@ async function sendChat(message, attachments = []) {
 }
 
 async function runAcceptanceSuite() {
-  console.log(`=== STARTING ORBAAGENT ACCEPTANCE SUITE against ${BASE_URL} ===\n`);
+  console.log(`=== STARTING ORBA ACCEPTANCE SUITE against ${BASE_URL} ===\n`);
   const results = {};
 
   // Test 1: Image Understanding (Logo)

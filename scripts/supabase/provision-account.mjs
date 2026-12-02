@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Provision (or update) an OrbaAgent account in Supabase.
+ * Provision (or update) an Orba account in Supabase.
  *
  *   SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... \
  *   node scripts/supabase/provision-account.mjs \
