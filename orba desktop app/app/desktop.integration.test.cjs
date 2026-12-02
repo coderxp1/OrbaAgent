@@ -44,6 +44,8 @@ test('Electron UI signs in, streams authenticated chat, opens Projects and signs
     }
     if (req.url === '/api/auth/me') return res.end('{"authenticated":true}');
     if (req.url === '/app/projects') return res.end('Projects fixture');
+    if (req.url === '/app/integrations/marketplace')
+      return res.end('<h1>Connector marketplace</h1><a href="https://connect.composio.dev/link/fixture">Authorize provider</a>');
     if (req.url === '/api/auth/logout') {
       res.setHeader('Set-Cookie', 'orba-test=; Max-Age=0; Path=/');
       res.writeHead(204); return res.end();
@@ -112,6 +114,20 @@ test('Electron UI signs in, streams authenticated chat, opens Projects and signs
     const projects = await next;
     await projects.getByText('Projects fixture').waitFor();
     await projects.close();
+    const marketplaceWindow = app.waitForEvent('window');
+    await page.evaluate(() => window.orba.workspace('marketplace'));
+    const marketplace = await marketplaceWindow;
+    await marketplace.getByRole('heading', {name:'Connector marketplace'}).waitFor();
+    await marketplace.getByText('Authorize provider').click({ noWaitAfter: true });
+    let connectorUrl;
+    for (let attempt=0; attempt<30; attempt++) {
+      connectorUrl=await app.evaluate(()=>globalThis.testExternalUrl);
+      if (connectorUrl?.startsWith('https://connect.composio.dev/')) break;
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    assert.equal(connectorUrl,'https://connect.composio.dev/link/fixture');
+    assert.match(marketplace.url(),/\/app\/integrations\/marketplace$/);
+    await marketplace.close();
     billing='expired';
     await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
     await page.getByText('Pro yearly',{exact:true}).waitFor();

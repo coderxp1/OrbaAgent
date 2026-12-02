@@ -173,13 +173,23 @@ function installBackend() {
   });
   handle('workspace', async (_, area) => {
     await requireAccess();
-    const page = { chat: '/app', projects: '/app/projects', integrations: '/app/integrations/mcp' }[area];
+    const marketplace = '/app/integrations/marketplace';
+    const page = { chat: '/app', projects: '/app/projects', integrations: '/app/integrations/mcp', marketplace }[area];
     if (typeof page !== 'string') throw new Error('Unknown workspace view.');
     const win = new BrowserWindow({ width: 1200, height: 800, webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false } });
     workspaces.add(win);
     win.once('closed', () => workspaces.delete(win));
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    win.webContents.on('will-navigate', (event, url) => { if (new URL(url).origin !== backend.origin) event.preventDefault(); });
+    win.webContents.on('will-navigate', (event, url) => {
+      const target = new URL(url);
+      if (target.origin === backend.origin) return;
+      event.preventDefault();
+      const source = new URL(win.webContents.getURL());
+      if (source.origin === backend.origin && source.pathname === marketplace &&
+          target.origin === 'https://connect.composio.dev' && !target.username && !target.password) {
+        shell.openExternal(target.href).catch(() => {});
+      }
+    });
     return win.loadURL(new URL(page, backend).href);
   });
 }
