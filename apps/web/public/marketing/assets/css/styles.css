@@ -504,3 +504,40 @@ h1,h2,h3{margin:0;font-weight:500;letter-spacing:-.03em}
   .phone { max-width: 100%; }
   .jobs-track, .cmp-wrap { overscroll-behavior-x: contain; }
 }
+
+/* ---------- subscription pricing ---------- */
+.pricing-hero{padding-bottom:40px}
+.pricing-hero .display{font-size:clamp(42px,6vw,78px)}
+.pricing-mark{display:block;margin:0 auto 20px}
+.pricing-wrap{max-width:980px}
+.pricing-plans{grid-template-columns:repeat(2,minmax(0,1fr))}
+.pricing-plans .plan{min-width:0;padding:clamp(24px,4vw,36px);gap:14px}
+.pricing-plans .plan > p{min-height:0}
+@media (min-width:641px){.pricing-plans .plan > p:first-of-type{min-height:3em}}
+.pricing-plans .plan h2,.pricing-account h2{font-size:24px;line-height:1.2}
+.pricing-amount{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.pricing-amount strong{font-size:clamp(38px,5vw,56px);line-height:1;letter-spacing:-.05em}
+.pricing-amount span,.pricing-note,.pricing-account p{color:var(--muted)}
+.pricing-detail{margin-top:-4px}
+.pricing-plans .btn{width:100%;margin-top:5px}
+.pricing-benefits{border-top:1px solid var(--line);margin:7px 0 0;padding:16px 0 0 20px;display:grid;gap:8px;font-size:15px}
+.pricing-note{text-align:center;margin:20px auto 0;font-size:14px}
+.pricing-cycle[hidden]{display:none}
+.pricing-cycle{border:1px solid var(--line-2);border-radius:999px;display:inline-flex;gap:4px;padding:4px;margin:26px auto 0;min-width:0}
+.pricing-cycle legend,.pricing-cycle input{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.pricing-cycle span{display:block;cursor:pointer;border-radius:999px;padding:8px 13px;font-weight:600}
+.pricing-cycle input:checked + span{background:var(--panel-2)}
+.pricing-cycle input:focus-visible + span{outline:2px solid #fff;outline-offset:2px}
+.pricing-cycle small{font-size:12px;color:#b8c5ff;margin-left:4px}
+.pricing-comparison .cmp{min-width:0}
+.pricing-comparison tbody th{font-weight:500;color:var(--fg-2)}
+.pricing-comparison tbody tr:last-child th{border-bottom:0}
+.pricing-account-section,.pricing-faq{padding-top:0}
+.pricing-account{background:var(--card);border-radius:28px;padding:clamp(20px,4vw,32px);display:grid;gap:16px}
+.pricing-account h2 + p{margin:8px 0 0}
+@media (max-width:640px){
+  .pricing-plans{grid-template-columns:1fr}
+  .pricing-comparison{padding:6px 12px;border-radius:20px}
+  .pricing-comparison .cmp{font-size:13px}
+  .pricing-comparison .cmp td,.pricing-comparison .cmp th{padding:12px 4px;overflow-wrap:anywhere}
+}
