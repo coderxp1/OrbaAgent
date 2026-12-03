@@ -51,6 +51,7 @@ import {
   SlackIcon,
   TeamsIcon,
 } from "../../components/AppIcons";
+import { VideoReviewDialog } from "@/components/VideoReview";
 import { type AttachedFile, AttachmentMenu } from "../../components/AttachmentMenu";
 import { ConnectionsModal } from "../../components/ConnectionsModal";
 import ConnectorDirectory from "../../components/ConnectorDirectory";
@@ -91,6 +92,7 @@ export default function WorkspacePage() {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState<string>(() => `session_${Date.now()}`);
 
+  const [videoReviewOpen, setVideoReviewOpen] = useState(false);
   const [inputPrompt, setInputPrompt] = useState<string>("");
   const [accountLabel, setAccountLabel] = useState("Workspace");
   const [accountPlan, setAccountPlan] = useState<string | null>(null);
@@ -333,6 +335,7 @@ export default function WorkspacePage() {
         // @ts-ignore
         const f: File = (att as any).file;
         form.append("files", f);
+        form.append("relativePaths", att.relativePath ?? "");
       }
       try {
         const res = await fetch("/api/uploads", { method: "POST", body: form });
@@ -811,6 +814,7 @@ export default function WorkspacePage() {
                   <div className="flex items-center justify-between pt-1">
                     <div className="flex items-center gap-2">
                       <AttachmentMenu
+                        onCreateVideo={() => setVideoReviewOpen(true)}
                         onAttachFiles={(files) => setAttachedFiles((prev) => [...prev, ...files])}
                         onInsertSnippet={(s) =>
                           setInputPrompt((prev) => (prev ? `${prev}\n${s}` : s))
@@ -1145,6 +1149,7 @@ export default function WorkspacePage() {
                   <div className="flex items-center justify-between pt-1">
                     <div className="flex items-center gap-2">
                       <AttachmentMenu
+                        onCreateVideo={() => setVideoReviewOpen(true)}
                         onAttachFiles={(files) => setAttachedFiles((prev) => [...prev, ...files])}
                         onInsertSnippet={(s) =>
                           setInputPrompt((prev) => (prev ? `${prev}\n${s}` : s))
@@ -1273,6 +1278,9 @@ export default function WorkspacePage() {
       {/* =========================================================================
           CONNECTIONS SETTINGS MODAL
       ========================================================================= */}
+      {videoReviewOpen && (
+        <VideoReviewDialog initialBrief={inputPrompt} onClose={() => setVideoReviewOpen(false)} />
+      )}
       <ConnectionsModal isOpen={isConnectionsOpen} onClose={() => setIsConnectionsOpen(false)} />
       {connectorApp !== undefined && (
         <dialog

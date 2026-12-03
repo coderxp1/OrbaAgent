@@ -93,6 +93,7 @@ export function InputArea({ onSendMessage, isGenerating, onCancelGeneration }: I
       for (const att of filesToUpload) {
         const f = att.file as File;
         form.append("files", f);
+        form.append("relativePaths", att.relativePath ?? "");
       }
       try {
         const res = await fetch("/api/uploads", { method: "POST", body: form });

@@ -137,6 +137,9 @@ export class AgentOrchestrator {
       if (intentResult.toolsToActivate.length > 0) {
         this.registry.activateTools(intentResult.toolsToActivate);
       }
+    } else if (intentResult.intent === "runtime_inspection") {
+      this.registry.clearActiveTools();
+      this.registry.activateTools(intentResult.toolsToActivate);
     } else if (isArtifact) {
       // In artifact mode, only artifact discovery and inspection tools are active.
       this.registry.clearActiveTools();

@@ -2,6 +2,7 @@ import type { ToolRegistry } from "@orbaagent/agent-runtime";
 import type { ChatMessage } from "@orbaagent/shared";
 
 export type UserIntent =
+  | "runtime_inspection"
   | "conversation"
   | "media_image"
   | "media_video"
@@ -501,6 +502,16 @@ POLICY FOR PHOTOREALISTIC HUMANS & COMMERCIAL MODELS:
       lower,
     ) ||
     /\b(?:list|show)\s+(?:all\s+)?artifacts\b/i.test(lower);
+
+  if (/\bcapabilities_inspect\b|\b(?:inspect|verify|check)\b.{0,65}\bruntime capabilities\b/i.test(content)) {
+    return {
+      intent: "runtime_inspection",
+      confidence: 0.95,
+      toolsToActivate: /\bartifact_list\b/i.test(content) || isArtifactQuery
+        ? ["capabilities_inspect", "artifact_list"] : ["capabilities_inspect"],
+      systemGuidance: "Use the available native read-only tools and summarize their actual results.",
+    };
+  }
 
   if (isArtifactQuery) {
     const toolsToActivate = ["artifact_list", "artifact_read"];

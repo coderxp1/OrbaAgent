@@ -26,6 +26,22 @@ export async function POST(request: Request) {
     const limit = Math.min(maxArtifactBytes(), 256 * 1024 * 1024);
     const form = await boundedFormData(request, limit + 65536);
     const files = form.getAll("files");
+    const relativePaths = form.getAll("relativePaths");
+    if (relativePaths.length && relativePaths.length !== files.length) {
+      return Response.json({ error: "Invalid attachment paths" }, { status: 400 });
+    }
+    const paths = files.map((item, index) => {
+      if (!(item instanceof File)) throw new UploadBoundaryError(400, "Invalid attachment");
+      const relativePath = relativePaths[index] || item.name;
+      if (typeof relativePath !== "string") throw new UploadBoundaryError(400, "Invalid attachment path");
+      const segments = relativePath.split("/");
+      if (segments.at(-1) !== item.name ||
+          segments.some((segment) => !segment || segment === "." || segment === ".." ||
+            /[%\\:\0]/.test(segment))) {
+        throw new UploadBoundaryError(400, "Invalid attachment path");
+      }
+      return { item, relativePath };
+    });
     const note = form.get("note") as string | null;
     const figmaUrl = form.get("figmaUrl") as string | null;
     const bundle = form.get("bundle") || randomUUID();
@@ -51,18 +67,14 @@ export async function POST(request: Request) {
       url: string;
     }> = [];
 
-    for (const item of files) {
-      if (!(item instanceof File)) continue;
-      const id = randomUUID();
-      const relPath = (item as any).webkitRelativePath || item.name;
-      safeJoin(uploadRoot, relPath);
+    for (const { item, relativePath: relPath } of paths) {
       const buf = Buffer.from(await item.arrayBuffer());
       if (buf.length > limit) throw new UploadBoundaryError(413, "Artifact too large");
       await writeArtifactExclusive(baseDir, workspace, bundle, relPath, buf);
 
       const url = `/api/artifacts/${encodeURIComponent(workspace)}/${encodeURIComponent(
         bundle,
-      )}/${encodeURIComponent(relPath)}`;
+      )}/${relPath.split("/").map(encodeURIComponent).join("/")}`;
       const artifactId = Buffer.from(
         JSON.stringify({ w: workspace, b: bundle, p: relPath }),
       ).toString("base64url");

@@ -12,7 +12,7 @@ import {
   persistVerifiedImageOutcome,
 } from "@/lib/projects/image-journal";
 import { ToolRegistry } from "@orbaagent/agent-runtime";
-import { AgentOrchestrator } from "@orbaagent/orchestrator";
+import { AgentOrchestrator, routeUserIntent } from "@orbaagent/orchestrator";
 import type { ChatCompletionRequest, NormalizedEvent } from "@orbaagent/shared";
 
 // Mutable tool discovery state is request-scoped, not shared across callers.
@@ -76,6 +76,11 @@ export async function POST(request: Request) {
     // The HTTP app has no verified per-caller computer worker yet. Do not expose
     // host shell/filesystem/browser/database/Git execution through this surface.
     // Preserve the existing media backend and authenticated artifact workflows.
+    if (routeUserIntent(body.messages).intent === "media_video") {
+      return Response.json({
+        error: "No video provider is enabled for this chat. Open Orba Connectors to manage video provider access.",
+      }, { status: 409 });
+    }
     const agentRunId = `run_${randomUUID()}`;
     // Fixed server-owned agent identity. Never accept an agent ID or grants from the request.
     const hubTools =
@@ -102,7 +107,6 @@ export async function POST(request: Request) {
         "artifact_list",
         "artifact_read",
         "media_image_generate",
-        "media_video_generate",
         ...connectionTools.map((tool) => tool.definition.name),
       ],
     });

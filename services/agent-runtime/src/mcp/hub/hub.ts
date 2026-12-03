@@ -66,6 +66,27 @@ export function toolDigest(tool: RemoteTool): string {
   return createHash("sha256").update(canonical(tool)).digest("hex");
 }
 /** Single runtime instance; storage transactions serialize metadata. No automatic side-effect replay. */
+const heygenReadTools = new Set([
+  "list_avatars",
+  "list_voices",
+  "list_voice_languages",
+  "get_video_voice_capabilities",
+  "list_avatar_groups",
+  "list_avatar_looks",
+  "list_videos",
+  "get_model_video",
+  "get_video_agent_session",
+  "list_video_agent_session_videos",
+  "get_video",
+  "internal_get_video_status",
+  "internal_list_videos",
+]);
+
+function permitsProviderTool(endpoint: string, name: string) {
+  const resource = "https://mcp.heygen.com/mcp/v1";
+  return (endpoint !== resource && endpoint !== resource + "/") || heygenReadTools.has(name);
+}
+
 export class McpHub {
   private readonly clients = new Map<string, RemoteClient>();
   private readonly busy = new Set<string>();
@@ -286,6 +307,7 @@ export class McpHub {
       this.manage(p, c);
       // Cost classification is operator-only, never taken from untrusted MCP annotations.
       if (!p.administrator) throw new HubError("TOOL_APPROVAL_ADMIN_REQUIRED");
+      if (!permitsProviderTool(c.endpoint, name)) throw new HubError("PROVIDER_TOOL_BLOCKED");
       const tool = c.tools.find((t) => t.name === name);
       if (!tool || toolDigest(tool) !== expectedDigest) throw new HubError("TOOL_CHANGED");
       c.approvals[name] = { digest: expectedDigest, cost };
@@ -386,6 +408,7 @@ export class McpHub {
       c = this.connection(id);
       this.access(p, c);
       const tool = c.tools.find((t) => t.name === name);
+      if (!permitsProviderTool(c.endpoint, name)) throw new HubError("PROVIDER_TOOL_BLOCKED");
       const approval = c.approvals[name];
       if (c.disabledTools?.includes(name)) throw new HubError("TOOL_DISABLED");
       if (!tool || !approval || approval.digest !== toolDigest(tool))
@@ -479,7 +502,7 @@ export class McpHub {
     this.access(p, c);
     return c.tools
       .filter(
-        (t) => !c.disabledTools?.includes(t.name) && c.approvals[t.name]?.digest === toolDigest(t),
+        (t) => permitsProviderTool(c.endpoint, t.name) && !c.disabledTools?.includes(t.name) && c.approvals[t.name]?.digest === toolDigest(t),
       )
       .map((t) => {
         const name = `mcp_hub_${id.replace(/-/g, "")}_${createHash("sha256").update(t.name).digest("hex").slice(0, 16)}`;

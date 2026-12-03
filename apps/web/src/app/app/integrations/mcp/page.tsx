@@ -35,6 +35,9 @@ export default function McpHubPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [history, setHistory] = useState<unknown>(null);
+  const heygenConnected = view.connections.some(({ endpoint, enabled, disconnected }) =>
+    /^https:\/\/mcp\.heygen\.com\/mcp\/v1\/?$/.test(endpoint) && enabled && !disconnected,
+  );
   const load = useCallback(async () => {
     const response = await fetch(api, { cache: "no-store" });
     const data = await response.json();
@@ -46,6 +49,14 @@ export default function McpHubPage() {
     if (oauth === "connected") setNotice("Account connected. Review the discovered tools below.");
     if (oauth === "discovery")
       setNotice("Account connected. Select Test connection to retry tool discovery.");
+    switch (oauth) {
+      case "session": setError("Sign in to Orba again before connecting your account."); break;
+      case "denied": setError("The provider declined or canceled authorization."); break;
+      case "provider": setError("The provider returned an authorization error before connecting your account."); break;
+      case "state": setError("This authorization attempt expired or belongs to a different Orba session. Start a new connection."); break;
+      case "exchange": setError("The provider did not accept the authorization code. Your account was not connected."); break;
+      case "failed": setError("Orba could not complete the connection."); break;
+    }
     load()
       .catch((e) => setError(e.message))
       .finally(() => setBusy(false));
@@ -65,6 +76,9 @@ export default function McpHubPage() {
       if (result.authorizationUrl) {
         window.location.assign(result.authorizationUrl);
         return;
+      }
+      if (body.operation === "oauth-start") {
+        throw new Error("Orba did not receive an authorization link.");
       }
       await load();
       setNotice(
@@ -240,6 +254,17 @@ export default function McpHubPage() {
             </button>
           </form>
         </section>
+        {view.oauthConfigs.includes("HeyGen") && (
+          <section className="rounded-xl border border-zinc-800 bg-[#19191b] p-5">
+            <h2 className="text-xl font-medium">HeyGen</h2>
+            {heygenConnected ? <p role="status">HeyGen connected</p> : (
+              <button type="button" className={button} disabled={busy}
+                onClick={() => void action({ operation: "oauth-start", configId: "HeyGen" })}>
+                Connect HeyGen
+              </button>
+            )}
+          </section>
+        )}
         {view.oauthConfigs.length > 0 && (
           <section className="rounded-xl border border-zinc-800 bg-[#19191b] p-5">
             <h2 className="text-xl font-medium">Authorize with OAuth</h2>

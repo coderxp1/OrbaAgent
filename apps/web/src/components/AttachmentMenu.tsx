@@ -6,6 +6,7 @@ import {
   Code,
   FileCode,
   FileText,
+  FolderPlus,
   HardDrive,
   Image,
   ImagePlus,
@@ -35,6 +36,7 @@ interface AttachmentMenuProps {
   onInsertSnippet: (snippet: string) => void;
   onStartVoiceNote?: () => void;
   onOpenDrive?: () => void;
+  onCreateVideo?: () => void;
 }
 
 export function AttachmentMenu({
@@ -42,6 +44,7 @@ export function AttachmentMenu({
   onInsertSnippet,
   onStartVoiceNote,
   onOpenDrive,
+  onCreateVideo,
 }: AttachmentMenuProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [isDriveModalOpen, setIsDriveModalOpen] = useState(false);
@@ -228,7 +231,8 @@ export function AttachmentMenu({
   };
 
   const handleCreateVideo = () => {
-    onInsertSnippet("Please generate a vertical video of: ");
+    if (onCreateVideo) onCreateVideo();
+    else window.location.assign("/app/video");
     setIsOpen(false);
   };
 
@@ -315,6 +319,14 @@ export function AttachmentMenu({
           >
             <Paperclip className="w-4 h-4 text-blue-400" />
             <span>Upload files</span>
+          </button>
+          <button
+            onClick={() => folderInputRef.current?.click()}
+            type="button"
+            className="flex items-center gap-2.5 px-3 py-2 text-sm text-zinc-200 hover:text-white hover:bg-[#252529] transition-colors text-left"
+          >
+            <FolderPlus className="w-4 h-4 text-blue-400" />
+            <span>Upload folders</span>
           </button>
 
           <button

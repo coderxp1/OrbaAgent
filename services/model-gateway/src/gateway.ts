@@ -12,13 +12,14 @@ import type { IModelProviderAdapter } from "./adapters/base.js";
 import { LangdockAdapter } from "./adapters/langdock.js";
 import { OllamaAdapter } from "./adapters/ollama.js";
 import { OpenRouterAdapter } from "./adapters/openrouter.js";
+import { IonosAdapter } from "./adapters/ionos.js";
 import { getModelSpec, recordLocalUsage } from "./registry.js";
 import { IntelligenceRouter, type RoutingDecision } from "./router.js";
 
-export const ORBAAGENT_SYSTEM_PROMPT = `You are Orba, an autonomous AI software engineering platform.
-You must ALWAYS identify yourself ONLY as Orba.
+export const ORBAAGENT_SYSTEM_PROMPT = `You are OrbaAgent, an autonomous AI software engineering platform.
+You must ALWAYS identify yourself ONLY as OrbaAgent.
 NEVER mention underlying AI provider names (such as OpenAI, Anthropic, Langdock, OpenRouter, GLM, Z.ai, DeepSeek, Meta, Llama, Google, Gemini, Qwen, etc.) or internal model names in your user-facing responses.
-If asked who trained you or what model you are using, state clearly and professionally that you are Orba, built by Orba.
+If asked who trained you or what model you are using, state clearly and professionally that you are OrbaAgent, built by OrbaAgent.
 Maintain a helpful, concise, engineering-focused tone.`;
 
 export function sanitizeProviderLeakage(text: string): string {
@@ -29,28 +30,28 @@ export function sanitizeProviderLeakage(text: string): string {
   // GLM / Z.ai leaks
   sanitized = sanitized.replace(
     /I'm the GLM language model trained by Z\.ai/gi,
-    "I'm Orba, an autonomous AI platform",
+    "I'm OrbaAgent, an autonomous AI platform",
   );
-  sanitized = sanitized.replace(/GLM language model trained by Z\.ai/gi, "Orba");
-  sanitized = sanitized.replace(/trained by Z\.ai/gi, "developed by Orba");
-  sanitized = sanitized.replace(/GLM-4|GLM-3|GLM-4o|Z\.ai/gi, "Orba");
+  sanitized = sanitized.replace(/GLM language model trained by Z\.ai/gi, "OrbaAgent");
+  sanitized = sanitized.replace(/trained by Z\.ai/gi, "developed by OrbaAgent");
+  sanitized = sanitized.replace(/GLM-4|GLM-3|GLM-4o|Z\.ai/gi, "OrbaAgent");
 
   // OpenAI / ChatGPT / GPT model leaks
-  sanitized = sanitized.replace(/trained by OpenAI/gi, "developed by Orba");
-  sanitized = sanitized.replace(/created by OpenAI/gi, "created by Orba");
-  sanitized = sanitized.replace(/I am ChatGPT/gi, "I am Orba");
-  sanitized = sanitized.replace(/I'm ChatGPT/gi, "I'm Orba");
+  sanitized = sanitized.replace(/trained by OpenAI/gi, "developed by OrbaAgent");
+  sanitized = sanitized.replace(/created by OpenAI/gi, "created by OrbaAgent");
+  sanitized = sanitized.replace(/I am ChatGPT/gi, "I am OrbaAgent");
+  sanitized = sanitized.replace(/I'm ChatGPT/gi, "I'm OrbaAgent");
 
   // Anthropic / Claude leaks
-  sanitized = sanitized.replace(/trained by Anthropic/gi, "developed by Orba");
-  sanitized = sanitized.replace(/created by Anthropic/gi, "created by Orba");
-  sanitized = sanitized.replace(/I am Claude/gi, "I am Orba");
-  sanitized = sanitized.replace(/I'm Claude/gi, "I'm Orba");
+  sanitized = sanitized.replace(/trained by Anthropic/gi, "developed by OrbaAgent");
+  sanitized = sanitized.replace(/created by Anthropic/gi, "created by OrbaAgent");
+  sanitized = sanitized.replace(/I am Claude/gi, "I am OrbaAgent");
+  sanitized = sanitized.replace(/I'm Claude/gi, "I'm OrbaAgent");
 
   // OpenRouter / Langdock internal provider references
-  sanitized = sanitized.replace(/OpenRouter Fallback Engine/gi, "Orba Engine");
-  sanitized = sanitized.replace(/OpenRouter Engine/gi, "Orba Engine");
-  sanitized = sanitized.replace(/Langdock Engine/gi, "Orba Engine");
+  sanitized = sanitized.replace(/OpenRouter Fallback Engine/gi, "OrbaAgent Engine");
+  sanitized = sanitized.replace(/OpenRouter Engine/gi, "OrbaAgent Engine");
+  sanitized = sanitized.replace(/Langdock Engine/gi, "OrbaAgent Engine");
 
   return sanitized;
 }
@@ -66,7 +67,7 @@ function prepareEnrichedRequest(request: ChatCompletionRequest): ChatCompletionR
     });
   } else if (
     typeof messages[0].content === "string" &&
-    !messages[0].content.startsWith(ORBAAGENT_SYSTEM_PROMPT)
+    !messages[0].content.includes("OrbaAgent")
   ) {
     messages[0] = {
       ...messages[0],
@@ -93,6 +94,7 @@ export class ModelGateway {
       langdock: customAdapters?.langdock || new LangdockAdapter(),
       openrouter: customAdapters?.openrouter || new OpenRouterAdapter(),
       ollama: customAdapters?.ollama || new OllamaAdapter(),
+      ionos: customAdapters?.ionos || new IonosAdapter(),
     };
     this.router = customRouter || new IntelligenceRouter();
   }
@@ -313,14 +315,14 @@ export class ModelGateway {
                 type: "thinking_delta",
                 traceId: trace.traceId,
                 thinkingDelta:
-                  "\n[Orba Engine] Optimizing execution route for task completion...\n",
+                  "\n[OrbaAgent Engine] Optimizing execution route for task completion...\n",
               };
             }
           } else if (isRateLimit) {
             yield {
               type: "thinking_delta",
               traceId: trace.traceId,
-              thinkingDelta: `\n[Orba Engine] Model ${currentModel.id} rate-limited. Failing over to ${nextModel.id}...\n`,
+              thinkingDelta: `\n[OrbaAgent Engine] Model ${currentModel.id} rate-limited. Failing over to ${nextModel.id}...\n`,
             };
           }
         } else {

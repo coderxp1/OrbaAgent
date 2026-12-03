@@ -1,0 +1,10 @@
+{
+  "client_id": "https://staging.orbaagent.dev/oauth/heygen-client.json",
+  "client_name": "Orba Connectors",
+  "client_uri": "https://staging.orbaagent.dev",
+  "redirect_uris": ["https://staging.orbaagent.dev/api/integrations/mcp/callback"],
+  "token_endpoint_auth_method": "none",
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "scope": "openid"
+}

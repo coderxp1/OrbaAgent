@@ -1,3 +1,4 @@
+import * as fs from "node:fs";
 import type { ChatCompletionRequest, ModelSpec, ProviderId } from "@orbaagent/shared";
 import { GpuAdmissionController } from "./admission.js";
 import {
@@ -31,6 +32,7 @@ export class IntelligenceRouter {
     ["ollama", { consecutiveFailures: 0, isHealthy: true, isAuthenticated: true }],
     ["langdock", { consecutiveFailures: 0, isHealthy: true, isAuthenticated: true }],
     ["openrouter", { consecutiveFailures: 0, isHealthy: true, isAuthenticated: true }],
+    ["ionos", { consecutiveFailures: 0, isHealthy: true, isAuthenticated: true }],
   ]);
 
   private readonly healthTracker: ModelHealthTracker;
@@ -59,6 +61,28 @@ export class IntelligenceRouter {
       return (
         process.env.OLLAMA_ENABLED === "true" ||
         Boolean(process.env.OLLAMA_BASE_URL && process.env.OLLAMA_BASE_URL.trim().length > 0)
+      );
+    }
+    if (providerId === "ionos") {
+      if (process.env.IONOS_ENABLED === "false") return false;
+      const file =
+        process.env.IONOS_API_KEY_FILE ||
+        process.env.IONOS_TOKEN_FILE ||
+        "/opt/orbaagent-staging/secrets/ionos.token";
+      if (file) {
+        try {
+          if (fs.existsSync(file)) return true;
+        } catch {
+          // ignore read error
+        }
+      }
+      const key =
+        process.env.IONOS_API_TOKEN ||
+        process.env.IONOS_API_KEY ||
+        process.env.IONOS_TOKEN;
+      return (
+        Boolean(key && key !== "undefined" && key.trim().length > 0) ||
+        process.env.IONOS_ENABLED === "true"
       );
     }
     if (process.env.NODE_ENV === "test") {
@@ -248,6 +272,7 @@ export class IntelligenceRouter {
     const ollamaHealth = this.getProviderHealth("ollama");
     const langdockHealth = this.getProviderHealth("langdock");
     const openrouterHealth = this.getProviderHealth("openrouter");
+    const ionosHealth = this.getProviderHealth("ionos");
 
     const tenantId = effectiveRequest.trace?.tenantId;
 
@@ -257,7 +282,7 @@ export class IntelligenceRouter {
       Boolean(effectiveRequest.tools && effectiveRequest.tools.length > 0) ||
       complexity === "coding";
 
-    const isOllamaConfigured = this.isProviderConfigured("ollama") || this.isMockAllowed();
+    const isOllamaConfigured = this.isProviderConfigured("ollama");
     const isOllamaAvailable = ollamaHealth.isHealthy && isOllamaConfigured;
 
     const isLangdockConfigured = this.isProviderConfigured("langdock") || this.isMockAllowed();
@@ -268,6 +293,17 @@ export class IntelligenceRouter {
     const isOpenRouterAvailable =
       openrouterHealth.isHealthy && openrouterHealth.isAuthenticated && isOpenRouterConfigured;
 
+    const isIonosConfigured = this.isProviderConfigured("ionos");
+    const isIonosAvailable =
+      ionosHealth.isHealthy && ionosHealth.isAuthenticated && isIonosConfigured;
+
+    const requestedDef = resolvedModelId
+      ? (MODEL_CATALOG[resolvedModelId] ||
+         Object.values(MODEL_CATALOG).find(
+           (m) => m.id.toLowerCase() === resolvedModelId.toLowerCase()
+         ))
+      : undefined;
+
     // Filter and sort eligible Local Ollama models
     const allOllamaDefs = Object.values(MODEL_CATALOG).filter(
       (m) => m.provider === "ollama" && m.enabled,
@@ -275,7 +311,7 @@ export class IntelligenceRouter {
 
     const eligibleOllamaDefs = isOllamaAvailable
       ? allOllamaDefs
-          .filter((def) => !resolvedModelId || def.id === resolvedModelId)
+          .filter((def) => !requestedDef || requestedDef.provider !== "ollama" || def.id === requestedDef.id)
           .filter((def) => !needsVision || def.capabilities.vision)
           .filter((def) => !needsReasoning || def.capabilities.reasoning)
           .filter((def) => !needsTools || def.capabilities.toolCalling)
@@ -309,6 +345,7 @@ export class IntelligenceRouter {
 
     const eligibleLangdockDefs = isLangdockAvailable
       ? allLangdockDefs
+          .filter((def) => !requestedDef || requestedDef.provider !== "langdock" || def.id === requestedDef.id)
           .filter((def) => !needsVision || def.capabilities.vision)
           .filter((def) => !needsReasoning || def.capabilities.reasoning)
           .filter((def) => !needsTools || def.capabilities.toolCalling)
@@ -335,6 +372,62 @@ export class IntelligenceRouter {
 
     const sortedLangdockModels: ModelSpec[] = eligibleLangdockDefs.map((def) => toModelSpec(def));
 
+    // Filter eligible IONOS models from catalog
+    const allIonosDefs = Object.values(MODEL_CATALOG).filter(
+      (m) => m.provider === "ionos" && m.enabled,
+    );
+
+    const eligibleIonosDefs = isIonosAvailable
+      ? allIonosDefs
+          .filter((def) => !requestedDef || requestedDef.provider !== "ionos" || def.id === requestedDef.id)
+          .filter((def) => !needsVision || def.capabilities.vision)
+          .filter((def) => !needsReasoning || def.capabilities.reasoning)
+          .filter((def) => !needsTools || def.capabilities.toolCalling)
+          .filter((def) => !isLocalQuotaExhausted(def.id, tenantId))
+          .filter((def) => this.healthTracker.isModelEligible(def.id))
+      : [];
+
+    eligibleIonosDefs.sort((a, b) => {
+      let prioA = a.priority.general;
+      let prioB = b.priority.general;
+      if (complexity === "coding") {
+        prioA = a.priority.coding;
+        prioB = b.priority.coding;
+      } else if (complexity === "high_reasoning") {
+        prioA = a.priority.reasoning;
+        prioB = b.priority.reasoning;
+      } else if (complexity === "fast_response") {
+        prioA = a.priority.fast;
+        prioB = b.priority.fast;
+      }
+      return prioA - prioB;
+    });
+
+    const sortedIonosModels: ModelSpec[] = eligibleIonosDefs.map((def) => toModelSpec(def));
+
+    // IONOS-only deployments must fail closed instead of crossing into other billing accounts.
+    if (process.env.ORBA_IONOS_ONLY === "true" || requestedDef?.provider === "ionos") {
+      if (rawModelId && rawModelId !== "auto" && requestedDef?.provider !== "ionos") {
+        throw new Error("Requested model is not approved for IONOS Chat");
+      }
+      const [primaryModel, ...remaining] = sortedIonosModels;
+      if (!primaryModel) throw new Error("No approved IONOS model can handle this request");
+      const rates: Record<string, readonly [number, number]> = {
+        "Qwen/Qwen3.5-9B": [10, 15],
+        "mistralai/Mistral-Small-24B-Instruct": [10, 30],
+        "openai/gpt-oss-120b": [15, 65],
+        "meta-llama/Llama-3.3-70B-Instruct": [65, 65],
+      };
+      const [input, output] = rates[primaryModel.id];
+      return {
+        primaryModel,
+        fallbackChain: remaining.filter(({ id }) => rates[id][0] <= input && rates[id][1] <= output),
+        reason: "Approved IONOS routing",
+        complexity,
+      };
+    }
+
+
     // Filter eligible OpenRouter models from catalog
     const allOpenRouterDefs = Object.values(MODEL_CATALOG).filter(
       (m) => m.provider === "openrouter" && m.enabled,
@@ -342,6 +435,7 @@ export class IntelligenceRouter {
 
     const eligibleOpenRouterDefs = isOpenRouterAvailable
       ? allOpenRouterDefs
+          .filter((def) => !requestedDef || requestedDef.provider !== "openrouter" || def.id === requestedDef.id)
           .filter((def) => !needsVision || def.capabilities.vision)
           .filter((def) => !needsReasoning || def.capabilities.reasoning)
           .filter((def) => !needsTools || def.capabilities.toolCalling)
@@ -352,58 +446,117 @@ export class IntelligenceRouter {
     eligibleOpenRouterDefs.sort((a, b) => a.priority.general - b.priority.general);
     const eligibleOpenRouter: ModelSpec[] = eligibleOpenRouterDefs.map((def) => toModelSpec(def));
 
-    let primaryModel: ModelSpec;
-    let fallbackChain: ModelSpec[];
+    let primaryModel: ModelSpec | undefined;
+    let fallbackChain: ModelSpec[] = [];
 
-    // Determine whether to prioritize Local Ollama or Langdock based on the task complexity
-    // Local models are preferred for coding and vision.
-    // Cloud models (Langdock) are preferred for general intelligence and high reasoning.
-    const preferLocal =
-      sortedOllamaModels.length > 0 &&
-      (!isAuto || complexity === "coding" || complexity === "vision");
+    // If an explicit model from the catalog was requested and its provider is available:
+    if (requestedDef) {
+      if (requestedDef.provider === "ollama" && sortedOllamaModels.length > 0) {
+        primaryModel = sortedOllamaModels.find((m) => m.id === requestedDef.id) || sortedOllamaModels[0];
+        const remainingOllama = sortedOllamaModels.filter((m) => m.id !== primaryModel?.id);
+        fallbackChain = [
+          ...remainingOllama,
+          ...sortedLangdockModels,
+          ...sortedIonosModels,
+          ...eligibleOpenRouter,
+        ];
+      } else if (requestedDef.provider === "langdock" && sortedLangdockModels.length > 0) {
+        primaryModel = sortedLangdockModels.find((m) => m.id === requestedDef.id) || sortedLangdockModels[0];
+        const remainingLangdock = sortedLangdockModels.filter((m) => m.id !== primaryModel?.id);
+        fallbackChain = [
+          ...remainingLangdock,
+          ...sortedIonosModels,
+          ...sortedOllamaModels,
+          ...eligibleOpenRouter,
+        ];
+      } else if (requestedDef.provider === "openrouter" && eligibleOpenRouter.length > 0) {
+        primaryModel = eligibleOpenRouter.find((m) => m.id === requestedDef.id) || eligibleOpenRouter[0];
+        const remainingOpenRouter = eligibleOpenRouter.filter((m) => m.id !== primaryModel?.id);
+        fallbackChain = [
+          ...remainingOpenRouter,
+          ...sortedLangdockModels,
+          ...sortedIonosModels,
+          ...sortedOllamaModels,
+        ];
+      }
+    }
 
-    if (preferLocal) {
-      primaryModel = sortedOllamaModels[0];
-      const remainingOllama = sortedOllamaModels.slice(1);
-      fallbackChain = [...remainingOllama, ...sortedLangdockModels, ...eligibleOpenRouter];
-    } else if (sortedLangdockModels.length > 0) {
-      primaryModel = sortedLangdockModels[0];
-      const remainingLangdock = sortedLangdockModels.slice(1);
-      fallbackChain = [...remainingLangdock, ...sortedOllamaModels, ...eligibleOpenRouter];
-    } else if (sortedOllamaModels.length > 0) {
-      // If Langdock is offline, but local models are available, fallback to local models
-      primaryModel = sortedOllamaModels[0];
-      const remainingOllama = sortedOllamaModels.slice(1);
-      fallbackChain = [...remainingOllama, ...eligibleOpenRouter];
-    } else if (eligibleOpenRouter.length > 0) {
-      primaryModel = eligibleOpenRouter[0];
-      fallbackChain = eligibleOpenRouter.slice(1);
-    } else {
-      const ollamaStatus = !isOllamaConfigured
-        ? "unconfigured"
-        : !ollamaHealth.isHealthy
-          ? "cooldown"
-          : "no eligible or admitted models";
+    if (!primaryModel) {
+      // Determine whether to prioritize Local Ollama, IONOS, or Langdock based on task complexity
+      // Local models are preferred for coding and vision when local is enabled.
+      // Cloud models (Langdock/IONOS) provide deep reasoning and hosted fallbacks.
+      const preferLocal =
+        sortedOllamaModels.length > 0 &&
+        (!isAuto || !isLangdockAvailable || complexity === "coding" || complexity === "vision");
 
-      const langdockStatus = !isLangdockConfigured
-        ? "unconfigured"
-        : !langdockHealth.isAuthenticated
-          ? "unauthenticated"
-          : !langdockHealth.isHealthy
+      if (preferLocal && sortedOllamaModels.length > 0) {
+        primaryModel = sortedOllamaModels[0];
+        const remainingOllama = sortedOllamaModels.slice(1);
+        fallbackChain = [
+          ...remainingOllama,
+          ...sortedLangdockModels,
+          ...sortedIonosModels,
+          ...eligibleOpenRouter,
+        ];
+      } else if (sortedLangdockModels.length > 0) {
+        primaryModel = sortedLangdockModels[0];
+        const remainingLangdock = sortedLangdockModels.slice(1);
+        fallbackChain = [
+          ...remainingLangdock,
+          ...sortedIonosModels,
+          ...sortedOllamaModels,
+          ...eligibleOpenRouter,
+        ];
+      } else if (sortedIonosModels.length > 0) {
+        primaryModel = sortedIonosModels[0];
+        const remainingIonos = sortedIonosModels.slice(1);
+        fallbackChain = [
+          ...remainingIonos,
+          ...sortedOllamaModels,
+          ...eligibleOpenRouter,
+        ];
+      } else if (sortedOllamaModels.length > 0) {
+        primaryModel = sortedOllamaModels[0];
+        const remainingOllama = sortedOllamaModels.slice(1);
+        fallbackChain = [...remainingOllama, ...eligibleOpenRouter];
+      } else if (eligibleOpenRouter.length > 0) {
+        primaryModel = eligibleOpenRouter[0];
+        fallbackChain = eligibleOpenRouter.slice(1);
+      } else {
+        const ollamaStatus = !isOllamaConfigured
+          ? "unconfigured"
+          : !ollamaHealth.isHealthy
             ? "cooldown"
-            : "no eligible models";
+            : "no eligible or admitted models";
 
-      const openrouterStatus = !isOpenRouterConfigured
-        ? "unconfigured"
-        : !openrouterHealth.isAuthenticated
-          ? "unauthenticated"
-          : !openrouterHealth.isHealthy
-            ? "cooldown"
-            : "no eligible models";
+        const ionosStatus = !isIonosConfigured
+          ? "unconfigured"
+          : !ionosHealth.isAuthenticated
+            ? "unauthenticated"
+            : !ionosHealth.isHealthy
+              ? "cooldown"
+              : "no eligible models";
 
-      throw new Error(
-        `All provider routes are unavailable or in circuit breaker cooldown (Local Ollama: ${ollamaStatus}, Langdock: ${langdockStatus}, OpenRouter: ${openrouterStatus}).`,
-      );
+        const langdockStatus = !isLangdockConfigured
+          ? "unconfigured"
+          : !langdockHealth.isAuthenticated
+            ? "unauthenticated"
+            : !langdockHealth.isHealthy
+              ? "cooldown"
+              : "no eligible models";
+
+        const openrouterStatus = !isOpenRouterConfigured
+          ? "unconfigured"
+          : !openrouterHealth.isAuthenticated
+            ? "unauthenticated"
+            : !openrouterHealth.isHealthy
+              ? "cooldown"
+              : "no eligible models";
+
+        throw new Error(
+          `All provider routes are unavailable or in circuit breaker cooldown (Local Ollama: ${ollamaStatus}, IONOS: ${ionosStatus}, Langdock: ${langdockStatus}, OpenRouter: ${openrouterStatus}).`,
+        );
+      }
     }
 
     // Human-readable reason ONLY. Internal provider/model identifiers must not
@@ -412,6 +565,7 @@ export class IntelligenceRouter {
     // fallbackChain and in the server-side gateway audit log.
     const ollamaFallbacks = fallbackChain.filter((m) => m.provider === "ollama").length;
     const langdockFallbacks = fallbackChain.filter((m) => m.provider === "langdock").length;
+    const ionosFallbacks = fallbackChain.filter((m) => m.provider === "ionos").length;
     const openrouterFallbacks = fallbackChain.filter((m) => m.provider === "openrouter").length;
 
     const primaryProviderLabel =
@@ -419,7 +573,9 @@ export class IntelligenceRouter {
         ? "Langdock"
         : primaryModel.provider === "ollama"
           ? "Local Ollama"
-          : "OpenRouter";
+          : primaryModel.provider === "ionos"
+            ? "IONOS"
+            : "OpenRouter";
 
     const backupSummary =
       openrouterFallbacks > 0
@@ -428,14 +584,17 @@ export class IntelligenceRouter {
           })`
         : "";
 
+    const totalFallbacks =
+      ollamaFallbacks + langdockFallbacks + ionosFallbacks + openrouterFallbacks;
+
     return {
       primaryModel,
       fallbackChain,
       complexity,
       reason:
         `Execution route selected: ${primaryProviderLabel} primary with ` +
-        `${ollamaFallbacks + langdockFallbacks + openrouterFallbacks} eligible fallback` +
-        `${ollamaFallbacks + langdockFallbacks + openrouterFallbacks === 1 ? "" : "s"}${backupSummary}.`,
+        `${totalFallbacks} eligible fallback` +
+        `${totalFallbacks === 1 ? "" : "s"}${backupSummary}.`,
     };
   }
 

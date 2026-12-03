@@ -69,8 +69,18 @@ export const VERIFIED_OPENROUTER_MODEL_IDS: ReadonlySet<string> = new Set([
   "openrouter/free",
 ]);
 
+/** IONOS model IDs confirmed routable against the live IONOS AI Model Hub API. */
+export const VERIFIED_IONOS_MODEL_IDS: ReadonlySet<string> = new Set([
+  "openai/gpt-oss-120b",
+  "mistralai/Mistral-Small-24B-Instruct",
+  "Qwen/Qwen3.5-9B",
+  "meta-llama/Llama-3.3-70B-Instruct",
+]);
+
 /** Ollama model IDs supported on local GPU 1 instance. */
 export const VERIFIED_OLLAMA_MODEL_IDS: ReadonlySet<string> = new Set([
+  "qwen3-coder:next",
+  "qwen3.8:27b",
   "qwen2.5-coder:32b",
   "qwen2.5-coder:14b",
   "qwen2.5-coder:7b",
@@ -122,14 +132,53 @@ export function isModelIdVerified(id: string): boolean {
   return (
     VERIFIED_LANGDOCK_MODEL_IDS.has(id) ||
     VERIFIED_OPENROUTER_MODEL_IDS.has(id) ||
-    VERIFIED_OLLAMA_MODEL_IDS.has(id)
+    VERIFIED_OLLAMA_MODEL_IDS.has(id) ||
+    VERIFIED_IONOS_MODEL_IDS.has(id)
   );
 }
 
 export const MODEL_CATALOG: Record<string, ModelDefinition> = {
   // --- OLLAMA LOCAL MODEL POOL (GPU 1 EXCLUSIVE) ---
-  // Staged Acquisition Policy: First deployment includes strictly 1 primary coding model and 1 vision model.
-  // 70B/72B and mid-tier models are staged disabled until empirical GPU 1 benchmarks are established.
+  "qwen3-coder:next": {
+    id: "qwen3-coder:next",
+    displayName: "Local Qwen3 Coder Next (Agentic Coding Engine)",
+    provider: "ollama",
+    enabled: true,
+    priority: { general: 2, coding: 1, reasoning: 2, fast: 2 },
+    capabilities: {
+      text: true,
+      coding: true,
+      reasoning: true,
+      vision: false,
+      toolCalling: true,
+      streaming: true,
+      structuredOutput: true,
+    },
+    contextWindow: 262144,
+    costClass: "free",
+    speedClass: "standard",
+    fallbackGroup: "local-code",
+  },
+  "qwen3.8:27b": {
+    id: "qwen3.8:27b",
+    displayName: "Local Qwen3.8 27B (General Intelligence & Reasoning)",
+    provider: "ollama",
+    enabled: true,
+    priority: { general: 1, coding: 2, reasoning: 1, fast: 2 },
+    capabilities: {
+      text: true,
+      coding: true,
+      reasoning: true,
+      vision: false,
+      toolCalling: true,
+      streaming: true,
+      structuredOutput: true,
+    },
+    contextWindow: 131072,
+    costClass: "free",
+    speedClass: "standard",
+    fallbackGroup: "local-general",
+  },
   "qwen2.5-coder:32b": {
     id: "qwen2.5-coder:32b",
     displayName: "Local Code Engine Pro (Qwen 2.5 Coder 32B)",
@@ -675,6 +724,72 @@ export const MODEL_CATALOG: Record<string, ModelDefinition> = {
     speedClass: "fast",
     fallbackGroup: "openrouter-secondary",
   },
+
+  "Qwen/Qwen3.5-9B": {
+    id: "Qwen/Qwen3.5-9B",
+    displayName: "IONOS Qwen3.5 9B",
+    provider: "ionos",
+    enabled: true,
+    priority: { general: 12, coding: 60, reasoning: 60, fast: 1 },
+    capabilities: { text: true, coding: false, reasoning: false, vision: false, toolCalling: false, streaming: true, structuredOutput: false },
+    contextWindow: 8192,
+    costClass: "low",
+    speedClass: "fast",
+    fallbackGroup: "hosted-fast",
+  },
+  "meta-llama/Llama-3.3-70B-Instruct": {
+    id: "meta-llama/Llama-3.3-70B-Instruct",
+    displayName: "IONOS Llama 3.3 70B",
+    provider: "ionos",
+    enabled: true,
+    priority: { general: 40, coding: 35, reasoning: 12, fast: 70 },
+    capabilities: { text: true, coding: true, reasoning: true, vision: false, toolCalling: true, streaming: true, structuredOutput: false },
+    contextWindow: 8192,
+    costClass: "standard",
+    speedClass: "deep_reasoning",
+    fallbackGroup: "hosted-reasoning",
+  },
+  // --- IONOS HOSTED MODEL POOL ---
+  "openai/gpt-oss-120b": {
+    id: "openai/gpt-oss-120b",
+    displayName: "IONOS GPT-OSS 120B (Hosted Reasoning Fallback)",
+    provider: "ionos",
+    enabled: true,
+    priority: { general: 20, coding: 5, reasoning: 5, fast: 50 },
+    capabilities: {
+      text: true,
+      coding: true,
+      reasoning: true,
+      vision: false,
+      toolCalling: true,
+      streaming: true,
+      structuredOutput: true,
+    },
+    contextWindow: 128000,
+    costClass: "standard",
+    speedClass: "deep_reasoning",
+    fallbackGroup: "hosted-reasoning",
+  },
+  "mistralai/Mistral-Small-24B-Instruct": {
+    id: "mistralai/Mistral-Small-24B-Instruct",
+    displayName: "IONOS Mistral Small 24B (Economical Hosted Assistant)",
+    provider: "ionos",
+    enabled: true,
+    priority: { general: 5, coding: 15, reasoning: 15, fast: 2 },
+    capabilities: {
+      text: true,
+      coding: true,
+      reasoning: false,
+      vision: false,
+      toolCalling: true,
+      streaming: true,
+      structuredOutput: true,
+    },
+    contextWindow: 32768,
+    costClass: "low",
+    speedClass: "fast",
+    fallbackGroup: "hosted-fast",
+  },
 };
 
 /**
@@ -692,6 +807,11 @@ export const IDENTITY_ALIASES: Record<string, string> = {
   "gpt-6-luna": "gpt-6-luna",
   "openrouter/auto": "openrouter/auto",
   "openrouter/free": "openrouter/free",
+  "openai/gpt-oss-120b": "openai/gpt-oss-120b",
+  "mistralai/mistral-small-24b-instruct": "mistralai/Mistral-Small-24B-Instruct",
+  "mistralai/Mistral-Small-24B-Instruct": "mistralai/Mistral-Small-24B-Instruct",
+  "qwen3-coder:next": "qwen3-coder:next",
+  "qwen3.8:27b": "qwen3.8:27b",
 };
 
 /**
@@ -767,11 +887,21 @@ export function getUnavailableModelReason(idOrAlias: string): string | undefined
  * caller reports the model as unavailable rather than substituting another one.
  */
 export function resolveModelDefinition(idOrAlias: string): ModelDefinition | undefined {
+  if (MODEL_CATALOG[idOrAlias]) {
+    return MODEL_CATALOG[idOrAlias];
+  }
+
   const key = normaliseModelId(idOrAlias);
 
   // Exact catalog hit (provider-verified IDs live here).
   if (MODEL_CATALOG[key]) {
     return MODEL_CATALOG[key];
+  }
+
+  for (const [catId, def] of Object.entries(MODEL_CATALOG)) {
+    if (normaliseModelId(catId) === key) {
+      return def;
+    }
   }
 
   // Known-but-unavailable must never fall through to a substitute.
