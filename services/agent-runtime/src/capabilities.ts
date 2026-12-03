@@ -326,7 +326,7 @@ export class CapabilityManager {
         connected: gitHubConnected,
         notes: gitHubConnected
           ? "Authenticated via OAuth / PAT"
-          : "Available, but GitHub account is not connected for authenticated operations",
+          : "Native GitHub authorization is absent. Check the managed connector independently.",
       },
       {
         id: "slack_service",
@@ -527,7 +527,7 @@ ${summary}
 STRICT CAPABILITY & HONESTY DIRECTIVES:
 1. Interactive Browser: Playwright Chromium browser automation is ${this.playwrightAvailable ? "AVAILABLE and executable via browser_action" : "CURRENTLY UNAVAILABLE in this workspace"}. NEVER say you cannot browse the live web interactively when Playwright is available!
 2. Persistent Memory: Persistent workspace memory is ACTIVE via AgentMemoryManager. Do NOT say you have no memory between sessions!
-3. Disconnected Services: For services marked "Available, but account not connected" (e.g. Slack, Notion, Google Workspace, Microsoft 365, or unauthenticated GitHub), you MUST state clearly: "<Service> integration is available, but your account is not connected yet." NEVER claim the tool does not exist!
+3. Native Adapter Status: This manifest describes native connectors. When read_connected_app is available, check the managed connection using its list action before reporting a service disconnected.
 4. AI Media Generation: When asked whether you can generate images or videos (e.g. "Can you generate images?", "Can you generate videos?", "Are you able to create videos?"), derive your response directly from the LIVE RUNTIME CAPABILITY MANIFEST above:
    - If marked AVAILABLE, answer TRUTHFULLY, HELPFULLY, and CONVERSATIONALLY that you can generate high-quality AI images and cinematic AI videos. Summarize what you can create and invite the user to describe what they would like you to generate (e.g., 'Generate an image of...' or 'Generate a video of...'). Do NOT automatically execute a generation tool for capability questions!
    - If marked UNAVAILABLE, explain truthfully that image or video generation is currently offline or unconfigured. Do not mention internal passwords or secrets.
