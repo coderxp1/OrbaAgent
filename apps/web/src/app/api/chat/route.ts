@@ -112,7 +112,7 @@ export async function POST(request: Request) {
       ],
     });
     for (const tool of connectionTools) registry.registerTool(tool);
-    const orchestrator = new AgentOrchestrator({ registry });
+    const orchestrator = new AgentOrchestrator({ registry, scopedToolNames: connectionTools.map(tool => tool.definition.name) });
     const hydratedMessages = [...body.messages];
     const lastUserIdx = hydratedMessages.map((m) => m.role).lastIndexOf("user");
 

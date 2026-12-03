@@ -26,6 +26,7 @@ export interface AgentOrchestratorOptions {
   router?: ToolRouter;
   maxIterations?: number;
   workspacePath?: string;
+  scopedToolNames?: readonly string[];
   autoApprove?: boolean;
 }
 
@@ -72,12 +73,15 @@ export class AgentOrchestrator {
   private readonly workspacePath: string;
   private readonly autoApprove: boolean;
 
+  private readonly scopedToolNames: readonly string[];
+
   constructor(options?: AgentOrchestratorOptions) {
     this.gateway = options?.gateway || new ModelGateway();
     this.registry = options?.registry || new ToolRegistry();
     this.router = options?.router || new ToolRouter({ registry: this.registry });
     this.maxIterations = options?.maxIterations || 12;
     this.workspacePath = options?.workspacePath || process.env.ORBA_WORKSPACE_PATH || process.cwd();
+    this.scopedToolNames = options?.scopedToolNames ?? [];
     this.autoApprove = options?.autoApprove ?? false;
   }
 
@@ -151,6 +155,15 @@ export class AgentOrchestrator {
         this.registry.activateTools(intentResult.toolsToActivate);
       }
     }
+
+    // Request-scoped tools have already been filtered by authenticated identity.
+    // Intent routing only narrows the built-in tools.
+    if (!isMedia) this.registry.activateTools([...this.scopedToolNames]);
+    const evidence = new Map<string, { name: string; success: boolean }>();
+    const latestUser = [...rawRequest.messages].reverse().find(({ role }) => role === "user");
+    const actionRequested = !isMedia && (isTechnical || /\b(create|write|read|modify|commit|deploy|verify|list|inspect|delete|run|execute|update|install|send)\b/i.test(
+      typeof latestUser?.content === "string" ? latestUser.content : JSON.stringify(latestUser?.content ?? ""),
+    ));
 
     const activeToolDefinitions = this.registry.getActiveToolDefinitions();
     const totalToolsCount = this.registry.getAllToolDefinitions().length;
@@ -334,7 +347,7 @@ Orba is a professional conversational AI assistant first.
           yield event;
         } else if (event.type === "text_delta" && event.textDelta) {
           stepText += event.textDelta;
-          yield event;
+          if (!actionRequested) yield event;
         } else if (event.type === "error") {
           streamErrorEvent = event;
           // If media generation intent was detected, do not immediately yield the fatal error to the user;
@@ -485,6 +498,15 @@ Orba is a professional conversational AI assistant first.
           continue;
         }
 
+        if (actionRequested) {
+          const records = [...evidence.values()];
+          const summary = records.length === 0
+            ? "No tool execution was recorded. I have not performed or verified the requested action."
+            : "Recorded tool results:\n" + records.map(({ name, success }) =>
+              "- " + name + ": " + (success ? "succeeded" : "failed")).join("\n") +
+              "\nSee the tool results for what was performed and verified.";
+          yield { type: "text_delta", traceId: trace.traceId, textDelta: summary };
+        }
         // Final response delivered
         break;
       }
@@ -694,6 +716,7 @@ Orba is a professional conversational AI assistant first.
           toolResult: result,
         };
 
+        evidence.set(call.id, { name: call.name, success: result.success });
         let completionStep = `Completed ${call.name}`;
         let completionDetails = result.output ? result.output.slice(0, 200) : result.error;
         if (call.name === "media_video_generate") {
