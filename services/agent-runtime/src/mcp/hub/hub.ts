@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Ajv } from "ajv";
+import { Ajv2020 } from "ajv/dist/2020.js";
 import type { ITool, ToolExecutionContext } from "../../tools/base.js";
 import {
   HubError,
@@ -68,12 +69,20 @@ export function toolDigest(tool: RemoteTool): string {
 export class McpHub {
   private readonly clients = new Map<string, RemoteClient>();
   private readonly busy = new Set<string>();
-  private readonly ajv = new Ajv({
+  private readonly schemaOptions = {
     strict: false,
     allErrors: false,
     validateFormats: false,
     ownProperties: true,
-  });
+  };
+  private readonly ajv = new Ajv(this.schemaOptions);
+  private readonly ajv2020 = new Ajv2020(this.schemaOptions);
+
+  private validator(schema: RemoteTool["inputSchema"]) {
+    return schema.$schema === "https://json-schema.org/draft/2020-12/schema"
+      ? this.ajv2020
+      : this.ajv;
+  }
   constructor(
     private store: HubStore,
     private vault: HubVault,
@@ -236,11 +245,12 @@ export class McpHub {
     }
     // Discovery creates fresh schema objects: do not retain them indefinitely in AJV.
     this.ajv.removeSchema();
+    this.ajv2020.removeSchema();
     for (const tool of tools) {
       try {
         if (tool.inputSchema.$async || Buffer.byteLength(JSON.stringify(tool.inputSchema)) > 65536)
           throw new HubError("INVALID_TOOL_SCHEMA");
-        const validate = this.ajv.compile(tool.inputSchema);
+        const validate = this.validator(tool.inputSchema).compile(tool.inputSchema);
         if ("$async" in validate && validate.$async) throw new HubError("INVALID_TOOL_SCHEMA");
       } catch {
         throw new HubError("INVALID_TOOL_SCHEMA");
@@ -384,7 +394,7 @@ export class McpHub {
         throw new HubError("REGISTERED_TOOL_CHANGED");
       // Paid and unknown-cost tools remain denied until Projects' exact approval binding is integrated.
       if (approval.cost !== "non-billable") throw new HubError("PAID_EXECUTION_NOT_AUTHORIZED");
-      if (this.ajv.validate(tool.inputSchema, validatedArgs) !== true)
+      if (this.validator(tool.inputSchema).validate(tool.inputSchema, validatedArgs) !== true)
         throw new HubError("INVALID_TOOL_ARGUMENTS");
       const executionId = requestId
         ? createHash("sha256")

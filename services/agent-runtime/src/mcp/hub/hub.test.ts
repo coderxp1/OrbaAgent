@@ -624,3 +624,24 @@ it("binds interactive OAuth to a personal connection and deletes its credential 
     "CREDENTIAL_SCOPE_DENIED",
   );
 });
+
+it("validates Draft 2020-12 MCP schemas during discovery and execution", async () => {
+  const f = fixture();
+  f.setTools([
+    {
+      name: "echo",
+      inputSchema: {
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+        type: "object",
+        properties: { text: { type: "string" } },
+        required: ["text"],
+        unevaluatedProperties: false,
+      },
+    },
+  ]);
+  await f.approve();
+  await expect(f.hub.invoke(binding, f.id, "echo", { text: "ok", extra: true })).rejects.toThrow(
+    "INVALID_TOOL_ARGUMENTS",
+  );
+  await expect(f.hub.invoke(binding, f.id, "echo", { text: "ok" })).resolves.toBeDefined();
+});
