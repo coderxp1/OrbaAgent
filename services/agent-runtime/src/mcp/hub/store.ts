@@ -152,7 +152,9 @@ export class HubVault {
     if (credential.refreshToken) this.seen.add(credential.refreshToken);
   }
   remove(tenantId: string, reference: string): void {
-    this.store.remove("credentials", JSON.stringify([tenantId, reference]));
+    const key = JSON.stringify([tenantId, reference]);
+    for (const namespace of ["credentials", "oauth-bindings", "oauth-owners", "oauth-refresh-lock"])
+      this.store.remove(namespace, key);
   }
   get(tenantId: string, reference: string, endpoint: string): HubCredential {
     const value = this.store.get<HubCredential>(

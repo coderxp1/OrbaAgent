@@ -83,6 +83,7 @@ export class McpHub {
         c.credentialRef ? vault.headers(c.tenantId, c.credentialRef, c.endpoint) : {},
       ),
     private maxCallsPerDay?: number,
+    private allowCustomEndpoint?: (endpoint: string) => boolean,
   ) {}
   private connection(id: string): HubConnection {
     const c = this.store.get<HubConnection>("connections", id);
@@ -127,15 +128,28 @@ export class McpHub {
     p: HubPrincipal,
     input: Pick<HubConnection, "endpoint" | "credentialRef" | "scope" | "users" | "agents">,
     credential?: Pick<HubCredential, "header" | "secret">,
+    connectionOwnsReference = false,
   ): string {
-    validateEndpoint(input.endpoint, this.approvedEndpoints);
+    if (this.approvedEndpoints.includes(input.endpoint)) {
+      validateEndpoint(input.endpoint, this.approvedEndpoints);
+    } else {
+      const url = validateEndpoint(input.endpoint, [input.endpoint]);
+      if (input.scope !== "personal" || !this.allowCustomEndpoint?.(url.href))
+        throw new HubError("ENDPOINT_NOT_APPROVED");
+    }
     if (input.scope === "organization" && !p.administrator)
       throw new HubError("ORGANIZATION_ADMIN_REQUIRED");
-    if (credential && (input.credentialRef || input.scope !== "personal"))
+    if (
+      (credential && (input.credentialRef || connectionOwnsReference)) ||
+      ((credential || connectionOwnsReference) && input.scope !== "personal")
+    )
       throw new HubError("PERSONAL_CREDENTIAL_REQUIRED");
     if (input.credentialRef) {
       const credential = this.vault.get(p.tenantId, input.credentialRef, input.endpoint);
-      if (credential.ownerId !== p.userId && !credential.users?.includes(p.userId))
+      if (
+        credential.ownerId !== p.userId &&
+        (connectionOwnsReference || !credential.users?.includes(p.userId))
+      )
         throw new HubError("CREDENTIAL_OWNER_DENIED");
     }
     const id = randomUUID();
@@ -151,7 +165,7 @@ export class McpHub {
       this.store.put("connections", id, {
         ...structuredClone(input),
         credentialRef: reference,
-        ownedCredential: Boolean(credential),
+        ownedCredential: Boolean(credential) || connectionOwnsReference,
         id,
         tenantId: p.tenantId,
         ownerId: p.userId,

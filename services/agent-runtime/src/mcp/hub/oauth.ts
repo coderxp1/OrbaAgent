@@ -22,6 +22,7 @@ interface PendingGrant {
   credentialRef: string;
   verifier: string;
   expiresAt: number;
+  autoConnect?: boolean;
 }
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 export class HubOAuth {
@@ -49,7 +50,7 @@ export class HubOAuth {
     if (!c) throw new HubError("OAUTH_CONFIG_NOT_FOUND");
     return c;
   }
-  begin(p: HubPrincipal, configId: string, credentialRef: string): string {
+  begin(p: HubPrincipal, configId: string, credentialRef: string, autoConnect = false): string {
     const c = this.config(configId);
     // Reserve credential ownership before issuing consent; prevent alias collisions and takeover.
     const credentialKey = JSON.stringify([p.tenantId, credentialRef]);
@@ -73,6 +74,7 @@ export class HubOAuth {
       configId,
       credentialRef,
       verifier,
+      autoConnect,
       expiresAt: Date.now() + 600000,
     } satisfies PendingGrant);
     const url = new URL(c.authorizationEndpoint);
@@ -153,7 +155,7 @@ export class HubOAuth {
       expiresAt: Date.now() + (value.expires_in as number) * 1000,
     };
   }
-  async complete(p: HubPrincipal, state: string, code: string, issuer?: string): Promise<void> {
+  async complete(p: HubPrincipal, state: string, code: string, issuer?: string) {
     const pending = this.store.transaction(() => {
       const key = digest(state);
       const row = this.store.get<PendingGrant>("oauth-pending", key);
@@ -184,6 +186,11 @@ export class HubOAuth {
       });
       this.store.remove("oauth-refresh-lock", JSON.stringify([p.tenantId, pending.credentialRef]));
     });
+    return {
+      endpoint: c.resource,
+      credentialRef: pending.credentialRef,
+      autoConnect: pending.autoConnect === true,
+    };
   }
   /** Refresh before expiration. Never replay a token exchange with uncertain outcome. */
   async headers(
@@ -210,6 +217,8 @@ export class HubOAuth {
         refresh_token: value.refreshToken,
       });
       this.store.transaction(() => {
+        if (this.vault.get(tenantId, reference, endpoint).secret !== value.secret)
+          throw new HubError("OAUTH_CREDENTIAL_REPLACED");
         this.vault.put(
           tenantId,
           reference,

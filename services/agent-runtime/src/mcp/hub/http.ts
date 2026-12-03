@@ -66,6 +66,7 @@ export function createPublicHttpsPost(
   approved: readonly string[],
   timeoutMs = 30000,
   maxBytes = 2000000,
+  deniedAddresses: readonly string[] = [],
 ): HttpPost {
   const allowlist = [...approved];
   return async (endpoint, headers, body, responseId) => {
@@ -85,7 +86,7 @@ export function createPublicHttpsPost(
     } finally {
       clearTimeout(dnsTimer);
     }
-    if (!addresses.length || addresses.some((a) => !publicIPv4(a)))
+    if (!addresses.length || addresses.some((a) => !publicIPv4(a) || deniedAddresses.includes(a)))
       throw new HubError("PRIVATE_DESTINATION_BLOCKED");
     if (Buffer.byteLength(body) > maxBytes) throw new HubError("REQUEST_TOO_LARGE");
     return new Promise<HttpReply>((resolve, reject) => {

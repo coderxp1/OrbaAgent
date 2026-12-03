@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { hubBody, noStore, strings, text, withHub } from "@/lib/mcp-hub/handlers";
 import { HubError, toolDigest } from "@orbaagent/agent-runtime";
 export const runtime = "nodejs";
@@ -70,11 +71,20 @@ export async function POST(request: Request) {
       }
       return Response.json({ connectionId: id }, { status: 201, headers: noStore });
     }
-    if (operation === "oauth-start")
+    if (operation === "oauth-start") {
+      const reference = body.credentialRef === undefined ? undefined : text(body.credentialRef);
       return Response.json(
-        { authorizationUrl: runtime.oauth.begin(p, text(body.configId), text(body.credentialRef)) },
+        {
+          authorizationUrl: runtime.oauth.begin(
+            p,
+            text(body.configId),
+            reference ?? `oauth:${randomUUID()}`,
+            !reference,
+          ),
+        },
         { headers: noStore },
       );
+    }
     const id = text(body.connectionId);
     if (operation === "discover") {
       const tools = await runtime.hub.discover(p, id);

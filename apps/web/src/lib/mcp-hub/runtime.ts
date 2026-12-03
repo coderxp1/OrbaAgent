@@ -114,7 +114,19 @@ export function getWebHubRuntime(): WebHubRuntime {
       ...config.mcpEndpoints,
       ...config.oauthEndpoints,
     ]);
-    const post = createPublicHttpsPost(config.mcpEndpoints);
+    const customEndpoint = (endpoint: string) => {
+      if (
+        process.env.ORBA_MCP_HUB_CUSTOM_ENDPOINTS !== "true" ||
+        !process.env.ORBA_PRIVATE_STAGE_USER_ID
+      )
+        return false;
+      const host = new URL(endpoint).hostname.toLowerCase().replace(/\.$/, "");
+      return host !== "orbaagent.dev" && !host.endsWith(".orbaagent.dev");
+    };
+    const deniedAddresses = (process.env.ORBA_MCP_HUB_DENIED_IPS ?? "")
+      .split(",")
+      .map((ip) => ip.trim());
+    const post = createPublicHttpsPost(config.mcpEndpoints, 30000, 2000000, deniedAddresses);
     const limit = Number(process.env.ORBA_MCP_HUB_MAX_CALLS_PER_UTC_DAY ?? "20");
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 10000)
       throw new HubError("INVALID_HUB_USAGE_LIMIT");
@@ -125,10 +137,20 @@ export function getWebHubRuntime(): WebHubRuntime {
       (c) =>
         c.endpoint === HEYGEN_HUB_ENDPOINT
           ? createHeyGenHubClient(c, config.heygen, process.env.ORBA_HEYGEN_MCP_ENABLED === "true")
-          : new StreamableMcpClient(c.endpoint, post, async () =>
-              c.credentialRef ? oauth.headers(c.tenantId, c.credentialRef, c.endpoint) : {},
+          : new StreamableMcpClient(
+              c.endpoint,
+              config.mcpEndpoints.includes(c.endpoint)
+                ? post
+                : customEndpoint(c.endpoint)
+                  ? createPublicHttpsPost([c.endpoint], 30000, 2000000, deniedAddresses)
+                  : async () => {
+                      throw new HubError("ENDPOINT_NOT_APPROVED");
+                    },
+              async () =>
+                c.credentialRef ? oauth.headers(c.tenantId, c.credentialRef, c.endpoint) : {},
             ),
       limit,
+      customEndpoint,
     );
     hub.recoverInterrupted();
     const value: WebHubRuntime = {

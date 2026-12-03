@@ -42,6 +42,10 @@ export default function McpHubPage() {
     setView(data);
   }, []);
   useEffect(() => {
+    const oauth = new URLSearchParams(window.location.search).get("oauth");
+    if (oauth === "connected") setNotice("Account connected. Review the discovered tools below.");
+    if (oauth === "discovery")
+      setNotice("Account connected. Select Test connection to retry tool discovery.");
     load()
       .catch((e) => setError(e.message))
       .finally(() => setBusy(false));
@@ -247,7 +251,6 @@ export default function McpHubPage() {
                 void action({
                   operation: "oauth-start",
                   configId: f.get("configId"),
-                  credentialRef: f.get("credentialRef"),
                 });
               }}
             >
@@ -259,16 +262,12 @@ export default function McpHubPage() {
                   ))}
                 </select>
               </label>
-              <label>
-                Credential reference
-                <input name="credentialRef" required className={field} />
-              </label>
               <button className={button} disabled={busy}>
                 Continue to provider
               </button>
             </form>
             <p className="mt-2 text-sm text-zinc-400">
-              After consent, create a connection using this reference.
+              Orba creates a personal connection after you authorize the provider.
             </p>
           </section>
         )}

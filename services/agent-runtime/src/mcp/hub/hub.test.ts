@@ -573,3 +573,54 @@ it("enforces the per-owner UTC limit across Hub instances", async () => {
   );
   expect(f.calls.filter((call) => call === "tools/call")).toHaveLength(1);
 });
+
+it("supports personal custom HTTPS endpoints without granting organizational access", () => {
+  const f = fixture();
+  const hub = new McpHub(
+    f.store,
+    f.vault,
+    [endpoint],
+    undefined,
+    undefined,
+    (candidate) => new URL(candidate).hostname === "mcp.other.example",
+  );
+  const custom = "https://mcp.other.example/mcp";
+  const input = { endpoint: custom, scope: "personal" as const, users: [], agents: [] };
+  const id = hub.create({ ...principal, administrator: false }, input);
+  expect(hub.list(principal).find((c) => c.id === id)?.endpoint).toBe(custom);
+  expect(hub.list({ ...principal, userId: "bob" }).find((c) => c.id === id)).toBeUndefined();
+  expect(() => hub.create(principal, { ...input, scope: "organization" })).toThrow(
+    "ENDPOINT_NOT_APPROVED",
+  );
+  expect(() => hub.create(principal, { ...input, endpoint: "https://127.0.0.1/mcp" })).toThrow(
+    "ENDPOINT_NOT_APPROVED",
+  );
+});
+it("binds interactive OAuth to a personal connection and deletes its credential on disconnect", async () => {
+  const f = oauthFixture();
+  const reference = "auto-oauth";
+  const state = new URL(f.oauth.begin(principal, "fixture", reference, true)).searchParams.get(
+    "state",
+  )!;
+  const grant = await f.oauth.complete(principal, state, "fixture-code");
+  expect(grant).toEqual({ endpoint, credentialRef: reference, autoConnect: true });
+  const id = f.hub.create(
+    principal,
+    {
+      endpoint,
+      credentialRef: reference,
+      scope: "personal",
+      users: [],
+      agents: [binding.agentId],
+    },
+    undefined,
+    true,
+  );
+  expect(await f.oauth.headers(principal.tenantId, reference, endpoint)).toEqual({
+    Authorization: "Bearer access-1",
+  });
+  await f.hub.setState(principal, id, "disconnected");
+  await expect(f.oauth.headers(principal.tenantId, reference, endpoint)).rejects.toThrow(
+    "CREDENTIAL_SCOPE_DENIED",
+  );
+});
