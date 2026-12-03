@@ -600,6 +600,12 @@ export function McpSettingsView({ showHeading = true }: { showHeading?: boolean 
   );
   const [keyStatus, setKeyStatus] = useState<{ persistent: boolean; active: boolean } | null>(null);
   const [revoking, setRevoking] = useState(false);
+  const [oauthGrants, setOAuthGrants] = useState<Array<{
+    id: string;
+    client: string;
+    scope: string;
+  }> | null>(null);
+  const [revokingGrant, setRevokingGrant] = useState<string | null>(null);
   const [endpoint, setEndpoint] = useState(mcpEndpoint);
 
   useEffect(() => {
@@ -614,6 +620,13 @@ export function McpSettingsView({ showHeading = true }: { showHeading?: boolean 
       .catch(() => {
         if (!controller.signal.aborted) setKeyStatus({ persistent: false, active: false });
       });
+    fetch("/api/mcp/oauth/grants", { cache: "no-store", signal: controller.signal })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((result) => {
+        if (!controller.signal.aborted && Array.isArray(result?.grants))
+          setOAuthGrants(result.grants);
+      })
+      .catch(() => {});
     return () => controller.abort();
   }, []);
 
@@ -719,6 +732,23 @@ export function McpSettingsView({ showHeading = true }: { showHeading?: boolean 
     }
   }
 
+  async function revokeOAuth(id: string) {
+    setRevokingGrant(id);
+    setStatus("");
+    try {
+      const response = await fetch(`/api/mcp/oauth/grants?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      if (!response.ok) throw new Error();
+      setOAuthGrants((current) => current?.filter((grant) => grant.id !== id) ?? null);
+      setStatus("App access revoked.");
+    } catch {
+      setStatus("Could not revoke app access.");
+    } finally {
+      setRevokingGrant(null);
+    }
+  }
+
   return (
     <div className="space-y-6 max-w-2xl">
       {showHeading && (
@@ -813,6 +843,37 @@ export function McpSettingsView({ showHeading = true }: { showHeading?: boolean 
           </div>
         )}
       </section>
+      {oauthGrants && (
+        <section className="rounded-xl border border-zinc-800 bg-[#18181b] p-4 space-y-3">
+          <h4 className="text-xs font-semibold text-white">Authorized MCP apps</h4>
+          {oauthGrants.length === 0 && (
+            <p className="text-xs text-zinc-400">No OAuth apps connected.</p>
+          )}
+          <ul className="space-y-2">
+            {oauthGrants.map((grant) => (
+              <li
+                key={grant.id}
+                className="flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
+                <div>
+                  <strong>{grant.client}</strong>
+                  <p className="text-zinc-400">
+                    {grant.scope.includes("orba:mcp:chat") ? "Projects and chat" : "Projects"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void revokeOAuth(grant.id)}
+                  disabled={revokingGrant !== null}
+                  className="rounded-lg bg-zinc-800 px-3 py-1.5 text-white disabled:opacity-50"
+                >
+                  Revoke access
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <section className="rounded-xl border border-zinc-800 bg-[#18181b] p-4 space-y-3">
         <h4 className="text-xs font-semibold text-white">Cursor</h4>
         <p className="text-xs text-zinc-400">

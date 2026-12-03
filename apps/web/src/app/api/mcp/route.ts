@@ -1,4 +1,5 @@
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
+import { issuerAccessPrefix, stagingIssuer, stagingIssuerOwner } from "@/lib/auth/mcp-issuer";
 import { mcpKeyOwner, mcpKeyPrefix } from "@/lib/auth/mcp-keys";
 import { mcpOAuthConfig, mcpProjectScope, verifyMcpOAuthToken } from "@/lib/auth/mcp-oauth";
 import { mcpChatEnabled, verifyMcpToken } from "@/lib/auth/mcp-token";
@@ -39,7 +40,7 @@ function authenticationError(reason: keyof typeof credentialErrors) {
     reason === "missing"
       ? "Bearer"
       : `Bearer error="${reason === "malformed" ? "invalid_request" : "invalid_token"}", error_description="${message}"`;
-  const oauth = mcpOAuthConfig();
+  const oauth = stagingIssuer() ?? mcpOAuthConfig();
   const discovery = oauth
     ? `resource_metadata="${oauth.metadataUrl}", scope="${mcpProjectScope}"`
     : "";
@@ -58,6 +59,13 @@ async function authenticate(request: Request) {
   if (request.headers.has("origin") && !isTrustedOrigin(request, process.env, true))
     return new Response(null, { status: 403, headers });
   const bearer = readPresentedApiKey(request.headers);
+  if (bearer?.startsWith(issuerAccessPrefix)) {
+    try {
+      return stagingIssuerOwner(bearer) ?? authenticationError("rejected");
+    } catch {
+      return new Response(null, { status: 503, headers });
+    }
+  }
   if (bearer?.startsWith(mcpKeyPrefix)) {
     try {
       const scope = mcpKeyOwner(bearer);
