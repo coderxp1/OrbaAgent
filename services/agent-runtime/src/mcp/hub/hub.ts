@@ -10,7 +10,7 @@ import {
   createPublicHttpsPost,
   validateEndpoint,
 } from "./http.js";
-import type { HubStore, HubVault } from "./store.js";
+import type { HubCredential, HubStore, HubVault } from "./store.js";
 
 /** Supplied only by authenticated server code, never model arguments or request JSON. */
 export interface HubPrincipal {
@@ -29,6 +29,8 @@ export interface HubConnection {
   scope: "personal" | "organization";
   endpoint: string;
   credentialRef?: string;
+  ownedCredential?: boolean;
+  disabledTools?: string[];
   users: string[];
   agents: string[];
   enabled: boolean;
@@ -80,6 +82,7 @@ export class McpHub {
       new StreamableMcpClient(c.endpoint, createPublicHttpsPost(approvedEndpoints), async () =>
         c.credentialRef ? vault.headers(c.tenantId, c.credentialRef, c.endpoint) : {},
       ),
+    private maxCallsPerDay?: number,
   ) {}
   private connection(id: string): HubConnection {
     const c = this.store.get<HubConnection>("connections", id);
@@ -123,10 +126,13 @@ export class McpHub {
   create(
     p: HubPrincipal,
     input: Pick<HubConnection, "endpoint" | "credentialRef" | "scope" | "users" | "agents">,
+    credential?: Pick<HubCredential, "header" | "secret">,
   ): string {
     validateEndpoint(input.endpoint, this.approvedEndpoints);
     if (input.scope === "organization" && !p.administrator)
       throw new HubError("ORGANIZATION_ADMIN_REQUIRED");
+    if (credential && (input.credentialRef || input.scope !== "personal"))
+      throw new HubError("PERSONAL_CREDENTIAL_REQUIRED");
     if (input.credentialRef) {
       const credential = this.vault.get(p.tenantId, input.credentialRef, input.endpoint);
       if (credential.ownerId !== p.userId && !credential.users?.includes(p.userId))
@@ -134,8 +140,18 @@ export class McpHub {
     }
     const id = randomUUID();
     this.store.transaction(() => {
+      const reference = credential ? `connection:${id}` : input.credentialRef;
+      if (credential && reference)
+        this.vault.put(p.tenantId, reference, {
+          ...credential,
+          kind: "api-key",
+          ownerId: p.userId,
+          audiences: [input.endpoint],
+        });
       this.store.put("connections", id, {
         ...structuredClone(input),
+        credentialRef: reference,
+        ownedCredential: Boolean(credential),
         id,
         tenantId: p.tenantId,
         ownerId: p.userId,
@@ -253,6 +269,20 @@ export class McpHub {
       this.audit(p, id, "tool_approved", { tool: name, digest: expectedDigest, cost });
     });
   }
+  setToolEnabled(p: HubPrincipal, id: string, name: string, enabled: boolean): void {
+    this.store.transaction(() => {
+      const c = this.connection(id);
+      this.manage(p, c);
+      if (c.disconnected) throw new HubError("CONNECTION_DISABLED");
+      if (!c.tools.some((tool) => tool.name === name)) throw new HubError("UNKNOWN_MCP_TOOL");
+      const disabled = new Set(c.disabledTools);
+      if (enabled) disabled.delete(name);
+      else disabled.add(name);
+      c.disabledTools = [...disabled];
+      this.store.put("connections", id, c);
+      this.audit(p, id, enabled ? "tool_enabled" : "tool_disabled", { tool: name });
+    });
+  }
   async setState(
     p: HubPrincipal,
     id: string,
@@ -264,11 +294,12 @@ export class McpHub {
       throw new HubError("CREATE_NEW_CONNECTION_REQUIRED");
     c.enabled = state === "enabled";
     c.disconnected = state === "disconnected";
-    if (c.disconnected) {
-      c.approvals = {};
-      c.credentialRef = undefined;
-    }
     this.store.transaction(() => {
+      if (c.disconnected) {
+        if (c.ownedCredential && c.credentialRef) this.vault.remove(c.tenantId, c.credentialRef);
+        c.approvals = {};
+        c.credentialRef = undefined;
+      }
       this.store.put("connections", id, c);
       this.audit(p, id, state);
     });
@@ -332,6 +363,7 @@ export class McpHub {
       this.access(p, c);
       const tool = c.tools.find((t) => t.name === name);
       const approval = c.approvals[name];
+      if (c.disabledTools?.includes(name)) throw new HubError("TOOL_DISABLED");
       if (!tool || !approval || approval.digest !== toolDigest(tool))
         throw new HubError("TOOL_NOT_APPROVED");
       if (expectedDigest && expectedDigest !== toolDigest(tool))
@@ -359,6 +391,14 @@ export class McpHub {
       this.store.transaction(() => {
         if (this.store.get("executions", execution.id))
           throw new HubError("DUPLICATE_EXECUTION_DO_NOT_REPLAY");
+        if (this.maxCallsPerDay !== undefined) {
+          const owner = JSON.stringify([p.tenantId, p.userId]);
+          const day = new Date(execution.startedAt).toISOString().slice(0, 10);
+          const previous = this.store.get<{ day: string; calls: number }>("usage", owner);
+          const calls = previous?.day === day ? previous.calls : 0;
+          if (calls >= this.maxCallsPerDay) throw new HubError("DAILY_MCP_LIMIT_REACHED");
+          this.store.put("usage", owner, { day, calls: calls + 1 });
+        }
         this.store.put("executions", execution.id, execution);
         this.audit(p, id, "dispatching", { executionId: execution.id, tool: name });
       });
@@ -414,7 +454,9 @@ export class McpHub {
     const c = this.connection(id);
     this.access(p, c);
     return c.tools
-      .filter((t) => c.approvals[t.name]?.digest === toolDigest(t))
+      .filter(
+        (t) => !c.disabledTools?.includes(t.name) && c.approvals[t.name]?.digest === toolDigest(t),
+      )
       .map((t) => {
         const name = `mcp_hub_${id.replace(/-/g, "")}_${createHash("sha256").update(t.name).digest("hex").slice(0, 16)}`;
         const definition = {

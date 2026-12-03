@@ -115,12 +115,20 @@ export function getWebHubRuntime(): WebHubRuntime {
       ...config.oauthEndpoints,
     ]);
     const post = createPublicHttpsPost(config.mcpEndpoints);
-    const hub = new McpHub(store, vault, config.mcpEndpoints, (c) =>
-      c.endpoint === HEYGEN_HUB_ENDPOINT
-        ? createHeyGenHubClient(c, config.heygen, process.env.ORBA_HEYGEN_MCP_ENABLED === "true")
-        : new StreamableMcpClient(c.endpoint, post, async () =>
-            c.credentialRef ? oauth.headers(c.tenantId, c.credentialRef, c.endpoint) : {},
-          ),
+    const limit = Number(process.env.ORBA_MCP_HUB_MAX_CALLS_PER_UTC_DAY ?? "20");
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 10000)
+      throw new HubError("INVALID_HUB_USAGE_LIMIT");
+    const hub = new McpHub(
+      store,
+      vault,
+      config.mcpEndpoints,
+      (c) =>
+        c.endpoint === HEYGEN_HUB_ENDPOINT
+          ? createHeyGenHubClient(c, config.heygen, process.env.ORBA_HEYGEN_MCP_ENABLED === "true")
+          : new StreamableMcpClient(c.endpoint, post, async () =>
+              c.credentialRef ? oauth.headers(c.tenantId, c.credentialRef, c.endpoint) : {},
+            ),
+      limit,
     );
     hub.recoverInterrupted();
     const value: WebHubRuntime = {

@@ -518,3 +518,58 @@ describe("OAuth authorization code and refresh", () => {
     expect(f.post).toHaveBeenCalledTimes(2);
   });
 });
+
+it("isolates a customer-owned key and removes it when the connection disconnects", async () => {
+  const f = fixture();
+  const id = f.hub.create(
+    principal,
+    {
+      endpoint,
+      scope: "personal",
+      users: [],
+      agents: [binding.agentId],
+    },
+    { header: "X-Api-Key", secret: keyValue },
+  );
+  const reference = `connection:${id}`;
+  expect(f.vault.headers(principal.tenantId, reference, endpoint)).toEqual({
+    "X-Api-Key": keyValue,
+  });
+  expect(() => f.vault.headers(principal.tenantId, reference, "https://example.org/mcp")).toThrow(
+    "CREDENTIAL_SCOPE_DENIED",
+  );
+  expect(JSON.stringify(f.hub.list(principal))).not.toContain(keyValue);
+  expect(JSON.stringify(f.hub.list(principal))).not.toContain(reference);
+  const [tool] = await f.hub.discover(principal, id);
+  f.hub.approve(principal, id, tool.name, toolDigest(tool), "non-billable");
+  f.hub.setToolEnabled(principal, id, tool.name, false);
+  expect(f.hub.toolsFor(binding, id)).toEqual([]);
+  await expect(f.hub.invoke(binding, id, tool.name, { text: "test" })).rejects.toThrow(
+    "TOOL_DISABLED",
+  );
+  f.hub.setToolEnabled(principal, id, tool.name, true);
+  await expect(f.hub.invoke(binding, id, tool.name, { text: "test" })).resolves.toBeDefined();
+  await f.hub.setState(principal, id, "disconnected");
+  expect(() => f.vault.headers(principal.tenantId, reference, endpoint)).toThrow(
+    "CREDENTIAL_SCOPE_DENIED",
+  );
+  expect(f.vault.headers(principal.tenantId, "fixture-key", endpoint)).toEqual({
+    "X-Api-Key": keyValue,
+  });
+});
+
+it("enforces the per-owner UTC limit across Hub instances", async () => {
+  const f = fixture();
+  await f.approve();
+  const client = (c: { endpoint: string; tenantId: string; credentialRef?: string }) =>
+    new StreamableMcpClient(c.endpoint, f.post, async () =>
+      f.vault.headers(c.tenantId, c.credentialRef!, c.endpoint),
+    );
+  const first = new McpHub(f.store, f.vault, [endpoint], client, 1);
+  await first.invoke(binding, f.id, "echo", { text: "first" });
+  const second = new McpHub(f.store, f.vault, [endpoint], client, 1);
+  await expect(second.invoke(binding, f.id, "echo", { text: "second" })).rejects.toThrow(
+    "DAILY_MCP_LIMIT_REACHED",
+  );
+  expect(f.calls.filter((call) => call === "tools/call")).toHaveLength(1);
+});

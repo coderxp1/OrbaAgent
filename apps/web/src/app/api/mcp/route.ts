@@ -1,5 +1,6 @@
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
 import { mcpKeyOwner, mcpKeyPrefix } from "@/lib/auth/mcp-keys";
+import { mcpOAuthConfig, mcpProjectScope, verifyMcpOAuthToken } from "@/lib/auth/mcp-oauth";
 import { mcpChatEnabled, verifyMcpToken } from "@/lib/auth/mcp-token";
 import { isTrustedOrigin } from "@/lib/auth/session-cookie";
 import { chatWithOrba, orbaChatTool } from "@/lib/mcp-chat";
@@ -38,9 +39,18 @@ function authenticationError(reason: keyof typeof credentialErrors) {
     reason === "missing"
       ? "Bearer"
       : `Bearer error="${reason === "malformed" ? "invalid_request" : "invalid_token"}", error_description="${message}"`;
+  const oauth = mcpOAuthConfig();
+  const discovery = oauth
+    ? `resource_metadata="${oauth.metadataUrl}", scope="${mcpProjectScope}"`
+    : "";
+  const authenticate = discovery
+    ? challenge === "Bearer"
+      ? `Bearer ${discovery}`
+      : `${challenge}, ${discovery}`
+    : challenge;
   return Response.json(
     { error: message, reason },
-    { status: 401, headers: { ...headers, "WWW-Authenticate": challenge } },
+    { status: 401, headers: { ...headers, "WWW-Authenticate": authenticate } },
   );
 }
 
@@ -65,6 +75,14 @@ async function authenticate(request: Request) {
     if (stageUser === undefined || (scope.tenantId === stageUser && scope.userId === stageUser))
       return scope;
     return authenticationError("rejected");
+  }
+
+  if (
+    bearer &&
+    /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(bearer) &&
+    mcpOAuthConfig()
+  ) {
+    return (await verifyMcpOAuthToken(bearer)) ?? authenticationError("rejected");
   }
 
   const { identity, mode } = await resolveRequestIdentity(request);

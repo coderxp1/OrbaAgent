@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import * as path from "node:path";
 import { containedArtifactPath } from "@/lib/artifact-path";
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
-import { getWebHubRuntime } from "@/lib/mcp-hub/runtime";
 import { connectedAppTool } from "@/lib/managed-apps";
+import { externalMcpJobTool } from "@/lib/mcp-hub/jobs";
+import { getWebHubRuntime } from "@/lib/mcp-hub/runtime";
 import { getMediaJobStore } from "@/lib/media-jobs/store";
 import {
   MEDIA_TOOL_NAMES,
@@ -87,7 +88,10 @@ export async function POST(request: Request) {
           })
         : [];
     const appTool = identity.authenticated ? connectedAppTool(identity) : undefined;
-    const connectionTools = appTool ? [...hubTools, appTool] : hubTools;
+    const backgroundMcpTool = identity.authenticated ? externalMcpJobTool(identity) : undefined;
+    const connectionTools = [...hubTools];
+    if (appTool) connectionTools.push(appTool);
+    if (backgroundMcpTool) connectionTools.push(backgroundMcpTool);
     const registry = new ToolRegistry({
       allowedToolNames: [
         "task_plan",

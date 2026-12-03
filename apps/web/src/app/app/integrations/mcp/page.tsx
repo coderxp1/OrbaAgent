@@ -11,6 +11,7 @@ type Connection = {
   scope: string;
   enabled: boolean;
   disconnected: boolean;
+  disabledTools?: string[];
   users: string[];
   agents: string[];
   tools: RemoteTool[];
@@ -30,6 +31,7 @@ export default function McpHubPage() {
     oauthConfigs: [],
   });
   const [busy, setBusy] = useState(true);
+  const [authentication, setAuthentication] = useState("none");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [history, setHistory] = useState<unknown>(null);
@@ -61,7 +63,15 @@ export default function McpHubPage() {
         return;
       }
       await load();
-      setNotice("Saved. Access rules are checked again on every execution.");
+      setNotice(
+        typeof result.discovered === "number"
+          ? `Connection tested. Found ${result.discovered} tools.`
+          : result.discoveryError
+            ? "Connection saved. Discovery failed. Check the server URL and credentials, then test again."
+            : body.operation === "discover" && Array.isArray(result.tools)
+              ? `Connection tested. Found ${result.tools.length} tools.`
+              : "Saved. Access rules are checked again on every execution.",
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Request failed");
     } finally {
@@ -70,11 +80,20 @@ export default function McpHubPage() {
   }
   function connect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const f = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const f = new FormData(form);
+    const hasSecret = authentication === "bearer" || authentication === "api-key";
+    const secret = hasSecret ? f.get("secret") : undefined;
+    const secretInput = form.elements.namedItem("secret");
+    if (secretInput instanceof HTMLInputElement) secretInput.value = "";
     void action({
       operation: "create",
       endpoint: f.get("endpoint"),
-      credentialRef: f.get("credentialRef") || undefined,
+      credentialRef:
+        authentication === "reference" ? f.get("credentialRef") || undefined : undefined,
+      authentication: hasSecret ? authentication : undefined,
+      secret,
+      discover: true,
       scope: f.get("scope"),
       users: list(f.get("users")),
       agents: list(f.get("agents")),
@@ -162,13 +181,36 @@ export default function McpHubPage() {
               />
             </label>
             <label>
-              Credential reference
-              <input
-                name="credentialRef"
-                placeholder="Existing secure reference; not the key"
+              Authentication
+              <select
+                value={authentication}
+                onChange={(event) => setAuthentication(event.target.value)}
                 className={field}
-              />
+              >
+                <option value="none">None</option>
+                <option value="api-key">API key</option>
+                <option value="bearer">Bearer token</option>
+                <option value="reference">Saved credential</option>
+              </select>
             </label>
+            {authentication === "reference" && (
+              <label>
+                Credential reference
+                <input name="credentialRef" required className={field} />
+              </label>
+            )}
+            {(authentication === "api-key" || authentication === "bearer") && (
+              <label>
+                {authentication === "api-key" ? "API key" : "Bearer token"}
+                <input
+                  name="secret"
+                  type="password"
+                  required
+                  autoComplete="off"
+                  className={field}
+                />
+              </label>
+            )}
             <label>
               Visibility
               <select name="scope" className={field}>
@@ -254,7 +296,7 @@ export default function McpHubPage() {
                       disabled={busy || !c.enabled || c.disconnected}
                       onClick={() => void action({ operation: "discover", connectionId: c.id })}
                     >
-                      Discover tools
+                      Test connection
                     </button>
                     <button
                       className={button}
@@ -330,9 +372,11 @@ export default function McpHubPage() {
                       <div className="flex flex-wrap justify-between gap-2">
                         <strong className="break-all font-medium">{t.name}</strong>
                         <span className="text-sm text-zinc-400">
-                          {c.approvals[t.name]?.digest === t.digest
-                            ? `Approved · ${c.approvals[t.name].cost}`
-                            : "Not approved"}
+                          {c.disabledTools?.includes(t.name)
+                            ? "Disabled"
+                            : c.approvals[t.name]?.digest === t.digest
+                              ? `Approved · ${c.approvals[t.name].cost}`
+                              : "Needs approval"}
                         </span>
                       </div>
                       <p className="mt-1 whitespace-pre-wrap break-words text-sm text-zinc-300">
@@ -347,6 +391,20 @@ export default function McpHubPage() {
                         </pre>
                         <p className="break-all">{t.digest}</p>
                       </details>
+                      <button
+                        className={`${button} mt-3 mr-2`}
+                        disabled={busy || c.disconnected}
+                        onClick={() =>
+                          void action({
+                            operation: "tool-state",
+                            connectionId: c.id,
+                            tool: t.name,
+                            enabled: c.disabledTools?.includes(t.name) === true,
+                          })
+                        }
+                      >
+                        {c.disabledTools?.includes(t.name) ? "Enable tool" : "Disable tool"}
+                      </button>
                       {view.administrator && (
                         <button
                           className={`${button} mt-3`}

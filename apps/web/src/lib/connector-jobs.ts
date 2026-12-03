@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { ConnectorAuthorizationRequired, connectorOwner, managedApps } from "@/lib/managed-apps";
 import { emailIsVerified, loadAccount } from "@/lib/supabase/identity";
 import { connectorDataClient, supabaseAdminClient } from "@/lib/supabase/server";
+import { HubError } from "@orbaagent/agent-runtime";
 import type { CallerIdentity } from "@orbaagent/shared";
 
 type JobOwner = Pick<CallerIdentity, "tenantId" | "userId" | "source" | "entitlements">;
@@ -37,12 +38,47 @@ export async function enqueueConnectorJob(
   const service = connectorJobsEnabled(identity) && managedApps();
   if (!service) throw new Error("Background connector reads are unavailable.");
   const grant = await service.authorizedRead(identity, app);
+  return enqueue(identity, app, grant.operation, grant.connectionId, args);
+}
+
+export async function enqueueExternalMcpJob(
+  identity: JobOwner,
+  connectionId: string,
+  tool: string,
+  args: unknown,
+) {
+  if (
+    !connectorJobsEnabled(identity) ||
+    !args ||
+    typeof args !== "object" ||
+    Array.isArray(args) ||
+    Buffer.byteLength(JSON.stringify(args)) > 12000
+  )
+    throw new ConnectorAuthorizationRequired("Background MCP read is unavailable.");
+  const { backgroundMcpGrant, externalMcpJobApp } = await import("@/lib/mcp-hub/jobs");
+  const grant = backgroundMcpGrant(identity, connectionId, tool);
+  return enqueue(
+    identity,
+    externalMcpJobApp,
+    JSON.stringify([grant.tool, grant.digest, grant.endpoint]),
+    connectionId,
+    args,
+  );
+}
+
+async function enqueue(
+  identity: JobOwner,
+  app: string,
+  operation: string,
+  connectionId: string,
+  args: object,
+) {
   const { data: id, error } = await connectorDataClient().rpc("orba_enqueue_connector_job", {
     p_owner: connectorOwner(identity),
     p_user: identity.userId,
     p_app: app,
-    p_operation: grant.operation,
-    p_connection: grant.connectionId,
+    p_operation: operation,
+    p_connection: connectionId,
     p_arguments: args,
   });
   if (error || !id)
@@ -91,6 +127,30 @@ async function dispatch(job: Job) {
       !connectorJobsEnabled({ ...identity, source: "supabase", entitlements: account.entitlements })
     )
       throw new ConnectorAuthorizationRequired("The account can no longer run connector jobs.");
+  }
+  if (job.app === "__orba_external_mcp") {
+    const { backgroundMcpAgent, backgroundMcpGrant } = await import("@/lib/mcp-hub/jobs");
+    const { getWebHubRuntime } = await import("@/lib/mcp-hub/runtime");
+    const [tool, digest, endpoint] = JSON.parse(job.operation);
+    const grant = backgroundMcpGrant(identity, job.connection_id, tool);
+    if (grant.digest !== digest || grant.endpoint !== endpoint)
+      throw new ConnectorAuthorizationRequired("The external MCP grant changed.");
+    try {
+      const { executionId, result } = await getWebHubRuntime().hub.invoke(
+        { ...identity, agentId: backgroundMcpAgent, agentRunId: job.id },
+        grant.connectionId,
+        grant.tool,
+        job.arguments,
+        grant.digest,
+        job.id,
+      );
+      if (result.isError) throw new Error("The external MCP tool rejected the read.");
+      return { executionId, result };
+    } catch (error) {
+      if (error instanceof HubError && /DENIED|DISABLED|NOT_APPROVED|CHANGED/.test(error.code))
+        throw new ConnectorAuthorizationRequired("The external MCP grant changed.");
+      throw error;
+    }
   }
   const service = managedApps();
   if (!service) throw new Error("Connector provider is unavailable.");

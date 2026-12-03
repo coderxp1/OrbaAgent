@@ -68,6 +68,7 @@ const { chromium } = runtimeRequire("playwright");
               inputSchema: { type: "object" },
             },
           ];
+        if (b.operation === "tool-state") c.disabledTools = b.enabled ? [] : [b.tool];
         if (b.operation === "approve") c.approvals[b.tool] = { digest: b.digest, cost: b.cost };
         if (b.operation === "state") {
           c.enabled = b.state === "enabled";
@@ -93,16 +94,18 @@ const { chromium } = runtimeRequire("playwright");
     await page.getByLabel("Server URL").fill("https://mcp.example.com/mcp");
     await page.getByLabel(/^Allowed agent IDs/).fill("orba-web-chat");
     await button("Create connection").click();
-    await button("Discover tools").click();
+    await button("Test connection").click();
     await page.getByText("Read-only fixture tool", { exact: true }).waitFor();
     await button("Approve as non-billable").click();
     await page.getByText(/Approved.*non-billable/).waitFor();
+    await button("Disable tool").click();
+    await button("Enable tool").click();
     await page.getByText("User and agent grants", { exact: true }).click();
     await page.getByLabel("Agent IDs", { exact: true }).fill("orba-web-chat, secondary");
     await button("Save grants").click();
     await button("Disable").click();
     await button("Enable").waitFor();
-    assert(await button("Discover tools").isDisabled());
+    assert(await button("Test connection").isDisabled());
     await button("Enable").click();
     await button("History").click();
     await page.getByRole("heading", { name: "Execution history and audit" }).waitFor();
@@ -110,7 +113,7 @@ const { chromium } = runtimeRequire("playwright");
     await page.waitForFunction(() =>
       document.querySelector("article")?.textContent.includes("Disconnected"),
     );
-    assert(await button("Discover tools").isDisabled());
+    assert(await button("Test connection").isDisabled());
     state.administrator = false;
     await page.reload();
     await page.getByText("Read-only fixture tool", { exact: true }).waitFor();
@@ -122,10 +125,10 @@ const { chromium } = runtimeRequire("playwright");
     assert.deepEqual(errors, []);
     assert.deepEqual(
       operations.map((x) => x.operation),
-      ["create", "discover", "approve", "grants", "state", "state", "state"],
+      ["create", "discover", "approve", "tool-state", "tool-state", "grants", "state", "state", "state"],
     );
     assert.equal(operations[2].digest, "a".repeat(64));
-    assert.deepEqual(operations[3].agents, ["orba-web-chat", "secondary"]);
+    assert.deepEqual(operations[5].agents, ["orba-web-chat", "secondary"]);
     console.log(
       JSON.stringify({
         result: "passed",

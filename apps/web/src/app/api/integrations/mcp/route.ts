@@ -31,13 +31,43 @@ export async function POST(request: Request) {
     if (operation === "create") {
       if (body.scope !== "personal" && body.scope !== "organization")
         throw new HubError("INVALID_SCOPE");
-      const id = runtime.hub.create(p, {
-        endpoint: text(body.endpoint),
-        scope: body.scope,
-        credentialRef: body.credentialRef ? text(body.credentialRef) : undefined,
-        users: strings(body.users || []),
-        agents: strings(body.agents || []),
-      });
+      const auth = body.authentication;
+      if (auth !== undefined && auth !== "bearer" && auth !== "api-key")
+        throw new HubError("INVALID_AUTHENTICATION_METHOD");
+      const secret = auth ? text(body.secret).trim() : undefined;
+      if (secret && (!/^[!-~]+$/.test(secret) || secret.length < 8))
+        throw new HubError("INVALID_CREDENTIAL");
+      const id = runtime.hub.create(
+        p,
+        {
+          endpoint: text(body.endpoint),
+          scope: body.scope,
+          credentialRef: body.credentialRef ? text(body.credentialRef) : undefined,
+          users: strings(body.users || []),
+          agents: strings(body.agents || []),
+        },
+        secret
+          ? {
+              header: auth === "bearer" ? "Authorization" : "X-Api-Key",
+              secret: auth === "bearer" ? `Bearer ${secret}` : secret,
+            }
+          : undefined,
+      );
+      if (body.discover === true) {
+        try {
+          const tools = await runtime.hub.discover(p, id);
+          return Response.json(
+            { connectionId: id, discovered: tools.length },
+            { status: 201, headers: noStore },
+          );
+        } catch (error) {
+          const code = error instanceof HubError ? error.code : "MCP_DISCOVERY_UNAVAILABLE";
+          return Response.json(
+            { connectionId: id, discoveryError: code },
+            { status: 201, headers: noStore },
+          );
+        }
+      }
       return Response.json({ connectionId: id }, { status: 201, headers: noStore });
     }
     if (operation === "oauth-start")
@@ -57,6 +87,9 @@ export async function POST(request: Request) {
       if (body.cost !== "non-billable" && body.cost !== "requires-approval")
         throw new HubError("INVALID_COST_CLASSIFICATION");
       runtime.hub.approve(p, id, text(body.tool), text(body.digest), body.cost);
+    } else if (operation === "tool-state") {
+      if (typeof body.enabled !== "boolean") throw new HubError("INVALID_TOOL_STATE");
+      runtime.hub.setToolEnabled(p, id, text(body.tool), body.enabled);
     } else if (operation === "state") {
       if (!["enabled", "disabled", "disconnected"].includes(String(body.state)))
         throw new HubError("INVALID_CONNECTION_STATE");
