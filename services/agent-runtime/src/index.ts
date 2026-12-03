@@ -50,3 +50,5 @@ export * from "./mcp/hub/hub.js";
 export * from "./mcp/hub/oauth.js";
 
 export * from "./mcp/hub/heygen.js";
+
+export { createWorkspaceText, readWorkspaceText } from "./tools/privateWorkspaceText.js";

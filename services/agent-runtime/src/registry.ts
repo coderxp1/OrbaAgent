@@ -46,6 +46,8 @@ export class ToolRegistry implements IToolSearchableRegistry {
     "environment_inspect",
     "capabilities_inspect",
     "task_complete",
+    "private_workspace_create_text",
+    "private_workspace_read_text",
   ]);
   private readonly activeToolNames: Set<string> = new Set();
   private readonly permissionEngine: PermissionEngine;
