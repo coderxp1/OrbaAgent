@@ -4,7 +4,7 @@ import type { CallerIdentity, ToolDefinition } from "@orbaagent/shared";
 /** Operator-owned staging grant. The requester and model can only select a leaf filename. */
 export function privateWorkspaceTools(
   identity: Pick<CallerIdentity, "authenticated" | "tenantId" | "userId">,
-  env = process.env,
+  env: Readonly<Record<string, string | undefined>> = process.env,
   platform = process.platform,
 ): ITool[] {
   const root = env.ORBA_PRIVATE_WORKSPACE_ROOT;
