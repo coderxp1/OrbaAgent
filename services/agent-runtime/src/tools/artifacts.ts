@@ -81,11 +81,11 @@ export class ArtifactListTool implements ITool {
   };
 
   async execute(
-    _args: Record<string, unknown>,
+    args: Record<string, unknown>,
     context: ToolExecutionContext,
   ): Promise<ToolExecutionResult> {
     const start = Date.now();
-    const toolCallId = `tc_artifacts_list_${start}`;
+    const toolCallId = typeof args._toolCallId === "string" ? args._toolCallId : `tc_artifacts_list_${start}`;
     const tenantId = currentWorkspace(context);
     const baseDir = process.env.ORBA_UPLOAD_DIR || path.join(process.cwd(), ".uploads");
 

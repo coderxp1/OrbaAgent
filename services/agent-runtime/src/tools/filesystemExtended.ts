@@ -3,29 +3,7 @@ import * as path from "node:path";
 import type { ToolDefinition, ToolExecutionResult, ToolMetadata } from "@orbaagent/shared";
 import type { ITool, ToolExecutionContext } from "./base.js";
 
-function resolveSafePath(workspaceDir: string, relativePath: string, allowRoot = false): string {
-  if (!relativePath && !allowRoot) {
-    throw new Error("Empty path is not permitted.");
-  }
-  const cleanRelative = (relativePath || ".").trim();
-  const resolvedTarget = path.resolve(workspaceDir, cleanRelative);
-  const resolvedWorkspace = path.resolve(workspaceDir);
-
-  if (!allowRoot && resolvedTarget === resolvedWorkspace) {
-    throw new Error("Targeting workspace root directly is not permitted for this operation.");
-  }
-
-  if (
-    resolvedTarget !== resolvedWorkspace &&
-    !resolvedTarget.startsWith(resolvedWorkspace + path.sep)
-  ) {
-    throw new Error(
-      `Path traversal denied: '${relativePath}' is outside workspace scope (${resolvedWorkspace}).`,
-    );
-  }
-
-  return resolvedTarget;
-}
+import { resolveWorkspacePath } from "./workspacePath.js";
 
 export class FilesystemSearchTool implements ITool {
   public readonly definition: ToolDefinition = {
@@ -92,7 +70,7 @@ export class FilesystemSearchTool implements ITool {
     }
 
     try {
-      const searchRoot = resolveSafePath(context.workspaceDir, subPath, true);
+      const searchRoot = await resolveWorkspacePath(context.workspaceDir, subPath, true);
       const results: string[] = [];
       const ignoredDirs = new Set(["node_modules", ".git", "dist", ".next", ".turbo", "build"]);
 
@@ -110,6 +88,7 @@ export class FilesystemSearchTool implements ITool {
           const fullPath = path.join(currentDir, entry.name);
           const relPath = path.relative(context.workspaceDir, fullPath).replace(/\\/g, "/");
 
+          if (entry.isSymbolicLink()) continue;
           if (entry.isDirectory()) {
             if (!ignoredDirs.has(entry.name)) {
               if (!contentMatch && entry.name.toLowerCase().includes(query.toLowerCase())) {
@@ -206,7 +185,7 @@ export class FilesystemStatTool implements ITool {
     const target = String(args.path || "");
 
     try {
-      const targetPath = resolveSafePath(context.workspaceDir, target, true);
+      const targetPath = await resolveWorkspacePath(context.workspaceDir, target, true);
       const stat = await fs.stat(targetPath);
 
       const info = {
@@ -281,8 +260,8 @@ export class FilesystemCopyTool implements ITool {
     const dest = String(args.destinationPath || "");
 
     try {
-      const srcPath = resolveSafePath(context.workspaceDir, src, false);
-      const destPath = resolveSafePath(context.workspaceDir, dest, false);
+      const srcPath = await resolveWorkspacePath(context.workspaceDir, src, false);
+      const destPath = await resolveWorkspacePath(context.workspaceDir, dest, false);
 
       await fs.mkdir(path.dirname(destPath), { recursive: true });
       await fs.cp(srcPath, destPath, { recursive: true });
@@ -349,8 +328,8 @@ export class FilesystemMoveTool implements ITool {
     const dest = String(args.destinationPath || "");
 
     try {
-      const srcPath = resolveSafePath(context.workspaceDir, src, false);
-      const destPath = resolveSafePath(context.workspaceDir, dest, false);
+      const srcPath = await resolveWorkspacePath(context.workspaceDir, src, false);
+      const destPath = await resolveWorkspacePath(context.workspaceDir, dest, false);
 
       await fs.mkdir(path.dirname(destPath), { recursive: true });
       await fs.rename(srcPath, destPath);
@@ -419,7 +398,7 @@ export class FilesystemDeleteTool implements ITool {
     const recursive = Boolean(args.recursive);
 
     try {
-      const targetPath = resolveSafePath(context.workspaceDir, target, false);
+      const targetPath = await resolveWorkspacePath(context.workspaceDir, target, false);
       const stat = await fs.stat(targetPath);
 
       if (stat.isDirectory()) {

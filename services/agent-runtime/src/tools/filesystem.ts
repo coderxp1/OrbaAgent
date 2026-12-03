@@ -4,14 +4,7 @@ import type { ToolDefinition, ToolExecutionResult, ToolMetadata } from "@orbaage
 import { ChangeReviewManager } from "../changes.js";
 import type { ITool, ToolExecutionContext } from "./base.js";
 
-function resolveSafePath(workspaceDir: string, relativePath: string): string {
-  const normalized = path.normalize(relativePath || ".").replace(/^(\.\.(\/|\\))+/, "");
-  const absolute = path.resolve(workspaceDir, normalized);
-  if (!absolute.startsWith(path.resolve(workspaceDir))) {
-    throw new Error(`Path traversal denied: '${relativePath}' is outside workspace scope.`);
-  }
-  return absolute;
-}
+import { resolveWorkspacePath } from "./workspacePath.js";
 
 export class ListFilesTool implements ITool {
   public readonly definition: ToolDefinition = {
@@ -49,7 +42,7 @@ export class ListFilesTool implements ITool {
     const dirPath = String(args.dirPath || ".");
 
     try {
-      const targetDir = resolveSafePath(context.workspaceDir, dirPath);
+      const targetDir = await resolveWorkspacePath(context.workspaceDir, dirPath, true);
       const entries = await fs.readdir(targetDir, { withFileTypes: true });
 
       const fileList = entries
@@ -114,7 +107,7 @@ export class ReadFileTool implements ITool {
     const filePath = String(args.filePath || args.path || "");
 
     try {
-      const targetPath = resolveSafePath(context.workspaceDir, filePath);
+      const targetPath = await resolveWorkspacePath(context.workspaceDir, filePath);
       const content = await fs.readFile(targetPath, "utf-8");
 
       return {
@@ -181,7 +174,7 @@ export class WriteFileTool implements ITool {
     const content = String(args.content ?? "");
 
     try {
-      const targetPath = resolveSafePath(context.workspaceDir, filePath);
+      const targetPath = await resolveWorkspacePath(context.workspaceDir, filePath);
       await ChangeReviewManager.getInstance().recordPreModification(
         context.agentRunId,
         context.workspaceDir,
@@ -258,7 +251,7 @@ export class EditFileTool implements ITool {
     const replacementContent = String(args.replacementContent || "");
 
     try {
-      const targetPath = resolveSafePath(context.workspaceDir, filePath);
+      const targetPath = await resolveWorkspacePath(context.workspaceDir, filePath);
       const original = await fs.readFile(targetPath, "utf-8");
 
       if (!original.includes(targetContent)) {

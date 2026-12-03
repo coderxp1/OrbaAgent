@@ -1,3 +1,4 @@
+import { ToolExecutionResultSchema } from "@orbaagent/shared";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -39,6 +40,18 @@ describe("ArtifactListTool & ArtifactReadTool", () => {
   });
 
   describe("ArtifactListTool", () => {
+    it("preserves the dispatcher call ID in a serializable empty result", async () => {
+      const result = await new ArtifactListTool().execute(
+        { _toolCallId: "provider-call-1" },
+        createMockContext(tmpDir),
+      );
+      const envelope = ToolExecutionResultSchema.parse(JSON.parse(JSON.stringify(result)));
+      expect(envelope).toMatchObject({
+        toolCallId: "provider-call-1", name: "artifact_list", success: true,
+      });
+      expect(JSON.parse(envelope.output)).toEqual({ count: 0, items: [] });
+    });
+
     it("returns turn attachments when present", async () => {
       const tool = new ArtifactListTool();
       const context = createMockContext(tmpDir, "tenant-a", [
