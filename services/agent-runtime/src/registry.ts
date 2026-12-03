@@ -58,7 +58,10 @@ export class ToolRegistry implements IToolSearchableRegistry {
 
   private readonly allowedToolNames?: ReadonlySet<string>;
 
-  constructor(options: { allowedToolNames?: Iterable<string> } = {}) {
+  public readonly managedConnections: ReadonlySet<string>;
+
+  constructor(options: { allowedToolNames?: Iterable<string>; managedConnections?: Iterable<string> } = {}) {
+    this.managedConnections = new Set(options.managedConnections);
     this.allowedToolNames = options.allowedToolNames
       ? new Set(options.allowedToolNames)
       : undefined;

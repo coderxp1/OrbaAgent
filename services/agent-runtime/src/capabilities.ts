@@ -166,9 +166,9 @@ export class CapabilityManager {
   ): CapabilityReport {
     const integrationsManager = IntegrationsManager.getInstance();
     const integrations = integrationsManager.getIntegrations(userId);
-    const gitHubConnected = integrations.some((i) => i.name === "github" && i.connected);
-    const slackConnected = integrations.some((i) => i.name === "slack" && i.connected);
-    const notionConnected = integrations.some((i) => i.name === "notion" && i.connected);
+    const gitHubConnected = registry.managedConnections.has("github") || integrations.some((i) => i.name === "github" && i.connected);
+    const slackConnected = registry.managedConnections.has("slack") || integrations.some((i) => i.name === "slack" && i.connected);
+    const notionConnected = registry.managedConnections.has("notion") || integrations.some((i) => i.name === "notion" && i.connected);
     const googleConnected = integrations.some(
       (i) => (i.name === "google_workspace" || i.name === "google_drive") && i.connected,
     );
@@ -322,11 +322,11 @@ export class CapabilityManager {
         status: gitHubConnected ? "AVAILABLE" : "AVAILABLE_BUT_NOT_CONNECTED",
         provider: "connector",
         description: "Create pull requests, manage issues, commit files, create branches",
-        tools: ["github_service"],
+        tools: registry.managedConnections.has("github") ? ["read_connected_app"] : ["github_service"],
         connected: gitHubConnected,
         notes: gitHubConnected
           ? "Authenticated via OAuth / PAT"
-          : "Native GitHub authorization is absent. Check the managed connector independently.",
+          : "No active GitHub connection was found.",
       },
       {
         id: "slack_service",
@@ -527,7 +527,7 @@ ${summary}
 STRICT CAPABILITY & HONESTY DIRECTIVES:
 1. Interactive Browser: Playwright Chromium browser automation is ${this.playwrightAvailable ? "AVAILABLE and executable via browser_action" : "CURRENTLY UNAVAILABLE in this workspace"}. NEVER say you cannot browse the live web interactively when Playwright is available!
 2. Persistent Memory: Persistent workspace memory is ACTIVE via AgentMemoryManager. Do NOT say you have no memory between sessions!
-3. Native Adapter Status: This manifest describes native connectors. When read_connected_app is available, check the managed connection using its list action before reporting a service disconnected.
+3. Native Adapter Status: Connection status includes verified managed connections. A connected account does not imply write permission.
 4. AI Media Generation: When asked whether you can generate images or videos (e.g. "Can you generate images?", "Can you generate videos?", "Are you able to create videos?"), derive your response directly from the LIVE RUNTIME CAPABILITY MANIFEST above:
    - If marked AVAILABLE, answer TRUTHFULLY, HELPFULLY, and CONVERSATIONALLY that you can generate high-quality AI images and cinematic AI videos. Summarize what you can create and invite the user to describe what they would like you to generate (e.g., 'Generate an image of...' or 'Generate a video of...'). Do NOT automatically execute a generation tool for capability questions!
    - If marked UNAVAILABLE, explain truthfully that image or video generation is currently offline or unconfigured. Do not mention internal passwords or secrets.

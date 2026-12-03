@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import * as path from "node:path";
 import { containedArtifactPath } from "@/lib/artifact-path";
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
-import { connectedAppTool } from "@/lib/managed-apps";
+import { connectedAppTool, managedApps } from "@/lib/managed-apps";
 import { externalMcpJobTool } from "@/lib/mcp-hub/jobs";
 import { getWebHubRuntime } from "@/lib/mcp-hub/runtime";
 import { privateWorkspaceTools } from "@/lib/private-workspace";
@@ -98,7 +98,11 @@ export async function POST(request: Request) {
     const connectionTools = [...hubTools, ...privateWorkspaceTools(identity)];
     if (appTool) connectionTools.push(appTool);
     if (backgroundMcpTool) connectionTools.push(backgroundMcpTool);
+    const managedConnections = identity.authenticated && appTool
+      ? await (managedApps()?.accounts(identity).catch(() => []) ?? [])
+      : [];
     const registry = new ToolRegistry({
+      managedConnections: managedConnections.map(({ app }) => app),
       allowedToolNames: [
         "task_plan",
         "task_step",
