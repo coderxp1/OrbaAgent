@@ -14,6 +14,7 @@ import { type PermissionDecision, PermissionEngine } from "./permissions.js";
 import type { ToolRegistry } from "./registry.js";
 import { SecretManager } from "./secrets.js";
 import { TaskPlanManager } from "./taskPlan.js";
+import { appendToolAuthorization } from "./toolAuthorizationAudit.js";
 import type { ToolExecutionContext } from "./tools/base.js";
 import { ProcessManager } from "./tools/processManager.js";
 
@@ -127,7 +128,20 @@ export class ToolRouter {
       validationError: validationError || undefined,
     });
 
+    const auditFile = process.env.ORBA_TOOL_AUTHORIZATION_AUDIT_FILE;
+    const record = (status: Parameters<typeof appendToolAuthorization>[3]) => {
+      if (!auditFile) return true;
+      try {
+        appendToolAuthorization(auditFile, decision.auditEvent, context.workspaceDir, status);
+        return true;
+      } catch {
+        console.error("[ToolRouter] Authorization audit unavailable");
+        return false;
+      }
+    };
+
     if (!decision.allowed) {
+      record("denied");
       return {
         result: {
           toolCallId,
@@ -157,8 +171,19 @@ export class ToolRouter {
       decision.auditEvent.approved = false;
       decision.auditEvent.success = false;
       decision.auditEvent.reason = "RUN_SCOPE_CONFLICT";
+      record("denied");
       return {
         result: { toolCallId, name, success: false, output: "", error: "RUN_SCOPE_CONFLICT" },
+        auditEvent: decision.auditEvent,
+      };
+    }
+
+    if (!record("authorized")) {
+      decision.auditEvent.approved = false;
+      decision.auditEvent.success = false;
+      decision.auditEvent.reason = "AUTHORIZATION_AUDIT_UNAVAILABLE";
+      return {
+        result: { toolCallId, name, success: false, output: "", error: "AUTHORIZATION_AUDIT_UNAVAILABLE" },
         auditEvent: decision.auditEvent,
       };
     }
@@ -207,6 +232,7 @@ export class ToolRouter {
       decision.auditEvent.success = finalResult.success;
       decision.auditEvent.executionTimeMs = finalResult.executionTimeMs;
       decision.auditEvent.reason = finalResult.error;
+      record(finalResult.success ? "succeeded" : "failed");
       return {
         result: finalResult,
         auditEvent: decision.auditEvent,
@@ -224,6 +250,7 @@ export class ToolRouter {
       );
       decision.auditEvent.success = false;
       decision.auditEvent.reason = redactedError;
+      record("failed");
       decision.auditEvent.executionTimeMs = Date.now() - startTime;
 
       return {
