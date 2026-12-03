@@ -1,4 +1,5 @@
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
+import { mcpKeyOwner, mcpKeyPrefix } from "@/lib/auth/mcp-keys";
 import { mcpChatEnabled, verifyMcpToken } from "@/lib/auth/mcp-token";
 import { isTrustedOrigin } from "@/lib/auth/session-cookie";
 import { chatWithOrba, orbaChatTool } from "@/lib/mcp-chat";
@@ -47,6 +48,14 @@ async function authenticate(request: Request) {
   if (request.headers.has("origin") && !isTrustedOrigin(request, process.env, true))
     return new Response(null, { status: 403, headers });
   const bearer = readPresentedApiKey(request.headers);
+  if (bearer?.startsWith(mcpKeyPrefix)) {
+    try {
+      const scope = mcpKeyOwner(bearer);
+      return scope ? { ...scope, chat: true } : authenticationError("rejected");
+    } catch {
+      return Response.json({ error: "MCP key storage is unavailable." }, { status: 503, headers });
+    }
+  }
   if (bearer?.startsWith("orba_mcp_")) {
     const result = verifyMcpToken(bearer);
     if (result.status === "expired") return authenticationError("expired");

@@ -595,11 +595,26 @@ export function McpSettingsView({ showHeading = true }: { showHeading?: boolean 
   const [status, setStatus] = useState("");
   const [checking, setChecking] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [credential, setCredential] = useState<{ token: string; expiresAt: string } | null>(null);
+  const [credential, setCredential] = useState<{ token: string; expiresAt: string | null } | null>(
+    null,
+  );
+  const [keyStatus, setKeyStatus] = useState<{ persistent: boolean; active: boolean } | null>(null);
+  const [revoking, setRevoking] = useState(false);
   const [endpoint, setEndpoint] = useState(mcpEndpoint);
 
   useEffect(() => {
     setEndpoint(new URL("/api/mcp", window.location.origin).href);
+    const controller = new AbortController();
+    fetch("/api/mcp/token?scope=workspace", { cache: "no-store", signal: controller.signal })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((info) => {
+        if (!controller.signal.aborted)
+          setKeyStatus({ persistent: info?.persistent === true, active: info?.active === true });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setKeyStatus({ persistent: false, active: false });
+      });
+    return () => controller.abort();
   }, []);
 
   async function checkServer() {
@@ -662,23 +677,45 @@ export function McpSettingsView({ showHeading = true }: { showHeading?: boolean 
         cache: "no-store",
       });
       const result = await response.json().catch(() => null);
+      if (response.status === 409) {
+        setKeyStatus({ persistent: true, active: true });
+        setStatus("An MCP key is already active.");
+        return;
+      }
       if (
         !response.ok ||
         typeof result?.token !== "string" ||
-        typeof result?.expiresAt !== "string"
+        (result.expiresAt !== null && typeof result.expiresAt !== "string")
       ) {
         const errors: Record<number, string> = {
           401: "Sign in to Orba again to create an access token.",
           403: "Open Orba MCP directly in your browser, then try again.",
-          503: "Token signing is unavailable on this deployment.",
+          503: "MCP credential creation is temporarily unavailable.",
         };
         throw new Error(errors[response.status] ?? "Could not create an MCP access token.");
       }
       setCredential({ token: result.token, expiresAt: result.expiresAt });
+      if (result.expiresAt === null) setKeyStatus({ persistent: true, active: true });
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Could not create an MCP access token.");
     } finally {
       setCreating(false);
+    }
+  }
+
+  async function revokeKey() {
+    setRevoking(true);
+    setStatus("");
+    try {
+      const response = await fetch("/api/mcp/token?scope=workspace", { method: "DELETE" });
+      if (!response.ok) throw new Error("Could not revoke the MCP key.");
+      setKeyStatus({ persistent: true, active: false });
+      setCredential(null);
+      setStatus("MCP key revoked.");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Could not revoke the MCP key.");
+    } finally {
+      setRevoking(false);
     }
   }
 
@@ -706,21 +743,39 @@ export function McpSettingsView({ showHeading = true }: { showHeading?: boolean 
           >
             {checking ? "Checking…" : "Check project access"}
           </button>
-          <button
-            type="button"
-            onClick={createToken}
-            disabled={creating}
-            className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
-          >
-            {creating ? "Creating…" : "Create MCP access token"}
-          </button>
+          {keyStatus?.active ? (
+            <button
+              type="button"
+              onClick={revokeKey}
+              disabled={revoking}
+              className="rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+            >
+              {revoking ? "Revoking..." : "Revoke MCP key"}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={createToken}
+              disabled={creating || !keyStatus}
+              className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+            >
+              {creating
+                ? "Creating..."
+                : keyStatus?.persistent
+                  ? "Create MCP key"
+                  : "Create MCP access token"}
+            </button>
+          )}
         </div>
-        <p className="text-xs text-zinc-400">
-          Use one token for the MCP tools available to your Orba account.
-        </p>
-        <p className="text-xs text-zinc-400">
-          Access tokens last one hour and can only be used with Orba MCP. Keep yours private.
-        </p>
+        {keyStatus && (
+          <p className="text-xs text-zinc-400">
+            {keyStatus.persistent
+              ? keyStatus.active
+                ? "Your MCP key is active. Revoking it disconnects clients that use it."
+                : "Your MCP key stays active until you revoke it. Copy it when you create it."
+              : "Access tokens last one hour and can only be used with Orba MCP. Keep yours private."}
+          </p>
+        )}
         <p className="text-xs text-zinc-400">
           Streamable HTTP returns JSON by default. To receive SSE on POST, add{" "}
           <code>?stream=1</code> and include <code>text/event-stream</code> in your client's Accept
@@ -730,11 +785,18 @@ export function McpSettingsView({ showHeading = true }: { showHeading?: boolean 
         {credential && (
           <div className="space-y-2">
             <p className="break-words text-xs text-zinc-300">
-              Use this token with <strong>{endpoint}</strong>. It expires at{" "}
-              <time dateTime={credential.expiresAt}>
-                {new Date(credential.expiresAt).toLocaleString()}
-              </time>
-              .
+              Use this credential with <strong>{endpoint}</strong>.{" "}
+              {credential.expiresAt ? (
+                <>
+                  It expires at{" "}
+                  <time dateTime={credential.expiresAt}>
+                    {new Date(credential.expiresAt).toLocaleString()}
+                  </time>
+                  .
+                </>
+              ) : (
+                "Copy this key now. Orba only shows it once."
+              )}
             </p>
             <p className="text-xs text-zinc-400">
               In Langdock, add a connection with this token as the API key. Choose{" "}

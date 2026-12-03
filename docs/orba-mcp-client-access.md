@@ -1,6 +1,6 @@
 # Orba MCP client access
 
-The production resource is `https://orbaagent.dev/api/mcp`. Sign in to Orba from the same deployment as the endpoint and create an access token on the MCP settings page. Supply the token using the Authorization Bearer header. It expires after one hour and is scoped to the issuing user's projects. Use the separate staging endpoint and staging token when testing the private workspace.
+The production resource is `https://orbaagent.dev/api/mcp`. Sign in to Orba from the same deployment as the endpoint and create an access token on the MCP settings page. Supply the token using the Authorization Bearer header. It expires after one hour and is scoped to the issuing user's projects. For the private staging workspace, open Orba MCP settings and select Create MCP key. Use the staging endpoint with this key. The key is shown once, stays active across restarts, and has no expiration. Revoke MCP key disables it immediately. The staging deployment enables this with ORBA_MCP_KEYS_DB_FILE on its own persistent volume.
 
 POST defaults to JSON responses. Use `/api/mcp?stream=1` with `Accept: application/json, text/event-stream` for a short SSE response to each request. Both modes use the same tool and authorization rules. Notifications return 202. This server's authenticated GET returns 405 because it does not offer an unsolicited event feed. [MCP transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
 
