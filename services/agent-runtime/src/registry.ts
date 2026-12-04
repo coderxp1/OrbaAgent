@@ -289,6 +289,16 @@ export class ToolRegistry implements IToolSearchableRegistry {
    * Generates dynamic capability system prompt text.
    */
   public generateCapabilityPrompt(workspaceId: string, userId: string): string {
+    if (this.allowedToolNames) {
+      const tools = this.getAllToolDefinitions().map(({ name }) => name).sort();
+      const connections = [...this.managedConnections].sort();
+      return [
+        "Use this request-scoped registry for capability questions.",
+        `Registered tools: ${tools.join(", ") || "none"}.`,
+        `Verified managed connections: ${connections.join(", ") || "none reported"}.`,
+        "Tool activation and operation approval are enforced separately. A registered tool does not prove execution, privileges, or access to a particular resource. Report unavailable or unverified capabilities accurately.",
+      ].join("\n");
+    }
     return CapabilityManager.getInstance().generateCapabilityPrompt(this, workspaceId, userId);
   }
 
