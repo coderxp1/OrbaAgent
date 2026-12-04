@@ -61,6 +61,11 @@ html {
     display: none;
   }
 
+  /* iOS Safari can zoom and pan the viewport when focusing smaller inputs. */
+  .orba-chat-shell :is(input, textarea, select) {
+    font-size: max(16px, 1em);
+  }
+
   .orba-chat-scroll {
     overflow-x: hidden;
     overscroll-behavior: none;
