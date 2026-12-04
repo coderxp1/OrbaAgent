@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { reserveInference } from "./inferenceBudget.js";
 
 it("reserves atomically across callers and keeps unknown usage charged across reopen", () => {
@@ -20,4 +20,18 @@ it("reserves atomically across callers and keeps unknown usage charged across re
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+it("fails closed when inference is stopped or limits are missing", () => {
+  const limits = { global: 1000, customer: 1000, task: 1000, iterations: 3 };
+  const scope = { tenantId: "tenant", userId: "user", agentRunId: "task" };
+  vi.stubEnv("ORBA_INFERENCE_STOP", "true");
+  try {
+    expect(() => reserveInference(":memory:", limits, scope, "openai/gpt-oss-120b", 1, 1))
+      .toThrow("stopped");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  expect(() => reserveInference(":memory:", { ...limits, task: NaN }, scope, "openai/gpt-oss-120b", 1, 1))
+    .toThrow("configuration unavailable");
 });

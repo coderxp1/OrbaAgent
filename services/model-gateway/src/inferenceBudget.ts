@@ -21,7 +21,8 @@ export function reserveInference(
   inputLimit: number,
   outputLimit: number,
 ) {
-  const values = [...Object.values(limits), inputLimit, outputLimit];
+  if (process.env.ORBA_INFERENCE_STOP === "true") throw new Error("Inference has been stopped");
+  const values = [limits.global, limits.customer, limits.task, limits.iterations, inputLimit, outputLimit];
   if (values.some((value) => !Number.isSafeInteger(value) || value <= 0) ||
       !scope.tenantId || !scope.userId || !scope.agentRunId ||
       !Object.hasOwn(ionosRates, model)) throw new Error("Inference budget configuration unavailable");
