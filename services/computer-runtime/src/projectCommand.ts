@@ -20,7 +20,7 @@ export async function runProjectCommand(
 
   const child = spawn("/usr/bin/prlimit", [
     "--cpu=20", "--as=2147483648", "--fsize=16777216", "--nofile=128", "--",
-    "/usr/bin/bwrap", "--unshare-all", "--die-with-parent", "--cap-drop", "ALL",
+    "/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--die-with-parent", "--cap-drop", "ALL",
     "--ro-bind", "/usr", "/usr", "--ro-bind", "/lib", "/lib", "--ro-bind-try", "/lib64", "/lib64",
     "--disable-userns", "--dev", "/dev", "--tmpfs", "/tmp",
     "--symlink", "usr/bin", "/bin",
