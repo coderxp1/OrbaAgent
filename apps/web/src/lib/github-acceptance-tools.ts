@@ -11,6 +11,15 @@ type Operation =
   | { action: "commit"; branch: string; filename: string; content: string }
   | { action: "read"; branch: string; filename: string };
 
+function isSourcePath(filename: string): boolean {
+  const segments = filename.split("/");
+  if (filename.length > 240 || segments.length > 8 ||
+      !segments.every((part) => /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,80}$/.test(part) &&
+        !part.endsWith(".") && !/^(?:env|secrets?|credentials?)(?:\.|$)/i.test(part))) return false;
+  const leaf = segments.at(-1)!;
+  return leaf === "Dockerfile" || /\.(?:txt|md|html|css|js|jsx|mjs|cjs|ts|tsx|py|json|ya?ml|toml|sql|lock)$/i.test(leaf);
+}
+
 export function parseAcceptanceOperation(raw: Record<string, unknown>): Operation | undefined {
   const { action, branch, filename, content } = raw;
   const keys = Object.keys(raw).length;
@@ -19,7 +28,7 @@ export function parseAcceptanceOperation(raw: Record<string, unknown>): Operatio
   if (action === "initialize" && keys === 2 && validContent) return { action, content };
   if (typeof branch !== "string" || !/^acceptance-[a-z0-9-]{1,48}$/.test(branch)) return;
   if (action === "branch" && keys === 2) return { action, branch };
-  if (typeof filename !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,80}\.txt$/.test(filename)) return;
+  if (typeof filename !== "string" || !isSourcePath(filename)) return;
   if (action === "commit" && keys === 4 && validContent) return { action, branch, filename, content };
   if (action === "read" && keys === 3) return { action, branch, filename };
 }
@@ -35,8 +44,8 @@ export function acceptanceGitHubTools(identity: Pick<CallerIdentity, "authentica
   return [false, true].map((write) => {
     const name = write ? "github_acceptance_write" : "github_acceptance_read";
     const description = write
-      ? "Write only to coderxp1/orba-agent-acceptance. Initialize an empty repository with README.md on main, create an acceptance-* branch from main, or commit a new text file on that branch."
-      : "Inspect coderxp1/orba-agent-acceptance or read a committed text file on an acceptance-* branch.";
+      ? "Write only to coderxp1/orba-agent-acceptance. Initialize an empty repository with README.md on main, create an acceptance-* branch from main, or commit a new source file on that branch."
+      : "Inspect coderxp1/orba-agent-acceptance or read a committed source file on an acceptance-* branch.";
     const parameters = {
       type: "object",
       properties: {
@@ -71,6 +80,9 @@ export function acceptanceGitHubTools(identity: Pick<CallerIdentity, "authentica
             if (!response.ok) throw new Error("GitHub HTTP " + response.status);
             return response.status === 204 ? undefined : await response.json();
           }
+          const sourcePath = "filename" in operation
+            ? operation.filename.split("/").map(encodeURIComponent).join("/")
+            : undefined;
           let result: unknown;
           switch (operation.action) {
             case "inspect": {
@@ -84,7 +96,7 @@ export function acceptanceGitHubTools(identity: Pick<CallerIdentity, "authentica
               const initialize = operation.action === "initialize";
               if (initialize && (await call(repo + "/branches?per_page=1")).length !== 0)
                 return reject("Repository is already initialized.");
-              const data = await call(repo + "/contents/" + (initialize ? "README.md" : operation.filename), "PUT", {
+              const data = await call(repo + "/contents/" + (initialize ? "README.md" : sourcePath), "PUT", {
                 message: initialize ? "Initialize Orba acceptance repository" : "Add Orba acceptance test file",
                 content: Buffer.from(operation.content).toString("base64"),
                 ...(initialize ? {} : { branch: operation.branch }),
@@ -102,7 +114,7 @@ export function acceptanceGitHubTools(identity: Pick<CallerIdentity, "authentica
               const ref = await call(repo + "/git/ref/heads/" + operation.branch);
               const sha = ref.object.sha;
               if (typeof sha !== "string" || !/^[0-9a-f]{40}$/.test(sha)) return reject("Invalid GitHub commit reference.");
-              const data = await call(repo + "/contents/" + operation.filename + "?ref=" + sha);
+              const data = await call(repo + "/contents/" + sourcePath + "?ref=" + sha);
               if (data.type !== "file" || data.encoding !== "base64" || data.size > 32768) return reject("Unsupported GitHub file.");
               result = { sha, url: "https://github.com" + repo.replace("/repos", "") + "/commit/" + sha,
                 content: Buffer.from(data.content, "base64").toString("utf8") };

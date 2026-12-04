@@ -8,3 +8,14 @@ it("allows only scoped acceptance operations", () => {
   expect(parseAcceptanceOperation({ ...valid, branch: "main" })).toBeUndefined();
   expect(parseAcceptanceOperation({ ...valid, filename: "../hello.txt" })).toBeUndefined();
 });
+
+it("accepts nested application sources and blocks special paths", () => {
+  const base = { action: "commit", branch: "acceptance-app", content: "fixture" };
+  for (const filename of ["src/app.tsx", "api/server.py", "Dockerfile", "package.json"]) {
+    expect(parseAcceptanceOperation({ ...base, filename })).toMatchObject({ filename });
+  }
+  for (const filename of [".github/workflows/build.yml", "src/../main.ts",
+    "/src/main.ts", "src%2Fmain.ts", "src\\main.ts", "config/secrets.json", ".env"]) {
+    expect(parseAcceptanceOperation({ ...base, filename })).toBeUndefined();
+  }
+});
