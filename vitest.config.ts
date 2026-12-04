@@ -16,6 +16,10 @@ export default defineConfig({
   },
   resolve: {
     alias: {
+      "@orbaagent/shared/project-worker-protocol": path.resolve(
+        __dirname,
+        "packages/shared/src/lib/project-worker-protocol.ts",
+      ),
       "@orbaagent/shared/durable-transactions": path.resolve(
         __dirname,
         "packages/shared/src/lib/durable-transactions.ts",

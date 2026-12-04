@@ -6,6 +6,7 @@ import { connectedAppTool, managedApps } from "@/lib/managed-apps";
 import { externalMcpJobTool } from "@/lib/mcp-hub/jobs";
 import { getWebHubRuntime } from "@/lib/mcp-hub/runtime";
 import { acceptanceGitHubTools } from "@/lib/github-acceptance-tools";
+import { projectWorkerTool } from "@/lib/project-worker-tool";
 import { privateWorkspaceTools } from "@/lib/private-workspace";
 import { getMediaJobStore } from "@/lib/media-jobs/store";
 import {
@@ -97,6 +98,8 @@ export async function POST(request: Request) {
     const appTool = identity.authenticated ? connectedAppTool(identity) : undefined;
     const backgroundMcpTool = identity.authenticated ? externalMcpJobTool(identity) : undefined;
     const connectionTools = [...hubTools, ...privateWorkspaceTools(identity), ...acceptanceGitHubTools(identity)];
+    const isolatedCommand = projectWorkerTool(identity, agentRunId, request.signal);
+    if (isolatedCommand) connectionTools.push(isolatedCommand);
     if (appTool) connectionTools.push(appTool);
     if (backgroundMcpTool) connectionTools.push(backgroundMcpTool);
     const managedConnections = identity.authenticated && appTool

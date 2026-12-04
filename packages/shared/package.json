@@ -6,6 +6,10 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
+    "./project-worker-protocol": {
+      "types": "./dist/lib/project-worker-protocol.d.ts",
+      "default": "./dist/lib/project-worker-protocol.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
