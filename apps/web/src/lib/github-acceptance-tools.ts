@@ -1,20 +1,28 @@
 import { readFile } from "node:fs/promises";
 import type { ITool } from "@orbaagent/agent-runtime";
 import type { CallerIdentity } from "@orbaagent/shared";
-import { z } from "zod";
 import { acceptanceInstallationToken } from "./github-acceptance-installation";
 
 const repo = "/repos/coderxp1/orba-agent-acceptance";
-const branch = z.string().regex(/^acceptance-[a-z0-9-]{1,48}$/);
-const filename = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,80}\.txt$/);
-const contents = z.string().min(1).max(8192);
-const input = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("inspect") }).strict(),
-  z.object({ action: z.literal("initialize"), content: contents }).strict(),
-  z.object({ action: z.literal("branch"), branch }).strict(),
-  z.object({ action: z.literal("commit"), branch, filename, content: contents }).strict(),
-  z.object({ action: z.literal("read"), branch, filename }).strict(),
-]);
+type Operation =
+  | { action: "inspect" }
+  | { action: "initialize"; content: string }
+  | { action: "branch"; branch: string }
+  | { action: "commit"; branch: string; filename: string; content: string }
+  | { action: "read"; branch: string; filename: string };
+
+export function parseAcceptanceOperation(raw: Record<string, unknown>): Operation | undefined {
+  const { action, branch, filename, content } = raw;
+  const keys = Object.keys(raw).length;
+  const validContent = typeof content === "string" && content.length > 0 && content.length <= 8192;
+  if (action === "inspect" && keys === 1) return { action };
+  if (action === "initialize" && keys === 2 && validContent) return { action, content };
+  if (typeof branch !== "string" || !/^acceptance-[a-z0-9-]{1,48}$/.test(branch)) return;
+  if (action === "branch" && keys === 2) return { action, branch };
+  if (typeof filename !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,80}\.txt$/.test(filename)) return;
+  if (action === "commit" && keys === 4 && validContent) return { action, branch, filename, content };
+  if (action === "read" && keys === 3) return { action, branch, filename };
+}
 
 export function acceptanceGitHubTools(identity: Pick<CallerIdentity, "authenticated" | "tenantId" | "userId">): ITool[] {
   const { ORBA_ACCEPTANCE_GITHUB_KEY_FILE: keyFile, ORBA_ACCEPTANCE_GITHUB_APP_ID: appId,
@@ -48,9 +56,8 @@ export function acceptanceGitHubTools(identity: Pick<CallerIdentity, "authentica
         const base = { name, toolCallId: String(_toolCallId ?? "") };
         const reject = (error: string) => ({ ...base, success: false, output: "", error });
         if (context.tenantId !== tenantId || context.userId !== userId) return reject("GitHub acceptance access denied.");
-        const parsed = input.safeParse(raw);
-        if (!parsed.success) return reject("Invalid GitHub acceptance operation. Only the configured repository and acceptance branches are allowed.");
-        const operation = parsed.data;
+        const operation = parseAcceptanceOperation(raw);
+        if (!operation) return reject("Invalid GitHub acceptance operation. Only the configured repository and acceptance branches are allowed.");
         if (write === ["inspect", "read"].includes(operation.action)) return reject("Operation does not match the authorized tool.");
         let token: string | undefined;
         try {
