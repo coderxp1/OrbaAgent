@@ -249,10 +249,7 @@ export function AttachmentMenu({
       <input
         ref={folderInputRef}
         type="file"
-        // @ts-ignore
-        webkitdirectory
-        // @ts-ignore
-        directory
+        {...{ webkitdirectory: "" }}
         multiple
         className="hidden"
         onChange={handleFileChange}
