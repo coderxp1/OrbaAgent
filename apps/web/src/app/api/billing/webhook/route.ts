@@ -1,15 +1,20 @@
 import { billingEnabled } from "@/lib/billing/access";
-import { stripe } from "@/lib/billing/stripe";
+import { stripe, stripeLivemode, stripeWebhookSecret } from "@/lib/billing/stripe";
 import { subscriptionPrices } from "@/lib/billing/prices";
 import { subscriptionAccess } from "@/lib/billing/subscription-access";
 import { supabaseAdminClient } from "@/lib/supabase/server";
 
 export async function POST(request: Request) {
-  const secret = process.env.STRIPE_WEBHOOK_SECRET;
   const signature = request.headers.get("stripe-signature");
-  if (!secret || !billingEnabled()) return new Response(null, { status: 503 });
+  if (!billingEnabled()) return new Response(null, { status: 503 });
   if (!signature) return new Response(null, { status: 400 });
-  const payment = stripe();
+  let config;
+  try {
+    config = { payment: stripe(), secret: stripeWebhookSecret(), livemode: stripeLivemode() };
+  } catch {
+    return new Response(null, { status: 503 });
+  }
+  const { payment, secret, livemode } = config;
   let event: ReturnType<typeof payment.webhooks.constructEvent>;
   try {
     event = payment.webhooks.constructEvent(await request.text(), signature, secret);
@@ -34,7 +39,7 @@ export async function POST(request: Request) {
   const customer = typeof object.customer === "string" ? object.customer : object.customer?.id;
   if (!customer) return new Response(null, { status: 204 });
   try {
-    if (event.livemode !== (process.env.ORBA_STRIPE_LIVEMODE === "true"))
+    if (event.livemode !== livemode)
       return new Response(null, { status: 400 });
     const prices = subscriptionPrices();
     if (!prices.length) return new Response(null, { status: 503 });
