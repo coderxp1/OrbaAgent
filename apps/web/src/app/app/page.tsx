@@ -34,6 +34,7 @@ import {
 import type React from "react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AccountUsageCard } from "../../components/AccountUsageCard";
+import { ApprovalPicker } from "../../components/ApprovalPicker";
 import { AgentsModal } from "../../components/AgentsModal";
 import {
   AsanaIcon,
@@ -98,17 +99,7 @@ export default function WorkspacePage() {
   const [videoReviewOpen, setVideoReviewOpen] = useState(false);
   const [inputPrompt, setInputPrompt] = useState<string>("");
   const [selectedPlugins, setSelectedPlugins] = useState<ChatPlugin[]>([]);
-  const approvalPicker = (
-    <select
-      aria-label="Tool permissions"
-      className="max-w-36 rounded-md border border-zinc-700 bg-[#232323] px-2 py-1 text-[11px] text-zinc-200"
-      value={approvalMode}
-      onChange={(event) => setApprovalMode(event.target.value === "read-only" ? "read-only" : "standard")}
-    >
-      <option value="standard">Standard approvals</option>
-      <option value="read-only">Read only</option>
-    </select>
-  );
+  const approvalPicker = <ApprovalPicker value={approvalMode} onChange={setApprovalMode} />;
   const pluginChips = <PluginChips selected={selectedPlugins} remove={(id) =>
     setSelectedPlugins((current) => current.filter((plugin) => plugin.id !== id))} />;
   const pluginsPicker = <PluginsPicker selected={selectedPlugins} select={(plugin) =>
