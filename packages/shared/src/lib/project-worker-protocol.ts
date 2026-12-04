@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 
 export interface ProjectCommandRequest {
   tenantId: string;
@@ -28,4 +28,15 @@ export function projectCommandRequest(key: Buffer, request: ProjectCommandReques
     },
     body,
   };
+}
+
+export const projectResultSignatureHeader = "x-orba-worker-result";
+
+export function projectResultSignature(key: Buffer, body: Buffer | string) {
+  return createHmac("sha256", key).update("RESULT " + projectCommandEndpoint + "\n").update(body).digest();
+}
+
+export function verifyProjectResult(key: Buffer, body: string, signature: string | null) {
+  return signature !== null && /^[a-f0-9]{64}$/.test(signature) &&
+    timingSafeEqual(Buffer.from(signature, "hex"), projectResultSignature(key, body));
 }

@@ -8,6 +8,8 @@ import {
   type ProjectCommandRequest as CommandRequest,
   projectCommandEndpoint as endpoint,
   projectCommandSignature as signature,
+  projectResultSignature,
+  projectResultSignatureHeader,
 } from "@orbaagent/shared/project-worker-protocol";
 
 const id = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -115,7 +117,11 @@ export function createProjectWorker(options: {
         abort.signal.throwIfAborted();
         await mkdir(workspace, { mode: 0o700, recursive: true });
         const result = await execute(workspace, command.argv, abort.signal);
-        reply(200, { requestId: command.requestId, result });
+        const responseBody = JSON.stringify({ requestId: command.requestId, result });
+        if (!res.destroyed) res.writeHead(200, {
+          "content-type": "application/json",
+          [projectResultSignatureHeader]: projectResultSignature(options.key, responseBody).toString("hex"),
+        }).end(responseBody);
       } finally {
         active = false;
       }

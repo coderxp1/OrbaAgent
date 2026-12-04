@@ -5,6 +5,8 @@ import type { CallerIdentity, ToolDefinition } from "@orbaagent/shared";
 import {
   projectCommandEndpoint,
   projectCommandRequest,
+  projectResultSignatureHeader,
+  verifyProjectResult,
 } from "@orbaagent/shared/project-worker-protocol";
 
 export function projectWorkerTool(
@@ -107,7 +109,10 @@ export function projectWorkerTool(
           await response.body?.cancel();
           return { ...base, success: false, error: "Project worker rejected the command." };
         }
-        const { requestId: received, result } = await response.json();
+        const body = await response.text();
+        if (!verifyProjectResult(key, body, response.headers.get(projectResultSignatureHeader)))
+          return { ...base, success: false, error: "Project worker result could not be authenticated." };
+        const { requestId: received, result } = JSON.parse(body);
         if (
           received !== requestId ||
           !result ||
