@@ -51,7 +51,27 @@ export function AttachmentMenu({
   const [driveUrlInput, setDriveUrlInput] = useState("");
   const menuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const folderInputRef = useRef<HTMLInputElement>(null);
+  const [folderNotice, setFolderNotice] = useState("");
+
+  async function openFolder() {
+    const picker = (window as Window & {
+      showDirectoryPicker?: (options: { mode: "read" }) => Promise<{ name: string }>;
+    }).showDirectoryPicker;
+    setFolderNotice("");
+    setIsOpen(false);
+    if (!picker) {
+      setFolderNotice("Opening local folders requires Chrome or Edge. You can still attach individual files.");
+      return;
+    }
+    try {
+      const folder = await picker.call(window, { mode: "read" });
+      setFolderNotice(`Opened ${folder.name} locally. Use Upload files to attach individual files.`);
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "AbortError")) {
+        setFolderNotice("Could not open this folder. Try selecting a different folder.");
+      }
+    }
+  }
   const imageInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
   const audioInputRef = useRef<HTMLInputElement>(null);
@@ -247,14 +267,6 @@ export function AttachmentMenu({
         onChange={handleFileChange}
       />
       <input
-        ref={folderInputRef}
-        type="file"
-        {...{ webkitdirectory: "" }}
-        multiple
-        className="hidden"
-        onChange={handleFileChange}
-      />
-      <input
         ref={imageInputRef}
         type="file"
         accept="image/*"
@@ -306,6 +318,12 @@ export function AttachmentMenu({
         <Plus className="w-4 h-4" />
       </button>
 
+      {folderNotice && (
+        <p role="status" className="absolute bottom-full left-0 z-40 mb-2 w-64 rounded-lg border border-zinc-700 bg-zinc-900 p-2 text-xs text-zinc-200">
+          {folderNotice}
+        </p>
+      )}
+
       {/* Dropdown Menu */}
       {isOpen && (
         <div className="absolute left-0 bottom-full mb-2 w-56 rounded-xl border border-[#2e2e32] bg-[#1a1a1d] shadow-2xl py-1.5 z-50 animate-in fade-in zoom-in-95 duration-100 flex flex-col">
@@ -318,12 +336,12 @@ export function AttachmentMenu({
             <span>Upload files</span>
           </button>
           <button
-            onClick={() => folderInputRef.current?.click()}
+            onClick={() => void openFolder()}
             type="button"
             className="flex items-center gap-2.5 px-3 py-2 text-sm text-zinc-200 hover:text-white hover:bg-[#252529] transition-colors text-left"
           >
             <FolderPlus className="w-4 h-4 text-blue-400" />
-            <span>Upload folders</span>
+            <span>Open folder</span>
           </button>
 
           <button
