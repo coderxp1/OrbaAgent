@@ -35,3 +35,17 @@ it("fails closed when inference is stopped or limits are missing", () => {
   expect(() => reserveInference(":memory:", { ...limits, task: NaN }, scope, "openai/gpt-oss-120b", 1, 1))
     .toThrow("configuration unavailable");
 });
+
+it("persists actual overruns and refuses new reservations even with headroom", () => {
+  const dir = mkdtempSync(join(tmpdir(), "orba-budget-"));
+  const file = join(dir, "usage.sqlite");
+  const scope = { tenantId: "tenant", userId: "user", agentRunId: "task" };
+  const limits = { global: 10000, customer: 10000, task: 10000, iterations: 3 };
+  const reserve = () => reserveInference(file, limits, scope, "openai/gpt-oss-120b", 1, 1);
+  try {
+    reserve()({ promptTokens: 2, completionTokens: 1 });
+    expect(reserve).toThrow("provider usage exceeded");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

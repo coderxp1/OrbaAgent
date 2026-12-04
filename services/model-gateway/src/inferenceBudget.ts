@@ -39,9 +39,11 @@ export function reserveInference(
         prompt INTEGER, completion INTEGER, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
       BEGIN IMMEDIATE;`);
+    if (db.prepare("SELECT 1 FROM inference_usage WHERE charged > reserved LIMIT 1").get())
+      throw new Error("Inference stopped after provider usage exceeded a reservation");
     const sums = db.prepare(`SELECT
       coalesce(sum(charged),0) AS total,
-      coalesce(sum(CASE WHEN tenant=? AND user=? THEN charged ELSE 0 END),0) AS customer,
+      coalesce(sum(CASE WHEN tenant=? AND user=? AND created >= date('now') THEN charged ELSE 0 END),0) AS customer,
       coalesce(sum(CASE WHEN tenant=? AND user=? AND task=? THEN charged ELSE 0 END),0) AS task,
       count(CASE WHEN tenant=? AND user=? AND task=? THEN 1 END) AS iterations
       FROM inference_usage`).get(scope.tenantId, scope.userId,
