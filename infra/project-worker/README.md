@@ -27,8 +27,8 @@ units inside the guest. Keep the executable used by project commands under
 /usr, since /opt is outside the command sandbox. Install orba-bwrap under
 /etc/apparmor.d in the guest and load it with apparmor_parser. The rule applies
 to the Bubblewrap executable and leaves the guest-wide user namespace policy
-enabled. Bubblewrap drops capabilities and prevents nested user namespaces
-before it invokes the project command. The command receives no proc mount.
+enabled. Bubblewrap drops capabilities and applies a workload seccomp filter that blocks namespace creation and joining
+before it invokes the project command. The x86-64 filter rejects clone3 with ENOSYS to permit standard library fallback to clone. The command receives no proc mount. The AppArmor profile uses flags=(unconfined) for the launcher, so it is not a file-access policy. The guest boundary, Bubblewrap mounts and post-setup filter remain essential.
 
 Provision signing material separately through protected storage. Keep it
 outside the workspace and mount it with systemd LoadCredential. Never commit

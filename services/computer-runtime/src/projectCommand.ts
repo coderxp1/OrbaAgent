@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import { lstat, realpath } from "node:fs/promises";
 import { isAbsolute } from "node:path";
+import type { Writable } from "node:stream";
+import { projectNamespaceFilter } from "./projectSeccomp.js";
 
 /** Execute on a dedicated Linux worker. The scheduler supplies the trusted private workspace. */
 export async function runProjectCommand(
@@ -8,7 +10,7 @@ export async function runProjectCommand(
   argv: readonly string[],
   signal?: AbortSignal,
 ) {
-  if (process.platform !== "linux" || !process.getuid || process.getuid() === 0)
+  if (process.platform !== "linux" || process.arch !== "x64" || !process.getuid || process.getuid() === 0)
     throw new Error("Project execution requires an unprivileged Linux worker");
   if (!isAbsolute(workspace) || await realpath(workspace) !== workspace ||
       !argv.length || argv.length > 64 || argv.some((arg) => arg.includes("\0") || arg.length > 4096))
@@ -22,12 +24,15 @@ export async function runProjectCommand(
     "--cpu=20", "--as=2147483648", "--fsize=16777216", "--nofile=128", "--",
     "/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--die-with-parent", "--cap-drop", "ALL",
     "--ro-bind", "/usr", "/usr", "--ro-bind", "/lib", "/lib", "--ro-bind-try", "/lib64", "/lib64",
-    "--disable-userns", "--dev", "/dev", "--tmpfs", "/tmp",
+    "--seccomp", "3", "--dev", "/dev", "--tmpfs", "/tmp",
     "--symlink", "usr/bin", "/bin",
     "--bind", workspace, "/workspace", "--chdir", "/workspace",
     "--clearenv", "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "HOME", "/tmp",
     "--", ...argv,
-  ], { stdio: ["ignore", "pipe", "pipe"], env: {} });
+  ], { stdio: ["ignore", "pipe", "pipe", "pipe"], env: {} });
+  const filterPipe = child.stdio[3] as Writable;
+  filterPipe.once("error", () => child.kill("SIGKILL"));
+  filterPipe.end(projectNamespaceFilter());
   const capture = (stream: NodeJS.ReadableStream) => {
     const chunks: Buffer[] = [];
     let remaining = 32 * 1024;
@@ -39,8 +44,8 @@ export async function runProjectCommand(
     });
     return () => ({ text: Buffer.concat(chunks).toString("utf8"), truncated });
   };
-  const stdout = capture(child.stdout);
-  const stderr = capture(child.stderr);
+  const stdout = capture(child.stdout!);
+  const stderr = capture(child.stderr!);
   let interrupted: "timeout" | "cancelled" | undefined;
   function stop(reason: "timeout" | "cancelled") {
     interrupted ??= reason;
