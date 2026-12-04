@@ -19,7 +19,7 @@
 <link rel="apple-touch-icon" href="/marketing/assets/img/orba-mark-180.png">
 <link rel="stylesheet" href="/marketing/assets/css/styles.css">
 <script src="/marketing/assets/js/landing.js" defer></script>
-<script src="/marketing/assets/js/pricing.js" defer></script>
+<script src="/marketing/assets/js/pricing.js?v=currency-1" defer></script>
 </head>
 <body data-page="pricing">
 <a class="skip" href="#main">Skip to content</a>
@@ -43,6 +43,11 @@
       <legend class="sr-only">Billing frequency</legend>
       <label><input type="radio" name="billing-interval" value="monthly" checked><span>Monthly</span></label>
       <label><input type="radio" name="billing-interval" value="yearly"><span>Yearly <small>Save 16%+</small></span></label>
+    </fieldset>
+    <fieldset class="pricing-cycle" data-pricing-currency hidden>
+      <legend class="sr-only">Currency</legend>
+      <label><input type="radio" name="pricing-currency" value="USD" checked><span>USD ($)</span></label>
+      <label><input type="radio" name="pricing-currency" value="EUR"><span>EUR (€)</span></label>
     </fieldset>
   </div></section>
 
