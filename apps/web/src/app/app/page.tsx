@@ -123,6 +123,21 @@ export default function WorkspacePage() {
 
   // Attachments & Speech state
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
+  const folderChips = [...new Map(attachedFiles.flatMap(({ folder }) =>
+    folder ? [[folder.id, folder] as const] : [],
+  )).values()].map((folder) => (
+    <button
+      key={folder.id}
+      type="button"
+      aria-label={`Remove folder ${folder.name}`}
+      title={`${folder.name} · Files are shared with Orba when you send`}
+      onClick={() => setAttachedFiles((files) => files.filter((file) => file.folder?.id !== folder.id))}
+      className="inline-flex max-w-48 items-center gap-1.5 rounded-full border border-zinc-700 px-2.5 py-1 text-xs text-zinc-200"
+    >
+      <span className="truncate">{folder.name}</span>
+      <span aria-hidden>×</span>
+    </button>
+  ));
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [voicePreview, setVoicePreview] = useState("");
   const [isListening, setIsListening] = useState<boolean>(false);
@@ -289,6 +304,10 @@ export default function WorkspacePage() {
 
   const handleSend = async (draft = inputPrompt) => {
     if ((!draft.trim() && attachedFiles.length === 0) || isGenerating || isUploading) return;
+    if (attachedFiles.length > 32) {
+      setUploadError("Chat accepts up to 32 files per message. Remove a folder or some files and try again.");
+      return;
+    }
     const text = draft.trim();
     const filesToUpload = attachedFiles.filter((a) => (a as any).file);
     if (filesToUpload.length > 0) {
@@ -446,7 +465,7 @@ export default function WorkspacePage() {
 
         {attachedFiles.length > 0 && (
           <div className="flex flex-wrap gap-2.5">
-            {attachedFiles.map((file) => {
+            {attachedFiles.filter((file) => !file.folder).map((file) => {
               const isImg =
                 file.type?.startsWith("image/") || /\.(png|jpe?g|webp|gif|svg)$/i.test(file.name);
               const previewSrc =
@@ -879,6 +898,7 @@ export default function WorkspacePage() {
                         onStartVoiceNote={toggleListening}
                       />
                       {pluginsPicker}
+                      {folderChips}
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -1215,6 +1235,7 @@ export default function WorkspacePage() {
                         onStartVoiceNote={toggleListening}
                       />
                       {pluginsPicker}
+                      {folderChips}
                     {approvalPicker}
                     </div>
 
