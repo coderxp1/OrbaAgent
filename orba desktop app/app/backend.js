@@ -96,6 +96,28 @@ async function authorizeWithGoogle() {
   } finally { clearTimeout(timeout); receiver.close(); }
 }
 
+// Keep tool arguments and provider output outside the native renderer.
+const activityLabels = new Map([
+  ["artifact_list", "Check workspace artifacts"],
+  ["capabilities_inspect", "Inspect available capabilities"],
+  ["read_connected_app", "Read from a connected app"],
+  ["github_acceptance_write", "Update the GitHub repository"],
+  ["github_acceptance_read", "Inspect the GitHub repository"],
+  ["private_workspace_create_text", "Create a workspace file"],
+  ["private_workspace_read_text", "Read a workspace file"],
+  ["test_runner", "Run tests"],
+  ["execute_shell", "Run a command"],
+]);
+
+function toolActivity(frame) {
+  const started = frame.type === 'tool_call_start';
+  const record = started ? frame.toolCall : frame.type === 'tool_call_result' ? frame.toolResult : null;
+  const id = started ? record?.id : record?.toolCallId;
+  if (typeof id !== 'string' || id.length === 0 || id.length > 256) return;
+  return { id, label: activityLabels.get(record.name) || 'Run a tool',
+    status: started ? 'Running' : record.success === true ? 'Succeeded' : 'Failed' };
+}
+
 function installBackend() {
   const saveMedia = media.install(partition);
   const workspaces = new Set();
@@ -164,6 +186,8 @@ function installBackend() {
     if (frame.type === 'error') throw new Error(frame.error?.message || 'Agent execution failed.');
     if (event.sender.isDestroyed()) return;
     if (frame.type === 'stream_reset') event.sender.send('orba:reset');
+    const activity = toolActivity(frame);
+    if (activity) event.sender.send('orba:activity', activity);
     if (frame.type === 'tool_call_result') {
       const artifact = media.register(frame.toolResult, backend.origin);
       if (artifact) event.sender.send('orba:artifact', artifact);

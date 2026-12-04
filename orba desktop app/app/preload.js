@@ -13,5 +13,6 @@ contextBridge.exposeInMainWorld('orba', {
   save: id => ipcRenderer.invoke('orba:save', id),
   onReset: fn => { ipcRenderer.on('orba:reset', () => fn()); },
   onArtifact: fn => { ipcRenderer.on('orba:artifact', (_, artifact) => fn(artifact)); },
+  onActivity: fn => { ipcRenderer.on('orba:activity', (_, activity) => fn(activity)); },
   onText: fn => { ipcRenderer.on('orba:text', (_, text) => fn(text)); },
 });

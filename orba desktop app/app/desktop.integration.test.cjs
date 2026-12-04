@@ -61,7 +61,15 @@ test('Electron UI signs in, streams authenticated chat, opens Projects and signs
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
       res.write(': keepalive\n\ndata: {"type":"text_delta","textDel');
       const result = { type: 'tool_call_result', toolResult: { name: 'media_image_generate', success: true, output: { artifactUrl: '/api/artifacts/test/bundle/pixel.png' } } };
-      setImmediate(() => res.end('ta":"hello"}\n\ndata: ' + JSON.stringify(result) + '\n\ndata: [DONE]\n\n'));
+      const steps = [
+        { type: 'tool_call_start', toolCall: { id: 'list-1', name: 'artifact_list', arguments: { secret: 'private fixture value' } } },
+        { type: 'tool_call_result', toolResult: { toolCallId: 'list-1', name: 'artifact_list', success: true, output: 'private fixture result' } },
+        { type: 'tool_call_result', toolResult: { toolCallId: 'inspect-2', name: 'capabilities_inspect', success: false } },
+        { type: 'tool_call_start', toolCall: { id: 'read-3', name: 'read_connected_app' } },
+        result,
+      ];
+      setImmediate(() => res.end('ta":"hello"}\n\n' +
+        steps.map(frame => 'data: ' + JSON.stringify(frame) + '\n\n').join('') + 'data: [DONE]\n\n'));
       return;
     }
     res.writeHead(404); res.end();
@@ -98,6 +106,10 @@ test('Electron UI signs in, streams authenticated chat, opens Projects and signs
     await page.locator('#chat-input').fill('test prompt', { timeout: 8000 });
     await page.getByText('Send', {exact:true}).click();
     await page.getByText('hello', {exact:true}).waitFor({timeout:8000});
+    await page.getByText('Check workspace artifacts · Succeeded', {exact:true}).waitFor({timeout:8000});
+    await page.getByText('Inspect available capabilities · Failed', {exact:true}).waitFor({timeout:8000});
+    await page.getByText('Read from a connected app · No result recorded', {exact:true}).waitFor({timeout:8000});
+    assert.equal(await page.getByText(/private fixture/).count(), 0);
     await page.waitForFunction(() => document.querySelector('img[alt="Generated image"]')?.naturalWidth === 1, null, {timeout:8000});
     if (process.env.ORBA_TEST_SCREENSHOT) await page.screenshot({path: process.env.ORBA_TEST_SCREENSHOT});
     const destination = path.join(profile, 'preview.png');

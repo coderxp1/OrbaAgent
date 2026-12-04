@@ -80,6 +80,33 @@ function bubble(role, text) {
   item.scrollIntoView();
   return item;
 }
+const activityRows = new Map();
+
+window.orba.onActivity(({ id, label, status }) => {
+  if (!activeReply) return;
+  let row = activityRows.get(id);
+  if (!row) {
+    row = document.createElement('p');
+    row.className = 'tool-activity';
+    row.setAttribute('role', 'status');
+    activeReply.before(row);
+    activityRows.set(id, row);
+  }
+  row.dataset.status = status;
+  row.textContent = label + ' · ' + status;
+  row.scrollIntoView();
+});
+
+function finishActivities() {
+  for (const row of activityRows.values()) {
+    if (row.dataset.status === 'Running') {
+      row.dataset.status = 'Interrupted';
+      row.textContent = row.textContent.replace(/ · Running$/, ' · No result recorded');
+    }
+  }
+  activityRows.clear();
+}
+
 window.orba.onReset(() => { if (activeReply) activeReply.textContent = ''; });
 window.orba.onArtifact(({ id, video }) => {
   const card = bubble('bot', '');
@@ -109,7 +136,7 @@ async function sendMessage() {
     if (activeReply.textContent) turns.push({ role: 'assistant', content: activeReply.textContent });
     else activeReply.textContent = 'Open the workspace to review the result.';
   } catch (err) { bubble('bot', err.message); }
-  finally { activeReply = null; }
+  finally { finishActivities(); activeReply = null; }
 }
 async function openWorkspace(area) {
   try { await window.orba.workspace(area); } catch (err) { alert(err.message); }
