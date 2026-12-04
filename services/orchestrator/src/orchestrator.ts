@@ -159,6 +159,7 @@ export class AgentOrchestrator {
     // Request-scoped tools have already been filtered by authenticated identity.
     // Intent routing only narrows the built-in tools.
     if (!isMedia) this.registry.activateTools([...this.scopedToolNames]);
+    let stoppedAfterFailedWrite = false;
     const evidence = new Map<string, { name: string; success: boolean }>();
     const latestUser = [...rawRequest.messages].reverse().find(({ role }) => role === "user");
     const actionRequested = !isMedia && (isTechnical || /\b(create|write|read|modify|commit|deploy|verify|list|inspect|delete|run|execute|update|install|send)\b/i.test(
@@ -749,11 +750,22 @@ Orba is a professional conversational AI assistant first.
           content: result.output || result.error || (result.success ? "Success" : "Failed"),
         });
 
+        if (!result.success && riskTier !== "TIER_0_READ") {
+          stoppedAfterFailedWrite = true;
+          yield {
+            type: "text_delta",
+            traceId: trace.traceId,
+            textDelta: "A tool that can change state did not report success. The run stopped. Check the recorded results before retrying.",
+          };
+          break;
+        }
+
         if (call.name === "task_complete" && result.success) {
           isExplicitlyCompleted = true;
         }
       }
 
+      if (stoppedAfterFailedWrite) break;
       if (isExplicitlyCompleted) {
         break;
       }
@@ -779,7 +791,7 @@ Orba is a professional conversational AI assistant first.
     }
 
     // Persist memory of completed work for subsequent agent runs
-    if (hasExecutedAnyTools || isExplicitlyCompleted) {
+    if (!stoppedAfterFailedWrite && (hasExecutedAnyTools || isExplicitlyCompleted)) {
       const summaryMsg = currentMessages[currentMessages.length - 1]?.content || "";
       if (summaryMsg.length > 20) {
         memoryManager.addMemory(
@@ -795,8 +807,8 @@ Orba is a professional conversational AI assistant first.
       type: "agent_activity",
       traceId: trace.traceId,
       activity: {
-        step: isExplicitlyCompleted ? "Objective Completed" : "Response Finished",
-        status: "completed",
+        step: stoppedAfterFailedWrite ? "Run stopped after tool failure" : isExplicitlyCompleted ? "Objective Completed" : "Response Finished",
+        status: stoppedAfterFailedWrite ? "failed" : "completed",
         details: `Finished in ${iteration} iteration(s)`,
       },
     };
