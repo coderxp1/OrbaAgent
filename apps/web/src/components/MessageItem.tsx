@@ -139,7 +139,7 @@ export function MessageItem({
       <div className="group/msg flex w-full justify-end px-2 sm:px-0">
         <div className="flex flex-col items-end max-w-[85%] sm:max-w-[75%] gap-2">
           {cleanPrompt && (
-            <div className="rounded-3xl bg-[#2a2a2e] text-zinc-100 px-5 py-3 text-[15px] leading-relaxed shadow-sm border border-zinc-700/40 select-text whitespace-pre-wrap">
+            <div className="rounded-3xl bg-[#2a2a2e] text-zinc-100 px-5 py-3 text-[15px] leading-relaxed shadow-sm border border-zinc-700/40 select-text whitespace-pre-wrap [overflow-wrap:anywhere]">
               {cleanPrompt}
             </div>
           )}

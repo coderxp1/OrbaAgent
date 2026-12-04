@@ -850,7 +850,7 @@ export default function WorkspacePage() {
         </div>
 
         {/* Messages Feed or Center Hero */}
-        <div ref={scrollRef} onScroll={handleScroll} className="flex-1 overflow-y-auto p-3 sm:p-8">
+        <div ref={scrollRef} onScroll={handleScroll} className="flex-1 min-w-0 overflow-x-hidden overflow-y-auto p-3 sm:p-8">
           {messages.length === 0 ? (
             <div className="flex flex-col items-center justify-center min-h-[75vh] max-w-2xl mx-auto text-center px-4">
               {/* Mascot Logo (Exact brand mascot circle) */}
@@ -884,11 +884,11 @@ export default function WorkspacePage() {
                     onChange={(e) => setInputPrompt(e.target.value)}
                     onKeyDown={handleKeyDown}
                     placeholder="Ask Orba AI"
-                    className="w-full bg-transparent text-sm text-zinc-100 placeholder-zinc-500 resize-none focus:outline-none"
+                    className="w-full min-w-0 bg-transparent text-base sm:text-sm text-zinc-100 placeholder-zinc-500 resize-none focus:outline-none"
                   />
 
-                  <div className="flex items-center justify-between pt-1">
-                    <div className="flex items-center gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
                       <AttachmentMenu
                         onCreateVideo={() => setVideoReviewOpen(true)}
                         onAttachFiles={(files) => setAttachedFiles((prev) => [...prev, ...files])}
@@ -1221,11 +1221,11 @@ export default function WorkspacePage() {
                     onChange={(e) => setInputPrompt(e.target.value)}
                     onKeyDown={handleKeyDown}
                     placeholder="Reply to Orba AI..."
-                    className="w-full bg-transparent text-sm text-zinc-100 placeholder-zinc-500 resize-none focus:outline-none"
+                    className="w-full min-w-0 bg-transparent text-base sm:text-sm text-zinc-100 placeholder-zinc-500 resize-none focus:outline-none"
                   />
 
-                  <div className="flex items-center justify-between pt-1">
-                    <div className="flex items-center gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
                       <AttachmentMenu
                         onCreateVideo={() => setVideoReviewOpen(true)}
                         onAttachFiles={(files) => setAttachedFiles((prev) => [...prev, ...files])}
@@ -1293,7 +1293,7 @@ export default function WorkspacePage() {
 
                 {/* Sub-bar in chat view */}
                 {showAppsBar && (
-                  <div className="bg-[#181818] border-t border-[#292929] px-3.5 py-2 flex items-center justify-between text-xs">
+                  <div className="bg-[#181818] border-t border-[#292929] px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="text-zinc-500 text-[11px]">Apps &amp; Connectors</span>
                     <div className="flex items-center gap-2">
                       <button
