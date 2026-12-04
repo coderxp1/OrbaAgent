@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import * as path from "node:path";
 import { containedArtifactPath } from "@/lib/artifact-path";
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
-import { connectedAppTool, managedApps } from "@/lib/managed-apps";
+import { connectedAppTool } from "@/lib/managed-apps";
+import { chatPluginGrants, parsePluginIds, selectChatPluginGrants } from "@/lib/chat-plugins";
 import { externalMcpJobTool } from "@/lib/mcp-hub/jobs";
-import { getWebHubRuntime } from "@/lib/mcp-hub/runtime";
 import { acceptanceGitHubTools } from "@/lib/github-acceptance-tools";
 import { projectWorkerTool } from "@/lib/project-worker-tool";
 import { privateWorkspaceTools } from "@/lib/private-workspace";
@@ -24,7 +24,7 @@ export const maxDuration = 600;
 
 export async function POST(request: Request) {
   try {
-    const body = (await request.json()) as ChatCompletionRequest;
+    const body = (await request.json()) as ChatCompletionRequest & { pluginIds?: unknown };
 
     if (!body.messages || !Array.isArray(body.messages)) {
       return Response.json({ error: "Missing messages array" }, { status: 400 });
@@ -85,28 +85,31 @@ export async function POST(request: Request) {
       }, { status: 409 });
     }
     const agentRunId = `run_${randomUUID()}`;
-    // Fixed server-owned agent identity. Never accept an agent ID or grants from the request.
-    const hubTools =
-      identity.authenticated && process.env.ORBA_MCP_HUB_ENABLED === "true"
-        ? getWebHubRuntime().hub.toolsForAgent({
-            tenantId: verifiedTenantId,
-            userId: verifiedUserId,
-            agentId: "orba-web-chat",
-            agentRunId,
-          })
-        : [];
-    const appTool = identity.authenticated ? connectedAppTool(identity) : undefined;
-    const backgroundMcpTool = identity.authenticated ? externalMcpJobTool(identity) : undefined;
+    const selectedPluginIds = parsePluginIds(body.pluginIds);
+    if (!selectedPluginIds)
+      return Response.json({ error: "Invalid plugin selection." }, { status: 400 });
+    const grants = await chatPluginGrants(identity, agentRunId).catch(() => undefined);
+    const selection = selectChatPluginGrants(grants ?? { apps: [], servers: [] }, selectedPluginIds);
+    if (!selection) {
+      return Response.json({
+        error: grants
+          ? "A selected plugin is disconnected or no longer permitted in Chat."
+          : "Could not verify the selected plugins. Try again.",
+      }, { status: grants ? 403 : 503 });
+    }
+    const hubTools = selection.servers.flatMap(({ tools }) => tools);
+    const allowedAccounts = new Map(selection.apps.map(({ app, connectionId }) => [app, connectionId]));
+    const appTool = allowedAccounts.size ? connectedAppTool(identity, selectedPluginIds.length > 0 ? allowedAccounts : undefined) : undefined;
+    const backgroundMcpTool = identity.authenticated && selectedPluginIds.length === 0
+      ? externalMcpJobTool(identity)
+      : undefined;
     const connectionTools = [...hubTools, ...privateWorkspaceTools(identity), ...acceptanceGitHubTools(identity)];
     const isolatedCommand = projectWorkerTool(identity, agentRunId, request.signal);
     if (isolatedCommand) connectionTools.push(isolatedCommand);
     if (appTool) connectionTools.push(appTool);
     if (backgroundMcpTool) connectionTools.push(backgroundMcpTool);
-    const managedConnections = identity.authenticated && appTool
-      ? await (managedApps()?.accounts(identity).catch(() => []) ?? [])
-      : [];
     const registry = new ToolRegistry({
-      managedConnections: managedConnections.map(({ app }) => app),
+      managedConnections: grants?.apps.map(({ app }) => app) ?? [],
       allowedToolNames: [
         "task_plan",
         "task_step",

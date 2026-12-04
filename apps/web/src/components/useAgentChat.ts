@@ -1,5 +1,7 @@
 "use client";
 
+import type { ChatPlugin } from "@/lib/chat-plugins";
+
 import type { AgentActivity, ChatMessage, NormalizedEvent, UsageStats } from "@orbaagent/shared";
 import { useCallback, useRef, useState } from "react";
 import {
@@ -181,6 +183,7 @@ export function useAgentChat() {
         url?: string;
         file?: File;
       }>,
+      plugins: ChatPlugin[] = [],
     ) => {
       if (!userContent.trim() || isGenerating) return;
 
@@ -196,6 +199,7 @@ export function useAgentChat() {
         role: "user",
         content: userContent,
         timestamp: new Date().toISOString(),
+        plugins: plugins.map(({ id, name }) => ({ id, name })),
         attachments: attachments?.map((att) => ({
           artifactId: att.artifactId,
           name: att.name,
@@ -294,6 +298,7 @@ export function useAgentChat() {
               content: m.id === userMsgId ? apiPayloadContent : m.content,
             })),
             stream: true,
+            pluginIds: plugins.map(({ id }) => id),
             attachments:
               attachments && attachments.length > 0
                 ? attachments.map((a) => ({
@@ -547,6 +552,7 @@ export function useAgentChat() {
         ? lastUserMsg.content
         : lastUserMsg.content.map((p) => (p.type === "text" ? p.text : "")).join(""),
       attachments && attachments.length > 0 ? attachments : undefined,
+      lastUserMsg.plugins,
     );
   }, [messages, sendMessage, startRecovery, stopRecovery]);
 

@@ -58,6 +58,8 @@ import ConnectorDirectory from "../../components/ConnectorDirectory";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { HelpModal } from "../../components/HelpModal";
 import { LibraryModal } from "../../components/LibraryModal";
+import { PluginChips, PluginsPicker } from "../../components/PluginsPicker";
+import type { ChatPlugin } from "@/lib/chat-plugins";
 import { MessageItem } from "../../components/MessageItem";
 import { RecoveryBanner } from "../../components/RecoveryBanner";
 import { pendingRecovery } from "../../components/mediaRecovery";
@@ -94,6 +96,13 @@ export default function WorkspacePage() {
 
   const [videoReviewOpen, setVideoReviewOpen] = useState(false);
   const [inputPrompt, setInputPrompt] = useState<string>("");
+  const [selectedPlugins, setSelectedPlugins] = useState<ChatPlugin[]>([]);
+  const pluginChips = <PluginChips selected={selectedPlugins} remove={(id) =>
+    setSelectedPlugins((current) => current.filter((plugin) => plugin.id !== id))} />;
+  const pluginsPicker = <PluginsPicker selected={selectedPlugins} select={(plugin) =>
+    setSelectedPlugins((current) => current.some(({ id }) => id === plugin.id)
+      ? current
+      : [...current, plugin])} />;
   const [accountLabel, setAccountLabel] = useState("Workspace");
   const [accountPlan, setAccountPlan] = useState<string | null>(null);
   const [showAppsBar, setShowAppsBar] = useState<boolean>(true);
@@ -199,6 +208,7 @@ export default function WorkspacePage() {
     });
     if (currentSessionId === sessionId) {
       clearChat();
+      setSelectedPlugins([]);
       setCurrentSessionId(`session_${Date.now()}`);
     }
   };
@@ -206,6 +216,7 @@ export default function WorkspacePage() {
   const handleStartNewChat = useCallback(() => {
     setCurrentSessionId(`session_${Date.now()}`);
     clearChat();
+      setSelectedPlugins([]);
     setInputPrompt("");
     setAttachedFiles([]);
     setIsMobileSidebarOpen(false);
@@ -352,7 +363,8 @@ export default function WorkspacePage() {
             previewUrl: (filesToUpload[idx] as any)?.previewUrl || a.url,
           }));
           setIsUploading(false);
-          sendMessage(text, structured);
+          sendMessage(text, structured, selectedPlugins);
+          setSelectedPlugins([]);
           setInputPrompt("");
           setAttachedFiles([]);
           return;
@@ -369,7 +381,8 @@ export default function WorkspacePage() {
     setIsUploading(false);
     setInputPrompt("");
     setAttachedFiles([]);
-    sendMessage(text, undefined);
+    sendMessage(text, undefined, selectedPlugins);
+    setSelectedPlugins([]);
   };
 
   const renderAttachmentPreviews = () => {
@@ -520,6 +533,7 @@ export default function WorkspacePage() {
             <button
               onClick={() => {
                 clearChat();
+      setSelectedPlugins([]);
                 setInputPrompt("");
                 setAttachedFiles([]);
               }}
@@ -697,6 +711,7 @@ export default function WorkspacePage() {
               onClick={() => {
                 if (window.confirm("Clear this workspace conversation?")) {
                   clearChat();
+      setSelectedPlugins([]);
                   setInputPrompt("");
                   setAttachedFiles([]);
                 }
@@ -715,6 +730,7 @@ export default function WorkspacePage() {
           <button
             onClick={() => {
               clearChat();
+      setSelectedPlugins([]);
               setInputPrompt("");
               setAttachedFiles([]);
               textareaRef.current?.focus();
@@ -765,6 +781,7 @@ export default function WorkspacePage() {
           <button
             onClick={() => {
               clearChat();
+      setSelectedPlugins([]);
               setInputPrompt("");
             }}
             type="button"
@@ -801,6 +818,7 @@ export default function WorkspacePage() {
                   {/* Attached Files Visual Previews */}
                   {renderAttachmentPreviews()}
 
+                  {pluginChips}
                   <textarea
                     ref={textareaRef}
                     rows={2}
@@ -821,6 +839,7 @@ export default function WorkspacePage() {
                         }
                         onStartVoiceNote={toggleListening}
                       />
+                      {pluginsPicker}
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -1137,6 +1156,7 @@ export default function WorkspacePage() {
                   {/* Attached Files Visual Previews */}
                   {renderAttachmentPreviews()}
 
+                  {pluginChips}
                   <textarea
                     rows={2}
                     value={inputPrompt}
@@ -1156,6 +1176,7 @@ export default function WorkspacePage() {
                         }
                         onStartVoiceNote={toggleListening}
                       />
+                      {pluginsPicker}
                     </div>
 
                     <div className="flex items-center gap-2">

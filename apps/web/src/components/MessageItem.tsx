@@ -144,6 +144,16 @@ export function MessageItem({
             </div>
           )}
 
+          {message.plugins && message.plugins.length > 0 && (
+            <div className="flex flex-wrap justify-end gap-1.5" aria-label="Attached plugins">
+              {message.plugins.map(({ id, name }) => (
+                <span key={id} className="rounded-md border border-zinc-700 px-2 py-1 text-xs text-zinc-300">
+                  {name}
+                </span>
+              ))}
+            </div>
+          )}
+
           {/* Attached Image/File Badges (matching input_file_0.png & input_file_1.png) */}
           {attachedItems.length > 0 && (
             <div className="flex flex-wrap justify-end gap-2.5">

@@ -146,9 +146,9 @@ export function managedApps() {
     app: string,
     args: Record<string, unknown>,
     describe: boolean,
-    job?: ReadGrant & { id: string },
+    grant?: ReadGrant & { id?: string },
   ) {
-    const { connectionId, operation: slug } = await authorizedRead(p, app, job);
+    const { connectionId, operation: slug } = await authorizedRead(p, app, grant);
     const spec = await client.tools.retrieve(slug);
     if (
       spec.toolkit.slug.toLowerCase() !== toolkit(app) ||
@@ -159,7 +159,7 @@ export function managedApps() {
     if (describe)
       return { operation: slug, description: spec.description, parameters: spec.input_parameters };
     const owner = connectorOwner(p);
-    const finish = await reserveConnectorCall(owner, toolkit(app), slug, job?.id);
+    const finish = await reserveConnectorCall(owner, toolkit(app), slug, grant?.id);
     let outcome: "succeeded" | "failed" = "failed";
     try {
       const result = await client.tools.execute(slug, {
@@ -224,17 +224,21 @@ export function managedApps() {
     },
   };
 }
-export function connectedAppTool(p: CallerIdentity): ITool | undefined {
+export function connectedAppTool(p: CallerIdentity, allowedAccounts?: ReadonlyMap<string, string>): ITool | undefined {
   if (!process.env.ORBA_COMPOSIO_API_KEY && !process.env.ORBA_COMPOSIO_API_KEY_FILE) return;
   let operations: Record<string, string>;
   try {
     operations = approvedReads();
+    if (allowedAccounts) operations = Object.fromEntries(
+      Object.entries(operations).filter(([app]) => allowedAccounts.has(app)),
+    );
   } catch {
     console.warn("Connector policy is unavailable");
     return;
   }
   const actions = ["list", "describe", "read"];
   const background =
+    !allowedAccounts &&
     process.env.ORBA_CONNECTOR_JOB_WORKER === "true" &&
     p.source === "supabase" &&
     ["pro", "enterprise"].includes(p.entitlements?.plan ?? "");
@@ -288,14 +292,14 @@ export function connectedAppTool(p: CallerIdentity): ITool | undefined {
         }
         if (args.action === "list") {
           const accounts = await service.accounts(p);
-          const apps = [...new Set(accounts.map((account) => account.app))];
+          const apps = [...new Set(accounts.map((account) => account.app).filter((app) => Object.hasOwn(operations, app)))];
           return {
             ...base,
             success: true,
             output: JSON.stringify(apps.map((app) => ({ app, operation: operations[app] }))),
           };
         }
-        if (!isApp(args.app)) throw new Error();
+        if (!isApp(args.app) || !Object.hasOwn(operations, args.app)) throw new Error();
         const values = args.parameters ?? {};
         if (
           typeof values !== "object" ||
@@ -313,6 +317,7 @@ export function connectedAppTool(p: CallerIdentity): ITool | undefined {
           args.app,
           values as Record<string, unknown>,
           args.action === "describe",
+          allowedAccounts ? { connectionId: allowedAccounts.get(args.app)!, operation: operations[args.app] } : undefined,
         );
         return { ...base, success: true, output: JSON.stringify(result).slice(0, 32000) };
       } catch {

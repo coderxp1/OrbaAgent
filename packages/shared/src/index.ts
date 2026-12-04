@@ -225,6 +225,7 @@ export const ChatMessageSchema = z.object({
   timestamp: z.string().optional(),
   fileChanges: z.array(AgentFileChangeSchema).optional(),
   attachments: z.array(z.any()).optional(),
+  plugins: z.array(z.object({ id: z.string(), name: z.string() })).max(12).optional(),
   suggestions: z.array(z.string()).optional(),
   mediaRecovery: MediaRecoverySchema.optional(),
 });
