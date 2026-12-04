@@ -163,7 +163,7 @@ describe("Natural-Language Intent Routing", () => {
       const registry = new ToolRegistry();
 
       const softwarePrompts = [
-        "Build me a landing page.",
+        "Build me a landing page for a dog walking company with pricing and a booking form.",
         "Create a SaaS dashboard.",
         "Implement a CRM feature in my repository.",
         "Fix the unit tests in services/orchestrator/src/orchestrator.test.ts",
@@ -613,4 +613,13 @@ describe("Natural-Language Intent Routing", () => {
       expect(result.toolsToActivate).toContain("media_image_generate");
     });
   });
+});
+
+it("waits for the purpose of a brief website request while allowing a concrete brief", () => {
+  expect(routeUserIntent([{ role: "user", content: "Build me a landing page for pets." }])).toMatchObject({
+    intent: "ambiguous",
+    toolsToActivate: [],
+  });
+  expect(routeUserIntent([{ role: "user", content: "Build a landing page for a dog walking company with a booking form and pricing." }]).intent)
+    .toBe("software_engineering");
 });

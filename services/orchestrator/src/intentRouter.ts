@@ -831,6 +831,19 @@ POLICY FOR PHOTOREALISTIC HUMANS & COMMERCIAL MODELS:
       lower.trim(),
     );
 
+  const briefSiteRequest =
+    messages.filter(({ role }) => role === "user").length === 1 &&
+    /^(?:please\s+)?(?:build|create|design|make)\s+(?:me\s+)?(?:a\s+)?(?:landing page|website)(?:\s+(?:for|about)\s+[\w-]+(?:\s+[\w-]+)?)?[.!?]*$/i.test(lower);
+
+  if (briefSiteRequest) {
+    return {
+      intent: "ambiguous",
+      confidence: 0.9,
+      toolsToActivate: [],
+      systemGuidance: "Ask one focused question about the intended business or purpose of the website. Use any context already supplied. Wait for the answer before building.",
+    };
+  }
+
   if (isAmbiguous) {
     return {
       intent: "ambiguous",

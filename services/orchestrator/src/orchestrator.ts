@@ -161,7 +161,7 @@ export class AgentOrchestrator {
 
     // Request-scoped tools have already been filtered by authenticated identity.
     // Intent routing only narrows the built-in tools.
-    if (!isMedia) this.registry.activateTools([...this.scopedToolNames]);
+    if (!isMedia && intentResult.intent !== "ambiguous") this.registry.activateTools([...this.scopedToolNames]);
     let stoppedAfterFailedWrite = false;
     const evidence = new Map<string, { name: string; success: boolean }>();
     const latestUser = [...rawRequest.messages].reverse().find(({ role }) => role === "user");
@@ -224,6 +224,10 @@ Orba is a professional conversational AI assistant first.
 `;
 
     const autonomousPolicy = `
+## Task Intake and Delivery
+Use earlier conversation turns to resolve the current objective. Before taking action, ask one focused question when the audience, intended result, target resource, or requested action is materially ambiguous. Proceed when the requirements are sufficient and disclose assumptions that shape the result. Distinguish planning from building, editing, deployment, and changes to external accounts.
+For project work, save source through authorized workspace tools. Summarize actual progress and link verified artifacts. Show source in Chat when requested. If the necessary tools or evidence are missing, report that limitation accurately.
+
 ## Autonomous Coding & Verification Policy
 1. When assigned a technical goal or bug repair, use 'task_plan' to decompose the goal into structured, ordered steps with dependencies and acceptance criteria.
 2. Search and activate relevant tools using 'tools_search' (e.g. read_file, write_file, edit_file, execute_shell, test_runner).
