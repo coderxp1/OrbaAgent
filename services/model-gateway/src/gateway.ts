@@ -1,3 +1,4 @@
+import { reserveInference } from "./inferenceBudget.js";
 import {
   type AuditLogEvent,
   type ChatCompletionRequest,
@@ -172,6 +173,8 @@ export class ModelGateway {
       const currentModel = candidateModels[i];
       const attemptStart = Date.now();
       let hasYieldedTextDelta = false;
+      let settleBudget: ReturnType<typeof reserveInference> | undefined;
+      let attemptUsage: UsageStats | undefined;
 
       try {
         const { adapter } = this.getAdapterForModel(currentModel.id);
@@ -180,6 +183,18 @@ export class ModelGateway {
           modelId: currentModel.id,
         };
 
+        if (currentModel.provider === "ionos" && process.env.ORBA_IONOS_BUDGET_REQUIRED === "true") {
+          const file = process.env.ORBA_INFERENCE_BUDGET_DB;
+          const output = Number(process.env.ORBA_INFERENCE_MAX_OUTPUT_TOKENS);
+          if (!file || process.env.IONOS_MAX_RETRIES !== "0") throw new Error("Inference budget configuration unavailable");
+          actualRequest.maxTokens = Math.min(actualRequest.maxTokens ?? output, output);
+          settleBudget = reserveInference(file, {
+            global: Number(process.env.ORBA_INFERENCE_GLOBAL_BUDGET),
+            customer: Number(process.env.ORBA_INFERENCE_CUSTOMER_BUDGET),
+            task: Number(process.env.ORBA_INFERENCE_TASK_BUDGET),
+            iterations: Number(process.env.ORBA_INFERENCE_MAX_ITERATIONS),
+          }, trace, currentModel.id, currentModel.contextWindow ?? 0, actualRequest.maxTokens);
+        }
         let streamBuffer = "";
         for await (const event of adapter.streamChat(actualRequest)) {
           if (event.type === "text_delta" && event.textDelta) {
@@ -209,6 +224,7 @@ export class ModelGateway {
               yield { ...event, thinkingDelta: cleanThinking };
             }
           } else if (event.type === "usage" && event.usage) {
+            attemptUsage = event.usage;
             promptTokens = event.usage.promptTokens;
             completionTokens = event.usage.completionTokens;
             totalTokens = event.usage.totalTokens;
@@ -338,6 +354,8 @@ export class ModelGateway {
             },
           };
         }
+      } finally {
+        settleBudget?.(attemptUsage);
       }
     }
 
