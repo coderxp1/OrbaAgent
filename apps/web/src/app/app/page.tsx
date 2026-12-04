@@ -123,6 +123,8 @@ export default function WorkspacePage() {
 
   // Attachments & Speech state
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [voicePreview, setVoicePreview] = useState("");
   const [isListening, setIsListening] = useState<boolean>(false);
   const [isUploading, setIsUploading] = useState<boolean>(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -285,59 +287,9 @@ export default function WorkspacePage() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [handleStartNewChat]);
 
-  const toggleListening = () => {
-    if (isListening) {
-      if (speechRecognitionRef.current) {
-        try {
-          speechRecognitionRef.current.stop();
-        } catch {}
-      }
-      setIsListening(false);
-      return;
-    }
-
-    const SpeechRec =
-      (window as unknown as { SpeechRecognition?: any }).SpeechRecognition ||
-      (window as unknown as { webkitSpeechRecognition?: any }).webkitSpeechRecognition;
-
-    if (!SpeechRec) {
-      alert("Speech recognition is not supported in this browser. Please use Chrome or Edge.");
-      return;
-    }
-
-    try {
-      const recognition = new SpeechRec();
-      recognition.continuous = false;
-      recognition.interimResults = false;
-      recognition.lang = "en-US";
-
-      recognition.onresult = (event: any) => {
-        const transcript = event.results[0]?.[0]?.transcript;
-        if (transcript) {
-          setInputPrompt((prev) => (prev ? `${prev} ${transcript.trim()}` : transcript.trim()));
-        }
-      };
-
-      recognition.onerror = () => {
-        setIsListening(false);
-      };
-
-      recognition.onend = () => {
-        setIsListening(false);
-      };
-
-      recognition.start();
-      speechRecognitionRef.current = recognition;
-      setIsListening(true);
-    } catch (e) {
-      console.error(e);
-      setIsListening(false);
-    }
-  };
-
-  const handleSend = async () => {
-    if ((!inputPrompt.trim() && attachedFiles.length === 0) || isGenerating || isUploading) return;
-    const text = inputPrompt.trim();
+  const handleSend = async (draft = inputPrompt) => {
+    if ((!draft.trim() && attachedFiles.length === 0) || isGenerating || isUploading) return;
+    const text = draft.trim();
     const filesToUpload = attachedFiles.filter((a) => (a as any).file);
     if (filesToUpload.length > 0) {
       setIsUploading(true);
@@ -387,6 +339,89 @@ export default function WorkspacePage() {
     sendMessage(text, undefined, selectedPlugins);
     setSelectedPlugins([]);
   };
+
+  const voiceInput = useRef({ inputPrompt, handleSend });
+  useEffect(() => {
+    voiceInput.current = { inputPrompt, handleSend };
+  });
+
+  useEffect(() => () => {
+    const recognition = speechRecognitionRef.current;
+    speechRecognitionRef.current = null;
+    recognition?.abort();
+  }, []);
+
+  const toggleListening = () => {
+    if (speechRecognitionRef.current) {
+      speechRecognitionRef.current.stop();
+      return;
+    }
+    if (isGenerating || isUploading) return;
+
+    const browser = window as Window & { SpeechRecognition?: any; webkitSpeechRecognition?: any };
+    const SpeechRecognition = browser.SpeechRecognition ?? browser.webkitSpeechRecognition;
+    setVoiceError(null);
+    if (!SpeechRecognition) {
+      setVoiceError("Voice input is unavailable in this browser. Open Orba in Chrome or Edge.");
+      return;
+    }
+
+    const recognition = new SpeechRecognition();
+    recognition.continuous = false;
+    recognition.interimResults = true;
+    recognition.lang = navigator.language || "en-US";
+    const finish = () => {
+      if (speechRecognitionRef.current !== recognition) return;
+      speechRecognitionRef.current = null;
+      setIsListening(false);
+      setVoicePreview("");
+    };
+    recognition.onresult = (event: any) => {
+      if (speechRecognitionRef.current !== recognition) return;
+      const result = event.results[event.resultIndex];
+      const transcript = result?.[0]?.transcript?.trim();
+      if (!transcript) return;
+      if (!result.isFinal) {
+        setVoicePreview(transcript);
+        return;
+      }
+      finish();
+      const { inputPrompt, handleSend } = voiceInput.current;
+      const spokenDraft = [inputPrompt.trim(), transcript].filter(Boolean).join(" ");
+      setInputPrompt(spokenDraft);
+      void handleSend(spokenDraft);
+    };
+    recognition.onerror = (event: { error: string }) => {
+      if (speechRecognitionRef.current !== recognition) return;
+      finish();
+      if (event.error === "aborted") return;
+      setVoiceError(
+        event.error === "not-allowed" || event.error === "service-not-allowed"
+          ? "Microphone access was blocked. Allow microphone access in your browser and try again."
+          : event.error === "audio-capture"
+            ? "No microphone is available. Check your input device and try again."
+            : event.error === "no-speech"
+              ? "No speech was detected. Try speaking again."
+              : "Speech recognition is unavailable right now. Check your connection and try again.",
+      );
+    };
+    recognition.onend = finish;
+    speechRecognitionRef.current = recognition;
+    try {
+      recognition.start();
+      setIsListening(true);
+    } catch {
+      finish();
+      setVoiceError("Could not start the microphone. Check your browser permissions and try again.");
+    }
+  };
+
+  const voiceStatus = (
+    <>
+      {voicePreview && <p className="px-1 text-xs text-zinc-400">{voicePreview}</p>}
+      {voiceError && <p role="alert" className="px-1 text-xs text-red-300">{voiceError}</p>}
+    </>
+  );
 
   const renderAttachmentPreviews = () => {
     if (attachedFiles.length === 0 && !uploadError) return null;
@@ -563,7 +598,7 @@ export default function WorkspacePage() {
                     ? "text-red-400 bg-red-950/80 animate-pulse"
                     : "hover:text-white hover:bg-zinc-800"
                 }`}
-                title={isListening ? "Stop listening" : "Voice input (Auto-detect)"}
+                title={isListening ? "Stop listening" : "Speak and send"}
               >
                 <Mic className="w-3.5 h-3.5" />
               </button>
@@ -822,6 +857,7 @@ export default function WorkspacePage() {
                   {renderAttachmentPreviews()}
 
                   {pluginChips}
+                  {voiceStatus}
                   <textarea
                     ref={textareaRef}
                     rows={2}
@@ -857,7 +893,7 @@ export default function WorkspacePage() {
                         title={
                           isListening
                             ? "Listening... click to stop"
-                            : "Voice dictation (Auto-detect)"
+                            : "Speak and send"
                         }
                       >
                         <Mic className="w-4 h-4" />
@@ -878,7 +914,7 @@ export default function WorkspacePage() {
                         </button>
                       ) : (
                         <button
-                          onClick={handleSend}
+                          onClick={() => handleSend()}
                           disabled={
                             (!inputPrompt.trim() && attachedFiles.length === 0) || isGenerating
                           }
@@ -1158,6 +1194,7 @@ export default function WorkspacePage() {
                   {renderAttachmentPreviews()}
 
                   {pluginChips}
+                  {voiceStatus}
                   <textarea
                     rows={2}
                     value={inputPrompt}
@@ -1193,7 +1230,7 @@ export default function WorkspacePage() {
                         title={
                           isListening
                             ? "Listening... click to stop"
-                            : "Voice dictation (Auto-detect)"
+                            : "Speak and send"
                         }
                       >
                         <Mic className="w-4 h-4" />
@@ -1215,7 +1252,7 @@ export default function WorkspacePage() {
                         </button>
                       ) : (
                         <button
-                          onClick={handleSend}
+                          onClick={() => handleSend()}
                           disabled={
                             (!inputPrompt.trim() && attachedFiles.length === 0) || isGenerating
                           }
