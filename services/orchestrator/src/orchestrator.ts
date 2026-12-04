@@ -28,6 +28,7 @@ export interface AgentOrchestratorOptions {
   workspacePath?: string;
   scopedToolNames?: readonly string[];
   autoApprove?: boolean;
+  readOnly?: boolean;
 }
 
 export type OrchestratorLoopState =
@@ -72,6 +73,7 @@ export class AgentOrchestrator {
   private readonly maxIterations: number;
   private readonly workspacePath: string;
   private readonly autoApprove: boolean;
+  private readonly readOnly: boolean;
 
   private readonly scopedToolNames: readonly string[];
 
@@ -82,6 +84,7 @@ export class AgentOrchestrator {
     this.maxIterations = options?.maxIterations || 12;
     this.workspacePath = options?.workspacePath || process.env.ORBA_WORKSPACE_PATH || process.cwd();
     this.scopedToolNames = options?.scopedToolNames ?? [];
+    this.readOnly = options?.readOnly ?? false;
     this.autoApprove = options?.autoApprove ?? false;
   }
 
@@ -591,6 +594,7 @@ Orba is a professional conversational AI assistant first.
             entitlements: trace.entitlements as Entitlements | undefined,
             githubToken,
             traceId: trace.traceId,
+            readOnly: this.readOnly,
             isPreApproved: Boolean(this.autoApprove || (trace as any)?.isPreApproved),
             // Surface structured attachments to tools to enable artifact_list/read without relying on URLs in text
             attachments: (rawRequest as any).attachments || [],

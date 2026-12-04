@@ -16,6 +16,7 @@ export interface ToolExecutionContext {
   env?: Record<string, string>;
   traceId?: string;
   isPreApproved?: boolean;
+  readOnly?: boolean;
   attachments?: Array<{
     artifactId: string;
     name?: string;

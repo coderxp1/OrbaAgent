@@ -1,14 +1,13 @@
 "use client";
 
-import { Bot, Check, Code, Cpu, Sparkles, Terminal, X, Zap } from "lucide-react";
-import { useState } from "react";
+import { BookOpen, Bot, Check, Code, Rocket, ShieldCheck, X, type LucideIcon } from "lucide-react";
 
 interface AgentProfile {
   id: string;
   name: string;
   description: string;
   role: string;
-  icon: string;
+  icon: LucideIcon;
   capabilities: string[];
   status: "active" | "standby";
 }
@@ -19,7 +18,7 @@ const AGENTS: AgentProfile[] = [
     name: "Full-Stack Engineer Agent",
     role: "Primary Autonomous Developer",
     description: "Specialized in TypeScript, Next.js, Docker, API architectures, and debugging.",
-    icon: "💻",
+    icon: Code,
     capabilities: ["Git operations", "File editing", "Linter execution", "Test suites"],
     status: "active",
   },
@@ -29,7 +28,7 @@ const AGENTS: AgentProfile[] = [
     role: "Static Analysis & Vulnerability Guard",
     description:
       "Analyzes pull requests, enforces security best practices, and identifies edge-case bugs.",
-    icon: "🛡️",
+    icon: ShieldCheck,
     capabilities: ["OWASP auditing", "Type safety", "Performance profiling"],
     status: "active",
   },
@@ -39,7 +38,7 @@ const AGENTS: AgentProfile[] = [
     role: "CI/CD & Cloud Orchestrator",
     description:
       "Configures Docker containers, reverse proxies, GitHub Actions, and production deployments.",
-    icon: "🚀",
+    icon: Rocket,
     capabilities: ["Docker compose", "Traefik routing", "Environment management"],
     status: "active",
   },
@@ -49,7 +48,7 @@ const AGENTS: AgentProfile[] = [
     role: "Deep Knowledge Synthesis",
     description:
       "Researches public API specs, libraries, and open-source documentation to solve integration hurdles.",
-    icon: "📚",
+    icon: BookOpen,
     capabilities: ["Web fetching", "API extraction", "Architecture briefs"],
     status: "active",
   },
@@ -75,7 +74,7 @@ export function AgentsModal({ isOpen, onClose, onSelectAgent }: AgentsModalProps
             <div>
               <h2 className="text-sm font-bold text-white">Orba Workforce Roster</h2>
               <p className="text-[11px] text-zinc-400">
-                Select specialized autonomous agents for your objective
+                Choose a specialist for your next Chat request
               </p>
             </div>
           </div>
@@ -96,7 +95,7 @@ export function AgentsModal({ isOpen, onClose, onSelectAgent }: AgentsModalProps
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <span className="text-xl">{agent.icon}</span>
+                  <agent.icon aria-hidden className="size-5 shrink-0 text-zinc-300" />
                   <div>
                     <h4 className="text-xs font-bold text-white">{agent.name}</h4>
                     <span className="text-[10px] text-amber-400 font-mono">{agent.role}</span>
@@ -110,7 +109,7 @@ export function AgentsModal({ isOpen, onClose, onSelectAgent }: AgentsModalProps
                   type="button"
                   className="px-3 py-1 rounded-lg bg-zinc-800 hover:bg-white hover:text-black text-[11px] font-semibold text-zinc-200 transition-colors"
                 >
-                  Delegate Task
+                  Use in Chat
                 </button>
               </div>
 
@@ -131,7 +130,7 @@ export function AgentsModal({ isOpen, onClose, onSelectAgent }: AgentsModalProps
         </div>
 
         <div className="pt-3 border-t border-[#27272a] flex justify-between items-center text-[11px] text-zinc-500">
-          <span>Autonomous agents communicate and cooperate within your isolated container</span>
+          <span>The selected specialist is added to your Chat draft</span>
           <button
             onClick={onClose}
             type="button"

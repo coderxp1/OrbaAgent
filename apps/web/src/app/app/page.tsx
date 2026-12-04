@@ -69,6 +69,7 @@ const appShortcutClass =
   "relative shrink-0 rounded-sm focus-visible:ring-2 focus-visible:ring-blue-400 hover:bg-white/10 active:bg-blue-400/25 motion-safe:transition-transform motion-safe:hover:scale-110 motion-safe:active:scale-90";
 
 export default function WorkspacePage() {
+  const [approvalMode, setApprovalMode] = useState<"standard" | "read-only">("standard");
   const {
     messages,
     isGenerating,
@@ -82,7 +83,7 @@ export default function WorkspacePage() {
     loadMessages,
     reviewFileChange,
     dismissRecovery,
-  } = useAgentChat();
+  } = useAgentChat(approvalMode);
 
   interface ChatSession {
     id: string;
@@ -97,6 +98,17 @@ export default function WorkspacePage() {
   const [videoReviewOpen, setVideoReviewOpen] = useState(false);
   const [inputPrompt, setInputPrompt] = useState<string>("");
   const [selectedPlugins, setSelectedPlugins] = useState<ChatPlugin[]>([]);
+  const approvalPicker = (
+    <select
+      aria-label="Tool permissions"
+      className="max-w-36 rounded-md border border-zinc-700 bg-[#232323] px-2 py-1 text-[11px] text-zinc-200"
+      value={approvalMode}
+      onChange={(event) => setApprovalMode(event.target.value === "read-only" ? "read-only" : "standard")}
+    >
+      <option value="standard">Standard approvals</option>
+      <option value="read-only">Read only</option>
+    </select>
+  );
   const pluginChips = <PluginChips selected={selectedPlugins} remove={(id) =>
     setSelectedPlugins((current) => current.filter((plugin) => plugin.id !== id))} />;
   const pluginsPicker = <PluginsPicker selected={selectedPlugins} select={(plugin) =>
@@ -893,12 +905,10 @@ export default function WorkspacePage() {
                   </div>
                 </div>
 
-                {/* Sub-bar: Get better answers from your apps (Matching media_1791118201468.png) */}
+                {!showAppsBar && <div className="px-4 pb-2">{approvalPicker}</div>}
                 {showAppsBar && (
                   <div className="bg-[#181818] border-t border-[#292929] px-4 py-2.5 flex items-center justify-between text-xs rounded-b-2xl">
-                    <span className="text-zinc-400 font-medium text-[11px]">
-                      Get better answers from your apps
-                    </span>
+                    {approvalPicker}
                     <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar touch-pan-x py-0.5">
                       <button
                         onClick={() => openAppConnection("slack")}
@@ -1177,6 +1187,7 @@ export default function WorkspacePage() {
                         onStartVoiceNote={toggleListening}
                       />
                       {pluginsPicker}
+                    {approvalPicker}
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -1331,7 +1342,7 @@ export default function WorkspacePage() {
         isOpen={isAgentsOpen}
         onClose={() => setIsAgentsOpen(false)}
         onSelectAgent={(agentName) => {
-          setInputPrompt(`[Delegating to ${agentName}]: `);
+          setInputPrompt((draft) => `Approach this as a ${agentName}: ${draft}`);
           textareaRef.current?.focus();
         }}
       />

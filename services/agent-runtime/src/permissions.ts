@@ -70,6 +70,10 @@ export class PermissionEngine {
     const isPreApproved = false;
     let allowed = !validationError;
     let denialReason: string | undefined = validationError;
+    if (allowed && context.readOnly && riskTier !== "TIER_0_READ") {
+      allowed = false;
+      denialReason = "Read-only mode blocks this operation.";
+    }
 
     // 1. Filesystem boundary checks for any filesystem-related arguments
     const pathKeys = ["path", "filePath", "targetPath", "sourcePath", "destinationPath"];

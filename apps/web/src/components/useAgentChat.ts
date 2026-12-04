@@ -21,7 +21,7 @@ export interface MediaRecoveryState {
   ids: RecoveryIds;
 }
 
-export function useAgentChat() {
+export function useAgentChat(approvalMode: "standard" | "read-only" = "standard") {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
@@ -299,6 +299,7 @@ export function useAgentChat() {
             })),
             stream: true,
             pluginIds: plugins.map(({ id }) => id),
+            approvalMode,
             attachments:
               attachments && attachments.length > 0
                 ? attachments.map((a) => ({
@@ -476,7 +477,7 @@ export function useAgentChat() {
         abortControllerRef.current = null;
       }
     },
-    [isGenerating, messages, startRecovery],
+    [approvalMode, isGenerating, messages, startRecovery],
   );
 
   const reviewFileChange = useCallback(

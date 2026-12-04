@@ -24,7 +24,7 @@ export const maxDuration = 600;
 
 export async function POST(request: Request) {
   try {
-    const body = (await request.json()) as ChatCompletionRequest & { pluginIds?: unknown };
+    const body = (await request.json()) as ChatCompletionRequest & { pluginIds?: unknown; approvalMode?: unknown };
 
     if (!body.messages || !Array.isArray(body.messages)) {
       return Response.json({ error: "Missing messages array" }, { status: 400 });
@@ -85,6 +85,8 @@ export async function POST(request: Request) {
       }, { status: 409 });
     }
     const agentRunId = `run_${randomUUID()}`;
+    if (body.approvalMode !== undefined && body.approvalMode !== "standard" && body.approvalMode !== "read-only")
+      return Response.json({ error: "Invalid tool permissions mode." }, { status: 400 });
     const selectedPluginIds = parsePluginIds(body.pluginIds);
     if (!selectedPluginIds)
       return Response.json({ error: "Invalid plugin selection." }, { status: 400 });
@@ -99,8 +101,9 @@ export async function POST(request: Request) {
     }
     const hubTools = selection.servers.flatMap(({ tools }) => tools);
     const allowedAccounts = new Map(selection.apps.map(({ app, connectionId }) => [app, connectionId]));
-    const appTool = allowedAccounts.size ? connectedAppTool(identity, selectedPluginIds.length > 0 ? allowedAccounts : undefined) : undefined;
-    const backgroundMcpTool = identity.authenticated && selectedPluginIds.length === 0
+    const readOnly = body.approvalMode === "read-only";
+    const appTool = allowedAccounts.size ? connectedAppTool(identity, selectedPluginIds.length > 0 || readOnly ? allowedAccounts : undefined) : undefined;
+    const backgroundMcpTool = identity.authenticated && !readOnly && selectedPluginIds.length === 0
       ? externalMcpJobTool(identity)
       : undefined;
     const connectionTools = [...hubTools, ...privateWorkspaceTools(identity), ...acceptanceGitHubTools(identity)];
@@ -123,7 +126,7 @@ export async function POST(request: Request) {
       ],
     });
     for (const tool of connectionTools) registry.registerTool(tool);
-    const orchestrator = new AgentOrchestrator({ registry, scopedToolNames: connectionTools.map(tool => tool.definition.name) });
+    const orchestrator = new AgentOrchestrator({ registry, readOnly, scopedToolNames: connectionTools.map(tool => tool.definition.name) });
     const hydratedMessages = [...body.messages];
     const lastUserIdx = hydratedMessages.map((m) => m.role).lastIndexOf("user");
 
