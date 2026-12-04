@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { ITool } from "@orbaagent/agent-runtime";
 import type { CallerIdentity, ToolDefinition } from "@orbaagent/shared";
@@ -12,6 +12,7 @@ import {
 export function projectWorkerTool(
   identity: Pick<CallerIdentity, "tenantId" | "userId" | "authenticated">,
   agentRunId: string,
+  conversationId: unknown,
   signal: AbortSignal,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): ITool | undefined {
@@ -24,7 +25,13 @@ export function projectWorkerTool(
     !env.ORBA_PROJECT_WORKER_ORIGIN
   )
     return;
+  if (typeof conversationId !== "string" || !/^session_[0-9]{13}$/.test(conversationId))
+    return;
   const { tenantId, userId } = identity;
+  // Conversation IDs are client-local. Authenticated identity always namespaces project access.
+  const projectId = createHash("sha256")
+    .update(JSON.stringify([tenantId, userId, conversationId]))
+    .digest("hex");
   const keyFile = env.ORBA_PROJECT_WORKER_KEY_FILE;
   const origin = URL.parse(env.ORBA_PROJECT_WORKER_ORIGIN);
   if (
@@ -89,7 +96,7 @@ export function projectWorkerTool(
         const requestId = randomUUID();
         const command = projectCommandRequest(key, {
           tenantId,
-          taskId: agentRunId,
+          taskId: projectId,
           requestId,
           expiresAt: Date.now() + 20_000,
           argv: args.argv,

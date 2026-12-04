@@ -21,7 +21,7 @@ export interface MediaRecoveryState {
   ids: RecoveryIds;
 }
 
-export function useAgentChat(approvalMode: "standard" | "read-only" = "standard") {
+export function useAgentChat(approvalMode: "standard" | "read-only" = "standard", conversationId = "default-conv") {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
@@ -313,7 +313,7 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
                 : undefined,
             trace: {
               traceId,
-              conversationId: "default-conv",
+              conversationId,
               agentRunId: `run_${Date.now()}`,
             },
           }),
@@ -477,7 +477,7 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
         abortControllerRef.current = null;
       }
     },
-    [approvalMode, isGenerating, messages, startRecovery],
+    [approvalMode, conversationId, isGenerating, messages, startRecovery],
   );
 
   const reviewFileChange = useCallback(

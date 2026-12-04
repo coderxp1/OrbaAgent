@@ -107,7 +107,7 @@ export async function POST(request: Request) {
       ? externalMcpJobTool(identity)
       : undefined;
     const connectionTools = [...hubTools, ...privateWorkspaceTools(identity), ...acceptanceGitHubTools(identity)];
-    const isolatedCommand = projectWorkerTool(identity, agentRunId, request.signal);
+    const isolatedCommand = projectWorkerTool(identity, agentRunId, body.trace?.conversationId, request.signal);
     if (isolatedCommand) connectionTools.push(isolatedCommand);
     if (appTool) connectionTools.push(appTool);
     if (backgroundMcpTool) connectionTools.push(backgroundMcpTool);

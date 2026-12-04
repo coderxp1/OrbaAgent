@@ -18,7 +18,7 @@ it("signs a command from the scoped Chat tool and preserves failed exit status",
     expect(init.headers).toMatchObject({
       authorization: "OrbaWorker " + projectCommandSignature(key, body).toString("hex"),
     });
-    expect(command).toMatchObject({ tenantId: "tenant", taskId: "run", argv: ["node", "--test"] });
+    expect(command).toMatchObject({ tenantId: "tenant", taskId: expect.stringMatching(/^[a-f0-9]{64}$/), argv: ["node", "--test"] });
     const result = JSON.stringify({
       requestId: command.requestId,
       result: { code: 7, signal: null, stdout: { text: "" }, stderr: { text: "failed test" } },
@@ -38,8 +38,8 @@ it("signs a command from the scoped Chat tool and preserves failed exit status",
       ORBA_PROJECT_WORKER_USER: "owner",
     };
     const signal = new AbortController().signal;
-    expect(projectWorkerTool({ ...identity, userId: "other" }, "run", signal, env)).toBeUndefined();
-    const tool = projectWorkerTool(identity, "run", signal, env)!;
+    expect(projectWorkerTool({ ...identity, userId: "other" }, "run", "session_1760000000000", signal, env)).toBeUndefined();
+    const tool = projectWorkerTool(identity, "run", "session_1760000000000", signal, env)!;
     const context = { ...identity, agentRunId: "run", workspaceDir: "/unused" };
     const args = { argv: ["node", "--test"], _toolCallId: "call" };
     expect((await tool.execute(args, { ...context, agentRunId: "other" })).success).toBe(false);
@@ -47,7 +47,13 @@ it("signs a command from the scoped Chat tool and preserves failed exit status",
     const result = await tool.execute(args, context);
     expect(result).toMatchObject({ success: false, toolCallId: "call" });
     expect(JSON.parse(result.output as string)).toMatchObject({ code: 7 });
-    expect(transport).toHaveBeenCalledTimes(1);
+    const followup = projectWorkerTool(identity, "followup", "session_1760000000000", signal, env)!;
+    await followup.execute(args, { ...context, agentRunId: "followup" });
+    const dispatches = transport.mock.calls.map(([, request]) => JSON.parse(String(request.body)));
+    expect(dispatches).toHaveLength(2);
+    expect(dispatches[0].taskId).toBe(dispatches[1].taskId);
+    expect(dispatches[0].requestId).not.toBe(dispatches[1].requestId);
+    expect(projectWorkerTool(identity, "run", "../../other", signal, env)).toBeUndefined();
   } finally {
     vi.unstubAllGlobals();
     await rm(root, { force: true, recursive: true });

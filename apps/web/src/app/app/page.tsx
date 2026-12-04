@@ -70,6 +70,7 @@ const appShortcutClass =
   "relative shrink-0 rounded-sm focus-visible:ring-2 focus-visible:ring-blue-400 hover:bg-white/10 active:bg-blue-400/25 motion-safe:transition-transform motion-safe:hover:scale-110 motion-safe:active:scale-90";
 
 export default function WorkspacePage() {
+  const [currentSessionId, setCurrentSessionId] = useState<string>(() => `session_${Date.now()}`);
   const [approvalMode, setApprovalMode] = useState<"standard" | "read-only">("standard");
   const {
     messages,
@@ -84,7 +85,7 @@ export default function WorkspacePage() {
     loadMessages,
     reviewFileChange,
     dismissRecovery,
-  } = useAgentChat(approvalMode);
+  } = useAgentChat(approvalMode, currentSessionId);
 
   interface ChatSession {
     id: string;
@@ -94,7 +95,6 @@ export default function WorkspacePage() {
   }
 
   const [sessions, setSessions] = useState<ChatSession[]>([]);
-  const [currentSessionId, setCurrentSessionId] = useState<string>(() => `session_${Date.now()}`);
 
   const [videoReviewOpen, setVideoReviewOpen] = useState(false);
   const [inputPrompt, setInputPrompt] = useState<string>("");
