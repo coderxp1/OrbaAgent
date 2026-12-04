@@ -13,3 +13,31 @@ Use a dedicated Ubuntu 24.04 LTS x86-64 VM with 4 vCPU, 8 GiB RAM and at least 1
 7. For the private pilot, set ORBA_PROJECT_WORKER_ENABLED=true, ORBA_PROJECT_WORKER_ORIGIN, ORBA_PROJECT_WORKER_KEY_FILE, ORBA_PROJECT_WORKER_TENANT and ORBA_PROJECT_WORKER_USER on staging. Confirm another user cannot discover or call the tool and that the execution approval policy is active. Roll back by unsetting the switch and stopping the worker. Preserve workspace and replay state for investigation.
 
 The command transport treats an ambiguous response as an unknown outcome. Review the project before retrying an operation that can change state. Dependency egress, sandbox-root package installation and OCI builds require separate qualification before enablement.
+
+## KVM qualification deployment
+
+Install QEMU, cloud-image-utils and genisoimage on the dedicated host. Use the
+verified Ubuntu 24.04 image as a read-only backing image and create a 16 GiB
+qcow2 overlay for the pilot. Preserve the overlay when restarting or replacing
+the guest process. The host unit expects the overlay and read-only NoCloud and
+provisioning ISOs under /var/lib/orba-worker/pilot.
+
+Install the worker runtime, Node 24, Python, Bubblewrap, gzip and the guest
+units inside the guest. Keep the executable used by project commands under
+/usr, since /opt is outside the command sandbox. Install orba-bwrap under
+/etc/apparmor.d in the guest and load it with apparmor_parser. The rule applies
+to the Bubblewrap executable and leaves the guest-wide user namespace policy
+enabled. Bubblewrap drops capabilities and prevents nested user namespaces
+before it invokes the project command. The command receives no proc mount.
+
+Provision signing material separately through protected storage. Keep it
+outside the workspace and mount it with systemd LoadCredential. Never commit
+provisioning ISOs containing secrets. Start the bridge inside the guest and
+use the host's vsock connection to CID 94, port 9466, for qualification. Keep
+the worker HTTP service on guest loopback.
+
+Before replacing the guest configuration, stop the pilot unit and retain its
+disk and previous seed. Restore those inputs and restart the previous unit
+for rollback. This single guest is an owner qualification target. A production
+supervisor still needs per-project guest allocation and an authenticated
+orchestrator transport.
