@@ -557,8 +557,8 @@ export default function WorkspacePage() {
           LEFT SIDEBAR (Matching media_1791118043558.png)
       ========================================================================= */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 w-72 bg-[#141414] border-r border-[#242424] flex flex-col justify-between h-full p-3.5 transition-transform duration-300 md:static md:w-64 md:translate-x-0 ${
-          isMobileSidebarOpen ? "translate-x-0 shadow-2xl" : "-translate-x-full md:translate-x-0"
+        className={`orba-chat-drawer fixed inset-y-0 left-0 z-50 w-72 bg-[#141414] border-r border-[#242424] flex flex-col justify-between h-full p-3.5 transition-transform duration-300 md:static md:w-64 md:translate-x-0 ${
+          isMobileSidebarOpen ? "translate-x-0 shadow-2xl" : "invisible -translate-x-full md:visible md:translate-x-0"
         }`}
       >
         <div className="flex flex-col gap-4 overflow-y-auto pr-1">
@@ -820,7 +820,7 @@ export default function WorkspacePage() {
       {/* =========================================================================
           MAIN WORKSPACE VIEW (Matching media_1791118043558.png)
       ========================================================================= */}
-      <main className="flex-1 flex flex-col h-full overflow-hidden relative bg-[#131313] min-w-0">
+      <main className="orba-chat-main flex-1 flex flex-col h-full overflow-hidden relative bg-[#131313] min-w-0">
         {/* Mobile Header Bar */}
         <div className="flex md:hidden items-center justify-between px-3.5 py-2.5 bg-[#141414] border-b border-[#242424] shrink-0">
           <button
@@ -870,7 +870,7 @@ export default function WorkspacePage() {
               </h1>
 
               {/* Center Input Card (Matching Mockup) */}
-              <div className="w-full rounded-2xl bg-[#1e1e1e] border border-[#2e2e2e] shadow-xl text-left mb-6">
+              <div className="orba-chat-card w-full rounded-2xl bg-[#1e1e1e] border border-[#2e2e2e] shadow-xl text-left mb-6">
                 <div className="p-4 flex flex-col gap-3">
                   {/* Attached Files Visual Previews */}
                   {renderAttachmentPreviews()}
@@ -956,7 +956,7 @@ export default function WorkspacePage() {
                 {showAppsBar && (
                   <div className="bg-[#181818] border-t border-[#292929] px-4 py-2.5 flex items-center justify-between text-xs rounded-b-2xl">
                     {approvalPicker}
-                    <div className="hidden min-w-0 items-center gap-2.5 overflow-x-auto no-scrollbar touch-pan-x py-0.5 sm:flex">
+                    <div className="orba-chat-connector-strip hidden min-w-0 items-center gap-2.5 overflow-x-auto no-scrollbar touch-pan-x py-0.5 sm:flex">
                       <button
                         onClick={() => openAppConnection("slack")}
                         type="button"

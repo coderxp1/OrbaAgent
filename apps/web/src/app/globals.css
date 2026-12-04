@@ -71,3 +71,32 @@ html {
     overscroll-behavior: none;
   }
 }
+
+@media (width < 768px) {
+  .orba-chat-shell {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    overflow: clip;
+  }
+
+  .orba-chat-main,
+  .orba-chat-card,
+  .orba-chat-scroll {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
+  .orba-chat-drawer {
+    max-inline-size: 100%;
+  }
+
+  .orba-chat-connector-strip {
+    display: none;
+  }
+
+  html:has(.orba-chat-shell)::-webkit-scrollbar,
+  body:has(.orba-chat-shell)::-webkit-scrollbar {
+    display: none;
+  }
+}
