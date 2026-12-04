@@ -1,5 +1,7 @@
 import { billingEnabled } from "@/lib/billing/access";
-import { stripe, subscriptionPrices } from "@/lib/billing/stripe";
+import { stripe } from "@/lib/billing/stripe";
+import { subscriptionPrices } from "@/lib/billing/prices";
+import { subscriptionAccess } from "@/lib/billing/subscription-access";
 import { supabaseAdminClient } from "@/lib/supabase/server";
 
 export async function POST(request: Request) {
@@ -17,6 +19,9 @@ export async function POST(request: Request) {
   if (
     ![
       "checkout.session.completed",
+      "checkout.session.async_payment_succeeded",
+      "customer.subscription.paused",
+      "customer.subscription.resumed",
       "customer.subscription.created",
       "customer.subscription.updated",
       "customer.subscription.deleted",
@@ -29,28 +34,26 @@ export async function POST(request: Request) {
   const customer = typeof object.customer === "string" ? object.customer : object.customer?.id;
   if (!customer) return new Response(null, { status: 204 });
   try {
-    const accepted = Object.values(subscriptionPrices()).filter(Boolean);
-    let lastPaidPeriod = 0;
+    if (event.livemode !== (process.env.ORBA_STRIPE_LIVEMODE === "true"))
+      return new Response(null, { status: 400 });
+    const prices = subscriptionPrices();
+    if (!prices.length) return new Response(null, { status: 503 });
+    const admin = supabaseAdminClient();
+    const { data: account, error: accountError } = await admin.from("orba_account_access")
+      .select("stripe_revision").eq("stripe_customer_id", customer).maybeSingle();
+    if (accountError) throw accountError;
+    if (!account) return new Response(null, { status: 204 });
+    const subscriptions = [];
     for await (const subscription of payment.subscriptions.list({
-      customer,
-      status: "active",
-      expand: ["data.latest_invoice"],
-    })) {
-      const invoice = subscription.latest_invoice;
-      if (typeof invoice !== "object" || invoice?.status !== "paid") continue;
-      for (const item of subscription.items.data) {
-        if (accepted.includes(item.price.id))
-          lastPaidPeriod = Math.max(lastPaidPeriod, item.current_period_end);
-      }
-    }
-    const { error } = await supabaseAdminClient()
-      .from("orba_account_access")
-      .update({
-        paid_until: lastPaidPeriod ? new Date(lastPaidPeriod * 1000).toISOString() : null,
-        stripe_event_at: event.created,
-      })
-      .eq("stripe_customer_id", customer)
-      .lte("stripe_event_at", event.created);
+      customer, status: "all", expand: ["data.latest_invoice"],
+    })) subscriptions.push(subscription);
+    const grant = subscriptionAccess(subscriptions, prices, customer);
+    const end = grant ? new Date(grant.end * 1000).toISOString() : null;
+    const { error } = await admin.rpc("orba_reconcile_subscription", {
+      p_event: event.id, p_customer: customer, p_revision: account.stripe_revision,
+      p_plan: grant?.plan ?? null, p_subscription: grant?.subscriptionId ?? null,
+      p_trial: grant?.trial ? end : null, p_paid: grant && !grant.trial ? end : null,
+    });
     if (error) throw error;
     return new Response(null, { status: 204 });
   } catch {

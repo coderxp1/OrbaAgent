@@ -140,9 +140,9 @@ export async function resolveRequestIdentity(
     try {
       const access = await accountAccess(resolved.identity.userId);
       resolved.identity.billingAccess = access.allowed ? "allowed" : "expired";
-      if (access.allowed && resolved.identity.entitlements?.plan === "free")
+      if (access.allowed && access.plan === "pro" && resolved.identity.entitlements?.plan === "free")
         resolved.identity.entitlements = entitlementsForPlan("pro", {
-          source: access.state === "paid" ? "billing" : "default",
+          source: "billing",
           expiresAt: access.expiresAt,
         });
     } catch {

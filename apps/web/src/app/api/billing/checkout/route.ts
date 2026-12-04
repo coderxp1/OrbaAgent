@@ -1,20 +1,22 @@
 import { absoluteUrl, rejectUntrustedOrigin } from "@/lib/auth/flows";
 import { accountAccess, billingEnabled } from "@/lib/billing/access";
-import { stripe, subscriptionPrices } from "@/lib/billing/stripe";
+import { checkoutPrice, subscriptionPrices } from "@/lib/billing/prices";
+import { stripe } from "@/lib/billing/stripe";
 import { currentAccount } from "@/lib/supabase/identity";
 import { nextCookieJar, supabaseAdminClient } from "@/lib/supabase/server";
 
 export async function POST(request: Request) {
   const denied = rejectUntrustedOrigin(request);
   if (denied) return denied;
-  if (!billingEnabled()) return new Response(null, { status: 503 });
+  if (!billingEnabled() || process.env.ORBA_CHECKOUT_ENABLED !== "true") return new Response(null, { status: 503 });
   try {
     const account = await currentAccount(await nextCookieJar());
     if (!account?.emailVerified) return new Response(null, { status: 401 });
-    const { interval } = await request.json();
-    if (interval !== "monthly" && interval !== "yearly") return new Response(null, { status: 400 });
-    const price = subscriptionPrices()[interval as "monthly" | "yearly"];
-    if (!price) return new Response(null, { status: 503 });
+    const prices = subscriptionPrices();
+    if (!prices.length) return new Response(null, { status: 503 });
+    const selection = checkoutPrice(prices, await request.json().catch(() => null));
+    if (!selection) return new Response(null, { status: 400 });
+    const price = selection.id;
     const payment = stripe();
     const access = await accountAccess(account.id);
     const admin = supabaseAdminClient();
@@ -49,9 +51,11 @@ export async function POST(request: Request) {
           .eq("user_id", account.id);
         if (saved.error) throw saved.error;
       }
-      const subscriptions = await payment.subscriptions.list({ customer, limit: 100 });
+      const subscriptions = [];
+      for await (const subscription of payment.subscriptions.list({ customer, status: "all", limit: 100 }))
+        subscriptions.push(subscription);
       if (
-        subscriptions.data.some((s) =>
+        subscriptions.some((s) =>
           ["active", "past_due", "unpaid", "incomplete", "trialing", "paused"].includes(s.status),
         )
       )
@@ -61,7 +65,7 @@ export async function POST(request: Request) {
         );
       const open = await payment.checkout.sessions.list({ customer, status: "open", limit: 1 });
       if (open.data.length) {
-        if (open.data[0].metadata?.orba_interval !== interval)
+        if (open.data[0].metadata?.orba_price !== price)
           return Response.json(
             { error: "You have a checkout open for another billing interval." },
             { status: 409 },
@@ -74,13 +78,21 @@ export async function POST(request: Request) {
       const session = await payment.checkout.sessions.create(
         {
           mode: "subscription",
-          metadata: { orba_interval: interval },
+          client_reference_id: account.id,
+          metadata: { orba_price: price },
+          subscription_data: { metadata: { orba_user_id: account.id }, ...(!subscriptions.some((subscription) =>
+            subscription.items.data.some((item) => prices.some((entry) => entry.id === item.price.id)),
+          ) ? { trial_period_days: 7 } : {}) },
+          payment_method_collection: "always",
+          automatic_tax: { enabled: process.env.ORBA_STRIPE_TAX_ENABLED === "true" },
+          billing_address_collection: "required",
+          customer_update: { address: "auto" },
           customer,
           line_items: [{ price, quantity: 1 }],
           success_url: absoluteUrl("/api/billing/return"),
           cancel_url: absoluteUrl("/api/billing/return"),
         },
-        { idempotencyKey: `orba-checkout-${account.id}-${Math.floor(Date.now() / 3600000)}` },
+        { idempotencyKey: `orba-checkout-${account.id}-${price}-${Math.floor(Date.now() / 3600000)}` },
       );
       if (!session.url) return new Response(null, { status: 503 });
       return Response.json({ url: session.url }, { headers: { "Cache-Control": "no-store" } });

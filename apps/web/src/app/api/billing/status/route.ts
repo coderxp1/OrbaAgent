@@ -10,8 +10,8 @@ export async function GET() {
       return Response.json({ code: "UNAUTHENTICATED" }, { status: 401, headers });
     if (!billingEnabled())
       return Response.json({ allowed: false, state: "unavailable" }, { status: 503, headers });
-    const { allowed, state, expiresAt } = await accountAccess(account.id);
-    return Response.json({ allowed, state, expiresAt }, { headers });
+    const { allowed, state, expiresAt, plan } = await accountAccess(account.id);
+    return Response.json({ allowed, state, expiresAt, plan }, { headers });
   } catch {
     return Response.json({ code: "BILLING_UNAVAILABLE" }, { status: 503, headers });
   }

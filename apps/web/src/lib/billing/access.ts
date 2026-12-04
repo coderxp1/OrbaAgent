@@ -21,12 +21,15 @@ export async function accountAccess(userId: string) {
   if (inserted.error) throw inserted.error;
   const { data, error } = await admin
     .from("orba_account_access")
-    .select("trial_started_at, stripe_customer_id, paid_until")
+    .select("trial_started_at, stripe_customer_id, paid_until, stripe_plan, stripe_trial_until")
     .eq("user_id", userId)
     .single();
   if (error || !data) throw error || new Error("Missing access record");
+  const legacy = resolveAccess(data.trial_started_at, data.paid_until);
+  const stripeTrial = data.stripe_trial_until && Date.parse(data.stripe_trial_until) > Date.now();
   return {
-    ...resolveAccess(data.trial_started_at, data.paid_until),
+    ...(stripeTrial ? { allowed: true, state: "trial", expiresAt: data.stripe_trial_until } : legacy),
+    plan: stripeTrial || legacy.state === "paid" ? data.stripe_plan ?? null : null,
     customer: data.stripe_customer_id as string | null,
   };
 }
