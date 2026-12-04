@@ -38,6 +38,7 @@ button,input{font:inherit;color:inherit}
 .menu-btn[aria-expanded=true] span::before{transform:translateY(5px) rotate(45deg)}
 .menu-btn[aria-expanded=true] span::after{transform:translateY(-5px) rotate(-45deg)}
 @media (max-width:820px){
+  .hdr a[href$=".exe"],.hdr a[href="/download"],.hdr a[href="/download.html"]{display:none}
   .menu-btn{display:flex}
   .nav,.hdr-cta{display:none}
   .hdr.open{background:var(--bg)}
