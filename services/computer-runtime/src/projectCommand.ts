@@ -1,8 +1,11 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { lstat, realpath } from "node:fs/promises";
 import { isAbsolute } from "node:path";
+import { promisify } from "node:util";
 import type { Writable } from "node:stream";
 import { projectNamespaceFilter } from "./projectSeccomp.js";
+
+const executeFile = promisify(execFile);
 
 /** Execute on a dedicated Linux worker. The scheduler supplies the trusted private workspace. */
 export async function runProjectCommand(
@@ -60,6 +63,24 @@ export async function runProjectCommand(
       child.once("error", reject);
       child.once("close", (code, exitSignal) => resolve({ code, signal: exitSignal }));
     });
+    if (exit.code === 0 && !interrupted) {
+      // sync -f uses syncfs, covering file contents and directory metadata.
+      try {
+        await executeFile("/usr/bin/sync", ["-f", "--", workspace], {
+          signal,
+          timeout: 5000,
+          killSignal: "SIGKILL",
+        });
+      } catch {
+        return {
+          code: null,
+          signal: null,
+          interrupted: signal?.aborted ? "cancelled" : interrupted,
+          stdout: stdout(),
+          stderr: { text: "Workspace synchronization failed; completion is unverified.", truncated: false },
+        };
+      }
+    }
     return { ...exit, interrupted, stdout: stdout(), stderr: stderr() };
   } finally {
     clearTimeout(timeout);
