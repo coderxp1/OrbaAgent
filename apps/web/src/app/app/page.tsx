@@ -542,7 +542,7 @@ export default function WorkspacePage() {
   };
 
   return (
-    <div className="relative flex h-screen w-screen bg-[#111111] text-[#ededed] font-sans antialiased overflow-hidden select-none">
+    <div className="fixed inset-0 flex min-h-0 min-w-0 w-full max-w-full bg-[#111111] text-[#ededed] font-sans antialiased overflow-hidden select-none">
       {/* Mobile Sidebar Overlay Backdrop */}
       {isMobileSidebarOpen && (
         <button
@@ -850,7 +850,7 @@ export default function WorkspacePage() {
         </div>
 
         {/* Messages Feed or Center Hero */}
-        <div ref={scrollRef} onScroll={handleScroll} className="flex-1 min-w-0 overflow-x-hidden overflow-y-auto p-3 sm:p-8">
+        <div ref={scrollRef} onScroll={handleScroll} className="flex-1 overflow-y-auto p-3 sm:p-8 min-h-0 min-w-0 overflow-x-clip overscroll-y-contain [touch-action:pan-y_pinch-zoom]">
           {messages.length === 0 ? (
             <div className="flex flex-col items-center justify-center min-h-[75vh] max-w-2xl mx-auto text-center px-4">
               {/* Mascot Logo (Exact brand mascot circle) */}
