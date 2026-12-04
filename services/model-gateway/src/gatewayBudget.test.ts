@@ -105,3 +105,31 @@ it("keeps the reservation after consumer cancellation and blocks spending on reo
     db.close();
   }
 });
+
+it("reserves again before fallback and never dispatches when the failed attempt consumed the ceiling", async () => {
+  const file = configureBudget();
+  const streamChat = vi.fn(async function* (input: ChatCompletionRequest) {
+    yield { type: "error" as const, traceId: input.trace.traceId,
+      error: { code: "provider_unavailable", message: "Provider unavailable", retryable: true } };
+  });
+  const router = new IntelligenceRouter();
+  vi.spyOn(router, "selectRouting").mockReturnValue({
+    primaryModel: { ...model, contextWindow: 2 },
+    fallbackChain: [{ ...getModelSpec("mistralai/Mistral-Small-24B-Instruct"), contextWindow: 2 }],
+    reason: "fixture", complexity: "general",
+  });
+  const gateway = new ModelGateway({ ionos: { providerId: "ionos", streamChat, chat: vi.fn() } }, router);
+  await gateway.chat(request);
+  expect(streamChat).toHaveBeenCalledTimes(1);
+  expect(gateway.auditLogs.at(-1)?.providerAttempts).toEqual([
+    expect.objectContaining({ model: "openai/gpt-oss-120b", status: "error" }),
+    expect.objectContaining({ model: "mistralai/Mistral-Small-24B-Instruct", status: "error", errorMessage: "Inference budget exhausted" }),
+  ]);
+  const db = new DatabaseSync(file);
+  try {
+    expect(db.prepare("SELECT charged, prompt, completion FROM inference_usage").all())
+      .toEqual([{ charged: 680, prompt: null, completion: null }]);
+  } finally {
+    db.close();
+  }
+});
