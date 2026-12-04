@@ -7,6 +7,17 @@ import { useEffect, useState } from "react";
 function describe(call: ToolCall, result?: ToolExecutionResult) {
   const args = call.arguments;
   const action = args.action;
+  if (call.name === "project_run_command") {
+    const argv = Array.isArray(args.argv) ? args.argv : [];
+    const command = argv[0];
+    const operation = argv[1] === "run" ? argv[2] : argv[1];
+    if (command === "npm" || command === "pnpm" || command === "yarn") {
+      if (operation === "test") return "Test the project";
+      if (operation === "build") return "Build the project";
+      if (operation === "install" || operation === "ci") return "Install project dependencies";
+    }
+    return "Run an isolated project command";
+  }
   if (call.name === "github_acceptance_write") {
     if (action === "branch") {
       const branch = typeof args.branch === "string" && /^acceptance-[a-z0-9-]{1,48}$/.test(args.branch) ? args.branch : "";
@@ -16,6 +27,8 @@ function describe(call: ToolCall, result?: ToolExecutionResult) {
     return result?.success ? "Committed a file to GitHub" : "Commit a file to GitHub";
   }
   const labels: Record<string, [string, string]> = {
+    artifact_read: ["Read a project artifact", "Read a project artifact"],
+    media_image_generate: ["Generate an image", "Generated an image"],
     artifact_list: ["Check workspace artifacts", "Checked workspace artifacts"],
     capabilities_inspect: ["Inspect available capabilities", "Inspected available capabilities"],
     github_acceptance_read: ["Inspect GitHub repository", "Inspected GitHub repository"],
@@ -44,6 +57,8 @@ export function ToolActivity({ calls, results = [], pending, timestamp }: {
     return () => clearInterval(timer);
   }, [pending]);
 
+  if (!pending && calls.length === 0) return null;
+
   const byId = new Map(results.map((result) => [result.toolCallId, result]));
   const started = timestamp ? new Date(timestamp).getTime() : NaN;
   return (
@@ -67,7 +82,7 @@ export function ToolActivity({ calls, results = [], pending, timestamp }: {
                 </summary>
                 <div className="ml-2 mt-1 min-w-0 border-l border-zinc-700 pl-3 text-xs text-zinc-400">
                   <p className="break-all">{call.name}{typeof result?.executionTimeMs === "number" ? ` · ${result.executionTimeMs} ms` : ""}</p>
-                  {result && <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded bg-zinc-900/60 p-2 text-zinc-300">{result.error || result.output || "No output"}</pre>}
+                  {result && <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded bg-zinc-900/60 p-2 text-zinc-300">{result.error || (typeof result.output === "string" ? result.output : JSON.stringify(result.output)) || "No output"}</pre>}
                 </div>
               </details>
             </li>

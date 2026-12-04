@@ -258,7 +258,7 @@ export function MessageItem({
           );
         })}
 
-        {activityCalls.length > 0 && (
+        {(pending || activityCalls.length > 0) && (
           <ToolActivity calls={activityCalls} results={message.toolResults}
             pending={Boolean(pending)} timestamp={message.timestamp} />
         )}
