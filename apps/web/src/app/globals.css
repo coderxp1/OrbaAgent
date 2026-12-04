@@ -37,3 +37,32 @@
 html {
   scroll-behavior: smooth;
 }
+
+@media (width < 768px) {
+  html:has(.orba-chat-shell),
+  body:has(.orba-chat-shell) {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  .orba-chat-shell {
+    inline-size: auto;
+    max-inline-size: 100%;
+    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  }
+
+  .orba-chat-shell,
+  .orba-chat-shell * {
+    scrollbar-width: none;
+  }
+
+  .orba-chat-shell::-webkit-scrollbar,
+  .orba-chat-shell *::-webkit-scrollbar {
+    display: none;
+  }
+
+  .orba-chat-scroll {
+    overflow-x: hidden;
+    overscroll-behavior: none;
+  }
+}

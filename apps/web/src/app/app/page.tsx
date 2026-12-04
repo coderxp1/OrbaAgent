@@ -542,7 +542,7 @@ export default function WorkspacePage() {
   };
 
   return (
-    <div className="fixed inset-0 flex min-h-0 min-w-0 w-full max-w-full bg-[#111111] text-[#ededed] font-sans antialiased overflow-hidden select-none">
+    <div className="orba-chat-shell fixed inset-0 flex min-h-0 min-w-0 w-full max-w-full bg-[#111111] text-[#ededed] font-sans antialiased overflow-hidden select-none">
       {/* Mobile Sidebar Overlay Backdrop */}
       {isMobileSidebarOpen && (
         <button
@@ -850,7 +850,7 @@ export default function WorkspacePage() {
         </div>
 
         {/* Messages Feed or Center Hero */}
-        <div ref={scrollRef} onScroll={handleScroll} className="flex-1 overflow-y-auto p-3 sm:p-8 min-h-0 min-w-0 overflow-x-clip overscroll-y-contain [touch-action:pan-y_pinch-zoom]">
+        <div ref={scrollRef} onScroll={handleScroll} className="orba-chat-scroll flex-1 overflow-y-auto p-3 sm:p-8 min-h-0 min-w-0 overflow-x-clip overscroll-y-contain [touch-action:pan-y_pinch-zoom]">
           {messages.length === 0 ? (
             <div className="flex flex-col items-center justify-center min-h-[75vh] max-w-2xl mx-auto text-center px-4">
               {/* Mascot Logo (Exact brand mascot circle) */}
@@ -956,7 +956,7 @@ export default function WorkspacePage() {
                 {showAppsBar && (
                   <div className="bg-[#181818] border-t border-[#292929] px-4 py-2.5 flex items-center justify-between text-xs rounded-b-2xl">
                     {approvalPicker}
-                    <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar touch-pan-x py-0.5">
+                    <div className="hidden min-w-0 items-center gap-2.5 overflow-x-auto no-scrollbar touch-pan-x py-0.5 sm:flex">
                       <button
                         onClick={() => openAppConnection("slack")}
                         type="button"
@@ -1293,7 +1293,7 @@ export default function WorkspacePage() {
 
                 {/* Sub-bar in chat view */}
                 {showAppsBar && (
-                  <div className="bg-[#181818] border-t border-[#292929] px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="bg-[#181818] border-t border-[#292929] px-3.5 py-2 hidden flex-wrap items-center justify-between gap-2 text-xs sm:flex">
                     <span className="text-zinc-500 text-[11px]">Apps &amp; Connectors</span>
                     <div className="flex items-center gap-2">
                       <button
