@@ -33,7 +33,7 @@ import {
 } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
 import { FileChangesReview } from "./FileChangesReview";
-import { TerminalSession } from "./TerminalSession";
+import { ToolActivity } from "./ToolActivity";
 
 interface MessageItemProps {
   message: ChatMessage;
@@ -86,7 +86,7 @@ export function MessageItem({
     }
   };
 
-  const terminalToolCalls = (message.toolCalls || []).filter(
+  const activityCalls = (message.toolCalls || []).filter(
     (c) => c.name !== "media_image_generate" && c.name !== "media_video_generate",
   );
   const mediaToolCalls = (message.toolCalls || []).filter(
@@ -248,13 +248,9 @@ export function MessageItem({
           );
         })}
 
-        {/* Legitimate Terminal Session (Only for actual shell / git / coding operations - hidden during media generation) */}
-        {terminalToolCalls.length > 0 && mediaToolCalls.length === 0 && (
-          <TerminalSession
-            toolCalls={terminalToolCalls}
-            toolResults={message.toolResults}
-            isLive={false}
-          />
+        {activityCalls.length > 0 && (
+          <ToolActivity calls={activityCalls} results={message.toolResults}
+            pending={Boolean(pending)} timestamp={message.timestamp} />
         )}
 
         {/* Agent File Changes Review Panel */}
