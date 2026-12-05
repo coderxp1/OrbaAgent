@@ -6,6 +6,7 @@ import { connectedAppTool } from "@/lib/managed-apps";
 import { chatPluginGrants, parsePluginIds, selectChatPluginGrants } from "@/lib/chat-plugins";
 import { externalMcpJobTool } from "@/lib/mcp-hub/jobs";
 import { acceptanceGitHubTools } from "@/lib/github-acceptance-tools";
+import { managedProjectTools, projectConversationExists } from "@/lib/managed-project-task";
 import { projectWorkerTool } from "@/lib/project-worker-tool";
 import { privateWorkspaceTools } from "@/lib/private-workspace";
 import { getMediaJobStore } from "@/lib/media-jobs/store";
@@ -15,7 +16,7 @@ import {
   persistVerifiedImageOutcome,
 } from "@/lib/projects/image-journal";
 import { ToolRegistry } from "@orbaagent/agent-runtime";
-import { AgentOrchestrator, routeUserIntent } from "@orbaagent/orchestrator";
+import { AgentOrchestrator, projectTaskIntent, routeUserIntent } from "@orbaagent/orchestrator";
 import type { ChatCompletionRequest, NormalizedEvent } from "@orbaagent/shared";
 
 // Mutable tool discovery state is request-scoped, not shared across callers.
@@ -108,7 +109,13 @@ export async function POST(request: Request) {
       : undefined;
     const connectionTools = [...hubTools, ...privateWorkspaceTools(identity), ...acceptanceGitHubTools(identity)];
     const isolatedCommand = projectWorkerTool(identity, agentRunId, body.trace?.conversationId, request.signal);
-    if (isolatedCommand) connectionTools.push(isolatedCommand);
+    const conversation = body.trace?.conversationId;
+    const projectIntent = projectTaskIntent(body.messages, projectConversationExists(identity, conversation));
+    const projectTask = projectIntent === "execute" && (!isolatedCommand || readOnly) ? "unavailable" : projectIntent;
+    const projectTools = projectTask === "execute" && isolatedCommand && typeof conversation === "string"
+      ? managedProjectTools(isolatedCommand, identity, conversation, agentRunId, request.signal) : [];
+    if (projectTools.length) connectionTools.push(...projectTools);
+    else if (isolatedCommand && !projectTask) connectionTools.push(isolatedCommand);
     if (appTool) connectionTools.push(appTool);
     if (backgroundMcpTool) connectionTools.push(backgroundMcpTool);
     const registry = new ToolRegistry({
@@ -126,7 +133,7 @@ export async function POST(request: Request) {
       ],
     });
     for (const tool of connectionTools) registry.registerTool(tool);
-    const orchestrator = new AgentOrchestrator({ registry, readOnly, scopedToolNames: connectionTools.map(tool => tool.definition.name) });
+    const orchestrator = new AgentOrchestrator({ registry, readOnly, projectTask, scopedToolNames: (projectTask === "execute" ? projectTools : connectionTools).map(tool => tool.definition.name) });
     const hydratedMessages = [...body.messages];
     const lastUserIdx = hydratedMessages.map((m) => m.role).lastIndexOf("user");
 

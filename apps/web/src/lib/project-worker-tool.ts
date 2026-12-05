@@ -140,6 +140,7 @@ export function projectWorkerTool(
           ...base,
           success,
           output: JSON.stringify(result),
+          metadata: { dispatchId: requestId },
           ...(success ? {} : { error: "Project command did not complete successfully." }),
         };
       } catch {

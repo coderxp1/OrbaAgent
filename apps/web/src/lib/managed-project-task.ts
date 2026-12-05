@@ -1,0 +1,65 @@
+import type {CallerIdentity} from "@orbaagent/shared";
+import type {ITool} from "@orbaagent/agent-runtime";
+import {artifactsForRun,openProjectWorkerDatabase,markManagedProjectRun} from "./project-worker-state";
+import {collectProjectSnapshot} from "./project-worker-snapshot";
+
+const writeScript = "const f=require('fs'),p=require('path');const [name,...chunks]=process.argv.slice(1);f.mkdirSync(p.dirname(name),{recursive:true});const tmp=name+'.orba-'+require('crypto').randomUUID();try{f.writeFileSync(tmp,Buffer.from(chunks.join(''),'base64'),{flag:'wx',mode:384});f.renameSync(tmp,name)}finally{f.rmSync(tmp,{force:true})}";
+const allowedPath = /^(?:[\w@.+() -]+\/)*[\w@.+() -]+$/;
+
+export function projectConversationExists(identity: CallerIdentity, conversation: unknown) {
+  const path = process.env.ORBA_PROJECT_WORKER_STATE_DB;
+  if (!path || !identity.authenticated || identity.userId !== process.env.ORBA_PROJECT_WORKER_USER ||
+      identity.tenantId !== process.env.ORBA_PROJECT_WORKER_TENANT || typeof conversation !== "string") return false;
+  const db = openProjectWorkerDatabase(path);
+  try {
+    return Boolean(db.prepare("SELECT 1 FROM worker_projects WHERE tenant=? AND owner=? AND conversation=?")
+      .get(identity.tenantId,identity.userId,conversation));
+  } finally {db.close();}
+}
+
+export function managedProjectTools(command:ITool, identity:CallerIdentity, conversation:string, run:string, signal:AbortSignal): ITool[] {
+  const dbPath = process.env.ORBA_PROJECT_WORKER_STATE_DB!;
+  markManagedProjectRun(dbPath,run);
+  const scope = {tenant:identity.tenantId,owner:identity.userId,conversation,run};
+  function tool(name:string, description:string, properties:Record<string,{type:string;description:string;items?:{type:string}}>,
+    execute:ITool["execute"]):ITool {
+    const parameters = {type:"object" as const,properties,required:Object.keys(properties),additionalProperties:false};
+    return {definition:{name,description,parameters},
+      metadata:{...command.metadata!,name,description,parameters},execute};
+  }
+  let validatedDispatch: string | undefined;
+  return [
+    command,
+    tool("project_write_file","Create or replace a UTF-8 project file inside the isolated workspace. Use a relative filename and write one file per tool call. Content limit is 16 KiB per file.",
+      {path:{type:"string",description:"Relative project filename, for example index.html."},
+       content:{type:"string",description:"Complete file contents."}},async(args,context)=>{
+        const output={name:"project_write_file",toolCallId:String(args._toolCallId??""),output:""};
+        if(typeof args.path!=="string"||args.path.length>200||!allowedPath.test(args.path)||
+          args.path.split("/").some(part=>part==="."||part===".."||part.startsWith(".git"))||
+          typeof args.content!=="string"||Buffer.byteLength(args.content)>16*1024)
+          return {...output,success:false,error:"Invalid project file path or file exceeds 16 KiB."};
+        const chunks=Buffer.from(args.content).toString("base64").match(/.{1,3500}/g)??[];
+        const result=await command.execute({...args,argv:["/usr/bin/orba-node","-e",writeScript,args.path,...chunks]},context);
+        return {...result,name:output.name};
+      }),
+    tool("project_validate","Run a project-specific validation command in the isolated workspace. Pass the executable and arguments separately. Use the actual framework build or a file and behavior check appropriate for the deliverable.",
+      {argv:{type:"array",items:{type:"string"},description:"Executable and arguments, as an array of strings."}},async(args,context)=>{
+        validatedDispatch = undefined;
+        const result = await command.execute(args,context);
+        if (result.success && typeof result.metadata?.dispatchId === "string") validatedDispatch=result.metadata.dispatchId;
+        return {...result,name:"project_validate"};
+      }),
+    tool("project_publish","Publish the current project after a successful validation command. For renderable projects produce a working index.html in the workspace or a built static output. Call this only after checking the actual files and correcting all failures.",
+      {},async(args,context)=>{
+        const output={name:"project_publish",toolCallId:String(args._toolCallId??""),output:""};
+        if(context.userId!==scope.owner||context.tenantId!==scope.tenant||context.agentRunId!==run)
+          return {...output,success:false,error:"Project task authorization mismatch."};
+        try {
+          const dispatch=artifactsForRun(dbPath,scope);
+          if(!dispatch || dispatch.id!==validatedDispatch) return {...output,success:false,error:"Run a successful validation command before publishing."};
+          const artifact=await collectProjectSnapshot(dbPath,{...scope,project:dispatch.project},dispatch.id,signal);
+          return {...output,success:true,output:JSON.stringify({project:dispatch.project,artifact:artifact.id,sha256:artifact.sha256})};
+        }catch{return {...output,success:false,error:"Project publication could not be verified."};}
+      })
+  ];
+}

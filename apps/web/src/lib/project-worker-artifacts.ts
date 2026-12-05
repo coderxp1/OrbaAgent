@@ -95,7 +95,7 @@ export function projectDelivery(path: string, tenant: string, owner: string, con
   const db = artifactDatabase(path);
   try {
     const row = db.prepare(`
-      SELECT p.id AS project, d.id AS dispatch, d.state, d.exit_code
+      SELECT p.id AS project, d.id AS dispatch, d.state, d.exit_code, EXISTS(SELECT 1 FROM worker_managed_runs m WHERE m.id=d.run) AS managed
       FROM worker_projects p LEFT JOIN worker_dispatches d ON d.project = p.id
       WHERE p.tenant = ? AND p.owner = ? AND p.conversation = ?
       ORDER BY d.created DESC, d.rowid DESC LIMIT 1
@@ -107,7 +107,7 @@ export function projectDelivery(path: string, tenant: string, owner: string, con
       ORDER BY d.created DESC, d.rowid DESC
     `).all(row.project);
     return {project: row.project, versions, publishable:
-      row.state === "completed" && row.exit_code === 0 && typeof row.dispatch === "string" &&
+      !row.managed && row.state === "completed" && row.exit_code === 0 && typeof row.dispatch === "string" &&
       !versions.some(v => v.dispatch === row.dispatch) ? row.dispatch : null};
   } finally { db.close(); }
 }

@@ -17,6 +17,7 @@ export function openProjectWorkerDatabase(path: string) {
         conversation TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL,
         UNIQUE (tenant, owner, conversation)
       );
+      CREATE TABLE IF NOT EXISTS worker_managed_runs (id TEXT PRIMARY KEY, created INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS worker_dispatches (
         id TEXT PRIMARY KEY, project TEXT NOT NULL REFERENCES worker_projects(id),
         run TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN
@@ -80,4 +81,25 @@ export function startProjectDispatch(path: string, scope: {
       db.close();
     }
   }
+}
+
+export function markManagedProjectRun(path: string, run: string) {
+  const db = openProjectWorkerDatabase(path);
+  try {
+    db.prepare("INSERT INTO worker_managed_runs (id, created) VALUES (?, ?)").run(run, Date.now());
+  } finally { db.close(); }
+}
+
+export function artifactsForRun(path: string, scope: {tenant:string;owner:string;conversation:string;run:string}) {
+  const db = openProjectWorkerDatabase(path);
+  try {
+    const latest = db.prepare(`
+      SELECT d.id, d.project, d.run, d.state, d.exit_code
+      FROM worker_projects p JOIN worker_dispatches d ON d.project=p.id
+      WHERE p.tenant=? AND p.owner=? AND p.conversation=?
+      ORDER BY d.created DESC, d.rowid DESC LIMIT 1
+    `).get(scope.tenant,scope.owner,scope.conversation);
+    if (latest?.run === scope.run && latest.state === "completed" && latest.exit_code === 0 &&
+      typeof latest.id === "string" && typeof latest.project === "string") return {id:latest.id,project:latest.project};
+  } finally { db.close(); }
 }

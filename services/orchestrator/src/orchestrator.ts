@@ -27,6 +27,7 @@ export interface AgentOrchestratorOptions {
   maxIterations?: number;
   workspacePath?: string;
   scopedToolNames?: readonly string[];
+  projectTask?: "clarify" | "execute" | "unavailable";
   autoApprove?: boolean;
   readOnly?: boolean;
 }
@@ -75,6 +76,7 @@ export class AgentOrchestrator {
   private readonly autoApprove: boolean;
   private readonly readOnly: boolean;
 
+  private readonly projectTask: AgentOrchestratorOptions["projectTask"];
   private readonly scopedToolNames: readonly string[];
 
   constructor(options?: AgentOrchestratorOptions) {
@@ -83,6 +85,7 @@ export class AgentOrchestrator {
     this.router = options?.router || new ToolRouter({ registry: this.registry });
     this.maxIterations = options?.maxIterations || 12;
     this.workspacePath = options?.workspacePath || process.env.ORBA_WORKSPACE_PATH || process.cwd();
+    this.projectTask = options?.projectTask;
     this.scopedToolNames = options?.scopedToolNames ?? [];
     this.readOnly = options?.readOnly ?? false;
     this.autoApprove = options?.autoApprove ?? false;
@@ -121,7 +124,15 @@ export class AgentOrchestrator {
     }
 
     // Natural-language intent routing: detect user intent and determine capability mode
-    const intentResult = routeUserIntent(rawRequest.messages, this.registry);
+    const managedProject = this.projectTask === "execute";
+    if (this.projectTask === "clarify" || this.projectTask === "unavailable") {
+      yield {type:"text_delta",traceId:trace.traceId,textDelta:this.projectTask === "clarify"
+        ? "What kind of business or audience is the site for? A name is enough if you want me to choose the other details."
+        : "Project execution is unavailable in this session. I couldn’t create or verify project files."};
+      return;
+    }
+    const intentResult = managedProject ? {intent:"software_engineering",confidence:1,toolsToActivate:[],systemGuidance:undefined,requiresLiveMedia:false,extractedParameters:undefined}
+      : routeUserIntent(rawRequest.messages, this.registry);
 
     const isConversational =
       intentResult.intent === "conversation" || intentResult.intent === "ambiguous";
@@ -162,10 +173,14 @@ export class AgentOrchestrator {
     // Request-scoped tools have already been filtered by authenticated identity.
     // Intent routing only narrows the built-in tools.
     if (!isMedia && intentResult.intent !== "ambiguous") this.registry.activateTools([...this.scopedToolNames]);
+    if (managedProject) {
+      this.registry.clearActiveTools();
+      this.registry.activateTools([...this.scopedToolNames]);
+    }
     let stoppedAfterFailedWrite = false;
     const evidence = new Map<string, { name: string; success: boolean }>();
     const latestUser = [...rawRequest.messages].reverse().find(({ role }) => role === "user");
-    const actionRequested = !isMedia && (isTechnical || /\b(create|write|read|modify|commit|deploy|verify|list|inspect|delete|run|execute|update|install|send)\b/i.test(
+    const actionRequested = managedProject || !isMedia && (isTechnical || /\b(create|write|read|modify|commit|deploy|verify|list|inspect|delete|run|execute|update|install|send)\b/i.test(
       typeof latestUser?.content === "string" ? latestUser.content : JSON.stringify(latestUser?.content ?? ""),
     ));
 
@@ -189,7 +204,7 @@ export class AgentOrchestrator {
     const memoryPrompt = memoryManager.generateMemoryPrompt(workspaceId, userId);
 
     const planManager = TaskPlanManager.getInstance();
-    const existingPlan = isTechnical ? planManager.getActivePlan(workspaceId) : null;
+    const existingPlan = isTechnical && !managedProject ? planManager.getActivePlan(workspaceId) : null;
     let planContext = "";
     if (existingPlan && existingPlan.status !== "completed") {
       const pendingSteps = existingPlan.steps.filter(
@@ -240,7 +255,10 @@ For project work, save source through authorized workspace tools. Summarize actu
     let systemContext = memoryPrompt ? `${capabilityPrompt}\n\n${memoryPrompt}` : capabilityPrompt;
     systemContext += `\n\n${conversationFirstBaseline}`;
 
-    if (isTechnical) {
+    if (managedProject) {
+      systemContext += `
+This is an executable project task. Treat the latest reply as part of the project when it supplies a name or requirements. Use project_write_file for complete source files and project_run_command to inspect or build in the existing workspace. The guest has no external network. For standalone websites use a self-contained HTML/CSS/JS implementation. Use project_validate to run a task-specific check, then project_publish. Make the first tool call immediately and keep all source inside files. Choose sensible defaults for optional details. Do not send a final answer before the artifact is published.`;
+    } else if (isTechnical) {
       systemContext += `${autonomousPolicy}${planContext}`;
     }
 
@@ -444,6 +462,11 @@ For project work, save source through authorized workspace tools. Summarize actu
 
       // Case 1: No tool calls were produced in this turn
       if (pendingToolCalls.length === 0) {
+        if (managedProject) {
+          if (iteration === this.maxIterations) break;
+          currentMessages.push({role:"user",content:"Continue the active project using the available project tools. Save real files, validate them, then publish the verified version."});
+          continue;
+        }
         const activePlan = isTechnical ? planManager.getActivePlan(workspaceId) : null;
         const planEval = activePlan ? planManager.evaluatePlanCompletion(activePlan.planId) : null;
 
@@ -758,7 +781,13 @@ For project work, save source through authorized workspace tools. Summarize actu
           content: result.output || result.error || (result.success ? "Success" : "Failed"),
         });
 
-        if (!result.success && riskTier !== "TIER_0_READ") {
+        if (managedProject && call.name === "project_publish" && result.success) {
+          isExplicitlyCompleted = true;
+          yield {type:"text_delta",traceId:trace.traceId,textDelta:"The project files were validated and published. Open Project workspace to preview the result or download the ZIP."};
+          break;
+        }
+        if (!result.success && riskTier !== "TIER_0_READ" &&
+            (!managedProject || result.error?.includes("outcome unavailable") || auditEvent?.approved === false)) {
           stoppedAfterFailedWrite = true;
           yield {
             type: "text_delta",
@@ -777,6 +806,10 @@ For project work, save source through authorized workspace tools. Summarize actu
       if (isExplicitlyCompleted) {
         break;
       }
+    }
+
+    if (managedProject && !isExplicitlyCompleted && !stoppedAfterFailedWrite) {
+      yield {type:"text_delta",traceId:trace.traceId,textDelta:"I couldn’t verify and publish this project version. Any previously published version is still available."};
     }
 
     // Capture and yield any filesystem changes made by this agent run
@@ -816,7 +849,7 @@ For project work, save source through authorized workspace tools. Summarize actu
       traceId: trace.traceId,
       activity: {
         step: stoppedAfterFailedWrite ? "Run stopped after tool failure" : isExplicitlyCompleted ? "Objective Completed" : "Response Finished",
-        status: stoppedAfterFailedWrite ? "failed" : "completed",
+        status: stoppedAfterFailedWrite || (managedProject && !isExplicitlyCompleted) ? "failed" : "completed",
         details: `Finished in ${iteration} iteration(s)`,
       },
     };
