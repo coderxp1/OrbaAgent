@@ -1,0 +1,50 @@
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { projectResultSignatureHeader } from "@orbaagent/shared/project-worker-protocol";
+import { dispatchProjectOverSsh } from "./project-worker-ssh";
+import { publishProjectSnapshot } from "./project-worker-artifacts";
+
+interface SnapshotScope {
+  tenant: string;
+  owner: string;
+  project: string;
+}
+
+export function verifySnapshot(key: Buffer, body: string, signature: string | null,
+  scope: SnapshotScope, dispatchId: string, requestId: string) {
+  const expected = createHmac("sha256", key).update("RESULT /v1/project-snapshot\n").update(body).digest();
+  if (!signature || !/^[a-f0-9]{64}$/.test(signature) ||
+      !timingSafeEqual(expected, Buffer.from(signature, "hex"))) throw new Error("Invalid snapshot signature");
+  const reply = JSON.parse(body);
+  if (reply.requestId !== requestId || reply.taskId !== scope.project || reply.tenantId !== scope.tenant ||
+      reply.dispatchId !== dispatchId || !Array.isArray(reply.files) || !reply.files.length || reply.files.length > 256)
+    throw new Error("Invalid snapshot scope or manifest");
+  const files = new Map<string, Uint8Array>();
+  let total = 0;
+  for (const file of reply.files) {
+    if (typeof file?.path !== "string" || typeof file.base64 !== "string" || files.has(file.path))
+      throw new Error("Invalid snapshot entry");
+    const bytes = Buffer.from(file.base64, "base64");
+    total += bytes.length;
+    if (total > 16 * 1024 * 1024 || bytes.toString("base64") !== file.base64 ||
+        createHash("sha256").update(bytes).digest("hex") !== file.sha256) throw new Error("Snapshot integrity check failed");
+    files.set(file.path, bytes);
+  }
+  return files;
+}
+
+export async function collectProjectSnapshot(db: string, scope: SnapshotScope, dispatchId: string, signal: AbortSignal) {
+  const config = process.env.ORBA_PROJECT_WORKER_SSH_CONFIG_FILE;
+  const keyPath = process.env.ORBA_PROJECT_WORKER_KEY_FILE;
+  if (!config || !keyPath) throw new Error("Private transfer unavailable");
+  const key = await readFile(keyPath);
+  if (key.length < 32) throw new Error("Invalid worker key");
+  const requestId = randomUUID();
+  const body = JSON.stringify({ tenantId: scope.tenant, taskId: scope.project, dispatchId, requestId,
+    expiresAt: Date.now() + 20000, argv: ["snapshot"] });
+  const auth = createHmac("sha256", key).update("POST /v1/project-snapshot\n").update(body).digest("hex");
+  const response = await dispatchProjectOverSsh(config, {body, headers: {authorization: "OrbaWorker " + auth}}, signal, "snapshot");
+  if (response.status !== 200) throw new Error("Snapshot unavailable for this dispatch");
+  const files = verifySnapshot(key, await response.text(), response.headers.get(projectResultSignatureHeader), scope, dispatchId, requestId);
+  return publishProjectSnapshot(db, scope, dispatchId, files);
+}

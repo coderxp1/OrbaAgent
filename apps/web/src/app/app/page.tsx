@@ -53,6 +53,8 @@ import {
   TeamsIcon,
 } from "../../components/AppIcons";
 import { VideoReviewDialog } from "@/components/VideoReview";
+import {ProjectImportDialog} from "../../components/ProjectImportDialog";
+import {ProjectWorkspace} from "../../components/ProjectWorkspace";
 import { type AttachedFile, AttachmentMenu } from "../../components/AttachmentMenu";
 import { ConnectionsModal } from "../../components/ConnectionsModal";
 import ConnectorDirectory from "../../components/ConnectorDirectory";
@@ -71,6 +73,7 @@ const appShortcutClass =
 
 export default function WorkspacePage() {
   const [currentSessionId, setCurrentSessionId] = useState<string>(() => `session_${Date.now()}`);
+  const [importOpen,setImportOpen] = useState(false);
   const [approvalMode, setApprovalMode] = useState<"standard" | "read-only">("standard");
   const {
     messages,
@@ -890,6 +893,7 @@ export default function WorkspacePage() {
                   <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 pt-1">
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
                       <AttachmentMenu
+                        onImportProject={()=>setImportOpen(true)}
                         onCreateVideo={() => setVideoReviewOpen(true)}
                         onAttachFiles={(files) => setAttachedFiles((prev) => [...prev, ...files])}
                         onInsertSnippet={(s) =>
@@ -1227,6 +1231,7 @@ export default function WorkspacePage() {
                   <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 pt-1">
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
                       <AttachmentMenu
+                        onImportProject={()=>setImportOpen(true)}
                         onCreateVideo={() => setVideoReviewOpen(true)}
                         onAttachFiles={(files) => setAttachedFiles((prev) => [...prev, ...files])}
                         onInsertSnippet={(s) =>
@@ -1355,6 +1360,8 @@ export default function WorkspacePage() {
           </div>
         )}
       </main>
+      {importOpen && <ProjectImportDialog key={currentSessionId} conversation={currentSessionId} close={()=>setImportOpen(false)}/>}
+      {messages.length > 0 && <ProjectWorkspace key={currentSessionId} conversation={currentSessionId} busy={isGenerating}/>}
 
       {/* =========================================================================
           CONNECTIONS SETTINGS MODAL

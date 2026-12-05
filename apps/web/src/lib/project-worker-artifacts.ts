@@ -67,6 +67,7 @@ export function publishProjectSnapshot(
       FROM worker_projects p JOIN worker_dispatches d ON d.project = p.id
       WHERE p.id = ? AND p.tenant = ? AND p.owner = ?
         AND d.id = ? AND d.state = 'completed' AND d.exit_code = 0
+        AND d.id = (SELECT latest.id FROM worker_dispatches latest WHERE latest.project=p.id ORDER BY latest.created DESC,latest.rowid DESC LIMIT 1)
     `).run(id, Date.now(), digest, bytes, scope.project, scope.tenant, scope.owner, dispatchId);
     if (result.changes !== 1) throw new Error("Project artifact publication denied");
     return { id, sha256: digest, size: bytes.length };
@@ -88,4 +89,25 @@ export function readProjectArchive(databasePath: string, scope: ProjectOwner, id
   } finally {
     db.close();
   }
+}
+
+export function projectDelivery(path: string, tenant: string, owner: string, conversation: string) {
+  const db = artifactDatabase(path);
+  try {
+    const row = db.prepare(`
+      SELECT p.id AS project, d.id AS dispatch, d.state, d.exit_code
+      FROM worker_projects p LEFT JOIN worker_dispatches d ON d.project = p.id
+      WHERE p.tenant = ? AND p.owner = ? AND p.conversation = ?
+      ORDER BY d.created DESC, d.rowid DESC LIMIT 1
+    `).get(tenant, owner, conversation);
+    if (typeof row?.project !== "string") return;
+    const versions = db.prepare(`
+      SELECT a.id, a.dispatch, a.sha256, a.created FROM worker_artifacts a
+      JOIN worker_dispatches d ON d.id = a.dispatch WHERE a.project = ?
+      ORDER BY d.created DESC, d.rowid DESC
+    `).all(row.project);
+    return {project: row.project, versions, publishable:
+      row.state === "completed" && row.exit_code === 0 && typeof row.dispatch === "string" &&
+      !versions.some(v => v.dispatch === row.dispatch) ? row.dispatch : null};
+  } finally { db.close(); }
 }

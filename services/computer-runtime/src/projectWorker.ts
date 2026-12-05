@@ -2,6 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
+import {receiveImport} from "./projectImport.js";
 import { readProjectSnapshot } from "./projectSnapshot.js";
 import { runProjectCommand } from "./projectCommand.js";
 
@@ -62,8 +63,9 @@ export function createProjectWorker(options: {
       if (!res.destroyed)
         res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(payload));
     };
+    const importing = req.url === "/v1/project-import";
     const snapshot = req.url === snapshotEndpoint;
-    if (req.method !== "POST" || (!snapshot && req.url !== endpoint)) {
+    if (req.method !== "POST" || (!importing && !snapshot && req.url !== endpoint)) {
       reply(404, { error: "unknown_endpoint" });
       return;
     }
@@ -79,15 +81,15 @@ export function createProjectWorker(options: {
       let size = 0;
       for await (const chunk of req as AsyncIterable<Buffer>) {
         size += chunk.length;
-        if (size > maxBody) {
+        if (size > (importing ? 1450000 : maxBody)) {
           req.destroy();
           return;
         }
         chunks.push(chunk);
       }
       const body = Buffer.concat(chunks);
-      const expected = snapshot
-        ? createHmac("sha256", options.key).update("POST " + snapshotEndpoint + "\n").update(body).digest()
+      const expected = snapshot || importing
+        ? createHmac("sha256", options.key).update("POST " + req.url + "\n").update(body).digest()
         : signature(options.key, body);
       if (!timingSafeEqual(Buffer.from(match[1], "hex"), expected)) {
         reply(401, { error: "unauthenticated" });
@@ -128,7 +130,10 @@ export function createProjectWorker(options: {
         abort.signal.throwIfAborted();
         const checkpoint = join(options.replayRoot, "latest-" + createHash("sha256").update(workspace).digest("hex"));
         let responseBody: string;
-        if (snapshot) {
+        if (importing) {
+          const result = await receiveImport(options.replayRoot,workspace,body,abort.signal);
+          responseBody = JSON.stringify({requestId:command.requestId,tenantId:command.tenantId,taskId:command.taskId,result});
+        } else if (snapshot) {
           if (await readFile(checkpoint, "utf8").catch(() => undefined) !== dispatchId) {
             reply(409, { error: "snapshot_dispatch_is_not_current" });
             return;
@@ -151,8 +156,8 @@ export function createProjectWorker(options: {
         }
         if (!res.destroyed) res.writeHead(200, {
           "content-type": "application/json",
-          [projectResultSignatureHeader]: (snapshot
-            ? createHmac("sha256", options.key).update("RESULT " + snapshotEndpoint + "\n").update(responseBody).digest()
+          [projectResultSignatureHeader]: (snapshot || importing
+            ? createHmac("sha256", options.key).update("RESULT " + req.url + "\n").update(responseBody).digest()
             : projectResultSignature(options.key, responseBody)).toString("hex"),
         }).end(responseBody);
       } finally {

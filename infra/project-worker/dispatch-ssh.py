@@ -20,13 +20,14 @@ class GuestConnection(http.client.HTTPConnection):
 
 def main():
     operation = os.environ.get("SSH_ORIGINAL_COMMAND", "")
-    if operation not in ("", "snapshot"):
+    if operation not in ("", "snapshot", "import"):
         raise ValueError("Invalid relay operation")
-    endpoint = "/v1/project-snapshot" if operation == "snapshot" else "/v1/project-command"
+    endpoint = "/v1/project-" + (operation or "command")
+    max_body = 1450000 if operation == "import" else MAX_BODY
     limit = 24 * 1024 * 1024 if operation == "snapshot" else MAX_REPLY
     signature = sys.stdin.buffer.readline(80).rstrip(b"\n")
-    body = sys.stdin.buffer.read(MAX_BODY + 1)
-    if not re.fullmatch(rb"[a-f0-9]{64}", signature) or not 0 < len(body) <= MAX_BODY:
+    body = sys.stdin.buffer.read(max_body + 1)
+    if not re.fullmatch(rb"[a-f0-9]{64}", signature) or not 0 < len(body) <= max_body:
         raise ValueError("Invalid relay request")
 
     guest = GuestConnection("orba-guest")

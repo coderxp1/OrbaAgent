@@ -46,6 +46,9 @@ export function startProjectDispatch(path: string, scope: {
     `).get(randomUUID(), scope.tenant, scope.owner, scope.conversation, now, now);
     if (typeof row?.id !== "string") throw new Error("Project resolution failed");
     project = row.id;
+    const imports = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='worker_imports'").get();
+    if (imports && db.prepare("SELECT 1 FROM worker_imports WHERE project=? AND state!='ready'").get(project))
+      throw new Error("Project import has not completed");
     db.prepare(`
       UPDATE worker_dispatches SET state='interrupted', updated=?
       WHERE project=? AND state IN ('queued','running') AND updated < ?
