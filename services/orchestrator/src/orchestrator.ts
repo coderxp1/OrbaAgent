@@ -1,3 +1,4 @@
+import { executionActivity } from "@orbaagent/shared";
 import * as path from "node:path";
 import {
   AgentMemoryManager,
@@ -381,8 +382,8 @@ This is an executable project task. Treat the latest reply as part of the projec
 
       for await (const event of this.gateway.streamChat(stepRequest)) {
         if (event.type === "tool_call_start" && event.toolCall) {
+          if (managedProject && !currentTools.some(tool => tool.name === event.toolCall?.name)) continue;
           pendingToolCalls.push(event.toolCall);
-          yield event;
         } else if (event.type === "text_delta" && event.textDelta) {
           stepText += event.textDelta;
           if (!actionRequested) yield event;
@@ -565,8 +566,10 @@ This is an executable project task. Treat the latest reply as part of the projec
 
       // Execute each tool call autonomously with permission and secret isolation
       for (const call of pendingToolCalls) {
-        if (managedProject && !currentTools.some(tool => tool.name === call.name)) continue;
         const toolMeta = this.registry.getToolMetadata(call.name);
+        yield {type:"tool_call_start", traceId:trace.traceId, toolCall:{
+          ...call, activity:executionActivity(call,toolMeta,this.existingProject),
+        }};
         const riskTier = toolMeta?.riskTier || "TIER_0_READ";
 
         yield {

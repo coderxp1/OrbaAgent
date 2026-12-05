@@ -1,70 +1,54 @@
 "use client";
 
-import type { ToolCall, ToolExecutionResult } from "@orbaagent/shared";
-import { Check, ChevronRight, Circle, CircleAlert, ClipboardList, FileCode, FolderOpen, Image, LoaderCircle, Terminal } from "lucide-react";
+import { executionActivity, type ToolCall, type ToolExecutionResult } from "@orbaagent/shared";
+import { BookOpen, Check, ChevronRight, Circle, CircleAlert, ClipboardList, Code2, Download, FilePlus2,
+  FileText, FolderOpen, Image, LoaderCircle, Monitor, Package, Palette, Plug, Search, Table2, Terminal,
+  TestTube2, Video, Wrench } from "lucide-react";
 import { useEffect, useState } from "react";
 
-const styles = {
-  folder: { icon: FolderOpen, color: "text-emerald-400" },
-  file: { icon: FileCode, color: "text-sky-400" },
-  command: { icon: Terminal, color: "text-amber-400" },
-  image: { icon: Image, color: "text-violet-400" },
-  plan: { icon: ClipboardList, color: "text-violet-400" },
-};
+type Activity = NonNullable<ToolCall["activity"]>;
+type Status = "Succeeded" | "Failed" | "Running" | "Interrupted" | "Planned";
 
-type Kind = keyof typeof styles;
-type Activity = [kind: Kind, label: string];
+const categories = {
+  planning: [ClipboardList, "text-violet-400", "Plan the task"],
+  read: [FileText, "text-sky-400", "Read project files"],
+  inspect: [FolderOpen, "text-emerald-400", "Inspect workspace"],
+  create: [FilePlus2, "text-sky-400", "Create project files"],
+  edit: [Code2, "text-blue-400", "Edit source files"],
+  design: [Palette, "text-violet-400", "Update interface styles"],
+  image: [Image, "text-pink-400", "Generate imagery"],
+  video: [Video, "text-pink-400", "Generate video"],
+  install: [Download, "text-amber-400", "Install dependencies"],
+  build: [Terminal, "text-amber-400", "Build the application"],
+  test: [TestTube2, "text-amber-400", "Validate the project"],
+  repair: [Wrench, "text-orange-400", "Correct errors"],
+  artifact: [Package, "text-cyan-400", "Publish project archive"],
+  preview: [Monitor, "text-cyan-400", "Prepare live preview"],
+  research: [Search, "text-teal-400", "Research information"],
+  document: [BookOpen, "text-sky-400", "Work on documents"],
+  data: [Table2, "text-teal-400", "Analyze data"],
+  connected: [Plug, "text-indigo-400", "Work with connected apps"],
+  operations: [Terminal, "text-amber-400", "Execution operations"],
+} satisfies Record<Activity["category"], [typeof Terminal, string, string]>;
 
-const activities: Record<string, Activity> = {
-  project_read_file: ["file", "Read project source file"],
-  project_write_file: ["file", "Write project source file"],
-  project_validate: ["command", "Validate the project"],
-  project_publish: ["file", "Publish verified project archive"],
-  artifact_list: ["folder", "Inspect workspace artifacts"],
-  artifact_read: ["file", "Read a project artifact"],
-  private_workspace_read_text: ["file", "Read a workspace file"],
-  private_workspace_create_text: ["file", "Create a workspace file"],
-  read_file: ["file", "Read a workspace file"],
-  write_file: ["file", "Write a workspace file"],
-  edit_file: ["file", "Edit a workspace file"],
-  list_directory: ["folder", "Inspect project directory"],
-  list_files: ["folder", "Inspect project files"],
-  task_plan: ["plan", "Record a task plan"],
-  media_image_generate: ["image", "Generate an image"],
-  media_video_generate: ["image", "Generate a video"],
-  capabilities_inspect: ["folder", "Inspect available capabilities"],
-  github_acceptance_read: ["folder", "Inspect GitHub repository"],
-  github_acceptance_write: ["file", "Update GitHub repository"],
-  read_connected_app: ["folder", "Read from a connected app"],
-  test_runner: ["command", "Run project tests"],
-  lint_typecheck: ["command", "Validate project source"],
-};
+const statusStyles = {
+  Succeeded: [Check,"text-emerald-400"], Failed: [CircleAlert,"text-red-400"],
+  Interrupted: [CircleAlert,"text-orange-400"], Running: [LoaderCircle,"text-sky-400 motion-safe:animate-spin"],
+  Planned: [Circle,"text-zinc-400"],
+} satisfies Record<Status,[typeof Check,string]>;
 
-function describe(call: ToolCall): Activity {
-  if (call.name !== "project_run_command")
-    return Object.hasOwn(activities, call.name) ? activities[call.name] : ["command", "Run a tool"];
+function operationStatus(result: ToolExecutionResult | undefined, pending: boolean): Status {
+  if (!result) return pending ? "Running" : "Interrupted";
+  const interrupted = result.metadata?.executionStatus === "interrupted" ||
+    /outcome unavailable|connection closed before receiving|stopped before a result/i.test(result.error ?? "");
+  return result.success ? "Succeeded" : interrupted ? "Interrupted" : "Failed";
+}
 
-  const argv = call.arguments.argv;
-  if (!Array.isArray(argv) || typeof argv[0] !== "string") return ["command", "Run a project command"];
-  const program = argv[0].split("/").pop();
-  const operation = argv[1] === "run" ? argv[2] : argv[1];
-  switch (program) {
-    case "ls": case "pwd": case "find": return ["folder", "Inspect project workspace"];
-    case "mkdir": return ["folder", "Create a project directory"];
-    case "cat": case "head": case "tail": return ["file", "Read project files"];
-    case "sha256sum": case "grep": case "test": return ["command", "Check project files"];
-    case "tar":
-      if (typeof argv[1] === "string" && /^-?[czvf]*c[czvf]*$/.test(argv[1]))
-        return ["file", "Package project files"];
-      return ["command", "Run an archive command"];
-    case "npm": case "pnpm": case "yarn":
-      if (operation === "test") return ["command", "Run project tests"];
-      if (operation === "build") return ["command", "Build the project"];
-      if (operation === "install" || operation === "ci") return ["command", "Install project dependencies"];
-      break;
-    case "orba-node": case "node": return ["command", "Run a Node.js script"];
-  }
-  return ["command", "Run a project command"];
+function StatusMark({status}:{status:Status}) {
+  const [Icon,color] = statusStyles[status];
+  return <span className={`inline-flex shrink-0 items-center gap-1 text-xs ${color}`}>
+    <Icon aria-hidden className="size-3.5"/>{status}
+  </span>;
 }
 
 export function ToolActivity({ calls, results = [], pending, timestamp }: {
@@ -81,42 +65,58 @@ export function ToolActivity({ calls, results = [], pending, timestamp }: {
   }, [pending]);
 
   if (!pending && calls.length === 0) return null;
-
-  const byId = new Map(results.map((result) => [result.toolCallId, result]));
+  const byId = new Map(results.map(result => [result.toolCallId, result]));
+  const groups = new Map<string,{ label: string; category: Activity["category"]; calls: ToolCall[] }>();
+  for (const call of calls) {
+    const {category,subject} = call.activity ?? executionActivity(call);
+    const key = category + "/" + (subject ?? "");
+    const current = groups.get(key);
+    if (current) current.calls.push(call);
+    else groups.set(key,{ category, label: subject === "website"
+      ? category === "create" ? "Create website files" : "Update website source"
+      : categories[category][2], calls:[call] });
+  }
   const started = timestamp ? new Date(timestamp).getTime() : NaN;
   return (
-    <section aria-label="Execution activity" className="my-3 min-w-0 max-w-full space-y-1">
-      {pending && <p className="mb-2 text-sm text-zinc-400">
-        {Number.isFinite(started) ? `Working for ${Math.max(0, Math.floor((now - started) / 1000))}s` : "Working"}
+    <section aria-label="Execution activity" className="my-3 min-w-0 max-w-full rounded-xl border border-zinc-800 bg-zinc-900/40 px-3 py-2.5">
+      {(pending || groups.size > 0) && <p className="mb-1.5 text-sm font-medium text-zinc-300">
+        {pending ? Number.isFinite(started) ? `Working · ${Math.max(0, Math.floor((now-started)/1000))}s` : "Working" : "Execution activity"}
       </p>}
-      <ol className="space-y-1">
-        {calls.map((call) => {
-          const result = byId.get(call.id);
-          const status = result ? (result.success ? "Succeeded" : "Failed") : pending ? "Running" : "No result recorded";
-          const [kind, label] = describe(call);
-          const { icon: ActivityIcon, color } = styles[kind];
-          const StatusIcon = result ? (result.success ? Check : CircleAlert) : pending ? LoaderCircle : Circle;
-          const statusColor = result ? (result.success ? "text-emerald-400" : "text-red-400") : "text-zinc-400";
-          return (
-            <li key={call.id}>
-              <details className="group min-w-0">
-                <summary className="flex min-w-0 cursor-pointer list-none items-center gap-2 rounded-md px-1 py-1.5 text-sm text-zinc-200 hover:bg-zinc-800/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-zinc-400 [&::-webkit-details-marker]:hidden">
-                  <ActivityIcon aria-hidden className={`size-4 shrink-0 ${color}`} />
-                  <span className="min-w-0 flex-1 break-words">{label}</span>
-                  <span className={`flex shrink-0 items-center gap-1 text-xs ${statusColor}`}>
-                    <StatusIcon aria-hidden className={`size-3.5 ${!result && pending ? "motion-safe:animate-spin" : ""}`} />
-                    <span>{status}</span>
-                  </span>
-                  <ChevronRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-zinc-500 group-open:rotate-90" />
-                </summary>
-                <div className="ml-2 mt-1 min-w-0 border-l border-zinc-700 pl-3 text-xs text-zinc-400">
-                  <p className="font-medium text-zinc-300">Technical details</p>
-                  <p className="break-all">{call.name}{typeof result?.executionTimeMs === "number" ? ` · ${result.executionTimeMs} ms` : ""}</p>
-                  {result && <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded bg-zinc-900/60 p-2 text-zinc-300">{[result.error, typeof result.output === "string" ? result.output : JSON.stringify(result.output)].filter(Boolean).join("\n") || "No output"}</pre>}
-                </div>
-              </details>
-            </li>
-          );
+      <ol className="space-y-0.5">
+        {[...groups].map(([key,group]) => {
+          const [Icon,color] = categories[group.category];
+          const statuses = group.calls.map(call=>operationStatus(byId.get(call.id),pending));
+          const status = (["Failed","Interrupted","Running","Planned","Succeeded"] as const).find(item=>statuses.includes(item))!;
+          const failures = statuses.filter(item=>item==="Failed"||item==="Interrupted").length;
+          return <li key={key}>
+            <details className="group min-w-0">
+              <summary className="flex min-w-0 cursor-pointer list-none flex-wrap items-center gap-2 rounded-md px-1 py-1.5 text-sm text-zinc-200 hover:bg-zinc-800/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-zinc-400 [&::-webkit-details-marker]:hidden">
+                <Icon aria-hidden className={`size-4 shrink-0 ${color}`}/>
+                <span className="min-w-0 flex-1">{group.label}
+                  {group.calls.length>1&&<span className="ml-2 whitespace-nowrap text-xs text-zinc-400">{group.calls.length} operations</span>}
+                </span>
+                <StatusMark status={status}/>
+                <ChevronRight aria-hidden className="size-3.5 shrink-0 text-zinc-500 group-open:rotate-90"/>
+              </summary>
+              <div className="ml-3 border-l border-zinc-700 pb-2 pl-3 text-xs text-zinc-400">
+                <p className="mb-1 font-medium text-zinc-300">Technical details</p>
+                <ol className="space-y-2">
+                  {group.calls.map((call,index)=>{
+                    const result=byId.get(call.id), argv=call.arguments.argv;
+                    return <li key={call.id}>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="break-all">{call.name}{typeof result?.executionTimeMs==="number"?` · ${result.executionTimeMs} ms`:""}</span>
+                        <StatusMark status={statuses[index]!}/>
+                      </div>
+                      {Array.isArray(argv)&&<pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(argv)}</pre>}
+                      {result&&<pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-zinc-950/60 p-2 text-zinc-300">{[result.error, typeof result.output==="string"?result.output:JSON.stringify(result.output)].filter(Boolean).join("\n")||"No output"}</pre>}
+                    </li>;
+                  })}
+                </ol>
+              </div>
+            </details>
+            {failures>0&&<p className="ml-7 text-xs text-zinc-400">{failures===1?"One operation needs attention.":`${failures} operations need attention.`}</p>}
+          </li>;
         })}
       </ol>
     </section>

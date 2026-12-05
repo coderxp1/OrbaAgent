@@ -106,10 +106,18 @@ export const PermissionTierSchema = z.enum([
 ]);
 export type PermissionTier = z.infer<typeof PermissionTierSchema>;
 
+export const ExecutionActivitySchema = z.object({
+  category: z.enum(["planning","read","inspect","create","edit","design","image","video",
+    "install","build","test","repair","artifact","preview","research","document","data","connected","operations"]),
+  subject: z.enum(["website"]).optional(),
+});
+export { executionActivity } from "./executionActivity.js";
+
 export const ToolCallSchema = z.object({
   id: z.string(),
   name: z.string(),
   arguments: z.record(z.unknown()),
+  activity: ExecutionActivitySchema.optional(),
 });
 export type ToolCall = z.infer<typeof ToolCallSchema>;
 
