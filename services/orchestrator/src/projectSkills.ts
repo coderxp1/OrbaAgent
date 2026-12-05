@@ -1,0 +1,113 @@
+import type { ChatMessage } from "@orbaagent/shared";
+
+type ProjectType = "frontend" | "commerce" | "motion";
+type Capability = "project_write_file" | "project_validate" | "project_publish" |
+  "project_generate_image" | "project_visual_review";
+
+interface ProjectSkill {
+  id: string;
+  version: number;
+  activation: ProjectType;
+  purpose: string;
+  capabilities: readonly Capability[];
+  workflow: string;
+  standards: string;
+  reference: string;
+  validation: string;
+  acceptance: string;
+}
+
+export const projectSkills = [
+  ["premium-frontend-design", "frontend", "Give the project an industry-specific visual identity.", ["project_write_file"],
+    "Define the audience, primary action and one visual concept. Establish layout, type, color and photography before building.",
+    "Use deliberate hierarchy, restrained decoration and purposeful space. Avoid interchangeable card grids and stock layouts.",
+    "Combine Stripe-like content hierarchy with Linear-like component consistency, adapting both to the industry.",
+    "Review the hero, content order and primary action at all three target sizes.", "The page communicates its offer before the first scroll."],
+  ["design-taste", "frontend", "Make distinct, consistent visual choices.", ["project_write_file"],
+    "Identify the focal point in each section and remove competing decoration or repeated components.",
+    "Avoid gratuitous gradients, oversized pills, empty panels and emoji used as photography.",
+    "Use an editorial opening, quieter supporting sections and varied density.", "Compare adjacent sections for repetition and alignment.",
+    "Every section has a clear job and a consistent relationship to the visual system."],
+  ["art-direction", "frontend", "Define an imagery and brand system around the customer’s industry.", ["project_write_file"],
+    "Choose a visual concept, specify subject, lighting, composition and crop for imagery, and define the color palette around it.",
+    "Treat all unprovided customer claims as unknown. Do not invent credentials, ratings, quotes or certifications.",
+    "Use a lead image plus supporting images with a shared lighting and color treatment.", "Check image crops at desktop and mobile widths and verify factual copy.",
+    "Imagery fits the business and the written claims are supported or clearly illustrative."],
+  ["typography", "frontend", "Establish a readable hierarchy that suits the brand.", ["project_write_file"],
+    "Choose one strong family or a complementary pairing. Define heading, reading and label roles before setting each size.",
+    "Use responsive scales, comfortable measure and real font weights. Serve permitted fonts locally or use appropriate installed fallbacks.",
+    "Use editorial serif display with humanist sans body where appropriate. Consider Geist, Manrope, Inter, DM Sans, Space Grotesk, Playfair Display or Fraunces.",
+    "Check wrap points, text zoom, line height and contrast.", "Key copy is legible and hierarchy holds without color alone."],
+  ["image-generation", "frontend", "Create original visual assets when imagery advances the brief.", ["project_generate_image"],
+    "Prepare directed prompts with subject, environment, lighting and intended crop. Save optimized output into the authorized project.",
+    "Use original photorealistic imagery where appropriate, WebP or AVIF with meaningful alt text, and intrinsic dimensions.",
+    "Pair a wide contextual hero with closer supporting photographs.", "Confirm signed project assets are present and show correctly in the render.",
+    "Required imagery exists in the project archive and visually supports the design."],
+  ["ui-ux-design", "frontend", "Make primary customer journeys understandable and usable.", ["project_write_file"],
+    "Plan navigation, primary action, empty and error states, and a clear completion or demo state.",
+    "Use semantic controls and honest status copy. Mark demo forms and sample data explicitly.",
+    "Follow familiar accessible navigation, form and feedback patterns.", "Exercise navigation and primary interactive controls.",
+    "Customers can find and complete the main action or understand its demo limits."],
+  ["responsive-design", "frontend", "Keep layouts usable from mobile to wide desktop.", ["project_write_file"],
+    "Build fluid layouts with content-driven breakpoints and mobile-first navigation.",
+    "Ensure tap targets, sensible media crops and no accidental horizontal overflow.", "Use an editorial grid that stacks in reading order.",
+    "Render at 390, 768 and 1440 CSS pixels.", "Layout, focus and primary actions remain usable at each target width."],
+  ["frontend-engineering", "frontend", "Choose a build appropriate to the project and worker capabilities.", ["project_write_file","project_validate","project_publish"],
+    "Prefer a simple static stack for brochure sites. Choose React, Vite or Next.js when justified and available. Use Tailwind, shadcn/ui, Radix UI, Motion or Lucide if they materially help.",
+    "Use local assets, semantic markup, permitted dependencies and production build checks inside the guest.",
+    "Compose accessible components and keep content separate from styling and behavior.", "Run the actual framework build or static project checks and verify local asset references.",
+    "The signed validation and snapshot refer to the same successfully built project version."],
+  ["motion-design", "motion", "Use motion to explain changes or direct attention.", ["project_write_file"],
+    "Choose a small set of meaningful transitions tied to real interaction.",
+    "Honor prefers-reduced-motion and avoid essential information that only appears after animation.",
+    "Animate opacity or transform for short, interruptible transitions.", "Test keyboard interaction and reduced motion.",
+    "The interface remains understandable and usable with motion disabled."],
+  ["ecommerce-design", "commerce", "Make buying decisions clear and credible.", ["project_write_file"],
+    "Design product discovery, category navigation, price presentation, and cart or checkout states.",
+    "Use supplied terms and pricing, express uncertainty honestly and label checkout demos.",
+    "Use consistent product crops with contextual lifestyle imagery where helpful.", "Verify product information, filters and cart behavior.",
+    "Users understand what they can buy and when a payment step is a demonstration."],
+  ["visual-qa", "frontend", "Inspect the actual rendered build before presenting it.", ["project_visual_review"],
+    "Render the validated version in isolated Chromium, capture desktop/tablet/mobile, review via vision, repair identified issues and recapture before publishing.",
+    "Bind evidence to the exact build. Preserve the previous working version after failure.",
+    "Review composition, hierarchy, contrast, overflow, navigation and image crops.", "Record findings and verify corrections against new captures.",
+    "The published build matches the screenshots reviewed after corrections."],
+  ["accessibility", "frontend", "Support reading, navigation and interaction for diverse users.", ["project_write_file","project_validate"],
+    "Use landmarks, logical headings, keyboard controls, visible focus, useful alt text and explicit form labels.",
+    "Target WCAG AA contrast and verify common content and control states.", "Prefer native interactive elements and predictable focus order.",
+    "Check keyboard operation, names and contrast. Test at increased zoom.", "Primary journeys are usable with keyboard and accessible names."],
+  ["performance", "frontend", "Keep page delivery lightweight and responsive.", ["project_validate"],
+    "Optimize assets and minimize blocking JavaScript, oversized fonts and costly motion.",
+    "Set image dimensions, lazy-load below-fold media and prioritize the main visual only when appropriate.",
+    "Build lean static output when the task allows it.", "Check asset sizes, layout stability and missing resources.",
+    "No avoidable oversized assets or broken dependencies are present in the deliverable."],
+] as const satisfies readonly (readonly [
+  string, ProjectType, string, readonly Capability[], string, string, string, string, string,
+])[];
+
+export const projectSkillRegistry: readonly ProjectSkill[] = projectSkills.map(
+  ([id,activation,purpose,capabilities,workflow,standards,reference,validation,acceptance]) =>
+    ({id,version:1,activation,purpose,capabilities,workflow,standards,reference,validation,acceptance}),
+);
+
+export function selectProjectSkills(messages: readonly ChatMessage[], authorizedTools: readonly string[]) {
+  const request = messages.filter(message => message.role === "user").map(message =>
+    typeof message.content === "string" ? message.content :
+      message.content.filter(part => part.type === "text").map(part => part.text).join(" "),
+  ).join("\n");
+  const frontend = /\b(?:website|landing page|storefront|web (?:app|application)|dashboard|interface|e-?commerce|online shop|online store)\b/i.test(request);
+  const commerce = /\b(?:storefront|e-?commerce|online shop|online store|product catalog|store|checkout)\b/i.test(request);
+  const motion = /\b(?:animation|motion|animate|animated|transitions)\b/i.test(request);
+  const selected = projectSkillRegistry.filter(skill => frontend &&
+    (skill.activation === "frontend" || (skill.activation === "commerce" && commerce) || (skill.activation === "motion" && motion)));
+  const available = new Set(authorizedTools);
+  return selected.map(skill => ({skill, missing: skill.capabilities.filter(capability => !available.has(capability))}));
+}
+
+export function projectSkillInstructions(selected: ReturnType<typeof selectProjectSkills>) {
+  return selected.map(({skill,missing}) => [
+    `${skill.id}@${skill.version} — ${skill.purpose}`,
+    missing.length ? `Unavailable capabilities: ${missing.join(", ")}. Do not claim these steps occurred.` : "",
+    skill.workflow, skill.standards, skill.reference, skill.validation, skill.acceptance,
+  ].filter(Boolean).join(" ")).join("\n");
+}

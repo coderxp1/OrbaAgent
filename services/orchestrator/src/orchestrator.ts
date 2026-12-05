@@ -20,6 +20,7 @@ import type {
 } from "@orbaagent/shared";
 import type { Entitlements } from "@orbaagent/shared";
 import { routeUserIntent } from "./intentRouter.js";
+import { projectSkillInstructions, selectProjectSkills } from "./projectSkills.js";
 
 export interface AgentOrchestratorOptions {
   gateway?: ModelGateway;
@@ -260,6 +261,20 @@ For project work, save source through authorized workspace tools. Summarize actu
     systemContext += `\n\n${conversationFirstBaseline}`;
 
     if (managedProject) {
+      const skills = selectProjectSkills(rawRequest.messages, this.scopedToolNames);
+      if (skills.length) {
+        systemContext += "\n\nProject skills and capability availability\n" + projectSkillInstructions(skills);
+        yield {
+          type: "agent_activity",
+          traceId: trace.traceId,
+          activity: {
+            step: "Loaded project design skills",
+            status: "completed",
+            details: skills.map(({skill,missing}) =>
+              skill.id + "@" + skill.version + (missing.length ? " (capability unavailable)" : "")).join(", "),
+          },
+        };
+      }
       systemContext += `
 This is an executable project task. Treat the latest reply as part of the project when it supplies a name or requirements. For a new project start with project_write_file and create complete source files. For an edit, use project_read_file first if necessary. Keep each tool payload compact. Write HTML, CSS and JavaScript in separate calls if the project needs more than a few thousand characters. Use project_write_file for complete source files and project_run_command to inspect or build in the existing workspace. The guest has no external network. For standalone websites use a self-contained HTML/CSS/JS implementation. Use project_validate to run a task-specific check, then project_publish. Make the first tool call immediately and keep all source inside files. Choose sensible defaults for optional details. Do not send a final answer before the artifact is published.`;
     } else if (isTechnical) {

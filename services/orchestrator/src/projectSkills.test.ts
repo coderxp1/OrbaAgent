@@ -1,0 +1,24 @@
+import { expect, it } from "vitest";
+import { projectSkillInstructions, projectSkillRegistry, selectProjectSkills } from "./projectSkills.js";
+
+const tools = ["project_write_file", "project_validate", "project_publish"];
+
+it("keeps the original project domain after a short clarification and marks unavailable capabilities", () => {
+  const selected = selectProjectSkills([
+    {role:"user", content:"Build me a landing page about pets."},
+    {role:"assistant", content:"What kind of business?"},
+    {role:"user", content:"Let's name the store HappyFeet."},
+  ], tools);
+  expect(selected.map(item => item.skill.id)).toContain("ecommerce-design");
+  expect(selected.find(item => item.skill.id === "visual-qa")?.missing).toEqual(["project_visual_review"]);
+  expect(projectSkillInstructions(selected)).toContain("Do not claim these steps occurred");
+  expect(selectProjectSkills([{role:"user",content:"Write a Python script to summarize a CSV."}],tools)).toEqual([]);
+});
+
+it("selects motion when requested and never grants a capability", () => {
+  expect(new Set(projectSkillRegistry.map(skill=>skill.id)).size).toBe(13);
+  const selected = selectProjectSkills([{role:"user",content:"Build a website with animated transitions."}],
+    [...tools,"project_generate_image","project_visual_review"]);
+  expect(selected.every(item => item.missing.length === 0)).toBe(true);
+  expect(selected.map(item => item.skill.id)).toContain("motion-design");
+});
