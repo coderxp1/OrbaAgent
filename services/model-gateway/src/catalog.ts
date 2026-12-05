@@ -305,7 +305,7 @@ export const MODEL_CATALOG: Record<string, ModelDefinition> = {
     id: "gpt-5",
     displayName: "Langdock Base Engine (GPT-5)",
     provider: "langdock",
-    enabled: true,
+    enabled: false,
     priority: { general: 1, coding: 6, reasoning: 7, fast: 1 },
     capabilities: {
       text: true,
@@ -326,7 +326,7 @@ export const MODEL_CATALOG: Record<string, ModelDefinition> = {
     id: "gpt-5.1",
     displayName: "Langdock Balanced Engine (GPT-5.1)",
     provider: "langdock",
-    enabled: true,
+    enabled: false,
     priority: { general: 2, coding: 4, reasoning: 6, fast: 2 },
     capabilities: {
       text: true,
@@ -347,7 +347,7 @@ export const MODEL_CATALOG: Record<string, ModelDefinition> = {
     id: "gpt-5.2",
     displayName: "Langdock Standard Engine (GPT-5.2)",
     provider: "langdock",
-    enabled: true,
+    enabled: false,
     priority: { general: 3, coding: 3, reasoning: 4, fast: 3 },
     capabilities: {
       text: true,
@@ -392,7 +392,7 @@ export const MODEL_CATALOG: Record<string, ModelDefinition> = {
     id: "gpt-5.4",
     displayName: "Langdock High Intelligence (GPT-5.4)",
     provider: "langdock",
-    enabled: true,
+    enabled: false,
     priority: { general: 4, coding: 1, reasoning: 2, fast: 4 },
     capabilities: {
       text: true,
@@ -413,7 +413,7 @@ export const MODEL_CATALOG: Record<string, ModelDefinition> = {
     id: "gpt-5.5",
     displayName: "Langdock Next-Gen Engine (GPT-5.5)",
     provider: "langdock",
-    enabled: true,
+    enabled: false,
     priority: { general: 5, coding: 2, reasoning: 3, fast: 5 },
     capabilities: {
       text: true,
@@ -434,7 +434,7 @@ export const MODEL_CATALOG: Record<string, ModelDefinition> = {
     id: "gpt-6-luna",
     displayName: "Langdock Luna Engine (GPT-6 Luna)",
     provider: "langdock",
-    enabled: true,
+    enabled: false,
     priority: { general: 6, coding: 10, reasoning: 1, fast: 6 },
     capabilities: {
       text: true,
@@ -497,7 +497,7 @@ export const MODEL_CATALOG: Record<string, ModelDefinition> = {
     id: "gpt-5-mini",
     displayName: "Langdock Fast Engine (GPT-5 Mini)",
     provider: "langdock",
-    enabled: true,
+    enabled: false,
     priority: { general: 9, coding: 9, reasoning: 9, fast: 9 },
     capabilities: {
       text: true,
@@ -518,7 +518,7 @@ export const MODEL_CATALOG: Record<string, ModelDefinition> = {
     id: "gpt-5.4-mini",
     displayName: "Langdock Fast Execution (GPT-5.4 Mini)",
     provider: "langdock",
-    enabled: true,
+    enabled: false,
     priority: { general: 10, coding: 5, reasoning: 10, fast: 10 },
     capabilities: {
       text: true,
@@ -539,7 +539,7 @@ export const MODEL_CATALOG: Record<string, ModelDefinition> = {
     id: "gpt-6-sol",
     displayName: "Langdock Sol Engine (GPT-6 Sol)",
     provider: "langdock",
-    enabled: true,
+    enabled: false,
     priority: { general: 11, coding: 11, reasoning: 2, fast: 11 },
     capabilities: {
       text: true,
@@ -560,7 +560,7 @@ export const MODEL_CATALOG: Record<string, ModelDefinition> = {
     id: "gpt-6.1-sol",
     displayName: "Langdock Sol Pro (GPT-6.1 Sol)",
     provider: "langdock",
-    enabled: true,
+    enabled: false,
     priority: { general: 12, coding: 12, reasoning: 1, fast: 12 },
     capabilities: {
       text: true,
@@ -581,7 +581,7 @@ export const MODEL_CATALOG: Record<string, ModelDefinition> = {
     id: "gpt-6-astra",
     displayName: "Langdock Astra Engine (GPT-6 Astra)",
     provider: "langdock",
-    enabled: true,
+    enabled: false,
     priority: { general: 13, coding: 13, reasoning: 3, fast: 13 },
     capabilities: {
       text: true,
@@ -602,7 +602,7 @@ export const MODEL_CATALOG: Record<string, ModelDefinition> = {
     id: "gpt-5.6-sol",
     displayName: "Langdock Sol Reasoning (GPT-5.6 Sol)",
     provider: "langdock",
-    enabled: true,
+    enabled: false,
     priority: { general: 14, coding: 14, reasoning: 4, fast: 14 },
     capabilities: {
       text: true,
@@ -623,7 +623,7 @@ export const MODEL_CATALOG: Record<string, ModelDefinition> = {
     id: "gpt-5.6-luna",
     displayName: "Langdock Luna Reasoning (GPT-5.6 Luna)",
     provider: "langdock",
-    enabled: true,
+    enabled: false,
     priority: { general: 15, coding: 15, reasoning: 5, fast: 15 },
     capabilities: {
       text: true,
@@ -644,7 +644,7 @@ export const MODEL_CATALOG: Record<string, ModelDefinition> = {
     id: "gpt-5.6-terra",
     displayName: "Langdock Terra Reasoning (GPT-5.6 Terra)",
     provider: "langdock",
-    enabled: true,
+    enabled: false,
     priority: { general: 16, coding: 16, reasoning: 6, fast: 16 },
     capabilities: {
       text: true,
@@ -665,7 +665,7 @@ export const MODEL_CATALOG: Record<string, ModelDefinition> = {
     id: "langdock-llama-3.3-70b-2",
     displayName: "Langdock Llama 3.3 70B",
     provider: "langdock",
-    enabled: true,
+    enabled: false,
     priority: { general: 17, coding: 17, reasoning: 17, fast: 17 },
     capabilities: {
       text: true,

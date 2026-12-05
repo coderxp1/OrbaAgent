@@ -10,7 +10,6 @@ import {
   type UsageStats,
 } from "@orbaagent/shared";
 import type { IModelProviderAdapter } from "./adapters/base.js";
-import { LangdockAdapter } from "./adapters/langdock.js";
 import { OllamaAdapter } from "./adapters/ollama.js";
 import { OpenRouterAdapter } from "./adapters/openrouter.js";
 import { IonosAdapter } from "./adapters/ionos.js";
@@ -83,7 +82,7 @@ function prepareEnrichedRequest(request: ChatCompletionRequest): ChatCompletionR
 }
 
 export class ModelGateway {
-  private readonly adapters: Record<ProviderId, IModelProviderAdapter>;
+  private readonly adapters: Partial<Record<ProviderId, IModelProviderAdapter>>;
   public readonly router: IntelligenceRouter;
   public readonly auditLogs: AuditLogEvent[] = [];
 
@@ -92,7 +91,6 @@ export class ModelGateway {
     customRouter?: IntelligenceRouter,
   ) {
     this.adapters = {
-      langdock: customAdapters?.langdock || new LangdockAdapter(),
       openrouter: customAdapters?.openrouter || new OpenRouterAdapter(),
       ollama: customAdapters?.ollama || new OllamaAdapter(),
       ionos: customAdapters?.ionos || new IonosAdapter(),
@@ -137,8 +135,7 @@ export class ModelGateway {
         userId: trace.userId,
         conversationId: trace.conversationId,
         agentRunId: trace.agentRunId,
-        provider: "langdock",
-        model: "gpt-5.4",
+        model: request.modelId ?? "auto",
         startTime: startTime.toISOString(),
         endTime: new Date().toISOString(),
         latencyMs: Date.now() - startTime.getTime(),

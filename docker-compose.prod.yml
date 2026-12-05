@@ -78,7 +78,6 @@ services:
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin_prod_pw}
       ORBA_ADMIN_TOKEN: ${ORBA_ADMIN_TOKEN}
-      LANGDOCK_API_KEY: ${LANGDOCK_API_KEY}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
       ALLOWED_ORIGINS: "https://orbaagent.dev,https://www.orbaagent.dev"
       # GPU media worker (coder.worker.gpu) reached through the reverse SSH tunnel on the host.
@@ -126,7 +125,6 @@ services:
       HOST: "0.0.0.0"
       NODE_ENV: production
       NEXT_PUBLIC_API_URL: https://orbaagent.dev
-      LANGDOCK_API_KEY: ${LANGDOCK_API_KEY}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
       ORBA_ADMIN_TOKEN: ${ORBA_ADMIN_TOKEN}
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID}

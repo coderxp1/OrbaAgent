@@ -291,6 +291,8 @@ export class IonosAdapter implements IModelProviderAdapter {
           if (trimmed.startsWith("data: ")) {
             try {
               const parsed = JSON.parse(trimmed.slice(6));
+              const upstreamModel = typeof parsed.model === "string" && /^[a-zA-Z0-9._:/-]{1,160}$/.test(parsed.model)
+                ? parsed.model : undefined;
               const choice = parsed.choices?.[0];
               const delta = choice?.delta;
 
@@ -380,6 +382,7 @@ export class IonosAdapter implements IModelProviderAdapter {
                 yield {
                   type: "done",
                   traceId: request.trace.traceId,
+                  upstreamModel,
                   finishReason: choice.finish_reason,
                 };
               }

@@ -522,7 +522,7 @@ export const AuditLogEventSchema = z.object({
   userId: z.string(),
   conversationId: z.string(),
   agentRunId: z.string(),
-  provider: ProviderIdSchema,
+  provider: ProviderIdSchema.optional(),
   model: z.string(),
   startTime: z.string(),
   endTime: z.string(),

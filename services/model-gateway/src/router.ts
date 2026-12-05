@@ -30,7 +30,6 @@ export interface RoutingDecision {
 export class IntelligenceRouter {
   private readonly providerHealthMap: Map<ProviderId, ProviderHealth> = new Map([
     ["ollama", { consecutiveFailures: 0, isHealthy: true, isAuthenticated: true }],
-    ["langdock", { consecutiveFailures: 0, isHealthy: true, isAuthenticated: true }],
     ["openrouter", { consecutiveFailures: 0, isHealthy: true, isAuthenticated: true }],
     ["ionos", { consecutiveFailures: 0, isHealthy: true, isAuthenticated: true }],
   ]);
@@ -88,10 +87,8 @@ export class IntelligenceRouter {
     if (process.env.NODE_ENV === "test") {
       return true;
     }
-    if (providerId === "langdock") {
-      const key = process.env.LANGDOCK_API_KEY || process.env.Langdock_API_KEY;
-      return Boolean(key && key !== "undefined" && key.trim().length > 0);
-    }
+    if (providerId === "langdock") return false;
+
     if (providerId === "openrouter") {
       const key = process.env.OPENROUTER_API_KEY || process.env.OPENROUTER_API;
       return Boolean(key && key !== "undefined" && key.trim().length > 0);
@@ -259,7 +256,7 @@ export class IntelligenceRouter {
   /**
    * Dynamic Capability-Based Intelligence Routing:
    * Selects eligible local models from the Ollama Model Pool on GPU 1 when capable and admitted.
-   * If local models are unavailable, saturated, or in cooldown, seamlessly escalates to Langdock cloud intelligence,
+   * If local models are unavailable, saturated, or in cooldown, seamlessly escalates to authorized hosted inference,
    * then falls back to OpenRouter.
    */
   selectRouting(request: ChatCompletionRequest): RoutingDecision {
@@ -278,7 +275,6 @@ export class IntelligenceRouter {
       : phase === "engineering" ? "coding"
       : phase === "routine" ? "fast_response" : classified;
     const ollamaHealth = this.getProviderHealth("ollama");
-    const langdockHealth = this.getProviderHealth("langdock");
     const openrouterHealth = this.getProviderHealth("openrouter");
     const ionosHealth = this.getProviderHealth("ionos");
 
@@ -293,11 +289,9 @@ export class IntelligenceRouter {
     const isOllamaConfigured = this.isProviderConfigured("ollama");
     const isOllamaAvailable = ollamaHealth.isHealthy && isOllamaConfigured;
 
-    const isLangdockConfigured = this.isProviderConfigured("langdock") || this.isMockAllowed();
-    const isLangdockAvailable =
-      langdockHealth.isHealthy && langdockHealth.isAuthenticated && isLangdockConfigured;
 
-    const isOpenRouterConfigured = this.isProviderConfigured("openrouter") || this.isMockAllowed();
+    const isOpenRouterConfigured = (process.env.ORBA_OPENROUTER_ENABLED === "true" || this.isMockAllowed()) &&
+      (this.isProviderConfigured("openrouter") || this.isMockAllowed());
     const isOpenRouterAvailable =
       openrouterHealth.isHealthy && openrouterHealth.isAuthenticated && isOpenRouterConfigured;
 
@@ -346,40 +340,6 @@ export class IntelligenceRouter {
 
     const sortedOllamaModels: ModelSpec[] = eligibleOllamaDefs.map((def) => toModelSpec(def));
 
-    // Filter eligible Langdock models from the Model Catalog
-    const allLangdockDefs = Object.values(MODEL_CATALOG).filter(
-      (m) => m.provider === "langdock" && m.enabled,
-    );
-
-    const eligibleLangdockDefs = isLangdockAvailable
-      ? allLangdockDefs
-          .filter((def) => !requestedDef || requestedDef.provider !== "langdock" || def.id === requestedDef.id)
-          .filter((def) => !needsVision || def.capabilities.vision)
-          .filter((def) => !needsReasoning || def.capabilities.reasoning)
-          .filter((def) => !needsTools || def.capabilities.toolCalling)
-          .filter((def) => !isLocalQuotaExhausted(def.id, tenantId))
-          .filter((def) => this.healthTracker.isModelEligible(def.id))
-      : [];
-
-    // Sort Langdock models by task-specific priority (lower number = higher priority)
-    eligibleLangdockDefs.sort((a, b) => {
-      let prioA = a.priority.general;
-      let prioB = b.priority.general;
-      if (complexity === "coding") {
-        prioA = a.priority.coding;
-        prioB = b.priority.coding;
-      } else if (complexity === "high_reasoning") {
-        prioA = a.priority.reasoning;
-        prioB = b.priority.reasoning;
-      } else if (complexity === "fast_response") {
-        prioA = a.priority.fast;
-        prioB = b.priority.fast;
-      }
-      return prioA - prioB;
-    });
-
-    const sortedLangdockModels: ModelSpec[] = eligibleLangdockDefs.map((def) => toModelSpec(def));
-
     // Filter eligible IONOS models from catalog
     const allIonosDefs = Object.values(MODEL_CATALOG).filter(
       (m) => m.provider === "ionos" && m.enabled,
@@ -418,7 +378,10 @@ export class IntelligenceRouter {
       if (rawModelId && rawModelId !== "auto" && requestedDef?.provider !== "ionos") {
         throw new Error("Requested model is not approved for IONOS Chat");
       }
-      const [primaryModel, ...remaining] = sortedIonosModels;
+      const priority = ["openai/gpt-oss-120b", "mistralai/Mistral-Small-24B-Instruct"];
+      const approved = requestedDef?.provider === "ionos" ? sortedIonosModels
+        : priority.flatMap(id => sortedIonosModels.filter(model => model.id === id));
+      const [primaryModel, ...remaining] = approved;
       if (!primaryModel) throw new Error("No approved IONOS model can handle this request");
       const rates: Record<string, readonly [number, number]> = {
         "Qwen/Qwen3.5-9B": [10, 15],
@@ -464,17 +427,7 @@ export class IntelligenceRouter {
         const remainingOllama = sortedOllamaModels.filter((m) => m.id !== primaryModel?.id);
         fallbackChain = [
           ...remainingOllama,
-          ...sortedLangdockModels,
           ...sortedIonosModels,
-          ...eligibleOpenRouter,
-        ];
-      } else if (requestedDef.provider === "langdock" && sortedLangdockModels.length > 0) {
-        primaryModel = sortedLangdockModels.find((m) => m.id === requestedDef.id) || sortedLangdockModels[0];
-        const remainingLangdock = sortedLangdockModels.filter((m) => m.id !== primaryModel?.id);
-        fallbackChain = [
-          ...remainingLangdock,
-          ...sortedIonosModels,
-          ...sortedOllamaModels,
           ...eligibleOpenRouter,
         ];
       } else if (requestedDef.provider === "openrouter" && eligibleOpenRouter.length > 0) {
@@ -482,7 +435,6 @@ export class IntelligenceRouter {
         const remainingOpenRouter = eligibleOpenRouter.filter((m) => m.id !== primaryModel?.id);
         fallbackChain = [
           ...remainingOpenRouter,
-          ...sortedLangdockModels,
           ...sortedIonosModels,
           ...sortedOllamaModels,
         ];
@@ -490,29 +442,18 @@ export class IntelligenceRouter {
     }
 
     if (!primaryModel) {
-      // Determine whether to prioritize Local Ollama, IONOS, or Langdock based on task complexity
+      // Determine whether to prioritize Local Ollama or IONOS based on task complexity
       // Local models are preferred for coding and vision when local is enabled.
-      // Cloud models (Langdock/IONOS) provide deep reasoning and hosted fallbacks.
       const preferLocal =
         sortedOllamaModels.length > 0 &&
-        (!isAuto || !isLangdockAvailable || complexity === "coding" || complexity === "vision");
+        (!isAuto || sortedIonosModels.length === 0 || complexity === "coding" || complexity === "vision");
 
       if (preferLocal && sortedOllamaModels.length > 0) {
         primaryModel = sortedOllamaModels[0];
         const remainingOllama = sortedOllamaModels.slice(1);
         fallbackChain = [
           ...remainingOllama,
-          ...sortedLangdockModels,
           ...sortedIonosModels,
-          ...eligibleOpenRouter,
-        ];
-      } else if (sortedLangdockModels.length > 0) {
-        primaryModel = sortedLangdockModels[0];
-        const remainingLangdock = sortedLangdockModels.slice(1);
-        fallbackChain = [
-          ...remainingLangdock,
-          ...sortedIonosModels,
-          ...sortedOllamaModels,
           ...eligibleOpenRouter,
         ];
       } else if (sortedIonosModels.length > 0) {
@@ -545,14 +486,6 @@ export class IntelligenceRouter {
               ? "cooldown"
               : "no eligible models";
 
-        const langdockStatus = !isLangdockConfigured
-          ? "unconfigured"
-          : !langdockHealth.isAuthenticated
-            ? "unauthenticated"
-            : !langdockHealth.isHealthy
-              ? "cooldown"
-              : "no eligible models";
-
         const openrouterStatus = !isOpenRouterConfigured
           ? "unconfigured"
           : !openrouterHealth.isAuthenticated
@@ -562,7 +495,7 @@ export class IntelligenceRouter {
               : "no eligible models";
 
         throw new Error(
-          `All provider routes are unavailable or in circuit breaker cooldown (Local Ollama: ${ollamaStatus}, IONOS: ${ionosStatus}, Langdock: ${langdockStatus}, OpenRouter: ${openrouterStatus}).`,
+          `All provider routes are unavailable or in circuit breaker cooldown (Local Ollama: ${ollamaStatus}, IONOS: ${ionosStatus}, OpenRouter: ${openrouterStatus}).`,
         );
       }
     }
@@ -572,14 +505,11 @@ export class IntelligenceRouter {
     // be surfaced in UI or diagnostics. Detailed IDs stay on primaryModel /
     // fallbackChain and in the server-side gateway audit log.
     const ollamaFallbacks = fallbackChain.filter((m) => m.provider === "ollama").length;
-    const langdockFallbacks = fallbackChain.filter((m) => m.provider === "langdock").length;
     const ionosFallbacks = fallbackChain.filter((m) => m.provider === "ionos").length;
     const openrouterFallbacks = fallbackChain.filter((m) => m.provider === "openrouter").length;
 
     const primaryProviderLabel =
-      primaryModel.provider === "langdock"
-        ? "Langdock"
-        : primaryModel.provider === "ollama"
+      primaryModel.provider === "ollama"
           ? "Local Ollama"
           : primaryModel.provider === "ionos"
             ? "IONOS"
@@ -593,7 +523,7 @@ export class IntelligenceRouter {
         : "";
 
     const totalFallbacks =
-      ollamaFallbacks + langdockFallbacks + ionosFallbacks + openrouterFallbacks;
+      ollamaFallbacks + ionosFallbacks + openrouterFallbacks;
 
     return {
       primaryModel,

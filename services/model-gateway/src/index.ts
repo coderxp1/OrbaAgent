@@ -2,7 +2,6 @@ import { ModelGateway } from "./gateway.js";
 import { createModelGatewayServer } from "./server.js";
 
 export * from "./adapters/base.js";
-export * from "./adapters/langdock.js";
 export * from "./adapters/openrouter.js";
 export * from "./catalog.js";
 export * from "./health.js";
