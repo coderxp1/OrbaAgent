@@ -37,13 +37,15 @@ try {
   });
   const context = await browser.newContext({serviceWorkers:"block",acceptDownloads:false});
   await context.route("**/*",route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
-  const page = await context.newPage();
   const entry = process.argv[2].split("/").map(encodeURIComponent).join("/");
   for (const [width,height] of [[1440,1000],[768,1000],[390,844]]) {
-    await page.setViewportSize({width,height});
-    const response = await page.goto(origin+"/"+entry,{waitUntil:"load",timeout:4500});
-    if (!response?.ok()) throw Error("Preview entry did not render");
-    await page.screenshot({path:`/result/${width}.jpg`,type:"jpeg",quality:70,animations:"disabled",timeout:4500});
+    const page = await context.newPage();
+    try {
+      await page.setViewportSize({width,height});
+      const response = await page.goto(origin+"/"+entry+"?viewport="+width,{waitUntil:"load",timeout:4500});
+      if (!response?.ok()) throw Error("Preview entry did not render");
+      await page.screenshot({path:`/result/${width}.jpg`,type:"jpeg",quality:70,animations:"disabled",timeout:4500});
+    } finally {await page.close();}
   }
 } finally {
   let timer;
