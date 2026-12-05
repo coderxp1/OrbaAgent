@@ -27,6 +27,7 @@ export interface AgentOrchestratorOptions {
   maxIterations?: number;
   workspacePath?: string;
   scopedToolNames?: readonly string[];
+  existingProject?: boolean;
   projectTask?: "clarify" | "execute" | "unavailable";
   autoApprove?: boolean;
   readOnly?: boolean;
@@ -76,6 +77,7 @@ export class AgentOrchestrator {
   private readonly autoApprove: boolean;
   private readonly readOnly: boolean;
 
+  private readonly existingProject: boolean;
   private readonly projectTask: AgentOrchestratorOptions["projectTask"];
   private readonly scopedToolNames: readonly string[];
 
@@ -85,6 +87,7 @@ export class AgentOrchestrator {
     this.router = options?.router || new ToolRouter({ registry: this.registry });
     this.maxIterations = options?.maxIterations || 12;
     this.workspacePath = options?.workspacePath || process.env.ORBA_WORKSPACE_PATH || process.cwd();
+    this.existingProject = options?.existingProject ?? false;
     this.projectTask = options?.projectTask;
     this.scopedToolNames = options?.scopedToolNames ?? [];
     this.readOnly = options?.readOnly ?? false;
@@ -257,7 +260,7 @@ For project work, save source through authorized workspace tools. Summarize actu
 
     if (managedProject) {
       systemContext += `
-This is an executable project task. Treat the latest reply as part of the project when it supplies a name or requirements. Use project_write_file for complete source files and project_run_command to inspect or build in the existing workspace. The guest has no external network. For standalone websites use a self-contained HTML/CSS/JS implementation. Use project_validate to run a task-specific check, then project_publish. Make the first tool call immediately and keep all source inside files. Choose sensible defaults for optional details. Do not send a final answer before the artifact is published.`;
+This is an executable project task. Treat the latest reply as part of the project when it supplies a name or requirements. For a new project start with project_write_file and create complete source files. For an edit, use project_read_file first if necessary. Use project_write_file for complete source files and project_run_command to inspect or build in the existing workspace. The guest has no external network. For standalone websites use a self-contained HTML/CSS/JS implementation. Use project_validate to run a task-specific check, then project_publish. Make the first tool call immediately and keep all source inside files. Choose sensible defaults for optional details. Do not send a final answer before the artifact is published.`;
     } else if (isTechnical) {
       systemContext += `${autonomousPolicy}${planContext}`;
     }
@@ -344,11 +347,20 @@ This is an executable project task. Treat the latest reply as part of the projec
     let hasExecutedAnyTools = false;
     let isExplicitlyCompleted = false;
 
+    let wroteProjectFile = false;
+    let validatedProject = false;
+    let readProjectFile = false;
     while (iteration < this.maxIterations && !isExplicitlyCompleted) {
       iteration++;
 
       // Dynamically inject only currently active tools into the model context
-      const currentTools = this.registry.getActiveToolDefinitions();
+      const currentTools = this.registry.getActiveToolDefinitions().filter(({name}) => {
+        if (!managedProject) return true;
+        if (validatedProject) return name === "project_publish";
+        if (!wroteProjectFile) return name === "project_write_file" ||
+          (this.existingProject && !readProjectFile && name === "project_read_file");
+        return name !== "project_publish";
+      });
 
       // Provider copy of the conversation: protected same-tenant artifact images
       // are inlined server-side so the model actually sees an uploaded photo.
@@ -553,6 +565,7 @@ This is an executable project task. Treat the latest reply as part of the projec
 
       // Execute each tool call autonomously with permission and secret isolation
       for (const call of pendingToolCalls) {
+        if (managedProject && !currentTools.some(tool => tool.name === call.name)) continue;
         const toolMeta = this.registry.getToolMetadata(call.name);
         const riskTier = toolMeta?.riskTier || "TIER_0_READ";
 
@@ -781,6 +794,12 @@ This is an executable project task. Treat the latest reply as part of the projec
           content: result.output || result.error || (result.success ? "Success" : "Failed"),
         });
 
+        if (managedProject && result.success) {
+          if (call.name === "project_read_file") readProjectFile = true;
+          if (call.name === "project_write_file") { wroteProjectFile = true; validatedProject = false; }
+          if (call.name === "project_run_command") validatedProject = false;
+          if (call.name === "project_validate") validatedProject = true;
+        }
         if (managedProject && call.name === "project_publish" && result.success) {
           isExplicitlyCompleted = true;
           yield {type:"text_delta",traceId:trace.traceId,textDelta:"The project files were validated and published. Open Project workspace to preview the result or download the ZIP."};

@@ -16,6 +16,7 @@ type Kind = keyof typeof styles;
 type Activity = [kind: Kind, label: string];
 
 const activities: Record<string, Activity> = {
+  project_read_file: ["file", "Read project source file"],
   project_write_file: ["file", "Write project source file"],
   project_validate: ["command", "Validate the project"],
   project_publish: ["file", "Publish verified project archive"],

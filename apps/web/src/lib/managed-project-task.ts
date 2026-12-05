@@ -30,6 +30,16 @@ export function managedProjectTools(command:ITool, identity:CallerIdentity, conv
   let validatedDispatch: string | undefined;
   return [
     command,
+    tool("project_read_file","Read the current UTF-8 source file from its isolated project. Use index.html for a standalone site at the project root.",
+      {path:{type:"string",description:"Relative path of the project file."}},async(args,context)=>{
+        const output={name:"project_read_file",toolCallId:String(args._toolCallId??""),output:""};
+        if(typeof args.path!=="string"||args.path.length>200||!allowedPath.test(args.path)||
+          args.path.split("/").some(part=>part==="."||part===".."||part.startsWith(".git")))
+          return {...output,success:false,error:"Invalid project file path."};
+        const script="const f=require('fs');const p=process.argv[1];if(f.statSync(p).size>24000)process.exit(2);process.stdout.write(f.readFileSync(p,'utf8'))";
+        const result=await command.execute({...args,argv:["/usr/bin/orba-node","-e",script,args.path]},context);
+        return {...result,name:output.name};
+      }),
     tool("project_write_file","Create or replace a UTF-8 project file inside the isolated workspace. Use a relative filename and write one file per tool call. Content limit is 16 KiB per file.",
       {path:{type:"string",description:"Relative project filename, for example index.html."},
        content:{type:"string",description:"Complete file contents."}},async(args,context)=>{

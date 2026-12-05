@@ -110,7 +110,8 @@ export async function POST(request: Request) {
     const connectionTools = [...hubTools, ...privateWorkspaceTools(identity), ...acceptanceGitHubTools(identity)];
     const isolatedCommand = projectWorkerTool(identity, agentRunId, body.trace?.conversationId, request.signal);
     const conversation = body.trace?.conversationId;
-    const projectIntent = projectTaskIntent(body.messages, projectConversationExists(identity, conversation));
+    const existingProject = projectConversationExists(identity, conversation);
+    const projectIntent = projectTaskIntent(body.messages, existingProject);
     const projectTask = projectIntent === "execute" && (!isolatedCommand || readOnly) ? "unavailable" : projectIntent;
     const projectTools = projectTask === "execute" && isolatedCommand && typeof conversation === "string"
       ? managedProjectTools(isolatedCommand, identity, conversation, agentRunId, request.signal) : [];
@@ -133,7 +134,7 @@ export async function POST(request: Request) {
       ],
     });
     for (const tool of connectionTools) registry.registerTool(tool);
-    const orchestrator = new AgentOrchestrator({ registry, readOnly, projectTask, scopedToolNames: (projectTask === "execute" ? projectTools : connectionTools).map(tool => tool.definition.name) });
+    const orchestrator = new AgentOrchestrator({ registry, readOnly, projectTask, existingProject, scopedToolNames: (projectTask === "execute" ? projectTools : connectionTools).map(tool => tool.definition.name) });
     const hydratedMessages = [...body.messages];
     const lastUserIdx = hydratedMessages.map((m) => m.role).lastIndexOf("user");
 
