@@ -59,7 +59,9 @@ export async function reviewProjectBuild(scope:{project:string;tenant:string;own
   signal.throwIfAborted();
   if (reply.audit?.status!=="success" || reply.audit.provider!=="ionos" || reply.audit.upstreamModel!==visionModel)
     throw Error("IONOS vision attribution unavailable");
-  const parsed: unknown=JSON.parse(reply.text.trim().replace(/^\x60{3}(?:json)?\s*/i,"").replace(/\s*\x60{3}$/,""));
+  const fences = [...reply.text.matchAll(/\x60{3}json\s*([\s\S]*?)\x60{3}/gi)];
+  if (fences.length>1) throw Error("Ambiguous visual findings");
+  const parsed: unknown = JSON.parse((fences[0]?.[1] ?? reply.text).trim());
   if (!parsed || typeof parsed!=="object") throw Error("Invalid visual findings");
   const findings = criteria.map(criterion=>{
     const report=(parsed as Record<string,{pass?:unknown;finding?:unknown}>)[criterion];
