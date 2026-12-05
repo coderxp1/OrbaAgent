@@ -1,0 +1,91 @@
+import { createHash, randomUUID } from "node:crypto";
+import { zipSync, unzipSync } from "fflate";
+import { openProjectWorkerDatabase } from "./project-worker-state";
+
+interface ProjectOwner {
+  tenant: string;
+  owner: string;
+  project: string;
+}
+
+const maxSize = 16 * 1024 * 1024;
+const sha256 = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
+
+function artifactDatabase(path: string) {
+  const db = openProjectWorkerDatabase(path);
+  try {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS worker_artifacts (
+        id TEXT PRIMARY KEY, project TEXT NOT NULL REFERENCES worker_projects(id),
+        dispatch TEXT NOT NULL UNIQUE REFERENCES worker_dispatches(id),
+        created INTEGER NOT NULL, sha256 TEXT NOT NULL, bytes BLOB NOT NULL
+      );
+    `);
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+/** Publish a bounded snapshot received from the authenticated project transfer. */
+export function publishProjectSnapshot(
+  databasePath: string,
+  scope: ProjectOwner,
+  dispatchId: string,
+  files: ReadonlyMap<string, Uint8Array>,
+) {
+  if (files.size === 0 || files.size > 256) throw new Error("Invalid project snapshot size");
+  const input: Record<string, Uint8Array> = Object.create(null);
+  const names = new Set<string>();
+  let total = 0;
+  for (const [name, data] of files) {
+    if (name.length > 240 ||
+        !name.split("/").every((part) => /^[A-Za-z0-9._-]+$/.test(part) &&
+          part !== "." && part !== ".." && !part.endsWith(".") &&
+          !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)) ||
+        names.has(name.toLowerCase())) throw new Error("Invalid project archive path");
+    total += data.length;
+    if (total > maxSize) throw new Error("Project snapshot exceeds size limit");
+    names.add(name.toLowerCase());
+    input[name] = data;
+  }
+
+  const bytes = zipSync(input);
+  const extracted = unzipSync(bytes);
+  if (bytes.length > maxSize || Object.keys(extracted).length !== files.size ||
+      [...files].some(([name, data]) => !extracted[name] || sha256(extracted[name]) !== sha256(data)))
+    throw new Error("Project archive integrity check failed");
+
+  const db = artifactDatabase(databasePath);
+  try {
+    const id = randomUUID();
+    const digest = sha256(bytes);
+    const result = db.prepare(`
+      INSERT INTO worker_artifacts (id, project, dispatch, created, sha256, bytes)
+      SELECT ?, p.id, d.id, ?, ?, ?
+      FROM worker_projects p JOIN worker_dispatches d ON d.project = p.id
+      WHERE p.id = ? AND p.tenant = ? AND p.owner = ?
+        AND d.id = ? AND d.state = 'completed' AND d.exit_code = 0
+    `).run(id, Date.now(), digest, bytes, scope.project, scope.tenant, scope.owner, dispatchId);
+    if (result.changes !== 1) throw new Error("Project artifact publication denied");
+    return { id, sha256: digest, size: bytes.length };
+  } finally {
+    db.close();
+  }
+}
+
+export function readProjectArchive(databasePath: string, scope: ProjectOwner, id: string) {
+  const db = artifactDatabase(databasePath);
+  try {
+    const row = db.prepare(`
+      SELECT a.sha256, a.bytes FROM worker_artifacts a
+      JOIN worker_projects p ON p.id = a.project
+      WHERE a.id = ? AND p.id = ? AND p.tenant = ? AND p.owner = ?
+    `).get(id, scope.project, scope.tenant, scope.owner);
+    if (!(row?.bytes instanceof Uint8Array) || sha256(row.bytes) !== row.sha256) return;
+    return row.bytes;
+  } finally {
+    db.close();
+  }
+}

@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 
 type Outcome = "completed" | "failed" | "cancelled" | "interrupted";
 
-function database(path: string) {
+export function openProjectWorkerDatabase(path: string) {
   if (!isAbsolute(path)) throw new Error("Worker state database path must be absolute");
   const db = new DatabaseSync(path);
   try {
@@ -34,7 +34,7 @@ function database(path: string) {
 export function startProjectDispatch(path: string, scope: {
   tenant: string; owner: string; conversation: string; run: string; request: string;
 }) {
-  const db = database(path);
+  const db = openProjectWorkerDatabase(path);
   let project: string;
   try {
     db.exec("BEGIN IMMEDIATE");
@@ -66,7 +66,7 @@ export function startProjectDispatch(path: string, scope: {
     },
   };
   function update(state: string, previous: string, exitCode: number | null) {
-    const db = database(path);
+    const db = openProjectWorkerDatabase(path);
     try {
       const result = db.prepare(`
         UPDATE worker_dispatches SET state=?, updated=?, exit_code=?
