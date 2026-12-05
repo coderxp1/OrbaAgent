@@ -19,6 +19,12 @@ export class ProjectSkillWorkflow {
 
   get reviewLimitReached() { return this.reviews >= 3 && !this.reviewed; }
 
+  get nextEvidenceTool() {
+    if (!this.options.requireVisualReview) return;
+    if (this.allows("project_publish")) return "project_publish";
+    if (this.allows("project_visual_review")) return "project_visual_review";
+  }
+
   allows(name: string) {
     if (!this.wroteSource) {
       return name === "project_write_file" || (name === "project_read_file" && this.options.existingProject && !this.readSource);

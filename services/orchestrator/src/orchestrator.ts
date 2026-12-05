@@ -422,7 +422,10 @@ This is an executable project task. Treat the latest reply as part of the projec
       let stepText = "";
       let streamErrorEvent: any = null;
 
-      for await (const event of this.gateway.streamChat(stepRequest)) {
+      const evidenceTool = projectWorkflow?.nextEvidenceTool;
+      if (evidenceTool && currentTools.some(tool=>tool.name===evidenceTool)) {
+        pendingToolCalls.push({id:"call_orba_evidence_"+iteration,name:evidenceTool,arguments:{}});
+      } else for await (const event of this.gateway.streamChat(stepRequest)) {
         if (event.type === "tool_call_start" && event.toolCall) {
           if (managedProject && !currentTools.some(tool => tool.name === event.toolCall?.name)) continue;
           pendingToolCalls.push(event.toolCall);

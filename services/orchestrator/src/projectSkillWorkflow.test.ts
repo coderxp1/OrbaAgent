@@ -13,7 +13,7 @@ it("requires a real image and same-dispatch review, and invalidates review on an
   result("project_generate_image");
   expect(workflow.allows("project_validate")).toBe(true);
   result("project_validate",{dispatchId:"build-1"});
-  expect(workflow.allows("project_visual_review")).toBe(true);
+  expect(workflow.nextEvidenceTool).toBe("project_visual_review");
   expect(workflow.allows("project_publish")).toBe(false);
   const review = {decision:"accepted",upstreamModel:"verified-model",viewportWidths:[390,768,1440]};
   result("project_visual_review",{...review,dispatchId:"old-build"});
@@ -21,7 +21,7 @@ it("requires a real image and same-dispatch review, and invalidates review on an
   result("project_visual_review",{...review,dispatchId:"build-1",viewportWidths:[390,1440]});
   expect(workflow.allows("project_publish")).toBe(false);
   result("project_visual_review",{...review,dispatchId:"build-1"});
-  expect(workflow.allows("project_publish")).toBe(true);
+  expect(workflow.nextEvidenceTool).toBe("project_publish");
   result("project_write_file",undefined,false);
   expect(workflow.allows("project_publish")).toBe(false);
 });
