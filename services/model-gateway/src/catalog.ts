@@ -780,7 +780,7 @@ export const MODEL_CATALOG: Record<string, ModelDefinition> = {
       text: true,
       coding: true,
       reasoning: false,
-      vision: false,
+      vision: true,
       toolCalling: true,
       streaming: true,
       structuredOutput: true,

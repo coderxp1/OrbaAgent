@@ -20,6 +20,7 @@ import type {
 } from "@orbaagent/shared";
 import type { Entitlements } from "@orbaagent/shared";
 import { routeUserIntent } from "./intentRouter.js";
+import { explicitlyRequiresPremiumReview } from "./projectTaskIntent.js";
 import {designBriefPrompt, parseDesignBrief} from "./designBrief.js";
 import { projectSkillInstructions, selectProjectSkills } from "./projectSkills.js";
 
@@ -263,6 +264,13 @@ For project work, save source through authorized workspace tools. Summarize actu
 
     if (managedProject) {
       const skills = selectProjectSkills(rawRequest.messages, this.scopedToolNames);
+      if (explicitlyRequiresPremiumReview(rawRequest.messages) &&
+          (!this.scopedToolNames.includes("project_visual_review") || process.env.ORBA_PROJECT_DESIGN_FIRST !== "true")) {
+        yield {type:"text_delta",traceId:trace.traceId,
+          textDelta:"Premium design review is unavailable in this session. Any previously published version is still available."};
+        yield {type:"done",traceId:trace.traceId,finishReason:"error"};
+        return;
+      }
       if (skills.length && process.env.ORBA_PROJECT_DESIGN_FIRST === "true") {
         const designMessages = await inlineArtifactImages(rawRequest.messages.filter(message => message.role === "user"),
           { tenantId: trace.tenantId, cache: new Map() });

@@ -494,10 +494,10 @@ export function AiSettingsView() {
         <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex items-center justify-between">
           <div>
             <div className="text-xs font-semibold text-white">
-              Primary Text Inference: Langdock Enterprise
+              Text inference
             </div>
             <div className="text-[11px] text-zinc-400">
-              15 eligible reasoning models with tool-calling capabilities
+              Provider and model availability are managed by Orba.
             </div>
           </div>
           <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-950 text-emerald-300 border border-emerald-800">

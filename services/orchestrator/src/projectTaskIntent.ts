@@ -23,3 +23,9 @@ export function projectTaskIntent(messages: ChatMessage[], hasProject: boolean) 
       !/^(?:generate|create|make)\b.*\b(?:image|video|photo)\b/i.test(prompt)) return "execute";
   if (hasProject && change.test(prompt) && !/\b(?:video|my profile|my account|subscription|payment method)\b/i.test(prompt)) return "execute";
 }
+
+export function explicitlyRequiresPremiumReview(messages: readonly ChatMessage[]) {
+  return messages.some(message => message.role === "user" &&
+    /\b(?:premium|high-end|campaign-quality|award-winning|professional-grade)\b/i.test(text(message)) &&
+    /\b(?:website|landing page|storefront|web application|web app)\b/i.test(text(message)));
+}
