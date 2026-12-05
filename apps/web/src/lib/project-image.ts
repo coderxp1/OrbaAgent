@@ -34,5 +34,6 @@ export async function generateProjectImage(
     "asset",0,encoded.data,signal,current.id);
   if (!receipt.complete || receipt.offset !== encoded.data.length || receipt.sha256 !== digest ||
       receipt.path !== "orba-image-" + digest + ".webp") throw new Error("Project image receipt mismatch");
-  return {path:receipt.path,sha256:digest,width:encoded.info.width,height:encoded.info.height};
+  return {path:receipt.path,sha256:digest,width:encoded.info.width,height:encoded.info.height,
+    model:typeof metadata.model==="string"?metadata.model:undefined};
 }
