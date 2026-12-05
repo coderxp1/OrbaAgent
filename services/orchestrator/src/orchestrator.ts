@@ -20,6 +20,8 @@ import type {
 } from "@orbaagent/shared";
 import type { Entitlements } from "@orbaagent/shared";
 import { routeUserIntent } from "./intentRouter.js";
+import { frontendCapabilityInstructions } from "./frontendCapabilities.js";
+import { ProjectSkillWorkflow } from "./projectSkillWorkflow.js";
 import { explicitlyRequiresPremiumReview } from "./projectTaskIntent.js";
 import {designBriefPrompt, parseDesignBrief} from "./designBrief.js";
 import { projectSkillInstructions, selectProjectSkills } from "./projectSkills.js";
@@ -262,10 +264,15 @@ For project work, save source through authorized workspace tools. Summarize actu
     let systemContext = memoryPrompt ? `${capabilityPrompt}\n\n${memoryPrompt}` : capabilityPrompt;
     systemContext += `\n\n${conversationFirstBaseline}`;
 
+    const premiumReview = managedProject && explicitlyRequiresPremiumReview(rawRequest.messages);
+    const needsPhotography = premiumReview && rawRequest.messages.some(message =>
+      message.role === "user" && typeof message.content === "string" &&
+      /\b(?:photography|photographs|original imagery|photo gallery)\b/i.test(message.content));
     if (managedProject) {
       const skills = selectProjectSkills(rawRequest.messages, this.scopedToolNames);
-      if (explicitlyRequiresPremiumReview(rawRequest.messages) &&
-          (!this.scopedToolNames.includes("project_visual_review") || process.env.ORBA_PROJECT_DESIGN_FIRST !== "true")) {
+      if (premiumReview && (!this.scopedToolNames.includes("project_visual_review") ||
+          (needsPhotography && !this.scopedToolNames.includes("project_generate_image")) ||
+          process.env.ORBA_PROJECT_DESIGN_FIRST !== "true")) {
         yield {type:"text_delta",traceId:trace.traceId,
           textDelta:"Premium design review is unavailable in this session. Any previously published version is still available."};
         yield {type:"done",traceId:trace.traceId,finishReason:"error"};
@@ -290,7 +297,7 @@ For project work, save source through authorized workspace tools. Summarize actu
         }};
       }
       if (skills.length) {
-        systemContext += "\n\nProject skills and capability availability\n" + projectSkillInstructions(skills);
+        systemContext += "\n\nProject skills and capability availability\n" + projectSkillInstructions(skills) + "\n\n" + frontendCapabilityInstructions(this.scopedToolNames);
         yield {
           type: "agent_activity",
           traceId: trace.traceId,
@@ -303,7 +310,7 @@ For project work, save source through authorized workspace tools. Summarize actu
         };
       }
       systemContext += `
-This is an executable project task. Treat the latest reply as part of the project when it supplies a name or requirements. For a new project start with project_write_file and create complete source files. For an edit, use project_read_file first if necessary. Keep each tool payload compact. Write HTML, CSS and JavaScript in separate calls if the project needs more than a few thousand characters. Use project_write_file for complete source files and project_run_command to inspect or build in the existing workspace. The guest has no external network. For standalone websites use a self-contained HTML/CSS/JS implementation. Use project_validate to run a task-specific check, then project_publish. Make the first tool call immediately and keep all source inside files. Choose sensible defaults for optional details. Do not send a final answer before the artifact is published.`;
+This is an executable project task. Treat the latest reply as part of the project when it supplies a name or requirements. For a new project start with project_write_file and create complete source files. For an edit, use project_read_file first if necessary. Keep each tool payload compact. Write HTML, CSS and JavaScript in separate calls if the project needs more than a few thousand characters. Use project_write_file for complete source files and project_run_command to inspect or build in the existing workspace. Use only authorized build and dependency tools. For standalone websites, prefer self-contained HTML/CSS/JS when it satisfies the brief. Follow the available workflow stages to validate, review and publish. Make the first tool call immediately and keep all source inside files. Choose sensible defaults for optional details. Do not send a final answer before the artifact is published.`;
     } else if (isTechnical) {
       systemContext += `${autonomousPolicy}${planContext}`;
     }
@@ -390,20 +397,15 @@ This is an executable project task. Treat the latest reply as part of the projec
     let hasExecutedAnyTools = false;
     let isExplicitlyCompleted = false;
 
-    let wroteProjectFile = false;
-    let validatedProject = false;
-    let readProjectFile = false;
+    const projectWorkflow = managedProject ? new ProjectSkillWorkflow({
+      existingProject:this.existingProject, requireVisualReview:premiumReview, requirePhotography:needsPhotography,
+    }) : undefined;
     while (iteration < this.maxIterations && !isExplicitlyCompleted) {
       iteration++;
 
       // Dynamically inject only currently active tools into the model context
-      const currentTools = this.registry.getActiveToolDefinitions().filter(({name}) => {
-        if (!managedProject) return true;
-        if (validatedProject) return name === "project_publish";
-        if (!wroteProjectFile) return name === "project_write_file" ||
-          (this.existingProject && !readProjectFile && name === "project_read_file");
-        return name !== "project_publish";
-      });
+      const currentTools = this.registry.getActiveToolDefinitions().filter(({name}) =>
+        !projectWorkflow || projectWorkflow.allows(name));
 
       // Provider copy of the conversation: protected same-tenant artifact images
       // are inlined server-side so the model actually sees an uploaded photo.
@@ -609,6 +611,11 @@ This is an executable project task. Treat the latest reply as part of the projec
 
       // Execute each tool call autonomously with permission and secret isolation
       for (const call of pendingToolCalls) {
+        if (projectWorkflow && !projectWorkflow.allows(call.name)) {
+          currentMessages.push({role:"tool", name:call.name, toolCallId:call.id,
+            content:"Workflow prerequisites are incomplete. This operation was not dispatched."});
+          continue;
+        }
         const toolMeta = this.registry.getToolMetadata(call.name);
         yield {type:"tool_call_start", traceId:trace.traceId, toolCall:{
           ...call, activity:executionActivity(call,toolMeta,this.existingProject),
@@ -840,12 +847,7 @@ This is an executable project task. Treat the latest reply as part of the projec
           content: result.output || result.error || (result.success ? "Success" : "Failed"),
         });
 
-        if (managedProject && result.success) {
-          if (call.name === "project_read_file") readProjectFile = true;
-          if (call.name === "project_write_file") { wroteProjectFile = true; validatedProject = false; }
-          if (call.name === "project_run_command") validatedProject = false;
-          if (call.name === "project_validate") validatedProject = true;
-        }
+        projectWorkflow?.observe(call.name,result);
         if (managedProject && call.name === "project_publish" && result.success) {
           isExplicitlyCompleted = true;
           yield {type:"text_delta",traceId:trace.traceId,textDelta:"The project files were validated and published. Open Project workspace to preview the result or download the ZIP."};
