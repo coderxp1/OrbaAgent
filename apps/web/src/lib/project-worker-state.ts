@@ -1,0 +1,80 @@
+import { randomUUID } from "node:crypto";
+import { isAbsolute } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+type Outcome = "completed" | "failed" | "cancelled" | "interrupted";
+
+function database(path: string) {
+  if (!isAbsolute(path)) throw new Error("Worker state database path must be absolute");
+  const db = new DatabaseSync(path);
+  try {
+    db.exec(`
+      PRAGMA busy_timeout = 5000;
+      PRAGMA foreign_keys = ON;
+      PRAGMA synchronous = FULL;
+      CREATE TABLE IF NOT EXISTS worker_projects (
+        id TEXT PRIMARY KEY, tenant TEXT NOT NULL, owner TEXT NOT NULL,
+        conversation TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL,
+        UNIQUE (tenant, owner, conversation)
+      );
+      CREATE TABLE IF NOT EXISTS worker_dispatches (
+        id TEXT PRIMARY KEY, project TEXT NOT NULL REFERENCES worker_projects(id),
+        run TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN
+          ('queued','running','completed','failed','cancelled','interrupted')),
+        created INTEGER NOT NULL, updated INTEGER NOT NULL, exit_code INTEGER
+      );
+    `);
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+export function startProjectDispatch(path: string, scope: {
+  tenant: string; owner: string; conversation: string; run: string; request: string;
+}) {
+  const db = database(path);
+  let project: string;
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    const now = Date.now();
+    const row = db.prepare(`
+      INSERT INTO worker_projects VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(tenant, owner, conversation) DO UPDATE SET updated=excluded.updated
+      RETURNING id
+    `).get(randomUUID(), scope.tenant, scope.owner, scope.conversation, now, now);
+    if (typeof row?.id !== "string") throw new Error("Project resolution failed");
+    project = row.id;
+    db.prepare(`
+      UPDATE worker_dispatches SET state='interrupted', updated=?
+      WHERE project=? AND state IN ('queued','running') AND updated < ?
+    `).run(now, project, now - 60_000);
+    db.prepare("INSERT INTO worker_dispatches VALUES (?, ?, ?, 'queued', ?, ?, NULL)")
+      .run(scope.request, project, scope.run, now, now);
+    db.exec("COMMIT");
+  } finally {
+    db.close();
+  }
+  return {
+    project,
+    running() {
+      update("running", "queued", null);
+    },
+    finish(state: Outcome, exitCode: number | null = null) {
+      update(state, "running", exitCode);
+    },
+  };
+  function update(state: string, previous: string, exitCode: number | null) {
+    const db = database(path);
+    try {
+      const result = db.prepare(`
+        UPDATE worker_dispatches SET state=?, updated=?, exit_code=?
+        WHERE id=? AND project=? AND state=?
+      `).run(state, Date.now(), exitCode, scope.request, project, previous);
+      if (result.changes !== 1) throw new Error("Invalid worker dispatch transition");
+    } finally {
+      db.close();
+    }
+  }
+}

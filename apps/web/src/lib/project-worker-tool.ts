@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { ITool } from "@orbaagent/agent-runtime";
 import type { CallerIdentity, ToolDefinition } from "@orbaagent/shared";
@@ -8,6 +8,9 @@ import {
   projectResultSignatureHeader,
   verifyProjectResult,
 } from "@orbaagent/shared/project-worker-protocol";
+
+import { startProjectDispatch } from "./project-worker-state";
+import { dispatchProjectOverSsh } from "./project-worker-ssh";
 
 export function projectWorkerTool(
   identity: Pick<CallerIdentity, "tenantId" | "userId" | "authenticated">,
@@ -22,26 +25,25 @@ export function projectWorkerTool(
     identity.userId !== env.ORBA_PROJECT_WORKER_USER ||
     identity.tenantId !== env.ORBA_PROJECT_WORKER_TENANT ||
     !env.ORBA_PROJECT_WORKER_KEY_FILE ||
-    !env.ORBA_PROJECT_WORKER_ORIGIN
+    !env.ORBA_PROJECT_WORKER_STATE_DB ||
+    (!env.ORBA_PROJECT_WORKER_ORIGIN && !env.ORBA_PROJECT_WORKER_SSH_CONFIG_FILE)
   )
     return;
   if (typeof conversationId !== "string" || !/^session_[0-9]{13}$/.test(conversationId))
     return;
   const { tenantId, userId } = identity;
-  // Conversation IDs are client-local. Authenticated identity always namespaces project access.
-  const projectId = createHash("sha256")
-    .update(JSON.stringify([tenantId, userId, conversationId]))
-    .digest("hex");
+  const stateDb = env.ORBA_PROJECT_WORKER_STATE_DB;
   const keyFile = env.ORBA_PROJECT_WORKER_KEY_FILE;
-  const origin = URL.parse(env.ORBA_PROJECT_WORKER_ORIGIN);
+  const sshConfig = env.ORBA_PROJECT_WORKER_SSH_CONFIG_FILE;
+  const origin = URL.parse(env.ORBA_PROJECT_WORKER_ORIGIN ?? "");
   if (
-    !origin ||
+    !sshConfig && (!origin ||
     origin.protocol !== "https:" ||
     origin.username ||
     origin.password ||
     origin.pathname !== "/" ||
     origin.search ||
-    origin.hash
+    origin.hash)
   )
     return;
 
@@ -90,35 +92,38 @@ export function projectWorkerTool(
         args.argv.some((arg) => typeof arg !== "string" || arg.includes("\0") || arg.length > 4096)
       )
         return { ...base, success: false, error: "Invalid command arguments." };
+      let dispatch: ReturnType<typeof startProjectDispatch> | undefined;
       try {
         signal.throwIfAborted();
         const key = await readFile(keyFile);
         const requestId = randomUUID();
+        dispatch = startProjectDispatch(stateDb, {
+          tenant: tenantId, owner: userId, conversation: conversationId, run: agentRunId, request: requestId,
+        });
+        dispatch.running();
         const command = projectCommandRequest(key, {
           tenantId,
-          taskId: projectId,
+          taskId: dispatch.project,
           requestId,
           expiresAt: Date.now() + 20_000,
           argv: args.argv,
         });
-        if (Buffer.byteLength(command.body) > 32 * 1024)
-          return {
-            ...base,
-            success: false,
-            error: "Project command arguments exceed request limit.",
-          };
-        const response = await fetch(new URL(projectCommandEndpoint, origin), {
-          ...command,
-          redirect: "error",
-          signal: AbortSignal.any([signal, AbortSignal.timeout(35_000)]),
-        });
+        if (Buffer.byteLength(command.body) > 32 * 1024) throw new Error("Worker request exceeds limit");
+        const deadline = AbortSignal.any([signal, AbortSignal.timeout(42_000)]);
+        const response = sshConfig
+          ? await dispatchProjectOverSsh(sshConfig, command, deadline)
+          : await fetch(new URL(projectCommandEndpoint, origin!), {
+              ...command,
+              redirect: "error",
+              signal: deadline,
+            });
         if (!response.ok) {
           await response.body?.cancel();
-          return { ...base, success: false, error: "Project worker rejected the command." };
+          throw new Error("Project worker rejected the command");
         }
         const body = await response.text();
         if (!verifyProjectResult(key, body, response.headers.get(projectResultSignatureHeader)))
-          return { ...base, success: false, error: "Project worker result could not be authenticated." };
+          throw new Error("Project worker result could not be authenticated");
         const { requestId: received, result } = JSON.parse(body);
         if (
           received !== requestId ||
@@ -127,9 +132,10 @@ export function projectWorkerTool(
           typeof result.stdout?.text !== "string" ||
           typeof result.stderr?.text !== "string"
         )
-          return { ...base, success: false, error: "Invalid project worker result." };
+          throw new Error("Invalid project worker result");
         const success =
           result.code === 0 && result.signal === null && result.interrupted === undefined;
+        dispatch.finish(success ? "completed" : result.interrupted === "cancelled" ? "cancelled" : "failed", result.code);
         return {
           ...base,
           success,
@@ -137,6 +143,7 @@ export function projectWorkerTool(
           ...(success ? {} : { error: "Project command did not complete successfully." }),
         };
       } catch {
+        try { dispatch?.finish("interrupted"); } catch { /* Leave unresolved work for reconciliation. */ }
         return {
           ...base,
           success: false,
