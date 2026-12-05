@@ -275,7 +275,11 @@ export const RoutingStrategySchema = z.enum([
 ]);
 export type RoutingStrategy = z.infer<typeof RoutingStrategySchema>;
 
+export const ModelWorkPhaseSchema = z.enum(["creative_design", "engineering", "reasoning", "routine", "visual_review"]);
+export type ModelWorkPhase = z.infer<typeof ModelWorkPhaseSchema>;
+
 export const ChatCompletionRequestSchema = z.object({
+  workPhase: ModelWorkPhaseSchema.optional(),
   modelId: z.string().optional().default("auto"),
   messages: z.array(ChatMessageSchema),
   systemPrompt: z.string().optional(),
@@ -497,6 +501,7 @@ export const NormalizedEventSchema = z.object({
       retryable: z.boolean(),
     })
     .optional(),
+  upstreamModel: z.string().optional(),
   finishReason: z.string().optional(),
   resetReason: z.string().optional(),
 });
@@ -528,6 +533,8 @@ export const AuditLogEventSchema = z.object({
   toolCallsCount: z.number(),
   status: z.enum(["success", "error", "cancelled"]),
   errorMessage: z.string().optional(),
+  upstreamModel: z.string().optional(),
+  workPhase: ModelWorkPhaseSchema.optional(),
   providerAttempts: z.array(ProviderAttemptSchema).optional(),
 });
 export type AuditLogEvent = z.infer<typeof AuditLogEventSchema>;

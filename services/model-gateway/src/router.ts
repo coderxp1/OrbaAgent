@@ -268,7 +268,15 @@ export class IntelligenceRouter {
     const resolvedModelId = !isAuto ? resolveCapabilityAlias(rawModelId) : undefined;
     const effectiveRequest = resolvedModelId ? { ...request, modelId: resolvedModelId } : request;
 
-    const complexity = this.classifyTask(effectiveRequest);
+    const classified = this.classifyTask(effectiveRequest);
+    const phase = effectiveRequest.workPhase;
+    // Keep actual image inputs on vision-capable routes even when a caller supplies a phase.
+    const hasImages = effectiveRequest.messages.some(message =>
+      Array.isArray(message.content) && message.content.some(part => part.type === "image_url"));
+    const complexity = phase === "visual_review" || hasImages ? "vision"
+      : phase === "creative_design" || phase === "reasoning" ? "high_reasoning"
+      : phase === "engineering" ? "coding"
+      : phase === "routine" ? "fast_response" : classified;
     const ollamaHealth = this.getProviderHealth("ollama");
     const langdockHealth = this.getProviderHealth("langdock");
     const openrouterHealth = this.getProviderHealth("openrouter");

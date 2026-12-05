@@ -166,6 +166,7 @@ export class ModelGateway {
     const providerAttempts: ProviderAttempt[] = [];
     let successfulModel = routing.primaryModel;
     let streamSucceeded = false;
+    let upstreamModel: string | undefined;
     let emittedFailoverNotice = false;
     const executedToolCallIds = new Set<string>();
 
@@ -196,7 +197,9 @@ export class ModelGateway {
           }, trace, currentModel.id, currentModel.contextWindow ?? 0, actualRequest.maxTokens);
         }
         let streamBuffer = "";
+        let attemptedUpstreamModel: string | undefined;
         for await (const event of adapter.streamChat(actualRequest)) {
+          if (event.upstreamModel) attemptedUpstreamModel = event.upstreamModel;
           if (event.type === "text_delta" && event.textDelta) {
             hasYieldedTextDelta = true;
             streamBuffer += event.textDelta;
@@ -266,6 +269,7 @@ export class ModelGateway {
         // Only record quota usage on SUCCESSFUL request completions
         recordLocalUsage(currentModel.id, totalTokens || 50, trace.tenantId);
         successfulModel = currentModel;
+        upstreamModel = attemptedUpstreamModel;
         streamSucceeded = true;
         break; // Stream succeeded, break failover loop
       } catch (err: unknown) {
@@ -370,6 +374,8 @@ export class ModelGateway {
       agentRunId: trace.agentRunId,
       provider: successfulModel.provider,
       model: successfulModel.id,
+      upstreamModel,
+      workPhase: request.workPhase,
       startTime: startTime.toISOString(),
       endTime: endTime.toISOString(),
       latencyMs,

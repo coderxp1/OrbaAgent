@@ -20,6 +20,7 @@ import type {
 } from "@orbaagent/shared";
 import type { Entitlements } from "@orbaagent/shared";
 import { routeUserIntent } from "./intentRouter.js";
+import {designBriefPrompt, parseDesignBrief} from "./designBrief.js";
 import { projectSkillInstructions, selectProjectSkills } from "./projectSkills.js";
 
 export interface AgentOrchestratorOptions {
@@ -262,6 +263,24 @@ For project work, save source through authorized workspace tools. Summarize actu
 
     if (managedProject) {
       const skills = selectProjectSkills(rawRequest.messages, this.scopedToolNames);
+      if (skills.length && process.env.ORBA_PROJECT_DESIGN_FIRST === "true") {
+        const designMessages = await inlineArtifactImages(rawRequest.messages.filter(message => message.role === "user"),
+          { tenantId: trace.tenantId, cache: new Map() });
+        const response = await this.gateway.chat({...rawRequest, messages:designMessages,
+          systemPrompt:designBriefPrompt, workPhase:"creative_design", tools:[], maxTokens:2048});
+        const brief = parseDesignBrief(response.text);
+        if (!brief || response.audit?.status !== "success") {
+          yield {type:"text_delta",traceId:trace.traceId,
+            textDelta:"I could not verify a creative brief for this project. The previously published version is still available if one exists."};
+          yield {type:"done",traceId:trace.traceId,finishReason:"error"};
+          return;
+        }
+        systemContext += "\n\nCreative brief for this build\n" + JSON.stringify(brief);
+        yield {type:"agent_activity",traceId:trace.traceId,activity:{
+          step:"Prepared a creative brief",status:"completed",
+          details:"Brand, type, color, composition, photography, components and responsive layout",
+        }};
+      }
       if (skills.length) {
         systemContext += "\n\nProject skills and capability availability\n" + projectSkillInstructions(skills);
         yield {
@@ -389,7 +408,7 @@ This is an executable project task. Treat the latest reply as part of the projec
         ...rawRequest,
         messages: providerMessages,
         tools: currentTools,
-        ...(managedProject ? {maxTokens: 8192} : {}),
+        ...(managedProject ? {maxTokens: 8192, workPhase:"engineering" as const} : {}),
       };
 
       const pendingToolCalls: ToolCall[] = [];

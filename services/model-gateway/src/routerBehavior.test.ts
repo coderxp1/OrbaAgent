@@ -301,3 +301,15 @@ describe("router: user-facing output hides internal IDs (behavior 10)", () => {
     }
   });
 });
+
+it("keeps supplied screenshots on a vision route even during a coding phase", () => {
+  const request = makeRequest();
+  request.workPhase = "engineering";
+  request.messages = [{ role: "user", content: [
+    { type: "text", text: "Build this website." },
+    { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } },
+  ] }];
+  const route = new IntelligenceRouter().selectRouting(request);
+  expect([route.primaryModel, ...route.fallbackChain].every(model =>
+    MODEL_CATALOG[model.id]?.capabilities.vision)).toBe(true);
+});
