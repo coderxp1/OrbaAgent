@@ -1,47 +1,66 @@
 "use client";
 
 import type { ToolCall, ToolExecutionResult } from "@orbaagent/shared";
-import { Check, ChevronRight, Circle, Clock3, X } from "lucide-react";
+import { Check, ChevronRight, Circle, CircleAlert, ClipboardList, FileCode, FolderOpen, Image, LoaderCircle, Terminal } from "lucide-react";
 import { useEffect, useState } from "react";
 
-function describe(call: ToolCall, result?: ToolExecutionResult) {
-  const args = call.arguments;
-  const action = args.action;
-  if (call.name === "project_run_command") {
-    const argv = Array.isArray(args.argv) ? args.argv : [];
-    const command = argv[0];
-    const operation = argv[1] === "run" ? argv[2] : argv[1];
-    if (command === "npm" || command === "pnpm" || command === "yarn") {
-      if (operation === "test") return "Test the project";
-      if (operation === "build") return "Build the project";
-      if (operation === "install" || operation === "ci") return "Install project dependencies";
-    }
-    return "Run an isolated project command";
+const styles = {
+  folder: { icon: FolderOpen, color: "text-emerald-400" },
+  file: { icon: FileCode, color: "text-sky-400" },
+  command: { icon: Terminal, color: "text-amber-400" },
+  image: { icon: Image, color: "text-violet-400" },
+  plan: { icon: ClipboardList, color: "text-violet-400" },
+};
+
+type Kind = keyof typeof styles;
+type Activity = [kind: Kind, label: string];
+
+const activities: Record<string, Activity> = {
+  artifact_list: ["folder", "Inspect workspace artifacts"],
+  artifact_read: ["file", "Read a project artifact"],
+  private_workspace_read_text: ["file", "Read a workspace file"],
+  private_workspace_create_text: ["file", "Create a workspace file"],
+  read_file: ["file", "Read a workspace file"],
+  write_file: ["file", "Write a workspace file"],
+  edit_file: ["file", "Edit a workspace file"],
+  list_directory: ["folder", "Inspect project directory"],
+  list_files: ["folder", "Inspect project files"],
+  task_plan: ["plan", "Record a task plan"],
+  media_image_generate: ["image", "Generate an image"],
+  media_video_generate: ["image", "Generate a video"],
+  capabilities_inspect: ["folder", "Inspect available capabilities"],
+  github_acceptance_read: ["folder", "Inspect GitHub repository"],
+  github_acceptance_write: ["file", "Update GitHub repository"],
+  read_connected_app: ["folder", "Read from a connected app"],
+  test_runner: ["command", "Run project tests"],
+  lint_typecheck: ["command", "Validate project source"],
+};
+
+function describe(call: ToolCall): Activity {
+  if (call.name !== "project_run_command")
+    return Object.hasOwn(activities, call.name) ? activities[call.name] : ["command", "Run a tool"];
+
+  const argv = call.arguments.argv;
+  if (!Array.isArray(argv) || typeof argv[0] !== "string") return ["command", "Run a project command"];
+  const program = argv[0].split("/").pop();
+  const operation = argv[1] === "run" ? argv[2] : argv[1];
+  switch (program) {
+    case "ls": case "pwd": case "find": return ["folder", "Inspect project workspace"];
+    case "mkdir": return ["folder", "Create a project directory"];
+    case "cat": case "head": case "tail": return ["file", "Read project files"];
+    case "sha256sum": case "grep": case "test": return ["command", "Check project files"];
+    case "tar":
+      if (typeof argv[1] === "string" && /^-?[czvf]*c[czvf]*$/.test(argv[1]))
+        return ["file", "Package project files"];
+      return ["command", "Run an archive command"];
+    case "npm": case "pnpm": case "yarn":
+      if (operation === "test") return ["command", "Run project tests"];
+      if (operation === "build") return ["command", "Build the project"];
+      if (operation === "install" || operation === "ci") return ["command", "Install project dependencies"];
+      break;
+    case "orba-node": case "node": return ["command", "Run a Node.js script"];
   }
-  if (call.name === "github_acceptance_write") {
-    if (action === "branch") {
-      const branch = typeof args.branch === "string" && /^acceptance-[a-z0-9-]{1,48}$/.test(args.branch) ? args.branch : "";
-      return result?.success ? `Created GitHub branch ${branch}`.trim() : `Create GitHub branch ${branch}`.trim();
-    }
-    if (action === "initialize") return result?.success ? "Initialized the GitHub repository" : "Initialize the GitHub repository";
-    return result?.success ? "Committed a file to GitHub" : "Commit a file to GitHub";
-  }
-  const labels: Record<string, [string, string]> = {
-    artifact_read: ["Read a project artifact", "Read a project artifact"],
-    media_image_generate: ["Generate an image", "Generated an image"],
-    artifact_list: ["Check workspace artifacts", "Checked workspace artifacts"],
-    capabilities_inspect: ["Inspect available capabilities", "Inspected available capabilities"],
-    github_acceptance_read: ["Inspect GitHub repository", "Inspected GitHub repository"],
-    read_connected_app: ["Read from a connected app", "Read from a connected app"],
-    execute_shell: ["Run a command", "Ran a command"],
-    test_runner: ["Run tests", "Ran tests"],
-    private_workspace_create_text: ["Create a workspace file", "Created a workspace file"],
-    private_workspace_read_text: ["Read a workspace file", "Read a workspace file"],
-    write_file: ["Write a workspace file", "Wrote a workspace file"],
-    edit_file: ["Edit a workspace file", "Edited a workspace file"],
-    task_plan: ["Plan the work", "Recorded a plan"],
-  };
-  return (Object.hasOwn(labels, call.name) ? labels[call.name] : ["Run a tool", "Ran a tool"])[result?.success ? 1 : 0];
+  return ["command", "Run a project command"];
 }
 
 export function ToolActivity({ calls, results = [], pending, timestamp }: {
@@ -70,19 +89,26 @@ export function ToolActivity({ calls, results = [], pending, timestamp }: {
         {calls.map((call) => {
           const result = byId.get(call.id);
           const status = result ? (result.success ? "Succeeded" : "Failed") : pending ? "Running" : "No result recorded";
-          const Icon = result ? (result.success ? Check : X) : pending ? Clock3 : Circle;
+          const [kind, label] = describe(call);
+          const { icon: ActivityIcon, color } = styles[kind];
+          const StatusIcon = result ? (result.success ? Check : CircleAlert) : pending ? LoaderCircle : Circle;
+          const statusColor = result ? (result.success ? "text-emerald-400" : "text-red-400") : "text-zinc-400";
           return (
             <li key={call.id}>
               <details className="group min-w-0">
                 <summary className="flex min-w-0 cursor-pointer list-none items-center gap-2 rounded-md px-1 py-1.5 text-sm text-zinc-200 hover:bg-zinc-800/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-zinc-400 [&::-webkit-details-marker]:hidden">
-                  <Icon aria-hidden className={`h-3.5 w-3.5 shrink-0 ${result?.success === false ? "text-red-400" : "text-zinc-400"}`} />
-                  <span className="min-w-0 flex-1 break-words">{describe(call, result)}</span>
-                  <span className="shrink-0 text-xs text-zinc-400">{status}</span>
+                  <ActivityIcon aria-hidden className={`size-4 shrink-0 ${color}`} />
+                  <span className="min-w-0 flex-1 break-words">{label}</span>
+                  <span className={`flex shrink-0 items-center gap-1 text-xs ${statusColor}`}>
+                    <StatusIcon aria-hidden className={`size-3.5 ${!result && pending ? "motion-safe:animate-spin" : ""}`} />
+                    <span>{status}</span>
+                  </span>
                   <ChevronRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-zinc-500 group-open:rotate-90" />
                 </summary>
                 <div className="ml-2 mt-1 min-w-0 border-l border-zinc-700 pl-3 text-xs text-zinc-400">
+                  <p className="font-medium text-zinc-300">Technical details</p>
                   <p className="break-all">{call.name}{typeof result?.executionTimeMs === "number" ? ` · ${result.executionTimeMs} ms` : ""}</p>
-                  {result && <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded bg-zinc-900/60 p-2 text-zinc-300">{result.error || (typeof result.output === "string" ? result.output : JSON.stringify(result.output)) || "No output"}</pre>}
+                  {result && <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded bg-zinc-900/60 p-2 text-zinc-300">{[result.error, typeof result.output === "string" ? result.output : JSON.stringify(result.output)].filter(Boolean).join("\n") || "No output"}</pre>}
                 </div>
               </details>
             </li>
