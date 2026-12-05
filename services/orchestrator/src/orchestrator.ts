@@ -22,7 +22,7 @@ import type { Entitlements } from "@orbaagent/shared";
 import { routeUserIntent } from "./intentRouter.js";
 import { frontendCapabilityInstructions } from "./frontendCapabilities.js";
 import { ProjectSkillWorkflow } from "./projectSkillWorkflow.js";
-import { explicitlyRequiresPremiumReview, explicitlyRequiresProjectPhotography } from "./projectTaskIntent.js";
+import { explicitlyRequiresPremiumReview } from "./projectTaskIntent.js";
 import {designBriefPrompt, parseDesignBrief} from "./designBrief.js";
 import { projectSkillInstructions, selectProjectSkills } from "./projectSkills.js";
 
@@ -265,33 +265,20 @@ For project work, save source through authorized workspace tools. Summarize actu
     systemContext += `\n\n${conversationFirstBaseline}`;
 
     const premiumReview = managedProject && explicitlyRequiresPremiumReview(rawRequest.messages);
-    const needsPhotography = premiumReview && explicitlyRequiresProjectPhotography(rawRequest.messages);
+    
     if (managedProject) {
       const skills = selectProjectSkills(rawRequest.messages, this.scopedToolNames);
-      if (premiumReview && (!this.scopedToolNames.includes("project_visual_review") ||
-          (needsPhotography && !this.scopedToolNames.includes("project_generate_image")) ||
-          process.env.ORBA_PROJECT_DESIGN_FIRST !== "true")) {
-        yield {type:"text_delta",traceId:trace.traceId,
-          textDelta:"Premium design review is unavailable in this session. Any previously published version is still available."};
-        yield {type:"done",traceId:trace.traceId,finishReason:"error"};
-        return;
-      }
       if (skills.length && process.env.ORBA_PROJECT_DESIGN_FIRST === "true") {
         const designMessages = await inlineArtifactImages(rawRequest.messages.filter(message => message.role === "user"),
           { tenantId: trace.tenantId, cache: new Map() });
         const response = await this.gateway.chat({...rawRequest, messages:[{role:"system",content:designBriefPrompt},...designMessages], workPhase:"creative_design", tools:[], maxTokens:2048});
         const brief = parseDesignBrief(response.text);
-        if (!brief || response.audit?.status !== "success") {
-          yield {type:"text_delta",traceId:trace.traceId,
-            textDelta:"I could not verify a creative brief for this project. The previously published version is still available if one exists."};
-          yield {type:"done",traceId:trace.traceId,finishReason:"error"};
-          return;
+        if (brief && response.audit?.status === "success") {
+          systemContext += "\n\nCreative brief for this build\n" + JSON.stringify(brief);
+          yield {type:"agent_activity",traceId:trace.traceId,activity:{
+            step:"Prepared a creative brief",status:"completed",details:"Brand, type, color, imagery and composition",
+          }};
         }
-        systemContext += "\n\nCreative brief for this build\n" + JSON.stringify(brief);
-        yield {type:"agent_activity",traceId:trace.traceId,activity:{
-          step:"Prepared a creative brief",status:"completed",
-          details:"Brand, type, color, composition, photography, components and responsive layout",
-        }};
       }
       if (skills.length) {
         systemContext += "\n\nProject skills and capability availability\n" + projectSkillInstructions(skills) + "\n\n" + frontendCapabilityInstructions(this.scopedToolNames);
@@ -307,7 +294,7 @@ For project work, save source through authorized workspace tools. Summarize actu
         };
       }
       systemContext += `
-This is an executable project task. Treat the latest reply as part of the project when it supplies a name or requirements. For a new project start with project_write_file and create complete source files. For an edit, use project_read_file first if necessary. Keep each tool payload compact. Write HTML, CSS and JavaScript in separate calls if the project needs more than a few thousand characters. Use project_write_file for complete source files and project_run_command to inspect or build in the existing workspace. Use only authorized build and dependency tools. For standalone websites, prefer self-contained HTML/CSS/JS when it satisfies the brief. Follow the available workflow stages to validate, review and publish. For a premium website that needs photography, write an initial source file, generate a professional project image, then put the returned asset in a visible img element with its exact relative filename and meaningful alt text. Keep a primary action inside main and fully visible on mobile, tablet and desktop. Include usable mobile navigation. Make the first tool call immediately and keep all source inside files. Choose sensible defaults for optional details. Do not send a final answer before the artifact is published.`;
+This is an executable project task. Treat the latest reply as part of the project when it supplies a name or requirements. For a new project start with project_write_file and create complete source files. For an edit, use project_read_file first if necessary. Keep each tool payload compact. Write HTML, CSS and JavaScript in separate calls if the project needs more than a few thousand characters. Use project_write_file for complete source files and project_run_command to inspect or build in the existing workspace. Use only authorized build and dependency tools. For standalone websites, prefer self-contained HTML/CSS/JS when it satisfies the brief. Follow the available workflow stages to validate, review and publish. For a premium website that needs photography, write an initial source file, try to generate a professional project image, then put the returned asset in a visible img element with its exact relative filename and meaningful alt text. Keep a primary action inside main and fully visible on mobile, tablet and desktop. Include usable mobile navigation. Make the first tool call immediately and keep all source inside files. Choose sensible defaults for optional details. If imagery fails, keep building and validate a coherent preview. Follow review findings when available.`;
     } else if (isTechnical) {
       systemContext += `${autonomousPolicy}${planContext}`;
     }
@@ -395,9 +382,9 @@ This is an executable project task. Treat the latest reply as part of the projec
     let isExplicitlyCompleted = false;
 
     const projectWorkflow = managedProject ? new ProjectSkillWorkflow({
-      existingProject:this.existingProject, requireVisualReview:premiumReview, requirePhotography:needsPhotography,
+      existingProject:this.existingProject, reviewEnabled:premiumReview && this.scopedToolNames.includes("project_visual_review"),
     }) : undefined;
-    while (iteration < this.maxIterations && !isExplicitlyCompleted && !projectWorkflow?.reviewLimitReached) {
+    while (iteration < this.maxIterations && !isExplicitlyCompleted && !projectWorkflow?.complete) {
       iteration++;
 
       // Dynamically inject only currently active tools into the model context
@@ -846,12 +833,19 @@ This is an executable project task. Treat the latest reply as part of the projec
         if (premiumReview && call.name === "project_visual_review" && result.metadata?.decision === "revise") {
           currentMessages.push({role:"user",content:"Use the measured findings and screenshot review to correct the existing source. Make a meaningful change, then validate the new version and request a fresh review."});
         }
-        if (call.name === "project_visual_review" && projectWorkflow?.reviewLimitReached) {
-          break;
-        }
         if (managedProject && call.name === "project_publish" && result.success) {
-          isExplicitlyCompleted = true;
-          yield {type:"text_delta",traceId:trace.traceId,textDelta:"The project files were validated and published. Open Project workspace to preview the result or download the ZIP."};
+          const reviewing = premiumReview && this.scopedToolNames.includes("project_visual_review");
+          yield {type:"text_delta",traceId:trace.traceId,textDelta:reviewing
+            ? "The validated build is now available in Live Preview. Visual review runs separately.\n"
+            : premiumReview ? "The validated build is ready in Live Preview. Visual review is incomplete.\n"
+            : "The validated project is ready in Project workspace for preview or download.\n"};
+          isExplicitlyCompleted = !reviewing || projectWorkflow?.complete === true;
+          if (isExplicitlyCompleted) break;
+        }
+        if (managedProject && call.name === "project_visual_review" && projectWorkflow?.complete) {
+          yield {type:"text_delta",traceId:trace.traceId,textDelta:result.success
+            ? "Automated visual review passed for the published build."
+            : "Visual review is incomplete. The validated preview and download remain available."};
           break;
         }
         if (managedProject && !result.success && auditEvent?.approved === false &&
@@ -881,8 +875,8 @@ This is an executable project task. Treat the latest reply as part of the projec
       }
     }
 
-    if (managedProject && !isExplicitlyCompleted && !stoppedAfterFailedWrite) {
-      yield {type:"text_delta",traceId:trace.traceId,textDelta:"I couldn’t verify and publish this project version. Any previously published version is still available."};
+    if (managedProject && !isExplicitlyCompleted && !projectWorkflow?.complete && !stoppedAfterFailedWrite) {
+      yield {type:"text_delta",traceId:trace.traceId,textDelta:projectWorkflow?.hasDelivered?"Visual review is incomplete. The latest validated preview and download remain available.":"I could not verify this build. Any previously published version remains available."};
     }
 
     // Capture and yield any filesystem changes made by this agent run

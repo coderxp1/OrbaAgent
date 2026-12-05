@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { unzipSync } from "fflate";
 import { expect, it } from "vitest";
-import { publishProjectSnapshot, readProjectArchive } from "./project-worker-artifacts";
+import { publishProjectSnapshot, readProjectArchive, recordArtifactReview, projectDelivery } from "./project-worker-artifacts";
 import { startProjectDispatch } from "./project-worker-state";
 
 it("publishes only completed owned snapshots and preserves the previous archive after failures", () => {
@@ -20,7 +20,13 @@ it("publishes only completed owned snapshots and preserves the previous archive 
     expect(() => publishProjectSnapshot(file, scope, "success",
       new Map([["../index.html", Buffer.from("unsafe")]]))).toThrow();
     expect(() => publishProjectSnapshot(file, { ...scope, owner: "owner-b" }, "success", source)).toThrow();
-    const artifact = publishProjectSnapshot(file, scope, "success", source);
+    const artifact = publishProjectSnapshot(file, scope, "success", source, "manifest-1");
+    expect(projectDelivery(file,scope.tenant,scope.owner,owner.conversation)?.versions[0]?.reviewStatus).toBe("pending");
+    expect(recordArtifactReview(file,scope,"success","reviewed",{snapshot:"different",reviewId:"review-1"})).toBe(false);
+    expect(recordArtifactReview(file,{...scope,owner:"other"},"success","reviewed",{snapshot:"manifest-1",reviewId:"review-1"})).toBe(false);
+    expect(recordArtifactReview(file,scope,"success","incomplete")).toBe(true);
+    expect(readProjectArchive(file,scope,artifact.id)).toBeDefined();
+    expect(recordArtifactReview(file,scope,"success","reviewed",{snapshot:"manifest-1",reviewId:"review-1"})).toBe(true);
     expect(artifact.sha256).toMatch(/^[a-f0-9]{64}$/);
     const failed = startProjectDispatch(file, { ...owner, request: "failure" });
     failed.running();

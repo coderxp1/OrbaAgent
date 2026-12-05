@@ -53,8 +53,9 @@ export function snapshotDigest(files: ReadonlyMap<string, Uint8Array>) {
   return createHash("sha256").update(JSON.stringify(manifest)).digest("hex");
 }
 
-export async function collectProjectSnapshot(db: string, scope: SnapshotScope, dispatchId: string, signal: AbortSignal, reviewedDigest?: string, sshConfig?: string) {
+export async function collectProjectSnapshot(db: string, scope: SnapshotScope, dispatchId: string, signal: AbortSignal, trackVisualReview = false, sshConfig?: string) {
   const {files} = await fetchProjectSnapshot(scope,dispatchId,signal,false,sshConfig);
-  if (reviewedDigest && snapshotDigest(files) !== reviewedDigest) throw Error("The project differs from the reviewed build");
-  return publishProjectSnapshot(db,scope,dispatchId,files);
+  if (trackVisualReview && ![...files.keys()].some(path=>/(^|\/)index\.html$/i.test(path)))
+    throw Error("No validated HTML entry point");
+  return publishProjectSnapshot(db,scope,dispatchId,files,trackVisualReview?snapshotDigest(files):undefined);
 }

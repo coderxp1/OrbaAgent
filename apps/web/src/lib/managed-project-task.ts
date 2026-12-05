@@ -1,3 +1,4 @@
+import {recordArtifactReview} from "./project-worker-artifacts";
 import {reviewProjectBuild} from "./project-visual-review";
 import { generateProjectImage, projectImageEnabled } from "./project-image";
 import type {CallerIdentity} from "@orbaagent/shared";
@@ -91,8 +92,15 @@ export function managedProjectTools(command:ITool, identity:CallerIdentity, conv
           return {...output,success:false,error:"Validate the current project before requesting visual review."};
         try {
           visualReview=await reviewProjectBuild({...scope,project:dispatch.project},dispatch.id,run,conversation,signal,reviewPolicy.photography,dbPath,reviewPolicy.sshConfig);
-          return {...output,success:visualReview.decision==="accepted",metadata:visualReview,output:JSON.stringify(visualReview)};
-        }catch{return {...output,success:false,error:"The isolated render or IONOS review could not be verified."};}
+          const certified=visualReview.decision==="accepted";
+          const recorded=recordArtifactReview(dbPath,{...scope,project:dispatch.project},dispatch.id,
+            certified?"reviewed":"incomplete",visualReview);
+          return {...output,success:recorded && certified,metadata:recorded?visualReview:undefined,
+            output:recorded?JSON.stringify(visualReview):"Review evidence did not match the delivered version."};
+        }catch{
+          recordArtifactReview(dbPath,{...scope,project:dispatch.project},dispatch.id,"incomplete");
+          return {...output,success:false,error:"The isolated render or IONOS review could not be verified."};
+        }
       })] : []),
     tool("project_publish","Publish the current project after a successful validation command. For renderable projects produce a working index.html in the workspace or a built static output. Call this only after checking the actual files and correcting all failures.",
       {},async(args,context)=>{
@@ -102,9 +110,7 @@ export function managedProjectTools(command:ITool, identity:CallerIdentity, conv
         try {
           const dispatch=artifactsForRun(dbPath,scope);
           if(!dispatch || dispatch.id!==validatedDispatch) return {...output,success:false,error:"Run a successful validation command before publishing."};
-          if (reviewPolicy.required && (visualReview?.dispatchId!==dispatch.id || visualReview.decision!=="accepted"))
-            return {...output,success:false,error:"The current build requires an accepted visual review before publication."};
-          const artifact=await collectProjectSnapshot(dbPath,{...scope,project:dispatch.project},dispatch.id,signal,visualReview?.dispatchId===dispatch.id && visualReview.decision==="accepted"?visualReview.snapshot:undefined,reviewPolicy.sshConfig);
+          const artifact=await collectProjectSnapshot(dbPath,{...scope,project:dispatch.project},dispatch.id,signal,reviewPolicy.required,reviewPolicy.sshConfig);
           return {...output,success:true,output:JSON.stringify({project:dispatch.project,artifact:artifact.id,sha256:artifact.sha256,reviewId:visualReview?.reviewId,buildId:dispatch.id})};
         }catch{return {...output,success:false,error:"Project publication could not be verified."};}
       })

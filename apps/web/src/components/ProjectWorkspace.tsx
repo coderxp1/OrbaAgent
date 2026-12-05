@@ -2,7 +2,7 @@
 import {useEffect, useRef, useState} from "react";
 import {unzipSync, strFromU8} from "fflate";
 
-type Version = {id:string; sha256:string; created:number; preview:string|null};
+type Version = {id:string; sha256:string; created:number; preview:string|null; reviewStatus?: "pending"|"incomplete"|"reviewed"|null};
 type Delivery = {project:string; versions:Version[]; publishable:string|null};
 
 export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:boolean}) {
@@ -17,7 +17,6 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
   const [refresh,reload] = useState(0);
   const [error,setError] = useState("");
   useEffect(() => {
-    if (busy) return;
     const controller = new AbortController();
     const url = "/api/worker-projects/delivery?conversation="+encodeURIComponent(conversation);
     async function load() {
@@ -27,15 +26,17 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
       if (!result.ok) throw Error();
       const last:Delivery = await result.json();
       setDelivery(last);
-      if (last.publishable) {
+      if (last.publishable && !busy) {
         const published = await request("POST");
         if (!published.ok) throw Error();
         setDelivery(await published.json());
       }
       setError("");
     }
-    load().catch(() => {if (!controller.signal.aborted) setError("The latest project version is unavailable.");});
-    return () => controller.abort();
+    const update=()=>load().catch(() => {if (!controller.signal.aborted) setError("The latest project version is unavailable.");});
+    void update();
+    const interval=busy?setInterval(update,2500):undefined;
+    return () => {controller.abort();clearInterval(interval);};
   },[conversation,busy,refresh]);
   const version = delivery?.versions.find(v=>v.id===selected) ?? delivery?.versions[0];
   const download = version && delivery ? "/api/worker-projects/"+delivery.project+"/artifacts/"+version.id : "";
@@ -78,6 +79,10 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
       <option value="">Latest version</option>
       {delivery.versions.map(v=><option key={v.id} value={v.id}>{new Date(v.created).toLocaleString()} · {v.sha256.slice(0,8)}</option>)}
     </select>}
+    {version?.reviewStatus && <p role="status" className="text-xs text-zinc-400">
+      {version.reviewStatus==="reviewed"?"Automated visual review passed":
+        version.reviewStatus==="pending" && busy?"Visual review in progress":"Visual review incomplete"}
+    </p>}
     {error && <p role="status">{error}</p>}
     {tab==="Code" && source && <><select aria-label="Project file" value={file} onChange={e=>setFile(e.target.value)}>{Object.keys(source).map(p=><option key={p}>{p}</option>)}</select>
       <pre className="overflow-auto whitespace-pre">{source[file] && strFromU8(source[file].subarray(0,256*1024))}</pre></>}
