@@ -6,6 +6,7 @@ import { connectedAppTool } from "@/lib/managed-apps";
 import { chatPluginGrants, parsePluginIds, selectChatPluginGrants } from "@/lib/chat-plugins";
 import { externalMcpJobTool } from "@/lib/mcp-hub/jobs";
 import { acceptanceGitHubTools } from "@/lib/github-acceptance-tools";
+import {projectUsesReviewGuest} from "@/lib/project-worker-state";
 import { managedProjectTools, projectConversationExists } from "@/lib/managed-project-task";
 import { projectWorkerTool } from "@/lib/project-worker-tool";
 import { privateWorkspaceTools } from "@/lib/private-workspace";
@@ -108,14 +109,27 @@ export async function POST(request: Request) {
       ? externalMcpJobTool(identity)
       : undefined;
     const connectionTools = [...hubTools, ...privateWorkspaceTools(identity), ...acceptanceGitHubTools(identity)];
-    const isolatedCommand = projectWorkerTool(identity, agentRunId, body.trace?.conversationId, request.signal);
+    const baseCommand = projectWorkerTool(identity, agentRunId, body.trace?.conversationId, request.signal);
     const conversation = body.trace?.conversationId;
     const existingProject = projectConversationExists(identity, conversation);
     const projectIntent = projectTaskIntent(body.messages, existingProject);
+    const wantsReview = explicitlyRequiresPremiumReview(body.messages);
+    const reviewConfig = process.env.ORBA_PROJECT_REVIEW_SSH_CONFIG_FILE;
+    const reviewGuest = baseCommand && !readOnly && typeof conversation === "string" &&
+      projectUsesReviewGuest(process.env.ORBA_PROJECT_WORKER_STATE_DB!,{
+        tenant:identity.tenantId,owner:identity.userId,conversation,
+      },Boolean(wantsReview && projectIntent==="execute" && reviewConfig &&
+        process.env.ORBA_PROJECT_VISUAL_REVIEW_ENABLED==="true"));
+    const isolatedCommand = reviewGuest
+      ? reviewConfig ? projectWorkerTool(identity,agentRunId,conversation,request.signal,{
+          ...process.env,ORBA_PROJECT_WORKER_SSH_CONFIG_FILE:reviewConfig,
+        }) : undefined
+      : baseCommand;
     const projectTask = projectIntent === "execute" && (!isolatedCommand || readOnly) ? "unavailable" : projectIntent;
     const projectTools = projectTask === "execute" && isolatedCommand && typeof conversation === "string"
       ? managedProjectTools(isolatedCommand, identity, conversation, agentRunId, request.signal, {
-        required:explicitlyRequiresPremiumReview(body.messages),
+        required:wantsReview || Boolean(reviewGuest),
+        sshConfig:reviewGuest ? reviewConfig : undefined,
         photography:explicitlyRequiresProjectPhotography(body.messages),
       }) : [];
     if (projectTools.length) connectionTools.push(...projectTools);

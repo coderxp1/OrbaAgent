@@ -11,7 +11,7 @@ export function projectImageEnabled(identity: CallerIdentity) {
 
 export async function generateProjectImage(
   prompt: string, context: Parameters<MediaImageGenerateTool["execute"]>[1],
-  scope: ImportOwner, current: {project:string;id:string}, signal: AbortSignal,
+  scope: ImportOwner, current: {project:string;id:string}, signal: AbortSignal, sshConfig?:string,
 ) {
   const result = await new MediaImageGenerateTool().execute({prompt,mode:"generate",width:1344,height:768},context);
   if (!result.success) throw new Error("Image generation could not deliver a verified asset");
@@ -31,7 +31,7 @@ export async function generateProjectImage(
   if (encoded.data.length>1024*1024) throw new Error("Optimized project image exceeds its transfer limit");
   const digest = createHash("sha256").update(encoded.data).digest("hex");
   const receipt = await forwardImport(scope,{id:randomUUID(),project:current.project,total:encoded.data.length,digest},
-    "asset",0,encoded.data,signal,current.id);
+    "asset",0,encoded.data,signal,current.id,sshConfig);
   if (!receipt.complete || receipt.offset !== encoded.data.length || receipt.sha256 !== digest ||
       receipt.path !== "orba-image-" + digest + ".webp") throw new Error("Project image receipt mismatch");
   return {path:receipt.path,sha256:digest,width:encoded.info.width,height:encoded.info.height,

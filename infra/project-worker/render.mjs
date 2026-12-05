@@ -28,50 +28,107 @@ const server = createServer(async (req,res)=>{
 await new Promise((ok,reject)=>server.once("error",reject).listen(0,"127.0.0.1",ok));
 const origin = "http://127.0.0.1:"+server.address().port;
 let browser;
+let stage="launch";
+let activeWidth=0;
+const started=performance.now();
+function deadline(thunk,ms) {
+  let timer;
+  return Promise.race([
+    Promise.resolve().then(thunk),
+    new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error("Stage deadline")),ms);}),
+  ]).finally(()=>clearTimeout(timer));
+}
 try {
   browser = await chromium.launch({
-    executablePath:"/usr/local/lib/orba-review/chromium/chrome",
+    executablePath:"/usr/local/lib/orba-review/headless-shell/chrome-headless-shell",
     chromiumSandbox:false,
-    args:["--disable-dev-shm-usage","--disable-background-networking","--disable-extensions","--no-zygote"],
+    args:["--disable-dev-shm-usage","--disable-background-networking","--disable-extensions","--disable-gpu"],
     timeout:8000,
   });
   const observations=[];
   const entry = process.argv[2].split("/").map(encodeURIComponent).join("/");
   for (const [width,height] of [[1440,1000],[768,1000],[390,844]]) {
-    const context = await browser.newContext({viewport:{width,height},serviceWorkers:"block",acceptDownloads:false});
-    try {
+    activeWidth=width;
+    stage="context";
+    const context = await deadline(()=>browser.newContext({viewport:{width,height},serviceWorkers:"block",acceptDownloads:false}),2500);
+    {
       await context.route("**/*",route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
-      let page = await context.newPage();
+      stage="page";
+      let page = await deadline(()=>context.newPage(),2500);
+      stage="navigation";
       const navigate = () => page.goto(origin+"/"+entry+"?viewport="+width,{waitUntil:"load",timeout:4500});
       let response;
+      let navigationRetries = 0;
       try { response=await navigate(); }
       catch (error) {
         if (!(error instanceof Error) || !error.message.includes("net::ERR_ABORTED")) throw error;
-        await page.close();
-        page=await context.newPage();
+        navigationRetries++;
+        await deadline(()=>page.close(),1500);
+        page=await deadline(()=>context.newPage(),2500);
         response=await navigate();
       }
       if (!response?.ok()) throw Error("Preview entry did not render");
-      await page.evaluate(async () => {await document.fonts.ready;});
-      const layout = await page.evaluate(() => ({
-        horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth + 2,
-        hasVisibleHeading: Array.from(document.querySelectorAll("h1")).some(node => node.getClientRects().length > 0),
-        visiblePhotoPaths: Array.from(document.images)
-          .filter(image => image.complete && image.naturalWidth >= 240 && image.naturalHeight >= 160 &&
-            image.getBoundingClientRect().width >= 100 && image.getBoundingClientRect().height >= 80 &&
-            getComputedStyle(image).visibility === "visible")
-          .map(image => new URL(image.currentSrc).pathname)
-          .filter(path => /^\/orba-image-[0-9a-f]{64}\.webp$/.test(path))
-          .slice(0,32),
-      }));
-      observations.push({width,...layout});
+      // Read layout in a separate JS world. Project scripts cannot redefine the
+      // DOM measurement methods used by these checks.
+      stage="layout";
+      const cdp = await deadline(()=>context.newCDPSession(page),1500);
+      const {frameTree} = await cdp.send("Page.getFrameTree");
+      const {executionContextId} = await cdp.send("Page.createIsolatedWorld", {
+        frameId:frameTree.frame.id,worldName:"orba-layout-inspection",
+      });
+      const {result,exceptionDetails} = await deadline(()=>cdp.send("Runtime.evaluate", {
+        contextId:executionContextId,awaitPromise:true,returnByValue:true,
+        expression:`(async () => {
+          await Promise.race([document.fonts.ready,new Promise(resolve=>setTimeout(resolve,1500))]);
+          await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+          const visible = node => {
+            const rect=node.getBoundingClientRect(), style=getComputedStyle(node);
+            return rect.width>0 && rect.height>0 && style.visibility==="visible" && style.display!=="none" && style.opacity!=="0";
+          };
+          const headings=Array.from(document.querySelectorAll("h1,h2,h3")).filter(visible);
+          const primary=headings.find(node=>node.tagName==="H1");
+          const visibleImages=Array.from(document.images).filter(visible);
+          const cta=Array.from(document.querySelectorAll("main a[href], main button, [role=main] a[href]")).filter(visible)
+            .find(node=>{const r=node.getBoundingClientRect();return r.top>=0 && r.bottom<=innerHeight && r.width>=40 && r.height>=32;});
+          const outside = rect => rect.left < -2 || rect.right > innerWidth+2;
+          const clippedHeadings=headings.filter(node=>outside(node.getBoundingClientRect()) ||
+            ((getComputedStyle(node).overflowX==="hidden" || getComputedStyle(node).overflowY==="hidden") &&
+              (node.scrollHeight>node.clientHeight+2 || node.scrollWidth>node.clientWidth+2))).length;
+          const menus=Array.from(document.querySelectorAll("header nav a[href], nav a[href], header button")).filter(visible);
+          const usableNavigation=menus.some(node=>{const r=node.getBoundingClientRect();return !outside(r) && r.width>=24 && r.height>=20;});
+          const visiblePhotoPaths=visibleImages.filter(image=>image.complete && image.naturalWidth>=240 &&
+            image.naturalHeight>=160 && image.getBoundingClientRect().width>=100 && image.getBoundingClientRect().height>=80)
+            .map(image=>new URL(image.currentSrc).pathname).filter(path=>/^\\/orba-image-[0-9a-f]{64}\\.webp$/.test(path)).slice(0,32);
+          return {
+            horizontalOverflow:document.documentElement.scrollWidth>innerWidth+2,
+            hasVisibleHeading:!!primary,
+            brokenImages:visibleImages.filter(image=>image.complete && !image.naturalWidth).length,
+            fontsReady:document.fonts.status==="loaded" && !Array.from(document.fonts).some(font=>font.status==="error"),
+            clippedHeadings,primaryActionVisible:!!cta,usableNavigation,visiblePhotoPaths,
+          };
+        })()`,
+      }),3000);
+      await deadline(()=>cdp.detach(),1000);
+      if(exceptionDetails || !result.value) throw Error("Layout inspection failed");
+      observations.push({width,navigationRetries,...result.value});
+      stage="screenshot";
       await page.screenshot({path:`/result/${width}.jpg`,type:"jpeg",quality:70,animations:"disabled",timeout:4500});
-    } finally {await context.close();}
+    }
   }
+  stage="record";
   await writeFile("/result/layout.json",JSON.stringify(observations),{flag:"wx",mode:0o600});
+} catch (error) {
+  const category=error instanceof Error && error.message.includes("net::ERR_ABORTED")
+    ? "navigation_aborted" : error instanceof Error && /timeout|deadline/i.test(error.message) ? "stage_timeout" : "stage_error";
+  console.error(JSON.stringify({stage,width:activeWidth,category,elapsedMs:Math.round(performance.now()-started)}));
+  process.exitCode=1;
 } finally {
-  let timer;
   try {
-    await Promise.race([browser?.close(),new Promise(resolve=>{timer=setTimeout(resolve,1500);})]);
-  } finally {clearTimeout(timer);server.closeAllConnections();server.close();}
+    if (browser) await deadline(()=>browser.close(),2200);
+  } catch {
+    console.error(JSON.stringify({stage:"shutdown",category:"stage_timeout",elapsedMs:Math.round(performance.now()-started)}));
+    process.exitCode=1;
+  } finally {server.closeAllConnections();server.close();}
+  // Leaving the Bubblewrap PID namespace terminates any remaining children.
+  process.exit(process.exitCode ?? 0);
 }

@@ -10,10 +10,14 @@ export class ProjectSkillWorkflow {
   private validated = false;
   private validationDispatch?: string;
   private reviewed = false;
+  private reviews = 0;
+  private requiresCorrection = false;
 
   constructor(
     private readonly options: {existingProject: boolean; requireVisualReview: boolean; requirePhotography: boolean},
   ) {}
+
+  get reviewLimitReached() { return this.reviews >= 3 && !this.reviewed; }
 
   allows(name: string) {
     if (!this.wroteSource) {
@@ -23,9 +27,11 @@ export class ProjectSkillWorkflow {
       return this.validated && (!this.options.requireVisualReview || this.reviewed);
     }
     if (name === "project_visual_review") {
-      return this.options.requireVisualReview && !!this.validationDispatch && !this.reviewed;
+      return this.options.requireVisualReview && !!this.validationDispatch && !this.reviewed && !this.reviewLimitReached;
     }
+    if (this.requiresCorrection) return name === "project_write_file" || name === "project_read_file" || name === "project_generate_image";
     if (name === "project_validate" && this.options.requirePhotography && !this.imageReady) return false;
+    if (this.validationDispatch && this.options.requireVisualReview) return false;
     if (this.validated && !this.options.requireVisualReview) return false;
     return !this.reviewed;
   }
@@ -37,10 +43,18 @@ export class ProjectSkillWorkflow {
       this.validationDispatch = undefined;
       this.reviewed = false;
     }
+    if (name === "project_visual_review") {
+      this.reviews++;
+      if (result.metadata?.decision === "revise") {
+        this.requiresCorrection = true;
+        this.validated = false;
+        this.validationDispatch = undefined;
+      }
+    }
     if (!result.success) return;
 
     if (name === "project_read_file") this.readSource = true;
-    if (name === "project_write_file") this.wroteSource = true;
+    if (name === "project_write_file") {this.wroteSource = true;this.requiresCorrection = false;}
     if (name === "project_generate_image") this.imageReady = true;
     if (name === "project_validate") {
       this.validated = true;

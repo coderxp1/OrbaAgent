@@ -33,3 +33,18 @@ it("describes tool availability without granting missing capabilities",()=>{
   expect(brief).toContain("Next.js [unavailable]");
   expect(brief).toContain("Playwright [unavailable]");
 });
+
+it("requires a file correction after adverse review findings",()=>{
+  const workflow = new ProjectSkillWorkflow({existingProject:false,requireVisualReview:true,requirePhotography:false});
+  const observe=(name:string,success=true,metadata?:ToolExecutionResult["metadata"])=>
+    workflow.observe(name,{name,toolCallId:"tool",success,output:"",metadata});
+  observe("project_write_file");
+  observe("project_validate",true,{dispatchId:"build-1"});
+  expect(workflow.allows("project_write_file")).toBe(false);
+  observe("project_visual_review",false,{decision:"revise",dispatchId:"build-1"});
+  expect(workflow.allows("project_publish")).toBe(false);
+  expect(workflow.allows("project_validate")).toBe(false);
+  expect(workflow.allows("project_write_file")).toBe(true);
+  observe("project_write_file");
+  expect(workflow.allows("project_validate")).toBe(true);
+});

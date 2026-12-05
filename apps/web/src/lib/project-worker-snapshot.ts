@@ -33,8 +33,7 @@ export function verifySnapshot(key: Buffer, body: string, signature: string | nu
   return {files,captures:reply.captures as unknown};
 }
 
-export async function fetchProjectSnapshot(scope: SnapshotScope, dispatchId: string, signal: AbortSignal, review = false) {
-  const config = process.env.ORBA_PROJECT_WORKER_SSH_CONFIG_FILE;
+export async function fetchProjectSnapshot(scope: SnapshotScope, dispatchId: string, signal: AbortSignal, review = false, config = process.env.ORBA_PROJECT_WORKER_SSH_CONFIG_FILE) {
   const keyPath = process.env.ORBA_PROJECT_WORKER_KEY_FILE;
   if (!config || !keyPath) throw new Error("Private transfer unavailable");
   const key = await readFile(keyPath);
@@ -54,8 +53,8 @@ export function snapshotDigest(files: ReadonlyMap<string, Uint8Array>) {
   return createHash("sha256").update(JSON.stringify(manifest)).digest("hex");
 }
 
-export async function collectProjectSnapshot(db: string, scope: SnapshotScope, dispatchId: string, signal: AbortSignal, reviewedDigest?: string) {
-  const {files} = await fetchProjectSnapshot(scope,dispatchId,signal);
+export async function collectProjectSnapshot(db: string, scope: SnapshotScope, dispatchId: string, signal: AbortSignal, reviewedDigest?: string, sshConfig?: string) {
+  const {files} = await fetchProjectSnapshot(scope,dispatchId,signal,false,sshConfig);
   if (reviewedDigest && snapshotDigest(files) !== reviewedDigest) throw Error("The project differs from the reviewed build");
   return publishProjectSnapshot(db,scope,dispatchId,files);
 }

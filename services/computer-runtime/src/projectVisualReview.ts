@@ -23,7 +23,20 @@ export async function renderProject(workspace:string, entry:string, signal:Abort
       "--setenv","LD_LIBRARY_PATH","/usr/local/lib/orba-review/usr/lib/x86_64-linux-gnu",
       "--setenv","FONTCONFIG_FILE","/usr/local/lib/orba-review/fonts.conf",
       "/usr/bin/orba-node",renderer,entry,
-    ],{signal,timeout:28000,killSignal:"SIGKILL",maxBuffer:8192,env:{}});
+    ],{signal,timeout:28000,killSignal:"SIGKILL",maxBuffer:8192,env:{}}).catch(error=>{
+      const diagnostics=typeof error.stderr==="string" ? error.stderr.split("\n").flatMap((line:string)=>{
+        try {
+          const value=JSON.parse(line);
+          if (/^(launch|context|page|navigation|layout|screenshot|shutdown|record)$/.test(value.stage) &&
+              /^(navigation_aborted|stage_timeout|stage_error)$/.test(value.category) && Number.isSafeInteger(value.elapsedMs))
+            return [{stage:value.stage,category:value.category,elapsedMs:value.elapsedMs}];
+        } catch { /* leave generated page messages out of worker logs */ }
+        return [];
+      }) : [];
+      console.error(JSON.stringify({event:"project_render_failed",exitCode:typeof error.code==="number"?error.code:null,
+        signal:error.signal??null,diagnostics}));
+      throw error;
+    });
     const captures = [];
     for (const width of widths) {
       const file = await open(join(output,width+".jpg"),constants.O_NOFOLLOW|constants.O_NONBLOCK|constants.O_RDONLY);

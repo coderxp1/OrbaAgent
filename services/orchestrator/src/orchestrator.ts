@@ -279,8 +279,7 @@ For project work, save source through authorized workspace tools. Summarize actu
       if (skills.length && process.env.ORBA_PROJECT_DESIGN_FIRST === "true") {
         const designMessages = await inlineArtifactImages(rawRequest.messages.filter(message => message.role === "user"),
           { tenantId: trace.tenantId, cache: new Map() });
-        const response = await this.gateway.chat({...rawRequest, messages:designMessages,
-          systemPrompt:designBriefPrompt, workPhase:"creative_design", tools:[], maxTokens:2048});
+        const response = await this.gateway.chat({...rawRequest, messages:[{role:"system",content:designBriefPrompt},...designMessages], workPhase:"creative_design", tools:[], maxTokens:2048});
         const brief = parseDesignBrief(response.text);
         if (!brief || response.audit?.status !== "success") {
           yield {type:"text_delta",traceId:trace.traceId,
@@ -308,7 +307,7 @@ For project work, save source through authorized workspace tools. Summarize actu
         };
       }
       systemContext += `
-This is an executable project task. Treat the latest reply as part of the project when it supplies a name or requirements. For a new project start with project_write_file and create complete source files. For an edit, use project_read_file first if necessary. Keep each tool payload compact. Write HTML, CSS and JavaScript in separate calls if the project needs more than a few thousand characters. Use project_write_file for complete source files and project_run_command to inspect or build in the existing workspace. Use only authorized build and dependency tools. For standalone websites, prefer self-contained HTML/CSS/JS when it satisfies the brief. Follow the available workflow stages to validate, review and publish. Make the first tool call immediately and keep all source inside files. Choose sensible defaults for optional details. Do not send a final answer before the artifact is published.`;
+This is an executable project task. Treat the latest reply as part of the project when it supplies a name or requirements. For a new project start with project_write_file and create complete source files. For an edit, use project_read_file first if necessary. Keep each tool payload compact. Write HTML, CSS and JavaScript in separate calls if the project needs more than a few thousand characters. Use project_write_file for complete source files and project_run_command to inspect or build in the existing workspace. Use only authorized build and dependency tools. For standalone websites, prefer self-contained HTML/CSS/JS when it satisfies the brief. Follow the available workflow stages to validate, review and publish. For a premium website that needs photography, write an initial source file, generate a professional project image, then use the returned filename in the actual page. Make the first tool call immediately and keep all source inside files. Choose sensible defaults for optional details. Do not send a final answer before the artifact is published.`;
     } else if (isTechnical) {
       systemContext += `${autonomousPolicy}${planContext}`;
     }
@@ -398,7 +397,7 @@ This is an executable project task. Treat the latest reply as part of the projec
     const projectWorkflow = managedProject ? new ProjectSkillWorkflow({
       existingProject:this.existingProject, requireVisualReview:premiumReview, requirePhotography:needsPhotography,
     }) : undefined;
-    while (iteration < this.maxIterations && !isExplicitlyCompleted) {
+    while (iteration < this.maxIterations && !isExplicitlyCompleted && !projectWorkflow?.reviewLimitReached) {
       iteration++;
 
       // Dynamically inject only currently active tools into the model context
@@ -846,6 +845,12 @@ This is an executable project task. Treat the latest reply as part of the projec
         });
 
         projectWorkflow?.observe(call.name,result);
+        if (premiumReview && call.name === "project_visual_review" && result.metadata?.decision === "revise") {
+          currentMessages.push({role:"user",content:"Use the measured findings and screenshot review to correct the existing source. Make a meaningful change, then validate the new version and request a fresh review."});
+        }
+        if (call.name === "project_visual_review" && projectWorkflow?.reviewLimitReached) {
+          break;
+        }
         if (managedProject && call.name === "project_publish" && result.success) {
           isExplicitlyCompleted = true;
           yield {type:"text_delta",traceId:trace.traceId,textDelta:"The project files were validated and published. Open Project workspace to preview the result or download the ZIP."};

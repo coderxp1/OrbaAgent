@@ -17,6 +17,7 @@ export function openProjectWorkerDatabase(path: string) {
         conversation TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL,
         UNIQUE (tenant, owner, conversation)
       );
+      CREATE TABLE IF NOT EXISTS worker_review_guests (project TEXT PRIMARY KEY REFERENCES worker_projects(id));
       CREATE TABLE IF NOT EXISTS worker_managed_runs (id TEXT PRIMARY KEY, created INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS worker_dispatches (
         id TEXT PRIMARY KEY, project TEXT NOT NULL REFERENCES worker_projects(id),
@@ -102,4 +103,26 @@ export function artifactsForRun(path: string, scope: {tenant:string;owner:string
     if (latest?.run === scope.run && latest.state === "completed" && latest.exit_code === 0 &&
       typeof latest.id === "string" && typeof latest.project === "string") return {id:latest.id,project:latest.project};
   } finally { db.close(); }
+}
+
+/** Persist guest placement with the owned conversation before dispatching its first command. */
+export function projectUsesReviewGuest(path:string,scope:{tenant:string;owner:string;conversation:string},reserve:boolean) {
+  const db=openProjectWorkerDatabase(path);
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    const now=Date.now();
+    const previous=db.prepare("SELECT id FROM worker_projects WHERE tenant=? AND owner=? AND conversation=?")
+      .get(scope.tenant,scope.owner,scope.conversation);
+    if (!previous && reserve) {
+      const project=randomUUID();
+      db.prepare("INSERT INTO worker_projects VALUES(?,?,?,?,?,?)")
+        .run(project,scope.tenant,scope.owner,scope.conversation,now,now);
+      db.prepare("INSERT INTO worker_review_guests(project) VALUES (?)").run(project);
+      db.exec("COMMIT");
+      return true;
+    }
+    const result=previous && db.prepare("SELECT 1 FROM worker_review_guests WHERE project=?").get(previous.id as string);
+    db.exec("COMMIT");
+    return Boolean(result);
+  } finally {db.close();}
 }

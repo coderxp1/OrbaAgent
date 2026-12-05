@@ -19,7 +19,7 @@ export function projectConversationExists(identity: CallerIdentity, conversation
   } finally {db.close();}
 }
 
-export function managedProjectTools(command:ITool, identity:CallerIdentity, conversation:string, run:string, signal:AbortSignal, reviewPolicy: {required:boolean;photography:boolean} = {required:false,photography:false}): ITool[] {
+export function managedProjectTools(command:ITool, identity:CallerIdentity, conversation:string, run:string, signal:AbortSignal, reviewPolicy: {required:boolean;photography:boolean;sshConfig?:string} = {required:false,photography:false}): ITool[] {
   const dbPath = process.env.ORBA_PROJECT_WORKER_STATE_DB!;
   markManagedProjectRun(dbPath,run);
   const scope = {tenant:identity.tenantId,owner:identity.userId,conversation,run};
@@ -55,7 +55,7 @@ export function managedProjectTools(command:ITool, identity:CallerIdentity, conv
         const result=await command.execute({...args,argv:["/usr/bin/orba-node","-e",writeScript,args.path,...chunks]},context);
         return {...result,name:output.name};
       }),
-    ...(projectImageEnabled(identity) ? [tool("project_generate_image",
+    ...(reviewPolicy.sshConfig && projectImageEnabled(identity) ? [tool("project_generate_image",
       "Generate optimized original photography and save the image directly in this authorized project. First create at least one source file. Use the returned relative filename and add meaningful alt text.",
       {prompt:{type:"string",description:"Art direction with subject, setting, composition, crop and natural lighting."}},
       async(args,context)=>{
@@ -67,7 +67,7 @@ export function managedProjectTools(command:ITool, identity:CallerIdentity, conv
         if(!dispatch) return {...output,success:false,error:"Create a project file before preparing an image."};
         validatedDispatch=undefined;
         try {
-          const image=await generateProjectImage(args.prompt,context,scope,dispatch,signal);
+          const image=await generateProjectImage(args.prompt,context,scope,dispatch,signal,reviewPolicy.sshConfig);
           return {...output,success:true,output:JSON.stringify(image)};
         }catch{return {...output,success:false,error:"The generated image could not be verified and saved to the project."};}
       })] : []),
@@ -78,7 +78,7 @@ export function managedProjectTools(command:ITool, identity:CallerIdentity, conv
         if (result.success && typeof result.metadata?.dispatchId === "string") validatedDispatch=result.metadata.dispatchId;
         return {...result,name:"project_validate"};
       }),
-    ...(process.env.ORBA_PROJECT_VISUAL_REVIEW_ENABLED === "true" ? [tool("project_visual_review",
+    ...(reviewPolicy.sshConfig && process.env.ORBA_PROJECT_VISUAL_REVIEW_ENABLED === "true" ? [tool("project_visual_review",
       "Inspect actual rendered desktop, tablet and mobile captures using IONOS vision. Apply actionable findings before building and reviewing again.",
       {},
       async(args,context)=>{
@@ -90,7 +90,7 @@ export function managedProjectTools(command:ITool, identity:CallerIdentity, conv
         if(!dispatch || dispatch.id!==validatedDispatch)
           return {...output,success:false,error:"Validate the current project before requesting visual review."};
         try {
-          visualReview=await reviewProjectBuild({...scope,project:dispatch.project},dispatch.id,run,conversation,signal,reviewPolicy.photography,dbPath);
+          visualReview=await reviewProjectBuild({...scope,project:dispatch.project},dispatch.id,run,conversation,signal,reviewPolicy.photography,dbPath,reviewPolicy.sshConfig);
           return {...output,success:visualReview.decision==="accepted",metadata:visualReview,output:JSON.stringify(visualReview)};
         }catch{return {...output,success:false,error:"The isolated render or IONOS review could not be verified."};}
       })] : []),
@@ -104,7 +104,7 @@ export function managedProjectTools(command:ITool, identity:CallerIdentity, conv
           if(!dispatch || dispatch.id!==validatedDispatch) return {...output,success:false,error:"Run a successful validation command before publishing."};
           if (reviewPolicy.required && (visualReview?.dispatchId!==dispatch.id || visualReview.decision!=="accepted"))
             return {...output,success:false,error:"The current build requires an accepted visual review before publication."};
-          const artifact=await collectProjectSnapshot(dbPath,{...scope,project:dispatch.project},dispatch.id,signal,visualReview?.dispatchId===dispatch.id && visualReview.decision==="accepted"?visualReview.snapshot:undefined);
+          const artifact=await collectProjectSnapshot(dbPath,{...scope,project:dispatch.project},dispatch.id,signal,visualReview?.dispatchId===dispatch.id && visualReview.decision==="accepted"?visualReview.snapshot:undefined,reviewPolicy.sshConfig);
           return {...output,success:true,output:JSON.stringify({project:dispatch.project,artifact:artifact.id,sha256:artifact.sha256,reviewId:visualReview?.reviewId,buildId:dispatch.id})};
         }catch{return {...output,success:false,error:"Project publication could not be verified."};}
       })
