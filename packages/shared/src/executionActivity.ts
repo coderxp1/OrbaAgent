@@ -10,7 +10,7 @@ const names: Record<string, Category> = {
   private_workspace_create_text: "create", write_file: "create", edit_file: "edit",
   project_validate: "test", lint_typecheck: "test", test_runner: "test",
   project_publish: "artifact", artifact_create: "artifact",
-  media_image_generate: "image", media_video_generate: "video",
+  media_image_generate: "image", project_generate_image: "image", media_video_generate: "video",
   github_acceptance_read: "inspect", github_acceptance_write: "edit", read_connected_app: "connected",
 };
 

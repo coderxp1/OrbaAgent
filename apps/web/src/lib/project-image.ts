@@ -1,0 +1,38 @@
+import {createHash, randomUUID} from "node:crypto";
+import {MediaImageGenerateTool, resolveSourceImage} from "@orbaagent/agent-runtime";
+import {hasFeature, type CallerIdentity} from "@orbaagent/shared";
+import sharp from "sharp";
+import {forwardImport, type ImportOwner} from "./project-worker-import";
+
+export function projectImageEnabled(identity: CallerIdentity) {
+  return process.env.ORBA_PROJECT_IMAGE_ENABLED === "true" &&
+    hasFeature(identity.entitlements,"media.image.generate");
+}
+
+export async function generateProjectImage(
+  prompt: string, context: Parameters<MediaImageGenerateTool["execute"]>[1],
+  scope: ImportOwner, current: {project:string;id:string}, signal: AbortSignal,
+) {
+  const result = await new MediaImageGenerateTool().execute({prompt,mode:"generate",width:1344,height:768},context);
+  if (!result.success) throw new Error("Image generation could not deliver a verified asset");
+  const metadata = result.metadata;
+  const artifact: unknown = JSON.parse(String(result.output)).artifactUrl;
+  if (typeof artifact !== "string" || !artifact.startsWith("/api/artifacts/") ||
+      typeof metadata?.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(metadata.sha256))
+    throw new Error("Image provenance unavailable");
+  const asset = await resolveSourceImage(artifact,scope.tenant);
+  const original = Buffer.from(asset.image_data ?? "", "base64");
+  if (createHash("sha256").update(original).digest("hex") !== metadata.sha256)
+    throw new Error("Image integrity check failed");
+  signal.throwIfAborted();
+  const encoded = await sharp(original,{limitInputPixels:24_000_000,failOn:"error"})
+    .rotate().resize({width:1600,height:1200,fit:"inside",withoutEnlargement:true})
+    .webp({quality:82}).toBuffer({resolveWithObject:true});
+  if (encoded.data.length>1024*1024) throw new Error("Optimized project image exceeds its transfer limit");
+  const digest = createHash("sha256").update(encoded.data).digest("hex");
+  const receipt = await forwardImport(scope,{id:randomUUID(),project:current.project,total:encoded.data.length,digest},
+    "asset",0,encoded.data,signal,current.id);
+  if (!receipt.complete || receipt.offset !== encoded.data.length || receipt.sha256 !== digest ||
+      receipt.path !== "orba-image-" + digest + ".webp") throw new Error("Project image receipt mismatch");
+  return {path:receipt.path,sha256:digest,width:encoded.info.width,height:encoded.info.height};
+}

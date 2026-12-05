@@ -1,3 +1,4 @@
+import { generateProjectImage, projectImageEnabled } from "./project-image";
 import type {CallerIdentity} from "@orbaagent/shared";
 import type {ITool} from "@orbaagent/agent-runtime";
 import {artifactsForRun,openProjectWorkerDatabase,markManagedProjectRun} from "./project-worker-state";
@@ -52,6 +53,22 @@ export function managedProjectTools(command:ITool, identity:CallerIdentity, conv
         const result=await command.execute({...args,argv:["/usr/bin/orba-node","-e",writeScript,args.path,...chunks]},context);
         return {...result,name:output.name};
       }),
+    ...(projectImageEnabled(identity) ? [tool("project_generate_image",
+      "Generate optimized original photography and save the image directly in this authorized project. First create at least one source file. Use the returned relative filename and add meaningful alt text.",
+      {prompt:{type:"string",description:"Art direction with subject, setting, composition, crop and natural lighting."}},
+      async(args,context)=>{
+        const output={name:"project_generate_image",toolCallId:String(args._toolCallId??""),output:""};
+        if(context.userId!==scope.owner||context.tenantId!==scope.tenant||context.agentRunId!==run||
+          typeof args.prompt!=="string"||!args.prompt.trim()||args.prompt.length>2400)
+          return {...output,success:false,error:"Image request is invalid or unauthorized."};
+        const dispatch=artifactsForRun(dbPath,scope);
+        if(!dispatch) return {...output,success:false,error:"Create a project file before preparing an image."};
+        validatedDispatch=undefined;
+        try {
+          const image=await generateProjectImage(args.prompt,context,scope,dispatch,signal);
+          return {...output,success:true,output:JSON.stringify(image)};
+        }catch{return {...output,success:false,error:"The generated image could not be verified and saved to the project."};}
+      })] : []),
     tool("project_validate","Run a project-specific validation command in the isolated workspace. Pass the executable and arguments separately. Use the actual framework build or a file and behavior check appropriate for the deliverable.",
       {argv:{type:"array",items:{type:"string"},description:"Executable and arguments, as an array of strings."}},async(args,context)=>{
         validatedDispatch = undefined;

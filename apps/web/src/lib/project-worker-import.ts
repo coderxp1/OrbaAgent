@@ -42,12 +42,12 @@ export function reserveImport(path:string,scope:ImportOwner,total:number,digest:
   } finally {db.close();}
 }
 
-export async function forwardImport(scope:ImportOwner,transfer:Transfer,action:string,offset:number,data:Buffer|undefined,signal:AbortSignal) {
+export async function forwardImport(scope:ImportOwner,transfer:Pick<Transfer,"id"|"project"|"total"|"digest">,action:string,offset:number,data:Buffer|undefined,signal:AbortSignal,dispatchId?:string) {
   const key=await readFile(process.env.ORBA_PROJECT_WORKER_KEY_FILE!);
   if(key.length<32) throw new Error("Signing unavailable");
   const requestId=randomUUID();
   const body=JSON.stringify({tenantId:scope.tenant,taskId:transfer.project,requestId,expiresAt:Date.now()+20000,
-    argv:["import"],action,transfer:transfer.id,total:transfer.total,digest:transfer.digest,offset,base64:data?.toString("base64")});
+    argv:["import"],action,transfer:transfer.id,total:transfer.total,digest:transfer.digest,offset,dispatchId,base64:data?.toString("base64")});
   const signature=createHmac("sha256",key).update("POST /v1/project-import\n"+body).digest("hex");
   const response=await dispatchProjectOverSsh(process.env.ORBA_PROJECT_WORKER_SSH_CONFIG_FILE!,
     {body,headers:{authorization:"OrbaWorker "+signature}},signal,"import");
@@ -59,7 +59,7 @@ export async function forwardImport(scope:ImportOwner,transfer:Transfer,action:s
   if(value.requestId!==requestId||value.tenantId!==scope.tenant||value.taskId!==transfer.project||
     !Number.isSafeInteger(value.result?.offset)||value.result.offset<0||value.result.offset>transfer.total)
     throw new Error("Invalid transfer receipt");
-  return value.result as {offset:number;complete?:boolean;cancelled?:boolean;files?:number;manifest?:string};
+  return value.result as {offset:number;complete?:boolean;cancelled?:boolean;files?:number;manifest?:string;path?:string;sha256?:string};
 }
 
 export function recordImport(path:string,t:Transfer,cancel:boolean) {

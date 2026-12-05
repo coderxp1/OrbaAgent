@@ -1,3 +1,4 @@
+import { receiveProjectAsset } from "./projectAsset.js";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -131,7 +132,10 @@ export function createProjectWorker(options: {
         const checkpoint = join(options.replayRoot, "latest-" + createHash("sha256").update(workspace).digest("hex"));
         let responseBody: string;
         if (importing) {
-          const result = await receiveImport(options.replayRoot,workspace,body,abort.signal);
+          const payload = JSON.parse(body.toString());
+          const result = payload.action === "asset"
+            ? await receiveProjectAsset(workspace,checkpoint,payload,abort.signal)
+            : await receiveImport(options.replayRoot,workspace,body,abort.signal);
           responseBody = JSON.stringify({requestId:command.requestId,tenantId:command.tenantId,taskId:command.taskId,result});
         } else if (snapshot) {
           if (await readFile(checkpoint, "utf8").catch(() => undefined) !== dispatchId) {
