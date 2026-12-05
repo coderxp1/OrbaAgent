@@ -1,4 +1,4 @@
-import { renderProject } from "./projectVisualReview.js";
+import { renderProjectOverSocket } from "./projectReviewClient.js";
 import { receiveProjectAsset } from "./projectAsset.js";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
@@ -150,7 +150,7 @@ export function createProjectWorker(options: {
             const entry = files.map(file => file.path).filter(path => /(^|\/)index\.html$/i.test(path))
               .sort((a,b) => a.split("/").length - b.split("/").length || a.localeCompare(b))[0];
             if (!entry || !/^[a-zA-Z0-9._/-]+$/.test(entry)) throw new Error("Static preview entry unavailable");
-            captures = await renderProject(workspace,entry,abort.signal);
+            captures = await renderProjectOverSocket(workspace,entry,abort.signal);
           }
           responseBody = JSON.stringify({ requestId: command.requestId, tenantId: command.tenantId,
             taskId: command.taskId, dispatchId, files, captures });

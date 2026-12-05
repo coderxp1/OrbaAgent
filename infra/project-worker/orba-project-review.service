@@ -1,0 +1,28 @@
+[Unit]
+Description=Orba isolated project browser renderer
+After=local-fs.target
+
+[Service]
+Type=simple
+User=orba-worker
+Group=orba-worker
+RuntimeDirectory=orba-project-review
+RuntimeDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/orba-node /opt/orba-project-worker/services/computer-runtime/dist/projectReviewService.js
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+TasksMax=128
+MemoryMax=2G
+CPUQuota=200%
+LimitCORE=0
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
