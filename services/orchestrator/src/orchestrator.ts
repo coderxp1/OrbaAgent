@@ -261,7 +261,7 @@ For project work, save source through authorized workspace tools. Summarize actu
 
     if (managedProject) {
       systemContext += `
-This is an executable project task. Treat the latest reply as part of the project when it supplies a name or requirements. For a new project start with project_write_file and create complete source files. For an edit, use project_read_file first if necessary. Use project_write_file for complete source files and project_run_command to inspect or build in the existing workspace. The guest has no external network. For standalone websites use a self-contained HTML/CSS/JS implementation. Use project_validate to run a task-specific check, then project_publish. Make the first tool call immediately and keep all source inside files. Choose sensible defaults for optional details. Do not send a final answer before the artifact is published.`;
+This is an executable project task. Treat the latest reply as part of the project when it supplies a name or requirements. For a new project start with project_write_file and create complete source files. For an edit, use project_read_file first if necessary. Keep each tool payload compact. Write HTML, CSS and JavaScript in separate calls if the project needs more than a few thousand characters. Use project_write_file for complete source files and project_run_command to inspect or build in the existing workspace. The guest has no external network. For standalone websites use a self-contained HTML/CSS/JS implementation. Use project_validate to run a task-specific check, then project_publish. Make the first tool call immediately and keep all source inside files. Choose sensible defaults for optional details. Do not send a final answer before the artifact is published.`;
     } else if (isTechnical) {
       systemContext += `${autonomousPolicy}${planContext}`;
     }
@@ -374,6 +374,7 @@ This is an executable project task. Treat the latest reply as part of the projec
         ...rawRequest,
         messages: providerMessages,
         tools: currentTools,
+        ...(managedProject ? {maxTokens: 8192} : {}),
       };
 
       const pendingToolCalls: ToolCall[] = [];
@@ -807,6 +808,11 @@ This is an executable project task. Treat the latest reply as part of the projec
           isExplicitlyCompleted = true;
           yield {type:"text_delta",traceId:trace.traceId,textDelta:"The project files were validated and published. Open Project workspace to preview the result or download the ZIP."};
           break;
+        }
+        if (managedProject && !result.success && auditEvent?.approved === false &&
+            result.error?.includes("Invalid arguments:")) {
+          currentMessages.push({role:"user",content:"The tool call arguments were incomplete and nothing ran. Retry the current operation with its required fields. Write a shorter file and split styles or scripts into separate calls."});
+          continue;
         }
         if (!result.success && riskTier !== "TIER_0_READ" &&
             (!managedProject || result.error?.includes("outcome unavailable") || auditEvent?.approved === false)) {
