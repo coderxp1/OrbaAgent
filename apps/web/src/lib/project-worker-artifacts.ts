@@ -41,8 +41,8 @@ export function publishProjectSnapshot(
   let total = 0;
   for (const [name, data] of files) {
     if (name.length > 240 ||
-        !name.split("/").every((part) => /^[A-Za-z0-9._-]+$/.test(part) &&
-          part !== "." && part !== ".." && !part.endsWith(".") &&
+        !name.split("/").every((part) => part.length > 0 && !/[\\:<>|"*?\x00-\x1f]/.test(part) &&
+          part !== "." && part !== ".." && !/[. ]$/.test(part) &&
           !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)) ||
         names.has(name.toLowerCase())) throw new Error("Invalid project archive path");
     total += data.length;

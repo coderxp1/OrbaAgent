@@ -24,7 +24,7 @@ def extract(archive, target, limit):
             parts = (name[:-1] if directory else name).split("/")
             mode = stat.S_IFMT(entry.external_attr >> 16)
             if (mode not in (0, stat.S_IFDIR if directory else stat.S_IFREG)
-                    or entry.flag_bits & 1 or entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                    or entry.flag_bits & 1 or entry.compress_type != zipfile.ZIP_STORED
                     or len(name.encode()) > 1024 or any(
                         not p or p in (".", "..") or p.endswith((" ", ".")) or
                         re.search(r"[\\:\x00-\x1f]", p) or p.lower() in EXCLUDED or SECRET.fullmatch(p)

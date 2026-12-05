@@ -12,7 +12,7 @@ export async function readProjectSnapshot(workspace: string, signal: AbortSignal
     if (depth > 24) throw new Error("Project tree too deep");
     for await (const entry of await opendir(join(workspace, prefix))) {
       signal.throwIfAborted();
-      if (++entries > 1024 || !/^[A-Za-z0-9._-]+$/.test(entry.name))
+      if (++entries > 1024 || /[\\:\x00-\x1f]/.test(entry.name) || entry.name === "." || entry.name === "..")
         throw new Error("Invalid project tree");
       const path = prefix ? prefix + "/" + entry.name : entry.name;
       const full = join(workspace, path);
