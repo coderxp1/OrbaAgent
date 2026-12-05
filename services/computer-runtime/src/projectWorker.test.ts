@@ -1,6 +1,6 @@
 import { projectCommandRequest } from "@orbaagent/shared/project-worker-protocol";
-import { randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { createHmac, randomBytes } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -50,6 +50,21 @@ it("authenticates scoped requests and rejects replays after worker restart", asy
       const response = await fetch(url, signed);
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({ requestId: "id-1", result: { code: 0 } });
+      await writeFile(join(projectWorkspace(root, "tenant-a", "job"), "index.html"), "<h1>Actual file</h1>");
+      const snapshotBody = JSON.stringify({ ...command, requestId: "snapshot-1", dispatchId: "id-1" });
+      const endpoint = "/v1/project-snapshot";
+      const signedSnapshot = createHmac("sha256", key).update("POST " + endpoint + "\n").update(snapshotBody).digest("hex");
+      const snapshot = await fetch(new URL(endpoint, url), {
+        method: "POST", body: snapshotBody, headers: { authorization: "OrbaWorker " + signedSnapshot },
+      });
+      expect(snapshot.status).toBe(200);
+      const rawSnapshot = await snapshot.text();
+      expect(snapshot.headers.get("x-orba-worker-result")).toBe(
+        createHmac("sha256", key).update("RESULT " + endpoint + "\n").update(rawSnapshot).digest("hex"),
+      );
+      expect(JSON.parse(rawSnapshot)).toMatchObject({ dispatchId: "id-1", files: [{
+        path: "index.html", base64: Buffer.from("<h1>Actual file</h1>").toString("base64"),
+      }] });
     });
     await withWorker(async (url) => {
       expect((await fetch(url, signed)).status).toBe(409);

@@ -2,6 +2,7 @@
 
 import http.client
 import json
+import os
 import re
 import socket
 import sys
@@ -18,6 +19,11 @@ class GuestConnection(http.client.HTTPConnection):
 
 
 def main():
+    operation = os.environ.get("SSH_ORIGINAL_COMMAND", "")
+    if operation not in ("", "snapshot"):
+        raise ValueError("Invalid relay operation")
+    endpoint = "/v1/project-snapshot" if operation == "snapshot" else "/v1/project-command"
+    limit = 24 * 1024 * 1024 if operation == "snapshot" else MAX_REPLY
     signature = sys.stdin.buffer.readline(80).rstrip(b"\n")
     body = sys.stdin.buffer.read(MAX_BODY + 1)
     if not re.fullmatch(rb"[a-f0-9]{64}", signature) or not 0 < len(body) <= MAX_BODY:
@@ -25,13 +31,13 @@ def main():
 
     guest = GuestConnection("orba-guest")
     try:
-        guest.request("POST", "/v1/project-command", body, {
+        guest.request("POST", endpoint, body, {
             "Authorization": "OrbaWorker " + signature.decode("ascii"),
             "Content-Type": "application/json",
         })
         response = guest.getresponse()
-        payload = response.read(MAX_REPLY + 1)
-        if len(payload) > MAX_REPLY:
+        payload = response.read(limit + 1)
+        if len(payload) > limit:
             raise ValueError("Worker response too large")
         print(json.dumps({
             "status": response.status,

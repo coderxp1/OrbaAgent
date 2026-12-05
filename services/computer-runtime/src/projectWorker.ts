@@ -1,7 +1,8 @@
-import { createHash, timingSafeEqual } from "node:crypto";
-import { mkdir } from "node:fs/promises";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
+import { readProjectSnapshot } from "./projectSnapshot.js";
 import { runProjectCommand } from "./projectCommand.js";
 
 import {
@@ -13,6 +14,7 @@ import {
 } from "@orbaagent/shared/project-worker-protocol";
 
 const id = /^[a-zA-Z0-9_-]{1,128}$/;
+const snapshotEndpoint = "/v1/project-snapshot";
 const maxBody = 32 * 1024;
 const maxTtl = 30_000;
 
@@ -60,7 +62,8 @@ export function createProjectWorker(options: {
       if (!res.destroyed)
         res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(payload));
     };
-    if (req.method !== "POST" || req.url !== endpoint) {
+    const snapshot = req.url === snapshotEndpoint;
+    if (req.method !== "POST" || (!snapshot && req.url !== endpoint)) {
       reply(404, { error: "unknown_endpoint" });
       return;
     }
@@ -83,11 +86,19 @@ export function createProjectWorker(options: {
         chunks.push(chunk);
       }
       const body = Buffer.concat(chunks);
-      if (!timingSafeEqual(Buffer.from(match[1], "hex"), signature(options.key, body))) {
+      const expected = snapshot
+        ? createHmac("sha256", options.key).update("POST " + snapshotEndpoint + "\n").update(body).digest()
+        : signature(options.key, body);
+      if (!timingSafeEqual(Buffer.from(match[1], "hex"), expected)) {
         reply(401, { error: "unauthenticated" });
         return;
       }
       const command = parseCommand(body);
+      const dispatchId: unknown = snapshot && command ? JSON.parse(body.toString()).dispatchId : undefined;
+      if (snapshot && (typeof dispatchId !== "string" || !id.test(dispatchId))) {
+        reply(400, { error: "invalid_snapshot_scope" });
+        return;
+      }
       if (!command) {
         reply(400, { error: "invalid_command" });
         return;
@@ -115,12 +126,34 @@ export function createProjectWorker(options: {
           return;
         }
         abort.signal.throwIfAborted();
-        await mkdir(workspace, { mode: 0o700, recursive: true });
-        const result = await execute(workspace, command.argv, abort.signal);
-        const responseBody = JSON.stringify({ requestId: command.requestId, result });
+        const checkpoint = join(options.replayRoot, "latest-" + createHash("sha256").update(workspace).digest("hex"));
+        let responseBody: string;
+        if (snapshot) {
+          if (await readFile(checkpoint, "utf8").catch(() => undefined) !== dispatchId) {
+            reply(409, { error: "snapshot_dispatch_is_not_current" });
+            return;
+          }
+          const files = await readProjectSnapshot(workspace, abort.signal);
+          responseBody = JSON.stringify({ requestId: command.requestId, tenantId: command.tenantId,
+            taskId: command.taskId, dispatchId, files });
+        } else {
+          await rm(checkpoint, { force: true });
+          if (process.platform === "linux") {
+            const checkpointDirectory = await open(options.replayRoot, "r");
+            try { await checkpointDirectory.sync(); }
+            finally { await checkpointDirectory.close(); }
+          }
+          await mkdir(workspace, { mode: 0o700, recursive: true });
+          const result = await execute(workspace, command.argv, abort.signal);
+          if (result.code === 0 && result.signal === null && !result.interrupted)
+            await writeFile(checkpoint, command.requestId, { flag: "wx", mode: 0o600, flush: true });
+          responseBody = JSON.stringify({ requestId: command.requestId, result });
+        }
         if (!res.destroyed) res.writeHead(200, {
           "content-type": "application/json",
-          [projectResultSignatureHeader]: projectResultSignature(options.key, responseBody).toString("hex"),
+          [projectResultSignatureHeader]: (snapshot
+            ? createHmac("sha256", options.key).update("RESULT " + snapshotEndpoint + "\n").update(responseBody).digest()
+            : projectResultSignature(options.key, responseBody)).toString("hex"),
         }).end(responseBody);
       } finally {
         active = false;
