@@ -35,15 +35,22 @@ try {
     args:["--disable-dev-shm-usage","--disable-background-networking","--disable-extensions","--no-zygote"],
     timeout:8000,
   });
-  const context = await browser.newContext({serviceWorkers:"block",acceptDownloads:false});
-  await context.route("**/*",route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
   const observations=[];
   const entry = process.argv[2].split("/").map(encodeURIComponent).join("/");
   for (const [width,height] of [[1440,1000],[768,1000],[390,844]]) {
-    const page = await context.newPage();
+    const context = await browser.newContext({viewport:{width,height},serviceWorkers:"block",acceptDownloads:false});
     try {
-      await page.setViewportSize({width,height});
-      const response = await page.goto(origin+"/"+entry+"?viewport="+width,{waitUntil:"load",timeout:4500});
+      await context.route("**/*",route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+      let page = await context.newPage();
+      const navigate = () => page.goto(origin+"/"+entry+"?viewport="+width,{waitUntil:"load",timeout:4500});
+      let response;
+      try { response=await navigate(); }
+      catch (error) {
+        if (!(error instanceof Error) || !error.message.includes("net::ERR_ABORTED")) throw error;
+        await page.close();
+        page=await context.newPage();
+        response=await navigate();
+      }
       if (!response?.ok()) throw Error("Preview entry did not render");
       await page.evaluate(async () => {await document.fonts.ready;});
       const layout = await page.evaluate(() => ({
@@ -59,7 +66,7 @@ try {
       }));
       observations.push({width,...layout});
       await page.screenshot({path:`/result/${width}.jpg`,type:"jpeg",quality:70,animations:"disabled",timeout:4500});
-    } finally {await page.close();}
+    } finally {await context.close();}
   }
   await writeFile("/result/layout.json",JSON.stringify(observations),{flag:"wx",mode:0o600});
 } finally {
