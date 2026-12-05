@@ -30,10 +30,10 @@ export function verifySnapshot(key: Buffer, body: string, signature: string | nu
         createHash("sha256").update(bytes).digest("hex") !== file.sha256) throw new Error("Snapshot integrity check failed");
     files.set(file.path, bytes);
   }
-  return files;
+  return {files,captures:reply.captures as unknown};
 }
 
-export async function collectProjectSnapshot(db: string, scope: SnapshotScope, dispatchId: string, signal: AbortSignal) {
+export async function fetchProjectSnapshot(scope: SnapshotScope, dispatchId: string, signal: AbortSignal, review = false) {
   const config = process.env.ORBA_PROJECT_WORKER_SSH_CONFIG_FILE;
   const keyPath = process.env.ORBA_PROJECT_WORKER_KEY_FILE;
   if (!config || !keyPath) throw new Error("Private transfer unavailable");
@@ -41,10 +41,21 @@ export async function collectProjectSnapshot(db: string, scope: SnapshotScope, d
   if (key.length < 32) throw new Error("Invalid worker key");
   const requestId = randomUUID();
   const body = JSON.stringify({ tenantId: scope.tenant, taskId: scope.project, dispatchId, requestId,
-    expiresAt: Date.now() + 20000, argv: ["snapshot"] });
+    expiresAt: Date.now() + 20000, argv: [review ? "review" : "snapshot"] });
   const auth = createHmac("sha256", key).update("POST /v1/project-snapshot\n").update(body).digest("hex");
   const response = await dispatchProjectOverSsh(config, {body, headers: {authorization: "OrbaWorker " + auth}}, signal, "snapshot");
   if (response.status !== 200) throw new Error("Snapshot unavailable for this dispatch");
-  const files = verifySnapshot(key, await response.text(), response.headers.get(projectResultSignatureHeader), scope, dispatchId, requestId);
-  return publishProjectSnapshot(db, scope, dispatchId, files);
+  return verifySnapshot(key, await response.text(), response.headers.get(projectResultSignatureHeader), scope, dispatchId, requestId);
+}
+
+export function snapshotDigest(files: ReadonlyMap<string, Uint8Array>) {
+  const manifest = [...files].sort(([a],[b]) => a<b ? -1 : a>b ? 1 : 0)
+    .map(([path,data]) => [path,createHash("sha256").update(data).digest("hex")]);
+  return createHash("sha256").update(JSON.stringify(manifest)).digest("hex");
+}
+
+export async function collectProjectSnapshot(db: string, scope: SnapshotScope, dispatchId: string, signal: AbortSignal, reviewedDigest?: string) {
+  const {files} = await fetchProjectSnapshot(scope,dispatchId,signal);
+  if (reviewedDigest && snapshotDigest(files) !== reviewedDigest) throw Error("The project differs from the reviewed build");
+  return publishProjectSnapshot(db,scope,dispatchId,files);
 }

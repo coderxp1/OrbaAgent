@@ -16,7 +16,7 @@ import {
   persistVerifiedImageOutcome,
 } from "@/lib/projects/image-journal";
 import { ToolRegistry } from "@orbaagent/agent-runtime";
-import { AgentOrchestrator, projectTaskIntent, routeUserIntent } from "@orbaagent/orchestrator";
+import { AgentOrchestrator, explicitlyRequiresPremiumReview, explicitlyRequiresProjectPhotography, projectTaskIntent, routeUserIntent } from "@orbaagent/orchestrator";
 import type { ChatCompletionRequest, NormalizedEvent } from "@orbaagent/shared";
 
 // Mutable tool discovery state is request-scoped, not shared across callers.
@@ -114,7 +114,10 @@ export async function POST(request: Request) {
     const projectIntent = projectTaskIntent(body.messages, existingProject);
     const projectTask = projectIntent === "execute" && (!isolatedCommand || readOnly) ? "unavailable" : projectIntent;
     const projectTools = projectTask === "execute" && isolatedCommand && typeof conversation === "string"
-      ? managedProjectTools(isolatedCommand, identity, conversation, agentRunId, request.signal) : [];
+      ? managedProjectTools(isolatedCommand, identity, conversation, agentRunId, request.signal, {
+        required:explicitlyRequiresPremiumReview(body.messages),
+        photography:explicitlyRequiresProjectPhotography(body.messages),
+      }) : [];
     if (projectTools.length) connectionTools.push(...projectTools);
     else if (isolatedCommand && !projectTask) connectionTools.push(isolatedCommand);
     if (appTool) connectionTools.push(appTool);

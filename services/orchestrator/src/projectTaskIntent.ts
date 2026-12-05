@@ -29,3 +29,8 @@ export function explicitlyRequiresPremiumReview(messages: readonly ChatMessage[]
     /\b(?:premium|high-end|campaign-quality|award-winning|professional-grade)\b/i.test(text(message)) &&
     /\b(?:website|landing page|storefront|web application|web app)\b/i.test(text(message)));
 }
+
+export function explicitlyRequiresProjectPhotography(messages: readonly ChatMessage[]) {
+  return messages.some(message => message.role === "user" &&
+    /\b(?:photography|photographs|original imagery|photo gallery)\b/i.test(text(message)));
+}

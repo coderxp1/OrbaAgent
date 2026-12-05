@@ -1,3 +1,4 @@
+import { renderProject } from "./projectVisualReview.js";
 import { receiveProjectAsset } from "./projectAsset.js";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
@@ -143,8 +144,16 @@ export function createProjectWorker(options: {
             return;
           }
           const files = await readProjectSnapshot(workspace, abort.signal);
+          const review = command.argv.length === 1 && command.argv[0] === "review";
+          let captures;
+          if (review) {
+            const entry = files.map(file => file.path).filter(path => /(^|\/)index\.html$/i.test(path))
+              .sort((a,b) => a.split("/").length - b.split("/").length || a.localeCompare(b))[0];
+            if (!entry || !/^[a-zA-Z0-9._/-]+$/.test(entry)) throw new Error("Static preview entry unavailable");
+            captures = await renderProject(workspace,entry,abort.signal);
+          }
           responseBody = JSON.stringify({ requestId: command.requestId, tenantId: command.tenantId,
-            taskId: command.taskId, dispatchId, files });
+            taskId: command.taskId, dispatchId, files, captures });
         } else {
           await rm(checkpoint, { force: true });
           if (process.platform === "linux") {

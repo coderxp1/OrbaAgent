@@ -22,7 +22,7 @@ import type { Entitlements } from "@orbaagent/shared";
 import { routeUserIntent } from "./intentRouter.js";
 import { frontendCapabilityInstructions } from "./frontendCapabilities.js";
 import { ProjectSkillWorkflow } from "./projectSkillWorkflow.js";
-import { explicitlyRequiresPremiumReview } from "./projectTaskIntent.js";
+import { explicitlyRequiresPremiumReview, explicitlyRequiresProjectPhotography } from "./projectTaskIntent.js";
 import {designBriefPrompt, parseDesignBrief} from "./designBrief.js";
 import { projectSkillInstructions, selectProjectSkills } from "./projectSkills.js";
 
@@ -265,9 +265,7 @@ For project work, save source through authorized workspace tools. Summarize actu
     systemContext += `\n\n${conversationFirstBaseline}`;
 
     const premiumReview = managedProject && explicitlyRequiresPremiumReview(rawRequest.messages);
-    const needsPhotography = premiumReview && rawRequest.messages.some(message =>
-      message.role === "user" && typeof message.content === "string" &&
-      /\b(?:photography|photographs|original imagery|photo gallery)\b/i.test(message.content));
+    const needsPhotography = premiumReview && explicitlyRequiresProjectPhotography(rawRequest.messages);
     if (managedProject) {
       const skills = selectProjectSkills(rawRequest.messages, this.scopedToolNames);
       if (premiumReview && (!this.scopedToolNames.includes("project_visual_review") ||
