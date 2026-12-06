@@ -11,7 +11,7 @@ import {
 const endpoint = "https://api.langdock.com/mcp";
 const agentName = "Orba Video Studio";
 
-export async function checkLangdockVideoPilot() {
+export async function langdockVideoAuthorization() {
   const path = process.env.ORBA_LANGDOCK_VIDEO_PILOT_KEY_FILE;
   if (!path || !isAbsolute(path)) throw new Error("Pilot key unavailable");
   const file = await open(path,constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -24,7 +24,11 @@ export async function checkLangdockVideoPilot() {
     if (!/^[!-~]{10,4096}$/.test(key)) throw new Error("Pilot key format is invalid");
   } finally { await file.close(); }
 
-  const authorization = "Bearer " + key;
+  return "Bearer " + key;
+}
+
+export async function checkLangdockVideoPilot() {
+  const authorization = await langdockVideoAuthorization();
   const matches = (await listLangdockAgents(authorization)).filter(agent => agent.name === agentName);
   const [specialist] = matches;
   if (matches.length !== 1 || specialist.upstreamEnabled !== true)

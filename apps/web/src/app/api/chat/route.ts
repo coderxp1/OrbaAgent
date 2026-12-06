@@ -93,6 +93,23 @@ export async function POST(request: Request) {
     // host shell/filesystem/browser/database/Git execution through this surface.
     // Preserve the existing media backend and authenticated artifact workflows.
     if (routeUserIntent(body.messages).intent === "media_video") {
+      if (process.env.ORBA_LANGDOCK_VIDEO_PILOT === "single-render" && identity.authenticated &&
+          verifiedTenantId === process.env.ORBA_PRIVATE_WORKSPACE_TENANT &&
+          verifiedUserId === process.env.ORBA_PRIVATE_WORKSPACE_USER) {
+        const { approvedVideoRequest, submitApprovedVideo } = await import("@/lib/media-jobs/langdock-video-dispatch");
+        const latest = body.messages.at(-1);
+        let detail = "The one-render pilot is reserved for the approved Orba promotional prompt.";
+        const prompt = typeof latest?.content === "string" ? latest.content : undefined;
+        if (latest?.role === "user" && prompt?.trim() === approvedVideoRequest &&
+            rawAttachments.length === 0 && body.approvalMode !== "read-only") {
+          detail = await submitApprovedVideo(
+            { tenantId: verifiedTenantId, userId: verifiedUserId }, clientRequestId,
+            typeof body.trace?.conversationId === "string" ? body.trace.conversationId : null,
+          );
+        }
+        const event: NormalizedEvent = { type: "text_delta", traceId, textDelta: detail };
+        return new Response(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`, { headers: chatStreamHeaders });
+      }
       if (process.env.ORBA_LANGDOCK_VIDEO_PILOT === "discovery" && identity.authenticated &&
           verifiedTenantId === process.env.ORBA_PRIVATE_WORKSPACE_TENANT &&
           verifiedUserId === process.env.ORBA_PRIVATE_WORKSPACE_USER) {
