@@ -1,4 +1,4 @@
-# Orba Creative Director and Frontend Engineer
+# Orba Creative Director
 
 Publish this as a new specialist in a workspace reserved for the integration or with permissions limited to this agent. Set sharing to the designated workspace service account. Leave knowledge folders, connectors, webhooks, subagents, actions, credentials and remote tools unconfigured.
 

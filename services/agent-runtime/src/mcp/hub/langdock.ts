@@ -6,7 +6,7 @@ import type { HubStore } from "./store.js";
 export const LANGDOCK_ENDPOINT = "https://api.langdock.com/mcp";
 export const CREATIVE_DIRECTOR = {
   id: "orba-creative-director",
-  name: "Orba Creative Director and Frontend Engineer",
+  name: "Orba Creative Director",
 } as const;
 
 export interface LangdockSpecialistConfig {

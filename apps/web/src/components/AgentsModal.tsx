@@ -1,58 +1,10 @@
 "use client";
 
-import { BookOpen, Bot, Check, Code, Rocket, ShieldCheck, X, type LucideIcon } from "lucide-react";
+import { BookOpen, Bot, Check, Code, Rocket, ShieldCheck, X } from "lucide-react";
+import { useState } from "react";
+import { listNativeAgents } from "../lib/agent-catalog";
 
-interface AgentProfile {
-  id: string;
-  name: string;
-  description: string;
-  role: string;
-  icon: LucideIcon;
-  capabilities: string[];
-  status: "active" | "standby";
-}
-
-const AGENTS: AgentProfile[] = [
-  {
-    id: "lead-dev",
-    name: "Full-Stack Engineer Agent",
-    role: "Primary Autonomous Developer",
-    description: "Specialized in TypeScript, Next.js, Docker, API architectures, and debugging.",
-    icon: Code,
-    capabilities: ["Git operations", "File editing", "Linter execution", "Test suites"],
-    status: "active",
-  },
-  {
-    id: "reviewer",
-    name: "Code Review & Security Auditor",
-    role: "Static Analysis & Vulnerability Guard",
-    description:
-      "Analyzes pull requests, enforces security best practices, and identifies edge-case bugs.",
-    icon: ShieldCheck,
-    capabilities: ["OWASP auditing", "Type safety", "Performance profiling"],
-    status: "active",
-  },
-  {
-    id: "devops",
-    name: "DevOps & Infrastructure Worker",
-    role: "CI/CD & Cloud Orchestrator",
-    description:
-      "Configures Docker containers, reverse proxies, GitHub Actions, and production deployments.",
-    icon: Rocket,
-    capabilities: ["Docker compose", "Traefik routing", "Environment management"],
-    status: "active",
-  },
-  {
-    id: "researcher",
-    name: "Documentation & Technical Researcher",
-    role: "Deep Knowledge Synthesis",
-    description:
-      "Researches public API specs, libraries, and open-source documentation to solve integration hurdles.",
-    icon: BookOpen,
-    capabilities: ["Web fetching", "API extraction", "Architecture briefs"],
-    status: "active",
-  },
-];
+const icons = { Engineering: Code, Review: ShieldCheck, Infrastructure: Rocket, Research: BookOpen };
 
 interface AgentsModalProps {
   isOpen: boolean;
@@ -61,7 +13,9 @@ interface AgentsModalProps {
 }
 
 export function AgentsModal({ isOpen, onClose, onSelectAgent }: AgentsModalProps) {
+  const [query, setQuery] = useState("");
   if (!isOpen) return null;
+  const agents = listNativeAgents(query);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4 animate-in fade-in duration-150">
@@ -87,46 +41,54 @@ export function AgentsModal({ isOpen, onClose, onSelectAgent }: AgentsModalProps
           </button>
         </div>
 
+        <label className="mt-4 block text-sm text-zinc-300">
+          Search agents
+          <input value={query} onChange={event => setQuery(event.target.value)} className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 p-2 text-white"/>
+        </label>
         <div className="py-4 flex flex-col gap-3 max-h-[60vh] overflow-y-auto">
-          {AGENTS.map((agent) => (
-            <div
-              key={agent.id}
-              className="p-3.5 rounded-xl bg-[#1f1f22] border border-[#2e2e32] hover:border-zinc-500 transition-colors flex flex-col gap-2"
-            >
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <agent.icon aria-hidden className="size-5 shrink-0 text-zinc-300" />
-                  <div>
-                    <h4 className="text-xs font-bold text-white">{agent.name}</h4>
-                    <span className="text-[10px] text-amber-400 font-mono">{agent.role}</span>
+          {agents.length === 0 && <p className="text-sm text-zinc-400">No agents match your search.</p>}
+          {agents.map((agent) => {
+            const Icon = icons[agent.category as keyof typeof icons] ?? Bot;
+            return (
+              <div
+                key={agent.id}
+                className="p-3.5 rounded-xl bg-[#1f1f22] border border-[#2e2e32] hover:border-zinc-500 transition-colors flex flex-col gap-2"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Icon aria-hidden className="size-5 shrink-0 text-zinc-300" />
+                    <div>
+                      <h4 className="text-xs font-bold text-white">{agent.name}</h4>
+                      <span className="text-[10px] text-amber-400 font-mono">{agent.role}</span>
+                    </div>
                   </div>
-                </div>
-                <button
-                  onClick={() => {
-                    onSelectAgent(agent.name);
-                    onClose();
-                  }}
-                  type="button"
-                  className="px-3 py-1 rounded-lg bg-zinc-800 hover:bg-white hover:text-black text-[11px] font-semibold text-zinc-200 transition-colors"
-                >
-                  Use in Chat
-                </button>
-              </div>
-
-              <p className="text-[11px] text-zinc-400 leading-relaxed">{agent.description}</p>
-
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {agent.capabilities.map((cap) => (
-                  <span
-                    key={cap}
-                    className="px-2 py-0.5 rounded-md bg-[#28282c] text-[10px] text-zinc-300 font-mono"
+                  <button
+                    onClick={() => {
+                      onSelectAgent(agent.name);
+                      onClose();
+                    }}
+                    type="button"
+                    className="px-3 py-1 rounded-lg bg-zinc-800 hover:bg-white hover:text-black text-[11px] font-semibold text-zinc-200 transition-colors"
                   >
-                    ✓ {cap}
-                  </span>
-                ))}
+                    Use in Chat
+                  </button>
+                </div>
+
+                <p className="text-[11px] text-zinc-400 leading-relaxed">{agent.description}</p>
+
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {agent.capabilities.map((cap) => (
+                    <span
+                      key={cap}
+                      className="px-2 py-0.5 rounded-md bg-[#28282c] text-[10px] text-zinc-300 font-mono"
+                    >
+                      {cap}
+                    </span>
+                  ))}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         <div className="pt-3 border-t border-[#27272a] flex justify-between items-center text-[11px] text-zinc-500">
