@@ -11,7 +11,12 @@ import {
   reconcileLangdockVideo,
 } from "./langdock-video";
 import { type LangdockVideoIngestDeps, ingestLangdockVideo } from "./langdock-video-ingest";
-import { langdockVideoAuthorization } from "./langdock-video-preflight";
+import {
+  langdockVideoAuthorization,
+  langdockVideoStatusAgentPinnedId,
+} from "./langdock-video-preflight";
+
+export { langdockVideoStatusAgentPinnedId } from "./langdock-video-preflight";
 
 /**
  * Read-only provider status for Langdock/HeyGen video jobs.
@@ -26,11 +31,16 @@ import { langdockVideoAuthorization } from "./langdock-video-preflight";
  * resubmit, retry a submission, or upload an asset. The brief below asks for
  * one JSON object; it is the reply contract, not the guarantee.
  *
- * The status agent is named by ORBA_LANGDOCK_VIDEO_STATUS_AGENT_ID. The
- * readers fail closed: if the variable is unset, or it names the submission
- * agent, they throw LANGDOCK_VIDEO_STATUS_AGENT_NOT_CONFIGURED before any
- * MCP call is made, which leaves the durable job open for a later
- * reconciliation. There is no fallback to the submission agent.
+ * The status agent is PINNED in code to the one approved agent
+ * (langdockVideoStatusAgentPinnedId below), whose Langdock toolset was
+ * verified in the Langdock UI on 2026-12-06 to contain only the two read
+ * actions (the other 151 HeyGen tools disabled). The environment variable
+ * ORBA_LANGDOCK_VIDEO_STATUS_AGENT_ID must name exactly that pinned agent:
+ * it is a deployment confirmation, not a free choice. The readers fail
+ * closed — unset, the submission agent, or ANY other ID all throw
+ * LANGDOCK_VIDEO_STATUS_AGENT_NOT_CONFIGURED before any MCP call is made,
+ * which leaves the durable job open for a later reconciliation. There is
+ * no fallback to the submission agent.
  *
  * The agent's reply is untrusted evidence: it is parsed as one JSON object,
  * its identifiers are validated, provider failures surface with their
@@ -48,6 +58,16 @@ const idPattern = /^[A-Za-z0-9_-]{1,128}$/;
  */
 export const langdockVideoSubmissionAgentId = "d0c7c080-ca1e-4dbe-b51e-752431462aaa";
 
+/**
+ * The one approved read-only status agent ("Orba Video Studio Status"),
+ * pinned 2026-12-06. Its published toolset — verified in the Langdock UI,
+ * because the API does not expose agent toolsets — enables only the HeyGen
+ * "Get video agent session" and "Get video" actions; the other 151 HeyGen
+ * tools are disabled. Status reads may address this agent and no other.
+ * The constant itself lives in langdock-video-preflight.ts (which also
+ * verifies the agent is discoverable through the workspace credential).
+ */
+
 export class LangdockVideoStatusError extends Error {
   constructor(
     public readonly code: string,
@@ -60,9 +80,10 @@ export class LangdockVideoStatusError extends Error {
 
 /**
  * Resolve the dedicated read-only status agent ID. An explicit value (tests)
- * wins over the environment; both are validated identically. Throws a
- * configuration error when no status agent is configured or when the
- * configured ID is the submission agent — before any MCP call exists.
+ * wins over the environment; both are validated identically against the
+ * pinned approved agent. Throws a configuration error when the configured
+ * ID is unset or is anything other than the pinned agent — including the
+ * submission agent — before any MCP call exists.
  */
 export function langdockVideoStatusAgentId(explicit?: string): string {
   const configured = (explicit ?? process.env.ORBA_LANGDOCK_VIDEO_STATUS_AGENT_ID)?.trim();
@@ -75,6 +96,11 @@ export function langdockVideoStatusAgentId(explicit?: string): string {
     throw new LangdockVideoStatusError(
       "LANGDOCK_VIDEO_STATUS_AGENT_NOT_CONFIGURED",
       "ORBA_LANGDOCK_VIDEO_STATUS_AGENT_ID names the Video Studio submission agent. Video status reads require the separate read-only status agent, whose toolset contains no creation actions.",
+    );
+  if (configured !== langdockVideoStatusAgentPinnedId)
+    throw new LangdockVideoStatusError(
+      "LANGDOCK_VIDEO_STATUS_AGENT_NOT_CONFIGURED",
+      "ORBA_LANGDOCK_VIDEO_STATUS_AGENT_ID does not name the pinned approved read-only status agent. Status reads are pinned to that one agent; any other ID fails closed.",
     );
   return configured;
 }

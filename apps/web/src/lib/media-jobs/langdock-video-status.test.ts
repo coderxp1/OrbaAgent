@@ -10,6 +10,7 @@ import {
   type AskVideoStatusAgent,
   LangdockVideoStatusError,
   langdockVideoStatusAgentId,
+  langdockVideoStatusAgentPinnedId,
   langdockVideoSubmissionAgentId,
   reconcileLangdockVideoJob,
 } from "./langdock-video-status";
@@ -30,7 +31,7 @@ const hash = (value: Buffer) => createHash("sha256").update(value).digest("hex")
 const owner = { tenantId: "tenant-a", userId: "owner" };
 
 /** The dedicated read-only status agent the readers must address. */
-const statusAgentId = "read-only-status-agent";
+const statusAgentId = langdockVideoStatusAgentPinnedId;
 
 const probeFacts = {
   formatNames: ["mov", "mp4", "m4a", "3gp", "3g2", "mj2"],
@@ -66,6 +67,20 @@ describe("Langdock video status agent configuration", () => {
 
   it("fails closed when the status agent ID is unset", () => {
     vi.stubEnv("ORBA_LANGDOCK_VIDEO_STATUS_AGENT_ID", "");
+    const error = (() => {
+      try {
+        langdockVideoStatusAgentId();
+      } catch (caught) {
+        return caught;
+      }
+      return undefined;
+    })();
+    expect(error).toBeInstanceOf(LangdockVideoStatusError);
+    expect(error).toMatchObject({ code: "LANGDOCK_VIDEO_STATUS_AGENT_NOT_CONFIGURED" });
+  });
+
+  it("fails closed when the status agent ID names any agent other than the pinned one", () => {
+    vi.stubEnv("ORBA_LANGDOCK_VIDEO_STATUS_AGENT_ID", "some-other-read-only-agent");
     const error = (() => {
       try {
         langdockVideoStatusAgentId();

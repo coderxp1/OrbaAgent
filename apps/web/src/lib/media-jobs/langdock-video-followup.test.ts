@@ -37,7 +37,10 @@ function setup() {
   vi.stubEnv("ORBA_UPLOAD_DIR", join(directory, "uploads"));
   vi.stubEnv("ORBA_PROJECT_PERSISTENCE_ENABLED", "true");
   vi.stubEnv("ORBA_PROJECT_DB_FILE", projectDb);
-  vi.stubEnv("ORBA_LANGDOCK_VIDEO_STATUS_AGENT_ID", "read-only-status-agent");
+  vi.stubEnv(
+    "ORBA_LANGDOCK_VIDEO_STATUS_AGENT_ID",
+    "26870b8b-b90f-4ee8-8f07-de84205d899c",
+  );
   const store = MediaJobStore.open(join(directory, "jobs.sqlite"), { serverInstance: "test" });
   return { directory, store };
 }

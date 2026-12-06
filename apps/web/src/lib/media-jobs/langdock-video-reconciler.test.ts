@@ -6,7 +6,10 @@ import { MediaJobStore } from "@orbaagent/agent-runtime/durable-media-jobs";
 import { SqliteProjectStore } from "@orbaagent/agent-runtime/durable-store";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { prepareLangdockVideo } from "./langdock-video";
-import type { AskVideoStatusAgent } from "./langdock-video-status";
+import {
+  type AskVideoStatusAgent,
+  langdockVideoStatusAgentPinnedId,
+} from "./langdock-video-status";
 import {
   DEFAULT_LANGDOCK_RECONCILER_INTERVAL_MS,
   langdockReconcilerIntervalMs,
@@ -33,7 +36,7 @@ const probeFacts = {
 };
 const ownerA = { tenantId: "tenant-a", userId: "alice" };
 const ownerB = { tenantId: "tenant-b", userId: "bob" };
-const statusAgentId = "read-only-status-agent";
+const statusAgentId = langdockVideoStatusAgentPinnedId;
 
 function setup() {
   const directory = mkdtempSync(join(tmpdir(), "orba-langdock-reconciler-"));
