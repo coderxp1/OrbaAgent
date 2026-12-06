@@ -125,28 +125,36 @@ SHA-256), stored as a tenant artifact and retained in the owner's Projects
 before the job completes. Provider failures surface with their provider code;
 ambiguous replies leave the job open.
 
-The status reads do NOT go through the Video Studio agent: an agent turn
-chooses its own tools, so a read-only brief would be a request, not a
-guarantee. Instead the readers call HeyGen's MCP directly
-(`https://mcp.heygen.com/mcp/v1`) through the dedicated client in
-`apps/web/src/lib/media-jobs/heygen-status-client.ts`, whose callable tool set
-is a hard-coded allowlist of exactly two read tools —
-`get_video_agent_session` (for a session-only job) and `get_video` (once a
-video ID is recorded). The allowlist is checked before a transport is
-constructed, so any other tool name throws before any network call; the client
-exposes no generic tool-call escape hatch, and it verifies the requested read
-tool is advertised before calling it. Creation tools exist on the server but
-are unreachable from this code path, so no new spend is possible from the
-status path — enforced by the code, not by prompt wording. The client's
-credential comes only from the protected key file named by
-`ORBA_HEYGEN_STATUS_KEY_FILE` (absolute path, no symlink, owner-only mode
-0400, bounded size), held to the same standard as the pilot's Langdock key
-file, and is never logged. The hub client in the agent runtime was not used:
-`createHeyGenHubClient` wraps a locally launched stdio server for the
-avatar-video surface and has no Video Agent session tool, and invoking
-through `McpHub` requires the separately provisioned hub runtime (operator
-hub config, encrypted connection store, vault OAuth credential, per-tool
-administrator approvals, an agent-run binding), which the pilot's key-file
-deployment does not have. Live use still requires both key files on the
-staging host and the owner's explicit approval; nothing was deployed with
-this change.
+The status reads go through Langdock MCP `ask_agent` — the same transport as
+the submission — but addressed to a SEPARATE, dedicated read-only status
+agent, never to the Video Studio submission agent. The enforcement is
+platform-level, not prompt wording: the status agent's Langdock toolset
+contains only the HeyGen "Get video agent session" and "Get video" actions.
+The create and upload actions do not exist in that agent's configuration, so
+no status turn can create, resubmit, retry a submission, or upload an asset.
+The brief the readers send asks for exactly one JSON status object; it is
+the reply contract, not the guarantee. The agent's reply is treated as
+untrusted evidence (single-JSON parse, identifier validation, provider
+failures surfaced with their provider code) and anything ambiguous leaves
+the job open.
+
+The status agent is named by the server-side environment variable
+`ORBA_LANGDOCK_VIDEO_STATUS_AGENT_ID`. The readers fail closed: if the
+variable is unset, or it names the Video Studio submission agent
+(`d0c7c080-ca1e-4dbe-b51e-752431462aaa`), they throw
+`LANGDOCK_VIDEO_STATUS_AGENT_NOT_CONFIGURED` before any MCP call is made and
+the durable job stays open. There is no fallback to the submission agent.
+The only credential on this path is the pilot's existing Langdock key file
+(`ORBA_LANGDOCK_VIDEO_PILOT_KEY_FILE`); HeyGen itself is reached exclusively
+through the agents' OAuth-authenticated MCP connection inside Langdock, and
+HeyGen MCP is not called from `apps/web` directly.
+
+An earlier revision of this branch read status through a dedicated client
+that called HeyGen MCP directly, authenticated with a HeyGen API key held in
+a protected key file (`ORBA_HEYGEN_STATUS_KEY_FILE`). That client was
+removed on the owner's correction: the HeyGen account is used exclusively
+through MCP with OAuth authentication and its API key does not work, so no
+HeyGen API key may be required anywhere in this design. Live use still
+requires the Langdock key file and the configured read-only status agent on
+the staging host, plus the owner's explicit approval; nothing was deployed
+with this change.
