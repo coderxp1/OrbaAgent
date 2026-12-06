@@ -2,14 +2,14 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
 import { MediaJobStore } from "@orbaagent/agent-runtime/durable-media-jobs";
 import { SqliteProjectStore } from "@orbaagent/agent-runtime/durable-store";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { prepareLangdockVideo } from "./langdock-video";
 import {
+  type AskVideoStudio,
   LangdockVideoStatusError,
   reconcileLangdockVideoJob,
-  type AskVideoStudio,
 } from "./langdock-video-status";
 
 // Minimal ISO-BMFF container: ftyp(isom) + free box. Enough for the content
@@ -65,9 +65,15 @@ describe("Langdock video status readers", () => {
       expect(store.recordLangdockVideoSession(owner, job.jobId, "session-1")).toBe(true);
       const ask = vi.fn<AskVideoStudio>(async () => ({
         isError: false,
-        text: JSON.stringify({ session_id: "session-1", state: "video_assigned", video_id: "video-1" }),
+        text: JSON.stringify({
+          session_id: "session-1",
+          state: "video_assigned",
+          video_id: "video-1",
+        }),
       }));
-      const reconciled = await reconcileLangdockVideoJob(store, owner, store.get(job.jobId)!, { ask });
+      const reconciled = await reconcileLangdockVideoJob(store, owner, store.get(job.jobId)!, {
+        ask,
+      });
       expect(reconciled).toMatchObject({
         status: "running",
         providerSessionId: "session-1",
@@ -75,7 +81,9 @@ describe("Langdock video status readers", () => {
       });
       expect(ask).toHaveBeenCalledTimes(1);
       const prompt = ask.mock.calls[0][0];
-      expect(prompt).toContain('HeyGen "Get video agent session" action for session ID "session-1"');
+      expect(prompt).toContain(
+        'HeyGen "Get video agent session" action for session ID "session-1"',
+      );
       expect(prompt).toContain("Do not create, submit, retry or upload anything");
     } finally {
       store.close();
@@ -97,7 +105,9 @@ describe("Langdock video status readers", () => {
         isError: false,
         text: JSON.stringify({ session_id: "session-2", state: "failed", video_id: null }),
       }));
-      const reconciled = await reconcileLangdockVideoJob(store, owner, store.get(job.jobId)!, { ask });
+      const reconciled = await reconcileLangdockVideoJob(store, owner, store.get(job.jobId)!, {
+        ask,
+      });
       expect(reconciled).toMatchObject({
         status: "failed",
         errorCode: "PROVIDER_VIDEO_SESSION_STOPPED",
@@ -195,7 +205,10 @@ describe("Langdock video status readers", () => {
       store.recordLangdockVideoReceipt(owner, job.jobId, "video-7");
       const ask = vi.fn<AskVideoStudio>(async () => ({
         isError: false,
-        text: JSON.stringify({ error_code: "heygen_quota_exceeded", error_message: "Quota exhausted" }),
+        text: JSON.stringify({
+          error_code: "heygen_quota_exceeded",
+          error_message: "Quota exhausted",
+        }),
       }));
       const error = await reconcileLangdockVideoJob(store, owner, store.get(job.jobId)!, {
         ask,
@@ -285,7 +298,9 @@ describe("Langdock video status readers", () => {
         isError: false,
         text: JSON.stringify({ video_id: "video-6", status: "processing", video_url: null }),
       }));
-      const reconciled = await reconcileLangdockVideoJob(store, owner, store.get(job.jobId)!, { ask });
+      const reconciled = await reconcileLangdockVideoJob(store, owner, store.get(job.jobId)!, {
+        ask,
+      });
       expect(reconciled).toMatchObject({ status: "running", workerJobId: "video-6" });
       expect(ask).not.toHaveBeenCalled();
     } finally {

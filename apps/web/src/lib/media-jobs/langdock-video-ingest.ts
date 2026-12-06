@@ -7,16 +7,16 @@ import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { containedArtifactPath } from "@/lib/artifact-path";
+import { UploadBoundaryError, writeArtifactExclusive } from "@/lib/artifact-write";
+import { maxArtifactBytes, sniffMediaType, uploadBaseDir } from "@/lib/media";
+import { openImageJournal, persistVerifiedImageOutcome } from "@/lib/projects/image-journal";
 import { HubError, publicIPv4 } from "@orbaagent/agent-runtime";
 import type {
   CompleteMediaJobInput,
   MediaJob,
   MediaJobScope,
 } from "@orbaagent/agent-runtime/durable-media-jobs";
-import { containedArtifactPath } from "@/lib/artifact-path";
-import { UploadBoundaryError, writeArtifactExclusive } from "@/lib/artifact-write";
-import { maxArtifactBytes, sniffMediaType, uploadBaseDir } from "@/lib/media";
-import { openImageJournal, persistVerifiedImageOutcome } from "@/lib/projects/image-journal";
 
 /**
  * Ingest of a completed HeyGen render into owner-scoped artifact storage.
@@ -82,7 +82,10 @@ export async function downloadPublicHttps(
       addresses = await Promise.race([
         resolve4(url.hostname),
         new Promise<never>((_, reject) => {
-          dnsTimer = setTimeout(() => reject(new HubError("DNS_TIMEOUT")), Math.max(1, deadline - Date.now()));
+          dnsTimer = setTimeout(
+            () => reject(new HubError("DNS_TIMEOUT")),
+            Math.max(1, deadline - Date.now()),
+          );
         }),
       ]);
     } catch {
@@ -117,7 +120,9 @@ export async function downloadPublicHttps(
       (res) => {
         const status = res.statusCode || 0;
         if (status < 200 || status >= 300) {
-          finish(new HubError(status === 401 || status === 403 ? "AUTH_REQUIRED" : `HTTP_${status}`));
+          finish(
+            new HubError(status === 401 || status === 403 ? "AUTH_REQUIRED" : `HTTP_${status}`),
+          );
           return;
         }
         res.on("data", (chunk: Buffer) => {
@@ -188,7 +193,9 @@ export async function ingestLangdockVideo(
     throw new Error("HeyGen returned an unusable video URL");
 
   const limit = maxArtifactBytes();
-  const bytes = await (deps.download ?? ((url: string) => downloadPublicHttps(url, limit)))(sourceUrl);
+  const bytes = await (deps.download ?? ((url: string) => downloadPublicHttps(url, limit)))(
+    sourceUrl,
+  );
   if (!bytes.length) throw new Error("HeyGen video download was empty");
   if (bytes.length > limit) throw new Error("HeyGen video exceeds the artifact size limit");
   if (sniffMediaType(bytes.subarray(0, 64))?.contentType !== "video/mp4")

@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getMediaJobStore, resetMediaJobStores } from "@/lib/media-jobs/store";
 import { prepareLangdockVideo, reconcileLangdockVideo } from "@/lib/media-jobs/langdock-video";
-import { SqliteProjectStore } from "@orbaagent/agent-runtime/durable-store";
-import type { MediaJobScope } from "@orbaagent/agent-runtime/durable-media-jobs";
+import { getMediaJobStore, resetMediaJobStores } from "@/lib/media-jobs/store";
 import type { MediaJob, MediaJobStore } from "@/lib/media-jobs/store";
+import type { MediaJobScope } from "@orbaagent/agent-runtime/durable-media-jobs";
+import { SqliteProjectStore } from "@orbaagent/agent-runtime/durable-store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as jobsGet } from "./route";
 
@@ -19,7 +19,11 @@ const wiring = vi.hoisted(() => ({
   calls: [] as string[],
   handler: null as
     | null
-    | ((store: MediaJobStore, scope: MediaJobScope, job: MediaJob) => Promise<MediaJob | undefined>),
+    | ((
+        store: MediaJobStore,
+        scope: MediaJobScope,
+        job: MediaJob,
+      ) => Promise<MediaJob | undefined>),
 }));
 vi.mock("@/lib/media-jobs/langdock-video-status", () => ({
   reconcileLangdockVideoJob: (store: MediaJobStore, scope: MediaJobScope, job: MediaJob) => {

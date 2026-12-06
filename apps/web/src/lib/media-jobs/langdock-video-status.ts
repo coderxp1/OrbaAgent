@@ -1,13 +1,17 @@
-import { createPublicHttpsPost, StreamableMcpClient } from "@orbaagent/agent-runtime";
+import { StreamableMcpClient, createPublicHttpsPost } from "@orbaagent/agent-runtime";
 import type {
   CompleteMediaJobInput,
   MediaJob,
   MediaJobScope,
   MediaJobStore,
 } from "@orbaagent/agent-runtime/durable-media-jobs";
+import {
+  type VerifiedSession,
+  type VerifiedStatus,
+  reconcileLangdockVideo,
+} from "./langdock-video";
+import { type LangdockVideoIngestDeps, ingestLangdockVideo } from "./langdock-video-ingest";
 import { langdockVideoAuthorization } from "./langdock-video-preflight";
-import { reconcileLangdockVideo, type VerifiedSession, type VerifiedStatus } from "./langdock-video";
-import { ingestLangdockVideo, type LangdockVideoIngestDeps } from "./langdock-video-ingest";
 
 /**
  * Read-only provider status for Langdock/HeyGen video jobs.
@@ -84,7 +88,9 @@ function redact(text: string): string {
 
 function parseAgentReply(text: string): Record<string, unknown> | undefined {
   try {
-    const parsed: unknown = JSON.parse(text.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, ""));
+    const parsed: unknown = JSON.parse(
+      text.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, ""),
+    );
     return parsed && typeof parsed === "object" && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : undefined;
@@ -139,7 +145,11 @@ export function createLangdockSessionReader(
   ask: AskVideoStudio = askVideoStudio,
 ): (sessionId: string) => Promise<VerifiedSession> {
   return async (sessionId) => {
-    const receipt = await askReceipt(ask, sessionBrief(sessionId), "LANGDOCK_SESSION_LOOKUP_FAILED");
+    const receipt = await askReceipt(
+      ask,
+      sessionBrief(sessionId),
+      "LANGDOCK_SESSION_LOOKUP_FAILED",
+    );
     const reported = receipt.session_id;
     if (reported !== undefined && typeof reported !== "string")
       throw new LangdockVideoStatusError(
@@ -148,7 +158,11 @@ export function createLangdockSessionReader(
       );
     const session = identifier(reported) ?? sessionId;
     const videoId = identifier(receipt.video_id);
-    switch (String(receipt.state ?? "").trim().toLowerCase()) {
+    switch (
+      String(receipt.state ?? "")
+        .trim()
+        .toLowerCase()
+    ) {
       case "pending":
       case "processing":
       case "running":
@@ -210,7 +224,11 @@ export function createLangdockStatusReader(
         "The Video Studio agent returned an unusable video ID.",
       );
     const statusId = identifier(reported) ?? videoId;
-    switch (String(receipt.status ?? "").trim().toLowerCase()) {
+    switch (
+      String(receipt.status ?? "")
+        .trim()
+        .toLowerCase()
+    ) {
       case "failed":
       case "failure":
       case "error":
