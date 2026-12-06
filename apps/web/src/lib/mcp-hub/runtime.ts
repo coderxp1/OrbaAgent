@@ -4,6 +4,8 @@ import {
   HEYGEN_HUB_ENDPOINT,
   LANGDOCK_ENDPOINT,
   createLangdockSpecialist,
+  httpAgentDiscovery,
+  readLangdockAgent,
   type LangdockSpecialistConfig,
   type HeyGenHubConfig,
   type HubCredential,
@@ -38,7 +40,7 @@ interface HubConfig {
   administrators: Array<{ tenantId: string; userId: string }>;
   apiKeys?: ProvisionedKey[];
   heygen?: HeyGenHubConfig;
-  langdockSpecialist?: LangdockSpecialistConfig & { keyFile: string };
+  langdockSpecialist?: LangdockSpecialistConfig & { keyFile: string; discoveryTransport?: "mcp" | "agent-api" };
 }
 export interface WebHubRuntime {
   hub: McpHub;
@@ -158,24 +160,29 @@ export function getWebHubRuntime(): WebHubRuntime {
       customEndpoint,
     );
     const specialistConfig = config.langdockSpecialist;
-    const langdockSpecialist = specialistConfig && process.env.ORBA_LANGDOCK_SPECIALIST_ENABLED === "true"
-      ? createLangdockSpecialist(specialistConfig, store, () => {
-          const secret = privateFile(specialistConfig.keyFile);
-          let authorization: string;
-          try {
-            const credential = secret.toString("utf8").trim();
-            if (!/^[!-~]{1,4096}$/.test(credential)) throw new HubError("INVALID_LANGDOCK_SPECIALIST_KEY");
-            authorization = "Bearer " + credential;
-          } finally {
-            secret.fill(0);
-          }
-          return new StreamableMcpClient(
-            LANGDOCK_ENDPOINT,
-            createPublicHttpsPost([LANGDOCK_ENDPOINT], 30000, 256000, deniedAddresses),
-            async () => ({ Authorization: authorization }),
-          );
-        })
-      : undefined;
+    const langdockSpecialist = (() => {
+      if (!specialistConfig || process.env.ORBA_LANGDOCK_SPECIALIST_ENABLED !== "true") return undefined;
+      const transport = specialistConfig.discoveryTransport ?? "mcp";
+      if (transport !== "mcp" && (transport !== "agent-api" || specialistConfig.mode !== "discovery"))
+        throw new HubError("INVALID_LANGDOCK_DISCOVERY_TRANSPORT");
+      function authorization(keyFile: string) {
+        const secret = privateFile(keyFile);
+        try {
+          const credential = secret.toString("utf8").trim();
+          if (!/^[!-~]{1,4096}$/.test(credential)) throw new HubError("INVALID_LANGDOCK_SPECIALIST_KEY");
+          return "Bearer " + credential;
+        } finally { secret.fill(0); }
+      }
+      return createLangdockSpecialist(specialistConfig,store,() => {
+        const credential = authorization(specialistConfig.keyFile);
+        return new StreamableMcpClient(
+          LANGDOCK_ENDPOINT,
+          createPublicHttpsPost([LANGDOCK_ENDPOINT],30000,256000,deniedAddresses),
+          async () => ({ Authorization:credential }),
+        );
+      },transport === "agent-api" ? httpAgentDiscovery(agentId =>
+        readLangdockAgent(agentId,authorization(specialistConfig.keyFile))) : undefined);
+    })();
     hub.recoverInterrupted();
     const value: WebHubRuntime = {
       hub,

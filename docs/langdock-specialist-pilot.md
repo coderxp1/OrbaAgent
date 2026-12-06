@@ -2,7 +2,7 @@
 
 Orba's Agents catalog can identify native agents and company-managed specialists by stable Orba IDs. An authenticated router resolves a catalog entry on the server, checks tenant and user eligibility, and calls the corresponding provider adapter. Native agents continue using Orba inference and installed skills. The Langdock pilot adapter uses the existing MCP Hub transport, protected credentials, and encrypted store. The adapter returns bounded plain text as evidence for Orba's normal project workflow. Orba controls KVM, connectors, assets, and publication. Customer prompts cannot set the upstream endpoint, credential, MCP tool or provider agent ID.
 
-The current adapter is server-only. It has no Chat registration or public route. Discovery checks availability of the expected MCP tool and returns only the configured Orba specialist descriptor. Confirm upstream agent sharing in the Langdock admin UI. Once the dedicated key is available, inspect its authenticated MCP tool schemas and use the read-only lookup to match the published agent ID. An invocation denial from Langdock itself is outside the discovery-only acceptance. Invocation accepts one caller's explicitly selected task brief at a time and opens a separate MCP session for each. Orba owns conversation storage. Add a bounded, authenticated project excerpt only when routing is approved.
+The owner-only Settings page at /app/settings/agents checks the configured specialist and shows local budget reservations. Credentials and policy stay in the protected server configuration. Discovery uses MCP find_agent with the exact configured name and requires a matching agent ID. The hosted endpoint may not report the agent enabled state. No Chat registration is present. Invocation accepts one caller's explicitly selected task brief at a time and opens a separate MCP session for each. Orba owns conversation storage. Add a bounded, authenticated project excerpt only when routing is approved.
 
 The current picker reads the shared catalog shape for native profiles and searches names, categories and capabilities. Native selection still adds task framing to the Chat draft. The external entry is disabled and excluded from the picker. For future activation, resolve `@mentions` and automatic delegation to the same authenticated server lookup. Apply administrative enablement and plan allowances before dispatch. Persist agent execution records by tenant, user and task, and use those records for history and usage reporting. Keep provider options and secrets server-side.
 
@@ -18,6 +18,8 @@ The current picker reads the shared catalog shape for native profiles and search
 {
   "owner": {"tenantId": "<verified owner tenant ID>", "userId": "<verified owner user ID>"},
   "agentId": "<published Langdock agent ID>",
+  "agentName": "<exact published Langdock agent name>",
+  "discoveryTransport": "mcp",
   "keyFile": "/run/secrets/orba-langdock-specialist",
   "mode": "discovery",
   "dailyTaskLimit": 1,
@@ -39,7 +41,7 @@ At Langdock's published December 5 rates, one specialist task with 8,000 total i
 1. Verify the restricted specialist's permissions and key sharing. Confirm unauthenticated and second-tenant requests cannot reach either discovery or invocation. Confirm discovery identifies the fixed specialist and confirms the expected MCP tool.
 2. With written authorization and a provider spend cap, set the pilot to invocation mode with a one-task daily limit. Send a synthetic website brief in owner Chat. Verify the fixed agent ID, returned design guidance, Orba trace and actual provider charge.
 3. Let Orba use its authorized tools to build, validate and publish the result. Verify the authenticated Live Preview and download. Check budget exhaustion without a second billable call.
-4. Test provider outage and timeout with a stub. Verify Orba records an unverified outcome, retains the reservation and offers the native workflow. Defer public visibility and automatic delegation until the embedding agreement and isolation checks pass.
+4. Test provider outage and timeout with a stub. Verify Orba records an unverified outcome, retains the reservation and offers the native workflow. Defer public visibility and automatic delegation until applicable usage rights and isolation checks pass.
 
 ## Official sources
 
@@ -47,4 +49,18 @@ At Langdock's published December 5 rates, one specialist task with 8,000 total i
 - [Sharing with API keys](https://docs.langdock.com/en/developer/agents-api/agent-api-guide)
 - [Agent-run limits and spend](https://docs.langdock.com/en/developer/model-gateway/limits-and-usage#agent-runs)
 - [Langdock model prices](https://langdock.com/models)
-- [Embedding partnership](https://langdock.com/partners)
+- [Agent API metadata lookup](https://docs.langdock.com/en/developer/agents-api/agent-get)
+
+## Agent API alternative
+
+Set discoveryTransport to agent-api explicitly in discovery mode to verify a configured
+ID using GET /agent/v1/get. The documented hosted request uses a Bearer workspace
+key and agentId. Langdock determines the workspace from the key. The separate
+GET /agent/v1/list endpoint lists agents shared with the key and accepts the
+Read Agents or Agent API scope. There is no automatic fallback.
+
+If MCP later proves insufficient, the documented invocation uses POST
+/agent/v1/chat/completions with the same Bearer authentication, the existing
+agentId, and Vercel AI SDK style messages. This endpoint runs the configured
+agent, including its instructions. Invocation over the Agent API requires a
+separate implementation and spending authorization.

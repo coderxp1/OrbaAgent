@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { HubError, type RemoteClient } from "./http.js";
 import type { HubPrincipal } from "./hub.js";
 import type { HubStore } from "./store.js";
+import { mcpAgentDiscovery, type AgentDiscovery } from "./langdock-discovery.js";
 
 export const LANGDOCK_ENDPOINT = "https://api.langdock.com/mcp";
 export const CREATIVE_DIRECTOR = {
@@ -12,6 +13,7 @@ export const CREATIVE_DIRECTOR = {
 export interface LangdockSpecialistConfig {
   owner: { tenantId: string; userId: string };
   agentId: string;
+  agentName?: string;
   mode: "discovery" | "invoke";
   dailyTaskLimit: number;
   monthlyBudgetEuroCents: number;
@@ -25,10 +27,12 @@ export function createLangdockSpecialist(
   config: LangdockSpecialistConfig,
   store: Pick<HubStore, "get" | "put" | "transaction">,
   newClient: () => RemoteClient,
+  discovery: AgentDiscovery = mcpAgentDiscovery(newClient),
 ) {
-  const { owner, agentId, mode, dailyTaskLimit, monthlyBudgetEuroCents, reservationEuroCents } =
+  const { owner, agentId, agentName = CREATIVE_DIRECTOR.name, mode, dailyTaskLimit, monthlyBudgetEuroCents, reservationEuroCents } =
     structuredClone(config);
   if (!owner?.tenantId || !owner.userId || !/^[a-zA-Z0-9_-]{1,128}$/.test(agentId) ||
+      typeof agentName !== "string" || !agentName.trim() || agentName.length > 160 ||
       !["discovery", "invoke"].includes(mode) ||
       ![dailyTaskLimit, monthlyBudgetEuroCents, reservationEuroCents].every(Number.isSafeInteger) ||
       dailyTaskLimit < 1 || reservationEuroCents < 1 || monthlyBudgetEuroCents < 0 ||
@@ -55,15 +59,8 @@ export function createLangdockSpecialist(
     },
     async discover(principal: HubPrincipal) {
       authorize(principal);
-      const client = newClient();
-      try {
-        const tools = await client.listTools();
-        if (!tools.some(tool => tool.name === "ask_agent"))
-          throw new HubError("LANGDOCK_ASK_AGENT_UNAVAILABLE");
-        return { specialist: CREATIVE_DIRECTOR, transportAvailable: true as const };
-      } finally {
-        await client.disconnect();
-      }
+      const result = await discovery.verify({agentId,agentName});
+      return { specialist: { ...CREATIVE_DIRECTOR, name:agentName }, transportAvailable:true as const, ...result };
     },
     async invoke(principal: HubPrincipal, input: { traceId: string; brief: string }) {
       authorize(principal);
