@@ -14,6 +14,7 @@ export class ProjectSkillWorkflow {
   private needsCorrection = false;
   private reviews = 0;
   private imageFailures = 0;
+  private specialistAttempted = false;
 
   constructor(private readonly options: {existingProject:boolean;reviewEnabled:boolean}) {}
 
@@ -21,23 +22,26 @@ export class ProjectSkillWorkflow {
   get complete() { return this.delivered && this.currentPublished && this.reviewFinished; }
 
   get nextEvidenceTool() {
-    if (!this.options.reviewEnabled || !this.validated) return;
+    if (!this.validated) return;
     if (!this.currentPublished) return "project_publish";
-    if (!this.reviewFinished && !this.needsCorrection) return "project_visual_review";
+    if (this.options.reviewEnabled && !this.reviewFinished && !this.needsCorrection) return "project_visual_review";
   }
 
   allows(name: string) {
-    if (!this.wroteSource) return name === "project_write_file" ||
-      (name === "project_read_file" && this.options.existingProject && this.sourceReads < 3);
-    if (name === "project_generate_image" && this.imageFailures >= 2) return false;
+    if (name === "project_specialist_proposal") return !this.specialistAttempted && !this.wroteSource && !this.validated;
     if (name === "project_publish") return this.validated && !this.currentPublished;
     if (name === "project_visual_review") return this.nextEvidenceTool === name;
     if (this.nextEvidenceTool || this.complete) return false;
+    if (!this.wroteSource) return name === "project_write_file" ||
+      (this.options.existingProject &&
+        (name === "project_validate" || (name === "project_read_file" && this.sourceReads < 3)));
+    if (name === "project_generate_image" && this.imageFailures >= 2) return false;
     if (this.needsCorrection) return name === "project_write_file" || name === "project_read_file" || name === "project_generate_image" || name === "project_import_font";
     return !this.validated;
   }
 
   observe(name: string, result: ToolExecutionResult) {
+    if (name === "project_specialist_proposal") this.specialistAttempted = true;
     if (name === "project_generate_image" && !result.success) this.imageFailures++;
     if (authoringTools.has(name) || name === "project_validate") {
       this.validated = false;

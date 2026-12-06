@@ -21,7 +21,9 @@ export function projectTaskIntent(messages: ChatMessage[], hasProject: boolean) 
       messages.slice(previous+1,latest).some(message => message.role === "assistant" && text(message).includes("?")) &&
       !/^(?:forget|cancel|stop|what|how|why|who|where|when|tell me|explain|thanks|thank you)\b/i.test(prompt) &&
       !/^(?:generate|create|make)\b.*\b(?:image|video|photo)\b/i.test(prompt)) return "execute";
-  if (hasProject && change.test(prompt) && !/\b(?:video|my profile|my account|subscription|payment method)\b/i.test(prompt)) return "execute";
+  if (hasProject && (change.test(prompt) ||
+      /^(?:please\s+)?(?:publish|validate)\b[^.!?\n]{0,100}\b(?:website|landing page|storefront|project|build)\b/i.test(prompt)) &&
+      !/\b(?:video|my profile|my account|subscription|payment method)\b/i.test(prompt)) return "execute";
 }
 
 export function explicitlyRequiresPremiumReview(messages: readonly ChatMessage[]) {

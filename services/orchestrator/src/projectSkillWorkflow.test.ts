@@ -62,3 +62,17 @@ it("exposes only the frontend capabilities actually available to the project",()
   expect(brief).toContain("Next.js [unavailable]");
   expect(brief).toContain("Playwright [unavailable]");
 });
+
+it("admits one advisory specialist attempt and publishes an existing validated site without a rewrite", () => {
+  const flow = new ProjectSkillWorkflow({existingProject:true,reviewEnabled:false});
+  const observe = (name: string, success: boolean) => flow.observe(name,{name,toolCallId:"proposal",success,output:""});
+  expect(flow.allows("project_specialist_proposal")).toBe(true);
+  observe("project_specialist_proposal",false);
+  expect(flow.allows("project_specialist_proposal")).toBe(false);
+  expect(flow.allows("project_validate")).toBe(true);
+  observe("project_validate",true);
+  expect(flow.nextEvidenceTool).toBe("project_publish");
+  expect(flow.allows("project_write_file")).toBe(false);
+  observe("project_publish",true);
+  expect(flow.complete).toBe(true);
+});
