@@ -1,5 +1,5 @@
 import {createHash} from "node:crypto";
-import {lstat, open, readFile, realpath, rename, rm} from "node:fs/promises";
+import {lstat, mkdir, open, readFile, realpath, rename, rm} from "node:fs/promises";
 import {join, dirname} from "node:path";
 
 async function syncDirectory(path: string) {
@@ -19,8 +19,14 @@ export async function receiveProjectAsset(workspace: string, checkpoint: string,
     throw new Error("Project image integrity check failed");
   if (await readFile(checkpoint,"utf8") !== dispatchId || await realpath(workspace) !== workspace ||
       !(await lstat(workspace)).isDirectory()) throw new Error("Project image scope is no longer current");
-  const filename = "orba-image-" + digest + ".webp";
-  const temp = join(workspace,".orba-image-" + transfer + ".tmp");
+  // Canonical asset contract: generated images live under the project-relative
+  // assets/ directory, never at the workspace root, so a document-relative
+  // reference resolves to them from any page depth in both the published
+  // preview and the visual-review renderer. See docs/managed-project-assets.md.
+  const filename = "assets/orba-image-" + digest + ".webp";
+  const directory = join(workspace,"assets");
+  await mkdir(directory,{recursive:true,mode:0o700});
+  const temp = join(directory,".orba-image-" + transfer + ".tmp");
   signal.throwIfAborted();
   const file = await open(temp,"wx",0o600);
   try {
@@ -30,6 +36,7 @@ export async function receiveProjectAsset(workspace: string, checkpoint: string,
     await rm(checkpoint);
     await syncDirectory(dirname(checkpoint));
     await rename(temp,join(workspace,filename));
+    await syncDirectory(directory);
     await syncDirectory(workspace);
     return {offset:bytes.length,complete:true,path:filename,sha256:digest};
   } finally { await rm(temp,{force:true}); }

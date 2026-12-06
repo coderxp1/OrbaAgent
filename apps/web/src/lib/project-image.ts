@@ -33,7 +33,7 @@ export async function generateProjectImage(
   const receipt = await forwardImport(scope,{id:randomUUID(),project:current.project,total:encoded.data.length,digest},
     "asset",0,encoded.data,signal,current.id,sshConfig);
   if (!receipt.complete || receipt.offset !== encoded.data.length || receipt.sha256 !== digest ||
-      receipt.path !== "orba-image-" + digest + ".webp") throw new Error("Project image receipt mismatch");
+      receipt.path !== "assets/orba-image-" + digest + ".webp") throw new Error("Project image receipt mismatch");
   return {path:receipt.path,sha256:digest,width:encoded.info.width,height:encoded.info.height,
     model:typeof metadata.model==="string"?metadata.model:undefined};
 }
