@@ -26,6 +26,11 @@ function artifactDatabase(path: string) {
         manifest TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('pending','incomplete','reviewed')),
         review_id TEXT
       );
+      CREATE TABLE IF NOT EXISTS worker_project_previews (
+        project TEXT PRIMARY KEY REFERENCES worker_projects(id),
+        artifact TEXT NOT NULL REFERENCES worker_artifacts(id),
+        promoted INTEGER NOT NULL
+      );
     `);
     return db;
   } catch (error) {
@@ -122,7 +127,20 @@ export function projectDelivery(path: string, tenant: string, owner: string, con
       JOIN worker_dispatches d ON d.id = a.dispatch LEFT JOIN worker_artifact_reviews r ON r.artifact=a.id WHERE a.project = ?
       ORDER BY d.created DESC, d.rowid DESC
     `).all(row.project);
-    return {project: row.project, versions, publishable:
+    // The default customer-facing preview is the promoted revision: the
+    // newest artifact whose browser review was recorded as reviewed (its
+    // technical findings were empty). A newer revision that fails review
+    // stays in the version list with its failure on its record, but never
+    // displaces the promoted preview. The durable marker is written by
+    // recordArtifactReview; the fallback covers artifacts reviewed before
+    // the marker existed.
+    const marker = db.prepare("SELECT artifact FROM worker_project_previews WHERE project = ?").get(row.project);
+    let currentPreview = typeof marker?.artifact === "string" &&
+      versions.some(v => v.id === marker.artifact) ? marker.artifact : undefined;
+    currentPreview ??= versions.find(v => v.reviewStatus === "reviewed")?.id;
+    return {project: row.project,
+      versions: versions.map(v => ({...v, current: v.id === currentPreview})),
+      currentPreview: currentPreview ?? null, publishable:
       !row.managed && row.state === "completed" && row.exit_code === 0 && typeof row.dispatch === "string" &&
       !versions.some(v => v.dispatch === row.dispatch) ? row.dispatch : null};
   } finally { db.close(); }
@@ -140,6 +158,18 @@ export function recordArtifactReview(databasePath:string, scope:ProjectOwner, di
       AND (? IS NULL OR manifest=?) AND status!='reviewed'
     `).run(status,evidence?.reviewId??null,dispatch,scope.project,scope.tenant,scope.owner,
       evidence?.snapshot??null,evidence?.snapshot??null);
+    if (result.changes===1 && status==="reviewed") {
+      // Promotion: this artifact passed the publish gate and its browser
+      // review recorded no technical findings, so it becomes the project's
+      // current preview. Later revisions replace it only by earning the
+      // same recorded review; a failed revision never promotes.
+      const artifact=db.prepare(`
+        SELECT a.id, a.project FROM worker_artifacts a JOIN worker_projects p ON p.id=a.project
+        WHERE a.dispatch=? AND p.id=? AND p.tenant=? AND p.owner=?
+      `).get(dispatch,scope.project,scope.tenant,scope.owner);
+      if (artifact) db.prepare("INSERT OR REPLACE INTO worker_project_previews VALUES (?,?,?)")
+        .run(artifact.project,artifact.id,Date.now());
+    }
     return result.changes===1;
   } finally {db.close();}
 }

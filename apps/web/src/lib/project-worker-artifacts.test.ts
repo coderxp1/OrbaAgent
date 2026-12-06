@@ -54,6 +54,54 @@ it("refuses publication with an itemized list of unresolved references and publi
   }
 });
 
+it("promotes only reviewed revisions to the current preview and keeps failed revisions inspectable", () => {
+  const root = mkdtempSync(join(tmpdir(), "orba-artifact-promotion-"));
+  const file = join(root, "state.sqlite");
+  const owner = { tenant: "tenant-a", owner: "owner-a", conversation: "session", run: "run" };
+  const page = (label: string) => new Map([["index.html", Buffer.from(`<h1>${label}</h1>`)]]);
+  const publish = (request: string, label: string, manifest: string) => {
+    const dispatch = startProjectDispatch(file, { ...owner, request });
+    dispatch.running();
+    dispatch.finish("completed", 0);
+    return publishProjectSnapshot(file, { ...owner, project: dispatch.project }, request, page(label), manifest);
+  };
+  try {
+    const scope = { tenant: owner.tenant, owner: owner.owner };
+    const first = publish("promote-1", "First", "manifest-1");
+    const project = projectDelivery(file, scope.tenant, scope.owner, owner.conversation)!;
+    const projectScope = { ...scope, project: project.project };
+    // Published but not yet reviewed: nothing is promoted.
+    expect(project.currentPreview).toBeNull();
+    expect(project.versions[0]?.current).toBe(false);
+    expect(recordArtifactReview(file, projectScope, "promote-1", "reviewed",
+      { snapshot: "manifest-1", reviewId: "review-1" })).toBe(true);
+    let delivery = projectDelivery(file, scope.tenant, scope.owner, owner.conversation)!;
+    expect(delivery.currentPreview).toBe(first.id);
+    expect(delivery.versions.find(v => v.id === first.id)?.current).toBe(true);
+
+    // A newer revision that fails review never displaces the promoted
+    // preview, and its snapshot and failure stay on its record.
+    const second = publish("promote-2", "Second", "manifest-2");
+    expect(recordArtifactReview(file, projectScope, "promote-2", "incomplete")).toBe(true);
+    delivery = projectDelivery(file, scope.tenant, scope.owner, owner.conversation)!;
+    expect(delivery.currentPreview).toBe(first.id);
+    const failed = delivery.versions.find(v => v.id === second.id);
+    expect(failed?.current).toBe(false);
+    expect(failed?.reviewStatus).toBe("incomplete");
+    expect(readProjectArchive(file, projectScope, second.id)).toBeDefined();
+
+    // A later revision earns promotion the same way, by a recorded review.
+    const third = publish("promote-3", "Third", "manifest-3");
+    expect(recordArtifactReview(file, projectScope, "promote-3", "reviewed",
+      { snapshot: "manifest-3", reviewId: "review-3" })).toBe(true);
+    delivery = projectDelivery(file, scope.tenant, scope.owner, owner.conversation)!;
+    expect(delivery.currentPreview).toBe(third.id);
+    expect(delivery.versions.find(v => v.id === first.id)?.current).toBe(false);
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
 it("publishes only completed owned snapshots and preserves the previous archive after failures", () => {
   const root = mkdtempSync(join(tmpdir(), "orba-artifact-"));
   const file = join(root, "state.sqlite");

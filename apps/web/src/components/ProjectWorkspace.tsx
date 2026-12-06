@@ -2,8 +2,8 @@
 import {useEffect, useRef, useState} from "react";
 import {unzipSync, strFromU8} from "fflate";
 
-type Version = {id:string; sha256:string; created:number; preview:string|null; reviewStatus?: "pending"|"incomplete"|"reviewed"|null};
-type Delivery = {project:string; versions:Version[]; publishable:string|null};
+type Version = {id:string; sha256:string; created:number; preview:string|null; reviewStatus?: "pending"|"incomplete"|"reviewed"|null; current?:boolean};
+type Delivery = {project:string; versions:Version[]; publishable:string|null; currentPreview?:string|null};
 
 export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:boolean}) {
   const panel = useRef<HTMLElement>(null);
@@ -38,7 +38,11 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
     const interval=busy?setInterval(update,2500):undefined;
     return () => {controller.abort();clearInterval(interval);};
   },[conversation,busy,refresh]);
-  const version = delivery?.versions.find(v=>v.id===selected) ?? delivery?.versions[0];
+  // Default to the promoted current preview (the latest technically
+  // validated revision), not simply the newest published version: a newer
+  // revision that failed review stays selectable in the version list but
+  // is never the default preview.
+  const version = delivery?.versions.find(v=>v.id===selected) ?? delivery?.versions.find(v=>v.current) ?? delivery?.versions[0];
   const download = version && delivery ? "/api/worker-projects/"+delivery.project+"/artifacts/"+version.id : "";
   useEffect(() => {
     setSource(undefined);
@@ -76,8 +80,8 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
       {download && <a href={download} download>Download project</a>}
     </div>
     {version && <select aria-label="Project version" value={selected} onChange={e=>select(e.target.value)}>
-      <option value="">Latest version</option>
-      {delivery.versions.map(v=><option key={v.id} value={v.id}>{new Date(v.created).toLocaleString()} · {v.sha256.slice(0,8)}</option>)}
+      <option value="">{delivery.currentPreview ? "Current preview" : "Latest version"}</option>
+      {delivery.versions.map(v=><option key={v.id} value={v.id}>{new Date(v.created).toLocaleString()} · {v.sha256.slice(0,8)}{v.current ? " · current preview" : ""}</option>)}
     </select>}
     {version?.reviewStatus && <p role="status" className="text-xs text-zinc-400">
       {version.reviewStatus==="reviewed"?"Automated visual review passed":
