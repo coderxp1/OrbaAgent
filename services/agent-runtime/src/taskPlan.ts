@@ -6,6 +6,7 @@ import {
   type TaskStepStatus,
 } from "@orbaagent/shared";
 import type { ToolExecutionContext } from "./tools/base.js";
+import type { TaskPlanStore } from "./durable/taskPlanStore.js";
 
 export interface CreatePlanParams {
   planId?: string;
@@ -39,6 +40,87 @@ export class TaskPlanManager {
     context: Pick<ToolExecutionContext, "tenantId" | "userId" | "agentRunId">,
   ): string {
     return JSON.stringify([context.tenantId, context.userId, context.agentRunId]);
+  }
+
+  // Optional durable journal. When attached, every plan mutation is written
+  // through to the store and plans can be restored after a process restart.
+  // Without a store the manager behaves exactly as the original in-memory
+  // implementation.
+  private store: TaskPlanStore | undefined;
+
+  public attachStore(store: TaskPlanStore): void {
+    this.store = store;
+  }
+
+  public detachStore(): void {
+    this.store = undefined;
+  }
+
+  public hasStore(): boolean {
+    return this.store !== undefined;
+  }
+
+  private persist(plan: TaskPlan): void {
+    if (!this.store) return;
+    try {
+      this.store.save(plan, this.owners.get(plan.planId) ?? null);
+    } catch {
+      // Journaling must never break the live run; the in-memory plan remains
+      // authoritative for this process.
+    }
+  }
+
+  private registerRestored(plan: TaskPlan, scopeKey: string | null): TaskPlan {
+    if (!this.plans.has(plan.planId)) this.plans.set(plan.planId, plan);
+    const registered = this.plans.get(plan.planId)!;
+    if (scopeKey) {
+      this.owners.set(plan.planId, scopeKey);
+      this.activePlans.set(scopeKey, plan.planId);
+    }
+    this.activePlans.set(registered.workspaceId, plan.planId);
+    return registered;
+  }
+
+  /**
+   * Restore the most recent open plan for a workspace from the durable
+   * store (no-op without a store or when the plan is already in memory).
+   * Plans orphaned by a previous process come back as `interrupted` with
+   * their unknown-outcome steps marked `interrupted`; see TaskPlanStore.
+   */
+  public restorePersistedPlan(workspaceId: string): TaskPlan | undefined {
+    if (!this.store) return undefined;
+    const activeId = this.activePlans.get(workspaceId);
+    if (activeId && this.plans.has(activeId)) return this.plans.get(activeId);
+    const stored = this.store.latestOpenForWorkspace(workspaceId);
+    if (!stored) return undefined;
+    return this.registerRestored(stored.plan, stored.scopeKey);
+  }
+
+  /** Scope-owned variant of restorePersistedPlan. */
+  public restorePersistedScopedPlan(
+    context: Pick<ToolExecutionContext, "tenantId" | "userId" | "agentRunId">,
+  ): TaskPlan | undefined {
+    if (!this.store) return undefined;
+    const existing = this.getScopedActivePlan(context);
+    if (existing) return existing;
+    const stored = this.store.latestOpenForScope(this.scopeKey(context));
+    if (!stored) return undefined;
+    return this.registerRestored(stored.plan, stored.scopeKey);
+  }
+
+  /**
+   * Record a terminal cancelled state for a plan (client disconnect or an
+   * explicit cancellation). Completed/cancelled plans are left untouched.
+   */
+  public cancelPlan(planId: string): TaskPlan | undefined {
+    const plan = this.plans.get(planId);
+    if (!plan) return undefined;
+    if (plan.status === "completed" || plan.status === "cancelled") return plan;
+    plan.status = "cancelled";
+    plan.currentStepId = undefined;
+    plan.updatedAt = new Date().toISOString();
+    this.persist(plan);
+    return plan;
   }
 
   public recordExecution(
@@ -125,6 +207,7 @@ export class TaskPlanManager {
     plan.completedAt = new Date().toISOString();
     plan.updatedAt = plan.completedAt;
     plan.currentStepId = undefined;
+    this.persist(plan);
     return true;
   }
 
@@ -204,6 +287,7 @@ export class TaskPlanManager {
     const activeKey = params.scope ? this.scopeKey(params.scope) : params.workspaceId;
     if (params.scope) this.owners.set(planId, activeKey);
     this.activePlans.set(activeKey, planId);
+    this.persist(validated);
 
     return validated;
   }
@@ -280,8 +364,13 @@ export class TaskPlanManager {
 
     plan.updatedAt = now;
 
-    // Refresh overall plan status
-    this.refreshPlanStatus(plan);
+    // Refresh overall plan status (terminal states recorded explicitly —
+    // completed via completeVerifiedPlan, cancelled via cancelPlan — are not
+    // recomputed from step state).
+    if (plan.status !== "cancelled" && plan.status !== "completed") {
+      this.refreshPlanStatus(plan);
+    }
+    this.persist(plan);
 
     return step;
   }
