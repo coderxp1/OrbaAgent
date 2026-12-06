@@ -62,15 +62,14 @@ command exiting 0:
 ## Visual review
 
 The review renderer records the resolved URL pathname of each rendered
-generated photograph. The checker accepts the canonical resolved form
-`/assets/orba-image-<sha256>.webp` and verifies the named file's content
-digest against the snapshot. It also still accepts the legacy resolved
-form `/orba-image-<sha256>.webp`: the review renderer serves the
-workspace at its server root, where a pre-existing root-level image
-referenced document-relatively from a root page does resolve. That
-legacy acceptance is review-only — new images are never written to the
-root, and root-absolute references remain refused at publication because
-they cannot resolve in the preview.
+generated photograph. The checker accepts only the canonical resolved
+form `/assets/orba-image-<sha256>.webp` and verifies the named file's
+content digest against the snapshot. The legacy resolved form
+`/orba-image-<sha256>.webp` no longer qualifies as photography: it may
+resolve in the review renderer, but the generation path never installs
+there, so a root-level file carries no generation provenance. See
+"Photography means generated photography" in
+`docs/managed-project-capabilities-and-review.md`.
 
 ## Scope
 
