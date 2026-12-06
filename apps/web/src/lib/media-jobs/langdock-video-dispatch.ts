@@ -6,7 +6,7 @@ import { prepareLangdockVideo } from "./langdock-video";
 
 const endpoint = "https://api.langdock.com/mcp";
 const specialistId = "d0c7c080-ca1e-4dbe-b51e-752431462aaa";
-const approvalId = "orba-video-studio-first-render";
+const approvalId = "orba-video-studio-acceptance-render";
 export const approvedVideoRequest = "Generate a professional 30-second vertical promotional video introducing Orba, an autonomous AI workspace for building software, creating content and automating tasks. Include professional narration, background music and cinematic visuals.";
 
 const brief = [
