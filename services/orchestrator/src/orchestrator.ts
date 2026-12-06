@@ -19,6 +19,7 @@ import type {
   ToolCall,
 } from "@orbaagent/shared";
 import type { Entitlements } from "@orbaagent/shared";
+import { withInstalledSkillContext, type InstalledChatSkill } from "./installedChatSkills.js";
 import { routeUserIntent } from "./intentRouter.js";
 import { frontendCapabilityInstructions } from "./frontendCapabilities.js";
 import { ProjectSkillWorkflow } from "./projectSkillWorkflow.js";
@@ -34,6 +35,8 @@ export interface AgentOrchestratorOptions {
   workspacePath?: string;
   scopedToolNames?: readonly string[];
   existingProject?: boolean;
+  installedSkills?: readonly InstalledChatSkill[];
+  onSkillActivation?: (skill: InstalledChatSkill, phase: string) => void;
   projectTask?: "clarify" | "execute" | "unavailable";
   autoApprove?: boolean;
   readOnly?: boolean;
@@ -84,6 +87,8 @@ export class AgentOrchestrator {
   private readonly readOnly: boolean;
 
   private readonly existingProject: boolean;
+  private readonly installedSkills: readonly InstalledChatSkill[];
+  private readonly onSkillActivation: AgentOrchestratorOptions["onSkillActivation"];
   private readonly projectTask: AgentOrchestratorOptions["projectTask"];
   private readonly scopedToolNames: readonly string[];
 
@@ -95,6 +100,8 @@ export class AgentOrchestrator {
     this.workspacePath = options?.workspacePath || process.env.ORBA_WORKSPACE_PATH || process.cwd();
     this.existingProject = options?.existingProject ?? false;
     this.projectTask = options?.projectTask;
+    this.installedSkills = options?.installedSkills ?? [];
+    this.onSkillActivation = options?.onSkillActivation;
     this.scopedToolNames = options?.scopedToolNames ?? [];
     this.readOnly = options?.readOnly ?? false;
     this.autoApprove = options?.autoApprove ?? false;
@@ -266,13 +273,21 @@ For project work, save source through authorized workspace tools. Summarize actu
 
     const premiumReview = managedProject && explicitlyRequiresPremiumReview(rawRequest.messages);
     
+    if (this.installedSkills.length) {
+      for (const skill of this.installedSkills) this.onSkillActivation?.(skill, managedProject ? "engineering" : "chat");
+      yield {type:"agent_activity",traceId:trace.traceId,activity:{
+        step:"Activated installed skills",status:"completed",
+        details:this.installedSkills.map(skill => skill.name+"@"+skill.version).join(", "),
+      }};
+    }
     if (managedProject) {
       const skills = selectProjectSkills(rawRequest.messages, this.scopedToolNames);
       const skillInstructions = projectSkillInstructions(skills) + "\n\n" + frontendCapabilityInstructions(this.scopedToolNames);
       if (skills.length && process.env.ORBA_PROJECT_DESIGN_FIRST === "true") {
         const designMessages = await inlineArtifactImages(rawRequest.messages.filter(message => message.role === "user"),
           { tenantId: trace.tenantId, cache: new Map() });
-        const response = await this.gateway.chat({...rawRequest, messages:[{role:"system",content:designBriefPrompt + "\n\nApply these project skills to the brief.\n" + skillInstructions},...designMessages], workPhase:"creative_design", tools:[], maxTokens:2048});
+        for (const skill of this.installedSkills) this.onSkillActivation?.(skill,"creative_design");
+        const response = await this.gateway.chat({...rawRequest, messages:[{role:"system",content:designBriefPrompt + "\n\nApply these project skills to the brief.\n" + skillInstructions},...withInstalledSkillContext(designMessages,this.installedSkills)], workPhase:"creative_design", tools:[], maxTokens:2048});
         const brief = parseDesignBrief(response.text);
         if (brief && response.audit?.status === "success") {
           systemContext += "\n\nCreative brief for this build\n" + JSON.stringify(brief);
@@ -339,7 +354,7 @@ This is an executable project task. Treat the latest reply as part of the projec
     }
 
     // Prepare current messages history
-    const currentMessages: ChatMessage[] = [...rawRequest.messages];
+    const currentMessages: ChatMessage[] = withInstalledSkillContext(rawRequest.messages,this.installedSkills);
 
     // Inject system context into first message or prepend
     const hasSystem = currentMessages.length > 0 && currentMessages[0].role === "system";

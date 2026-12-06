@@ -396,6 +396,10 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
                   );
                 } else if (event.type === "agent_activity" && event.activity) {
                   setActiveActivity(event.activity);
+                  if (event.activity.step === "Activated installed skills" && event.activity.details) {
+                    const activatedSkills = event.activity.details;
+                    setMessages(prev => prev.map(message => message.id === assistantMsgId ? {...message,activatedSkills} : message));
+                  }
                 } else if (event.type === "file_changes_detected" && event.changes) {
                   const detectedChanges = event.changes;
                   setMessages((prev) =>

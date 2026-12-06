@@ -9,6 +9,8 @@ import { acceptanceGitHubTools } from "@/lib/github-acceptance-tools";
 import {projectUsesReviewGuest} from "@/lib/project-worker-state";
 import { managedProjectTools, projectConversationExists } from "@/lib/managed-project-task";
 import { projectWorkerTool } from "@/lib/project-worker-tool";
+import { loadChatSkills } from "@/lib/load-chat-skills";
+import { recordSkillActivation, skillsDatabasePath } from "@/lib/personal-skills";
 import { privateWorkspaceTools } from "@/lib/private-workspace";
 import { getMediaJobStore } from "@/lib/media-jobs/store";
 import {
@@ -151,7 +153,12 @@ export async function POST(request: Request) {
       ],
     });
     for (const tool of connectionTools) registry.registerTool(tool);
-    const orchestrator = new AgentOrchestrator({ registry, readOnly, projectTask, existingProject, scopedToolNames: (projectTask === "execute" ? projectTools : connectionTools).map(tool => tool.definition.name) });
+    const skillFile = skillsDatabasePath();
+    const installedSkills = loadChatSkills(identity,body.messages);
+    const orchestrator = new AgentOrchestrator({ registry, readOnly, projectTask, existingProject, installedSkills,
+      onSkillActivation: skillFile ? (skill,phase) => recordSkillActivation(skillFile,{tenant:verifiedTenantId,user:verifiedUserId},
+        {id:skill.id,name:skill.name,version:skill.version,ownership:skill.ownership,sha256:skill.sha256,traceId,runId:agentRunId,phase}) : undefined,
+      scopedToolNames: (projectTask === "execute" ? projectTools : connectionTools).map(tool => tool.definition.name) });
     const hydratedMessages = [...body.messages];
     const lastUserIdx = hydratedMessages.map((m) => m.role).lastIndexOf("user");
 

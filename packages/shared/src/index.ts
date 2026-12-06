@@ -228,6 +228,7 @@ export const ChatMessageSchema = z.object({
   name: z.string().optional(),
   toolCallId: z.string().optional(),
   toolCalls: z.array(ToolCallSchema).optional(),
+  activatedSkills: z.string().max(512).optional(),
   toolResults: z.array(ToolExecutionResultSchema).optional(),
   thinking: z.string().optional(),
   timestamp: z.string().optional(),

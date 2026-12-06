@@ -1,3 +1,4 @@
+import type { SkillMetadata } from "./registered-skill-selection";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -77,4 +78,34 @@ export function setSkillEnabled(file: string, scope: Scope, id: string, enabled:
   return withRegistry(file, db => Boolean(db.prepare(`
     UPDATE personal_skills SET enabled=?,updated=? WHERE id=? AND tenant=? AND owner=?
   `).run(Number(enabled),Date.now(),id,scope.tenant,scope.user).changes));
+}
+
+export function enabledSkillMetadata(file: string, scope: Scope) {
+  return withRegistry(file, db => db.prepare(`
+    SELECT id,name,description,version,'personal' AS ownership FROM personal_skills
+    WHERE tenant=? AND owner=? AND enabled=1 ORDER BY name
+  `).all(scope.tenant,scope.user) as SkillMetadata[]);
+}
+
+export function readSkill(file: string, scope: Scope, id: string) {
+  return withRegistry(file, db => db.prepare(`
+    SELECT id,name,description,source,version,markdown,sha256,enabled,installed,updated,
+      'personal' AS ownership FROM personal_skills WHERE id=? AND tenant=? AND owner=?
+  `).get(id,scope.tenant,scope.user));
+}
+
+export function recordSkillActivation(file: string, scope: Scope, activation: Omit<SkillMetadata,"description"> & {
+  sha256:string; traceId:string; runId:string; phase:string;
+}) {
+  withRegistry(file, db => {
+    db.exec(`CREATE TABLE IF NOT EXISTS skill_activations (
+      tenant TEXT NOT NULL, owner TEXT NOT NULL, trace TEXT NOT NULL, run TEXT NOT NULL,
+      skill TEXT NOT NULL, name TEXT NOT NULL, version INTEGER NOT NULL, ownership TEXT NOT NULL,
+      sha256 TEXT NOT NULL, phase TEXT NOT NULL, created INTEGER NOT NULL,
+      PRIMARY KEY (tenant,owner,run,skill,phase)
+    )`);
+    db.prepare(`INSERT OR IGNORE INTO skill_activations VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(
+      scope.tenant,scope.user,activation.traceId,activation.runId,activation.id,activation.name,
+      activation.version,activation.ownership,activation.sha256,activation.phase,Date.now());
+  });
 }

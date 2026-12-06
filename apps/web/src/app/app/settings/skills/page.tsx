@@ -10,6 +10,7 @@ type Skill = {
   markdown: string;
   version: number;
   enabled: number;
+  license?: string;
   ownership: "personal" | "system";
 };
 const tabs = ["Installed", "System", "Personal"] as const;
@@ -162,10 +163,10 @@ export default function SkillsPage() {
         <ul className="mt-4 space-y-3">
           {visible.map(skill => <li key={skill.id} className="rounded-xl border border-zinc-800 p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0"><h2 className="break-words font-semibold">{skill.name}</h2><p className="mt-1 break-words text-sm text-zinc-400">{skill.description}</p><p className="mt-2 text-xs text-zinc-400">Personal · Version {skill.version} · {skill.enabled ? "Enabled" : "Disabled"}</p></div>
+              <div className="min-w-0"><h2 className="break-words font-semibold">{skill.name}</h2><p className="mt-1 break-words text-sm text-zinc-400">{skill.description}</p><p className="mt-2 text-xs text-zinc-400">{skill.ownership === "system" ? "System" : "Personal"} · Version {skill.version} · {skill.enabled ? "Enabled" : "Disabled"}{skill.license && " · " + skill.license}</p></div>
               <div className="flex gap-2">
                 <button type="button" className={button} aria-expanded={selected===skill.id} onClick={() => setSelected(selected===skill.id ? undefined : skill.id)}>View instructions</button>
-                <button type="button" className={button} disabled={busy} onClick={() => void toggle(skill)}>{skill.enabled ? "Disable" : "Enable"}<span className="sr-only"> {skill.name}</span></button>
+                {skill.ownership === "personal" && <button type="button" className={button} disabled={busy} onClick={() => void toggle(skill)}>{skill.enabled ? "Disable" : "Enable"}<span className="sr-only"> {skill.name}</span></button>}
               </div>
             </div>
             {selected===skill.id && <pre className="mt-4 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-black p-3 text-xs text-zinc-300">{skill.markdown}</pre>}

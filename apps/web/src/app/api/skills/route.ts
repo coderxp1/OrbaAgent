@@ -1,6 +1,7 @@
+import { systemSkills } from "@/lib/system-skills";
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
 import { isTrustedOrigin } from "@/lib/auth/session-cookie";
-import { convertSkill, installSkill, InvalidSkill, listSkills, parseSkill, setSkillEnabled, skillByteLimit, skillsDatabasePath } from "@/lib/personal-skills";
+import { convertSkill, installSkill, InvalidSkill, listSkills, parseSkill, readSkill, setSkillEnabled, skillByteLimit, skillsDatabasePath } from "@/lib/personal-skills";
 
 function reply(data: unknown, status=200) {
   return Response.json(data,{status,headers:{"Cache-Control":"private, no-store"}});
@@ -47,7 +48,14 @@ async function skills(request: Request) {
 
   const scope = { tenant:identity.tenantId, user:identity.userId };
   try {
-    if (request.method === "GET") return reply({skills:listSkills(file,scope)});
+    if (request.method === "GET") {
+      const id = new URL(request.url).searchParams.get("id");
+      if (id) {
+        const skill = systemSkills.find(candidate => candidate.id===id) ?? readSkill(file,scope,id);
+        return skill ? reply({skill}) : reply({error:"Skill not found."},404);
+      }
+      return reply({skills:[...listSkills(file,scope), ...systemSkills]});
+    }
     const input = await body(request);
     if (request.method === "PATCH") {
       if (typeof input.id !== "string" || !/^[a-f0-9-]{36}$/.test(input.id) || typeof input.enabled !== "boolean")

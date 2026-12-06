@@ -264,6 +264,9 @@ export function MessageItem({
         )}
 
         {/* Agent File Changes Review Panel */}
+        {message.activatedSkills && (
+          <p className="my-2 text-sm text-violet-300" aria-label="Activated skills">Skills used · {message.activatedSkills}</p>
+        )}
         {message.fileChanges && message.fileChanges.length > 0 && (
           <FileChangesReview
             changes={message.fileChanges}
