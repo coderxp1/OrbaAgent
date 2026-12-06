@@ -10,11 +10,18 @@ import { runProjectCommand } from "./projectCommand.js";
 
 import {
   type ProjectCommandRequest as CommandRequest,
+  executableAvailability,
+  projectCapabilitiesEndpoint,
   projectCommandEndpoint as endpoint,
   projectCommandSignature as signature,
   projectResultSignature,
   projectResultSignatureHeader,
+  unavailableExecutableMessage,
 } from "@orbaagent/shared/project-worker-protocol";
+import {
+  projectWorkerCapabilities,
+  type ProjectWorkerCapabilities,
+} from "./projectCapabilities.js";
 
 const id = /^[a-zA-Z0-9_-]{1,128}$/;
 const snapshotEndpoint = "/v1/project-snapshot";
@@ -56,9 +63,11 @@ export function createProjectWorker(options: {
   workspaceRoot: string;
   replayRoot: string;
   execute?: typeof runProjectCommand;
+  discoverCapabilities?: () => Promise<ProjectWorkerCapabilities>;
 }) {
   if (options.key.length < 32) throw new Error("Worker signing key requires at least 32 bytes");
   const execute = options.execute ?? runProjectCommand;
+  const discoverCapabilities = options.discoverCapabilities ?? projectWorkerCapabilities;
   let active = false;
   return createServer({ headersTimeout: 5000, requestTimeout: 10000 }, async (req, res) => {
     const reply = (status: number, payload: object) => {
@@ -67,7 +76,8 @@ export function createProjectWorker(options: {
     };
     const importing = req.url === "/v1/project-import";
     const snapshot = req.url === snapshotEndpoint;
-    if (req.method !== "POST" || (!importing && !snapshot && req.url !== endpoint)) {
+    const capabilitiesRequest = req.url === projectCapabilitiesEndpoint;
+    if (req.method !== "POST" || (!importing && !snapshot && !capabilitiesRequest && req.url !== endpoint)) {
       reply(404, { error: "unknown_endpoint" });
       return;
     }
@@ -90,7 +100,7 @@ export function createProjectWorker(options: {
         chunks.push(chunk);
       }
       const body = Buffer.concat(chunks);
-      const expected = snapshot || importing
+      const expected = snapshot || importing || capabilitiesRequest
         ? createHmac("sha256", options.key).update("POST " + req.url + "\n").update(body).digest()
         : signature(options.key, body);
       if (!timingSafeEqual(Buffer.from(match[1], "hex"), expected)) {
@@ -132,7 +142,13 @@ export function createProjectWorker(options: {
         abort.signal.throwIfAborted();
         const checkpoint = join(options.replayRoot, "latest-" + createHash("sha256").update(workspace).digest("hex"));
         let responseBody: string;
-        if (importing) {
+        if (capabilitiesRequest) {
+          // Read-only inventory report. A failed discovery throws and the
+          // request fails visibly; the web side must never guess instead.
+          const capabilities = await discoverCapabilities();
+          responseBody = JSON.stringify({ requestId: command.requestId, tenantId: command.tenantId,
+            taskId: command.taskId, capabilities });
+        } else if (importing) {
           const payload = JSON.parse(body.toString());
           const result = payload.action === "asset"
             ? await receiveProjectAsset(workspace,checkpoint,payload,abort.signal)
@@ -155,21 +171,34 @@ export function createProjectWorker(options: {
           responseBody = JSON.stringify({ requestId: command.requestId, tenantId: command.tenantId,
             taskId: command.taskId, dispatchId, files, captures });
         } else {
-          await rm(checkpoint, { force: true });
-          if (process.platform === "linux") {
-            const checkpointDirectory = await open(options.replayRoot, "r");
-            try { await checkpointDirectory.sync(); }
-            finally { await checkpointDirectory.close(); }
+          // Reject executables the worker does not have before anything
+          // runs, with the real inventory as the alternative list. The
+          // checkpoint is left untouched: nothing executed, so the last
+          // verified state remains the current one.
+          const capabilities = await discoverCapabilities();
+          if (executableAvailability(capabilities.executables, command.argv[0]) === "unavailable") {
+            responseBody = JSON.stringify({ requestId: command.requestId, result: {
+              code: 127, signal: null,
+              stdout: { text: "", truncated: false },
+              stderr: { text: unavailableExecutableMessage(capabilities.executables, command.argv[0]), truncated: false },
+            }});
+          } else {
+            await rm(checkpoint, { force: true });
+            if (process.platform === "linux") {
+              const checkpointDirectory = await open(options.replayRoot, "r");
+              try { await checkpointDirectory.sync(); }
+              finally { await checkpointDirectory.close(); }
+            }
+            await mkdir(workspace, { mode: 0o700, recursive: true });
+            const result = await execute(workspace, command.argv, abort.signal);
+            if (result.code === 0 && result.signal === null && !result.interrupted)
+              await writeFile(checkpoint, command.requestId, { flag: "wx", mode: 0o600, flush: true });
+            responseBody = JSON.stringify({ requestId: command.requestId, result });
           }
-          await mkdir(workspace, { mode: 0o700, recursive: true });
-          const result = await execute(workspace, command.argv, abort.signal);
-          if (result.code === 0 && result.signal === null && !result.interrupted)
-            await writeFile(checkpoint, command.requestId, { flag: "wx", mode: 0o600, flush: true });
-          responseBody = JSON.stringify({ requestId: command.requestId, result });
         }
         if (!res.destroyed) res.writeHead(200, {
           "content-type": "application/json",
-          [projectResultSignatureHeader]: (snapshot || importing
+          [projectResultSignatureHeader]: (snapshot || importing || capabilitiesRequest
             ? createHmac("sha256", options.key).update("RESULT " + req.url + "\n").update(responseBody).digest()
             : projectResultSignature(options.key, responseBody)).toString("hex"),
         }).end(responseBody);

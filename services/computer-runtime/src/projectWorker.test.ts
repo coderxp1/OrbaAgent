@@ -27,8 +27,12 @@ it("authenticates scoped requests and rejects replays after worker restart", asy
     argv: ["printf", "verified"],
   };
   const signed = projectCommandRequest(key, command);
+  const inventory = { executables: ["orba-node", "printf"], versions: { "orba-node": "v22.11.0" } };
   async function withWorker(run: (url: string) => Promise<void>) {
-    const server = createProjectWorker({ key, workspaceRoot: root, replayRoot, execute });
+    const server = createProjectWorker({
+      key, workspaceRoot: root, replayRoot, execute,
+      discoverCapabilities: async () => inventory,
+    });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     try {
       await run(
@@ -75,6 +79,71 @@ it("authenticates scoped requests and rejects replays after worker restart", asy
       expect.any(AbortSignal),
     );
   } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+it("reports its executable inventory and rejects unavailable executables before running", async () => {
+  const root = await mkdtemp(join(tmpdir(), "orba-worker-capabilities-"));
+  const replayRoot = join(root, "replay");
+  await mkdir(replayRoot);
+  const key = randomBytes(32);
+  const execute = vi.fn(async () => ({
+    code: 0,
+    signal: null,
+    interrupted: undefined,
+    stdout: { text: "ran", truncated: false },
+    stderr: { text: "", truncated: false },
+  }));
+  const inventory = { executables: ["orba-node", "printf"], versions: { "orba-node": "v22.11.0" } };
+  const server = createProjectWorker({
+    key, workspaceRoot: root, replayRoot, execute,
+    discoverCapabilities: async () => inventory,
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+  const signedFor = (endpoint: string, body: string) => ({
+    method: "POST", body,
+    headers: { authorization: "OrbaWorker " +
+      createHmac("sha256", key).update("POST " + endpoint + "\n").update(body).digest("hex") },
+  });
+  try {
+    const capabilitiesEndpoint = "/v1/project-capabilities";
+    const capabilitiesBody = JSON.stringify({
+      tenantId: "tenant-a", taskId: "capabilities", requestId: "caps-1",
+      expiresAt: Date.now() + 25000, argv: ["capabilities"],
+    });
+    const capabilitiesResponse = await fetch(base + capabilitiesEndpoint, signedFor(capabilitiesEndpoint, capabilitiesBody));
+    expect(capabilitiesResponse.status).toBe(200);
+    const rawCapabilities = await capabilitiesResponse.text();
+    expect(capabilitiesResponse.headers.get("x-orba-worker-result")).toBe(
+      createHmac("sha256", key).update("RESULT " + capabilitiesEndpoint + "\n").update(rawCapabilities).digest("hex"),
+    );
+    expect(JSON.parse(rawCapabilities)).toMatchObject({ requestId: "caps-1", capabilities: inventory });
+
+    const rejected = await fetch(base + "/v1/project-command", projectCommandRequest(key, {
+      tenantId: "tenant-a", taskId: "job", requestId: "id-npx",
+      expiresAt: Date.now() + 25000, argv: ["npx", "tsc"],
+    }));
+    expect(rejected.status).toBe(200);
+    const rejectedBody = await rejected.json();
+    expect(rejectedBody.result.code).toBe(127);
+    expect(rejectedBody.result.stderr.text).toContain("Executable 'npx' is not available on the project worker");
+    expect(rejectedBody.result.stderr.text).toContain("orba-node");
+    expect(execute).not.toHaveBeenCalled();
+
+    const allowed = await fetch(base + "/v1/project-command", projectCommandRequest(key, {
+      tenantId: "tenant-a", taskId: "job", requestId: "id-node",
+      expiresAt: Date.now() + 25000, argv: ["/usr/bin/orba-node", "-e", "1"],
+    }));
+    expect(allowed.status).toBe(200);
+    expect((await allowed.json()).result.code).toBe(0);
+    expect(execute).toHaveBeenCalledExactlyOnceWith(
+      projectWorkspace(root, "tenant-a", "job"), ["/usr/bin/orba-node", "-e", "1"], expect.any(AbortSignal),
+    );
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())));
     await rm(root, { force: true, recursive: true });
   }
 });
