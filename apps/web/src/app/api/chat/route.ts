@@ -89,6 +89,44 @@ export async function POST(request: Request) {
         return Response.json({ error: "Invalid or unavailable attachment" }, { status: 400 });
       }
     }
+    // Deterministic follow-up: a progress question about a video this
+    // conversation already owns is answered from the durable journal, never
+    // by the model, never by resubmitting, and never refused by the pilot
+    // gates below. Scoped to the caller's own jobs in this conversation.
+    const followUpConversationId =
+      typeof body.trace?.conversationId === "string" ? body.trace.conversationId : null;
+    if (identity.authenticated && followUpConversationId) {
+      const latestMessage = body.messages.at(-1);
+      const latestText =
+        latestMessage?.role === "user" && typeof latestMessage.content === "string"
+          ? latestMessage.content
+          : null;
+      if (latestText) {
+        try {
+          const { isVideoProgressQuestion, answerVideoProgressQuestion } = await import(
+            "@/lib/media-jobs/langdock-video-followup"
+          );
+          if (isVideoProgressQuestion(latestText)) {
+            const store = getMediaJobStore();
+            const answer = store
+              ? await answerVideoProgressQuestion(
+                  store,
+                  { tenantId: verifiedTenantId, userId: verifiedUserId },
+                  followUpConversationId,
+                )
+              : undefined;
+            if (answer) {
+              const event: NormalizedEvent = { type: "text_delta", traceId, textDelta: answer };
+              return new Response(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`, {
+                headers: chatStreamHeaders,
+              });
+            }
+          }
+        } catch {
+          // Journal unavailable: fall through to the normal chat path.
+        }
+      }
+    }
     // The HTTP app has no verified per-caller computer worker yet. Do not expose
     // host shell/filesystem/browser/database/Git execution through this surface.
     // Preserve the existing media backend and authenticated artifact workflows.
