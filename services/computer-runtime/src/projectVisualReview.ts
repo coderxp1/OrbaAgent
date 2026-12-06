@@ -51,7 +51,10 @@ export async function renderProject(workspace:string, entry:string, signal:Abort
     const layout = await open(join(output,"layout.json"),constants.O_NOFOLLOW|constants.O_NONBLOCK|constants.O_RDONLY);
     try {
       const file = await layout.stat();
-      if (!file.isFile() || file.nlink!==1 || file.size>12000) throw Error("Invalid layout evidence");
+      // The evidence now includes bounded page-error, console-error and
+      // failed-request lists per viewport, so the cap is larger than the
+      // original measurements-only payload.
+      if (!file.isFile() || file.nlink!==1 || file.size>32768) throw Error("Invalid layout evidence");
       const observations: unknown = JSON.parse(await layout.readFile("utf8"));
       if (!Array.isArray(observations) || observations.length!==widths.length) throw Error("Missing viewport layout evidence");
       return captures.map((capture,index)=>({...capture,layout:observations[index]}));

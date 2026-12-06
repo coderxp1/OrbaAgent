@@ -53,8 +53,26 @@ try {
     const context = await deadline(()=>browser.newContext({viewport:{width,height},serviceWorkers:"block",acceptDownloads:false}),2500);
     {
       await context.route("**/*",route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+      // Technical evidence: uncaught page errors, console errors and failed
+      // requests are recorded per viewport. The delivered preview enforces
+      // the same CSP (connect-src 'none', local origins only), so a request
+      // that fails here fails for visitors too.
+      const pageErrors=[],consoleErrors=[],failedRequests=[];
+      const note=(list,value)=>{
+        const text=String(value).slice(0,240);
+        if (!list.includes(text) && list.length<10) list.push(text);
+      };
+      const wirePage = candidate => {
+        candidate.on("pageerror",error=>note(pageErrors,error?.message ?? error));
+        candidate.on("console",message=>{ if (message.type()==="error") note(consoleErrors,message.text()); });
+        candidate.on("requestfailed",request=>note(failedRequests,
+          request.url()+" ("+(request.failure()?.errorText ?? "request failed")+")"));
+        candidate.on("response",response=>{ if (response.status()>=400)
+          note(failedRequests,response.url()+" (HTTP "+response.status()+")"); });
+      };
       stage="page";
       let page = await deadline(()=>context.newPage(),2500);
+      wirePage(page);
       stage="navigation";
       const navigate = () => page.goto(origin+"/"+entry+"?viewport="+width,{waitUntil:"load",timeout:4500});
       let response;
@@ -65,6 +83,7 @@ try {
         navigationRetries++;
         await deadline(()=>page.close(),1500);
         page=await deadline(()=>context.newPage(),2500);
+        wirePage(page);
         response=await navigate();
       }
       if (!response?.ok()) throw Error("Preview entry did not render");
@@ -80,6 +99,16 @@ try {
         contextId:executionContextId,awaitPromise:true,returnByValue:true,
         expression:`(async () => {
           await Promise.race([document.fonts.ready,new Promise(resolve=>setTimeout(resolve,1500))]);
+          // Give every image a bounded chance to finish, so the decode check
+          // below measures settled images rather than in-flight ones.
+          await Promise.race([
+            Promise.all(Array.from(document.images).map(image=>image.complete ? undefined :
+              new Promise(resolve=>{
+                image.addEventListener("load",resolve,{once:true});
+                image.addEventListener("error",resolve,{once:true});
+              }))),
+            new Promise(resolve=>setTimeout(resolve,1500)),
+          ]);
           await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
           const visible = node => {
             const rect=node.getBoundingClientRect(), style=getComputedStyle(node);
@@ -109,7 +138,10 @@ try {
           return {
             horizontalOverflow:document.documentElement.scrollWidth>innerWidth+2,
             hasVisibleHeading:!!primary,
-            brokenImages:visibleImages.filter(image=>image.complete && !image.naturalWidth).length,
+            // An image counts as working only when it actually decoded:
+            // complete with a positive natural width. Present-but-failed,
+            // undecodable and never-finished images all count as broken.
+            brokenImages:visibleImages.filter(image=>!(image.complete && image.naturalWidth>0)).length,
             fontsReady:!unresolvedStyles && document.fonts.status==="loaded" && !Array.from(document.fonts).some(font=>font.status==="error"),
             clippedHeadings,primaryActionVisible:!!cta,usableNavigation,visiblePhotoPaths,
           };
@@ -117,7 +149,7 @@ try {
       }),3000);
       await deadline(()=>cdp.detach(),1000);
       if(exceptionDetails || !result.value) throw Error("Layout inspection failed");
-      observations.push({width,navigationRetries,...result.value});
+      observations.push({width,navigationRetries,...result.value,pageErrors,consoleErrors,failedRequests});
       stage="screenshot";
       await page.screenshot({path:`/result/${width}.jpg`,type:"jpeg",quality:70,animations:"disabled",timeout:4500});
     }
