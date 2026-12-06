@@ -11,6 +11,8 @@ it("recovers an owned fixture by its stored ID without submitting a render", asy
   const file = join(directory,"jobs.sqlite");
   const owner = {tenantId:"tenant-a",userId:"owner"};
   const other = {...owner,userId:"another-user"};
+  let now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
   let store = MediaJobStore.open(file,{serverInstance:"first"});
   try {
     const job = prepareLangdockVideo(store,{
@@ -28,14 +30,20 @@ it("recovers an owned fixture by its stored ID without submitting a render", asy
     store = MediaJobStore.open(file,{serverInstance:"second"});
 
     expect(await reconcileLangdockVideo(store,other,job.jobId,pending)).toBeUndefined();
+    now += 29_999;
+    await reconcileLangdockVideo(store,owner,job.jobId,pending);
+    expect(pending).toHaveBeenCalledTimes(1);
+    now += 1;
     await expect(reconcileLangdockVideo(store,owner,job.jobId,async () => ({
       jobId:"wrong",state:"failed",
     }))).rejects.toThrow("status ID mismatch");
     const delivery = {artifact:{url:"/api/artifacts/tenant-a/synthetic/video.mp4",mediaType:"video/mp4",
       bytes:100,sha256:"a".repeat(64)},verified:true,retained:true,finalized:true};
+    now += 30_000;
     await expect(reconcileLangdockVideo(store,owner,job.jobId,async jobId => ({
       jobId,state:"completed",delivery:{...delivery,verified:false},
     }))).rejects.toThrow("no verified owner artifact");
+    now += 30_000;
     const completed = await reconcileLangdockVideo(store,owner,job.jobId,async jobId => ({
       jobId,state:"completed",delivery,
     }));
@@ -46,6 +54,7 @@ it("recovers an owned fixture by its stored ID without submitting a render", asy
     expect(store.findForOwner(owner,{traceId:"video-pilot"})).toHaveLength(1);
     expect(store.findForOwner(other,{traceId:"video-pilot"})).toEqual([]);
   } finally {
+    clock.mockRestore();
     store.close();
     rmSync(directory,{recursive:true,force:true});
   }

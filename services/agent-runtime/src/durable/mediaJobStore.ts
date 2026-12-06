@@ -202,7 +202,8 @@ CREATE TABLE IF NOT EXISTS media_jobs (
   completed_at INTEGER,
   failed_at INTEGER,
   recovery_claimed_at INTEGER,
-  recovery_claimed_by TEXT
+  recovery_claimed_by TEXT,
+  last_recovery_attempt_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS media_jobs_tenant_trace ON media_jobs(tenant_id, trace_id);
 CREATE INDEX IF NOT EXISTS media_jobs_tenant_request ON media_jobs(tenant_id, request_id);
@@ -259,6 +260,9 @@ export class MediaJobStore {
     if (!columns.has("recovery_claimed_by")) {
       db.exec("ALTER TABLE media_jobs ADD COLUMN recovery_claimed_by TEXT");
     }
+    if (!columns.has("last_recovery_attempt_at")) {
+      db.exec("ALTER TABLE media_jobs ADD COLUMN last_recovery_attempt_at INTEGER");
+    }
     db.prepare(
       `UPDATE media_jobs SET provider=? WHERE provider IS NULL AND tool_name IN ('media_image_generate','media_video_generate')`,
     ).run(MEDIA_PROVIDER);
@@ -269,15 +273,17 @@ export class MediaJobStore {
    * single caller that may run the (expensive, side-effecting) pipeline; a
    * claim older than `staleAfterMs` is considered abandoned and can be retaken.
    */
-  claimRecovery(jobId: string, staleAfterMs: number): boolean {
+  claimRecovery(jobId: string, staleAfterMs: number, minIntervalMs = 0): boolean {
     const now = Date.now();
     const res = this.db
       .prepare(
-        `UPDATE media_jobs SET recovery_claimed_at=?, recovery_claimed_by=?
+        `UPDATE media_jobs SET recovery_claimed_at=?, recovery_claimed_by=?, last_recovery_attempt_at=?
          WHERE job_id=? AND (status IN ('delivered','interrupted') OR (status='running' AND provider=? AND worker_job_id IS NOT NULL))
-           AND (recovery_claimed_at IS NULL OR recovery_claimed_at <= ?)`,
+           AND (recovery_claimed_at IS NULL OR recovery_claimed_at <= ?)
+           AND (?=0 OR last_recovery_attempt_at IS NULL OR last_recovery_attempt_at <= ?)`,
       )
-      .run(now, this.serverInstance, jobId, LANGDOCK_VIDEO_PROVIDER, now - staleAfterMs);
+      .run(now, this.serverInstance, now, jobId, LANGDOCK_VIDEO_PROVIDER,
+        now - staleAfterMs, minIntervalMs, now - minIntervalMs);
     return Number(res.changes) === 1;
   }
 

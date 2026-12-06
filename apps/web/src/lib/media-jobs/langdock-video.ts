@@ -7,6 +7,7 @@ import {
 } from "@orbaagent/agent-runtime/durable-media-jobs";
 
 const recoveryLeaseMs = 2 * 60_000;
+const heyGenStatusIntervalMs = 30_000;
 const idPattern = /^[A-Za-z0-9_-]{1,128}$/;
 
 export function prepareLangdockVideo(store: MediaJobStore, input: Omit<CreateMediaJobInput, "provider" | "toolName">) {
@@ -27,7 +28,7 @@ export async function reconcileLangdockVideo(
   if (!job || job.provider!==LANGDOCK_VIDEO_PROVIDER) return undefined;
   if (!job.workerJobId || !idPattern.test(job.workerJobId) ||
       !["running","interrupted"].includes(job.status)) return job;
-  if (!store.claimRecovery(job.jobId,recoveryLeaseMs)) return job;
+  if (!store.claimRecovery(job.jobId,recoveryLeaseMs,heyGenStatusIntervalMs)) return job;
 
   try {
     const status = await readOnlyStatus(job.workerJobId);

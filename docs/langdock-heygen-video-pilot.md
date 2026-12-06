@@ -20,9 +20,16 @@ The owner must explicitly select one of the existing specialists. Inspect its pu
 
 Use an existing authorized profile after its permissions and the linked HeyGen billing account have been confirmed. Run one job with a spending ceiling that covers the selected render mode, Langdock usage and any authorized status calls.
 
-**Synthetic prompt**
+**Owner acceptance prompt**
 
-Create one 30-second 9:16 launch teaser for Northline, a fictional outdoor gear brand. Use a licensed stock presenter for the opening and closing lines, with natural lip synchronization, and clean product imagery in between. Use a professional English voiceover and a low-volume licensed instrumental track beneath it. Render a single 1080 × 1920 MP4. Submit exactly one render and return the verified HeyGen job ID and status.
+Generate a professional 30-second vertical promotional video introducing Orba, an autonomous AI workspace for building software, creating content and automating tasks. Include professional narration, background music and cinematic visuals.
+
+For the first approved dispatch, use the verified Studio submission action once,
+with 9:16 framing and a 1080 × 1920 MP4. Obtain the HeyGen video ID from the
+submission response. Confirm that the published agent can use the selected
+connection through the workspace key and that its effective permissions and
+provider-side limits constrain the approved render. Treat the local dispatch
+reservation as an Orba admission control. The provider must enforce its own limit.
 
 **Evidence**
 
@@ -47,6 +54,29 @@ For a Langdock Opus 5.5 call at EUR 4.07 per million input tokens and EUR 20.33 
 ## Elite Execution Agent preflight
 
 The staged workspace key read the published agent record for bfda6b37-4f0a-4deb-86a8-c549c86fc09f. It is enabled and lists ten actions, nine without confirmation, and 34 skills. Its actions returned no connection IDs, and the key's integration inventory was empty. These responses verify agent visibility. The execution binding and HeyGen billing route need a Langdock admin to inspect the published agent's HeyGen connection, authentication mode, service-account sharing, video submission action and status action. No credential value is needed. Then verify the selected HeyGen workspace's current balance and cap in its billing UI.
+
+After the owner enabled video actions in the Langdock editor, staging MCP
+`find_agent` still resolved the exact Elite ID. The Agent API continued to expose
+only the action ID, confirmation flag and empty connection ID for each listed
+action. The private integration inventory returned HTTP 200 with zero entries,
+and the billing-mode endpoint returned HTTP 403. The editor-confirmed Studio
+and Cinematic Avatar actions therefore need a separate check of the published
+connection and effective permissions. The Langdock MCP tool list has no
+standalone status operation.
+
+The owner confirmed that the editor now enables Get video and two submission
+actions. Get video accepts the video ID and returns generation status and the
+completed playback URL. Orba's recovery journal enforces at least 30 seconds
+between status checks for a job, including after a restart. The owner reported
+195,549 monthly HeyGen credits. Verify that the OAuth connection uses that
+workspace and obtain the selected Studio mode's in-product charge before
+requesting approval.
+
+For a service-account qualification, use one Get video lookup on an existing
+test video. If it must be routed through ask_agent, first constrain the agent
+to the read-only action and obtain approval for any Langdock inference usage.
+Use the action execution record to verify that HeyGen actually received the
+lookup. Do not use the agent as a recurring status poll.
 
 A paid pilot must confirm the selected render mode, render count, and provider-side spend ceiling. The published estimates above are planning figures. Repeating a submission with the same Orba trace is denied by the adapter's persistent submission record, including after a restart. Status checks require a separately verified read-only path.
 
