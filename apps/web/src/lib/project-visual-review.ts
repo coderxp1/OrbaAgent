@@ -9,6 +9,22 @@ const widths = [1440,768,390];
 const visionModel = "mistralai/Mistral-Small-24B-Instruct";
 const criteria = ["heroComposition","typography","spacing","hierarchy","photography","cropping","responsiveLayout","usability"] as const;
 
+// Resolved URL pathnames of generated project photographs. The canonical
+// contract stores images under assets/ (docs/managed-project-assets.md); the
+// legacy workspace-root form is still accepted here because the review
+// renderer serves the workspace at its server root, where both forms
+// resolve. Publication of new root-absolute references stays refused by the
+// publish gate: that form never resolves inside the signed preview prefix.
+const generatedPhotoPath = /^\/(?:assets\/)?orba-image-([0-9a-f]{64})\.webp$/;
+
+export function verifiedGeneratedPhoto(pathname: unknown, files: ReadonlyMap<string, Uint8Array>) {
+  if (typeof pathname !== "string") return false;
+  const match = generatedPhotoPath.exec(pathname);
+  if (!match) return false;
+  const bytes = files.get(pathname.slice(1));
+  return !!bytes && createHash("sha256").update(bytes).digest("hex") === match[1];
+}
+
 export async function reviewProjectBuild(scope:{project:string;tenant:string;owner:string}, dispatchId:string,
   run:string, conversation:string, signal:AbortSignal, photographyRequired:boolean, stateDatabase:string, sshConfig?:string) {
   const {files,captures} = await fetchProjectSnapshot(scope,dispatchId,signal,true,sshConfig);
@@ -40,11 +56,8 @@ export async function reviewProjectBuild(scope:{project:string;tenant:string;own
     if (width===390 && !layout.usableNavigation) layoutFindings.push("No usable mobile navigation target.");
     if (layout.horizontalOverflow) layoutFindings.push("Horizontal overflow at "+width+"px.");
     if (!layout.hasVisibleHeading) layoutFindings.push("No visible primary heading at "+width+"px.");
-    if (photographyRequired && !layout.visiblePhotoPaths.some((path:unknown)=>{
-      if (typeof path!=="string" || !/^\/orba-image-[0-9a-f]{64}\.webp$/.test(path)) return false;
-      const bytes=files.get(path.slice(1));
-      return !!bytes && createHash("sha256").update(bytes).digest("hex")===path.slice(12,-5);
-    })) layoutFindings.push("No verified generated photograph rendered at "+width+"px.");
+    if (photographyRequired && !layout.visiblePhotoPaths.some((path:unknown)=>verifiedGeneratedPhoto(path,files)))
+      layoutFindings.push("No verified generated photograph rendered at "+width+"px.");
 
     content.push({type:"text",text:`Viewport width ${width} CSS pixels`},
       {type:"image_url",image_url:{url:"data:image/jpeg;base64,"+capture.base64}});

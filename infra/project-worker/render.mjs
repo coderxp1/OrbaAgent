@@ -105,7 +105,7 @@ try {
           const usableNavigation=menus.some(node=>{const r=node.getBoundingClientRect();return !outside(r) && r.width>=24 && r.height>=20;});
           const visiblePhotoPaths=visibleImages.filter(image=>image.complete && image.naturalWidth>=240 &&
             image.naturalHeight>=160 && image.getBoundingClientRect().width>=100 && image.getBoundingClientRect().height>=80)
-            .map(image=>new URL(image.currentSrc).pathname).filter(path=>/^\\/orba-image-[0-9a-f]{64}\\.webp$/.test(path)).slice(0,32);
+            .map(image=>new URL(image.currentSrc).pathname).filter(path=>/^\\/(?:assets\\/)?orba-image-[0-9a-f]{64}\\.webp$/.test(path)).slice(0,32);
           return {
             horizontalOverflow:document.documentElement.scrollWidth>innerWidth+2,
             hasVisibleHeading:!!primary,
