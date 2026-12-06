@@ -100,9 +100,9 @@ export async function POST(request: Request) {
         try {
           const { checkLangdockVideoPilot } = await import("@/lib/media-jobs/langdock-video-preflight");
           await checkLangdockVideoPilot();
-          detail = "Langdock discovery passed. Rendering is paused until the HeyGen connection and spending limit are verified.";
+          detail = "Orba Video Studio is available to staging. Rendering is paused until the HeyGen connection and spending limit are verified.";
         } catch {
-          detail = "Orba could not verify the Langdock specialist. No render was submitted.";
+          detail = "Orba Video Studio could not be verified with the staging workspace key. No render was submitted.";
         }
         const event: NormalizedEvent = {
           type: "text_delta",
