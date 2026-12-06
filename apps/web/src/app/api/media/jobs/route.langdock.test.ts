@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { getMediaJobStore, resetMediaJobStores } from "@/lib/media-jobs/store";
 import { prepareLangdockVideo, reconcileLangdockVideo } from "@/lib/media-jobs/langdock-video";
 import { SqliteProjectStore } from "@orbaagent/agent-runtime/durable-store";
-import type { MediaJob, MediaJobScope, MediaJobStore } from "@/lib/media-jobs/store";
+import type { MediaJobScope } from "@orbaagent/agent-runtime/durable-media-jobs";
+import type { MediaJob, MediaJobStore } from "@/lib/media-jobs/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as jobsGet } from "./route";
 
