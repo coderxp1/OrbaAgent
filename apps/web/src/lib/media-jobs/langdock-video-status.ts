@@ -124,6 +124,18 @@ function identifier(value: unknown): string | undefined {
   return typeof value === "string" && idPattern.test(value) ? value : undefined;
 }
 
+/**
+ * Provider-reported progress, when the reply carries it: a finite number
+ * (or numeric string) in 0-100. Anything else is treated as absent so older
+ * or partial replies keep working unchanged.
+ */
+function progressValue(value: unknown): number | undefined {
+  const numeric =
+    typeof value === "number" ? value : typeof value === "string" ? Number(value) : Number.NaN;
+  if (!Number.isFinite(numeric)) return undefined;
+  return Math.max(0, Math.min(100, Math.round(numeric)));
+}
+
 function redact(text: string): string {
   return text
     .slice(0, 1600)
@@ -181,7 +193,7 @@ const sessionBrief = (sessionId: string) =>
     "Read-only status lookup. Do not create, submit, retry or upload anything, and do not call any action other than the one named here.",
     `Call only the HeyGen "Get video agent session" action for session ID "${sessionId}".`,
     "Return exactly one JSON object and nothing else:",
-    `{"session_id":"${sessionId}","state":"pending" | "failed" | "waiting_for_input" | "video_assigned","video_id":<the assigned video ID, or null>}`,
+    `{"session_id":"${sessionId}","state":"pending" | "failed" | "waiting_for_input" | "video_assigned","video_id":<the assigned video ID, or null>,"progress":<render progress 0-100 if the provider reports it, or null>}`,
     'Use "video_assigned" only when the session has produced a video ID, and then include that ID as video_id.',
     'If the action fails, return exactly {"error_code":"<provider error code>","error_message":"<provider error message>"}.',
   ].join("\n");
@@ -216,7 +228,7 @@ export function createLangdockSessionReader(
       case "running":
       case "queued":
       case "in_progress":
-        return { sessionId: session, state: "pending" };
+        return { sessionId: session, state: "pending", progress: progressValue(receipt.progress) };
       case "failed":
       case "error":
         return { sessionId: session, state: "failed" };
@@ -248,7 +260,7 @@ const statusBrief = (videoId: string) =>
     "Read-only status lookup. Do not create, submit, retry or upload anything, and do not call any action other than the one named here.",
     `Call only the HeyGen "Get video" action for video ID "${videoId}".`,
     "Return exactly one JSON object and nothing else:",
-    `{"video_id":"${videoId}","status":"<the provider status, verbatim>","video_url":<the completed MP4 URL, or null>}`,
+    `{"video_id":"${videoId}","status":"<the provider status, verbatim>","video_url":<the completed MP4 URL, or null>,"progress":<render progress 0-100 if the provider reports it, or null>}`,
     "Include video_url only when the provider reports the video as completed.",
     'If the action fails, return exactly {"error_code":"<provider error code>","error_message":"<provider error message>"}.',
   ].join("\n");
@@ -294,14 +306,14 @@ export function createLangdockStatusReader(
       case "waiting":
       case "draft":
       case "created":
-        return { jobId: statusId, state: "queued" };
+        return { jobId: statusId, state: "queued", progress: progressValue(receipt.progress) };
       case "processing":
       case "running":
       case "generating":
       case "in_progress":
       case "in-progress":
       case "rendering":
-        return { jobId: statusId, state: "running" };
+        return { jobId: statusId, state: "running", progress: progressValue(receipt.progress) };
       case "completed":
       case "complete":
       case "succeeded":

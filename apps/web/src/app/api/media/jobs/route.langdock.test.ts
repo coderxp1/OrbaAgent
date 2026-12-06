@@ -115,6 +115,21 @@ describe("GET /api/media/jobs Langdock reconciliation", () => {
     });
   });
 
+  it("exposes provider progress from the status read in the poll response", async () => {
+    const job = langdockJob("trace_langdock_progress", "ld-call-progress");
+    wiring.handler = (store, scope, found) =>
+      reconcileLangdockVideo(store, scope, found.jobId, async (videoId) => ({
+        jobId: videoId,
+        state: "running",
+        progress: 62,
+      }));
+    const response = await jobs("traceId=trace_langdock_progress");
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.jobs[0]).toMatchObject({ status: "running", progress: 62 });
+    expect(getMediaJobStore()!.get(job.jobId)).toMatchObject({ progress: 62 });
+  });
+
   it("answers 200 with the job still running when the status read fails", async () => {
     const job = langdockJob("trace_langdock_2", "ld-call-2");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

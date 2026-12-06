@@ -15,12 +15,15 @@ export function prepareLangdockVideo(store: MediaJobStore, input: Omit<CreateMed
 }
 
 export type VerifiedStatus =
-  | { jobId:string; state:"queued" | "running" | "failed" }
+  | { jobId:string; state:"queued" | "running"; progress?:number }
+  | { jobId:string; state:"failed" }
   | { jobId:string; state:"completed"; delivery:CompleteMediaJobInput };
 
 export type VerifiedSession = {
   sessionId: string;
   state: "pending" | "failed" | "waiting_for_input";
+  /** Provider-reported render progress (0-100), when the session read carries it. */
+  progress?: number;
 } | { sessionId: string; state: "video_assigned"; videoId: string };
 
 export async function reconcileLangdockVideo(
@@ -52,6 +55,8 @@ export async function reconcileLangdockVideo(
         });
       if (session.state === "video_assigned" && !store.recordLangdockVideoReceipt(owner, job.jobId, session.videoId))
         throw new Error("HeyGen session returned an invalid or conflicting video ID");
+      if (session.state === "pending" && session.progress !== undefined)
+        store.recordProgress(job.jobId, session.progress);
       return store.get(job.jobId) ?? job;
     }
     if (!videoId) return job;
@@ -59,7 +64,10 @@ export async function reconcileLangdockVideo(
     if (status.jobId!==videoId) throw new Error("Langdock video status ID mismatch");
     if (status.state==="failed")
       return store.fail(job.jobId,{code:"PROVIDER_VIDEO_FAILED",message:"The video provider reported a failed render."});
-    if (status.state!=="completed") return store.get(job.jobId) ?? job;
+    if (status.state!=="completed") {
+      if (status.progress !== undefined) store.recordProgress(job.jobId, status.progress);
+      return store.get(job.jobId) ?? job;
+    }
     const delivery = status.delivery;
     if (!delivery.verified || !delivery.retained || delivery.finalized!==true ||
         delivery.artifact.mediaType!=="video/mp4" ||

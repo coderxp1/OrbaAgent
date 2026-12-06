@@ -272,6 +272,8 @@ export function serializeMediaJob(job: MediaJob) {
     toolName: job.toolName,
     kind: job.kind,
     status: job.status,
+    /** Provider-reported render progress (0-100); null when not reported. */
+    progress: job.progress ?? null,
     terminal,
     recoveryState: job.recoveryState,
     prompt: job.prompt,

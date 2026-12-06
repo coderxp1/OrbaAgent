@@ -351,6 +351,77 @@ describe("Langdock video status readers", () => {
     }
   });
 
+  it("persists provider progress reported by the session read", async () => {
+    const { directory, store } = setup();
+    try {
+      const job = prepareLangdockVideo(store, {
+        ...owner,
+        traceId: "video-pilot",
+        toolCallId: "session-progress-call",
+        arguments: { prompt: "Vertical video" },
+      });
+      store.recordLangdockVideoSession(owner, job.jobId, "session-5");
+      const ask = vi.fn<AskVideoStatusAgent>(async () => ({
+        isError: false,
+        text: JSON.stringify({
+          session_id: "session-5",
+          state: "pending",
+          video_id: null,
+          progress: 45,
+        }),
+      }));
+      const reconciled = await reconcileLangdockVideoJob(store, owner, store.get(job.jobId)!, {
+        ask,
+      });
+      expect(reconciled).toMatchObject({ status: "running", progress: 45 });
+      expect(ask.mock.calls[0][1]).toContain('"progress"');
+    } finally {
+      store.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("persists provider progress reported by the video read and tolerates its absence", async () => {
+    const { directory, store } = setup();
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      const job = prepareLangdockVideo(store, {
+        ...owner,
+        traceId: "video-pilot",
+        toolCallId: "video-progress-call",
+        arguments: { prompt: "Vertical video" },
+      });
+      store.recordLangdockVideoReceipt(owner, job.jobId, "video-11");
+      let reply: Record<string, unknown> = {
+        video_id: "video-11",
+        status: "processing",
+        video_url: null,
+      };
+      const ask = vi.fn<AskVideoStatusAgent>(async () => ({
+        isError: false,
+        text: JSON.stringify(reply),
+      }));
+      const deps = { ask };
+      // No progress in the reply: the job simply has none (backward compatible).
+      const first = await reconcileLangdockVideoJob(store, owner, store.get(job.jobId)!, deps);
+      expect(first).toMatchObject({ status: "running", progress: null });
+      now += 30_000;
+      reply = { video_id: "video-11", status: "processing", video_url: null, progress: "62" };
+      const second = await reconcileLangdockVideoJob(store, owner, store.get(job.jobId)!, deps);
+      expect(second).toMatchObject({ status: "running", progress: 62 });
+      // An out-of-range value is clamped, never stored raw.
+      now += 30_000;
+      reply = { video_id: "video-11", status: "processing", video_url: null, progress: 140 };
+      const third = await reconcileLangdockVideoJob(store, owner, store.get(job.jobId)!, deps);
+      expect(third).toMatchObject({ status: "running", progress: 100 });
+    } finally {
+      clock.mockRestore();
+      store.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("enforces the 30s minimum poll interval between status reads", async () => {
     const { directory, store } = setup();
     let now = Date.now();
