@@ -24,6 +24,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  Settings,
   Sparkles,
   Square,
   Table,
@@ -649,6 +650,11 @@ export default function WorkspacePage() {
           >
             <BookOpen className="h-4 w-4" aria-hidden="true" />
             <span>Projects</span>
+          </a>
+
+          <a href="/app/settings/skills" className="mx-1 mb-2 flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-zinc-400 hover:bg-white/5 hover:text-white">
+            <Settings className="h-4 w-4" aria-hidden="true" />
+            <span>Settings</span>
           </a>
 
           <AccountUsageCard isGenerating={isGenerating} accountPlan={accountPlan} />
