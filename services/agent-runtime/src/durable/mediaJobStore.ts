@@ -138,7 +138,7 @@ export function sanitizeForJournal(value: unknown, depth = 0): unknown {
   if (depth > 6) return undefined;
   if (typeof value === "string") {
     if (value.startsWith("data:") && value.length > 256) return "[inline data omitted]";
-    return value.length > MAX_JOURNALED_STRING ? `${value.slice(0, MAX_JOURNALED_STRING)}…` : value;
+    return value.length > MAX_JOURNALED_STRING ? `${value.slice(0, MAX_JOURNALED_STRING)}â€¦` : value;
   }
   if (value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) return value.slice(0, 200).map((v) => sanitizeForJournal(v, depth + 1));
@@ -212,6 +212,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS media_jobs_tool_call ON media_jobs(tenant_id, 
 
 const OPEN_STATUSES: readonly MediaJobStatus[] = ["running", "interrupted"];
 export const MEDIA_PROVIDER = "orba-media-worker";
+export const LANGDOCK_VIDEO_PROVIDER = "langdock-heygen";
 
 export class MediaJobStore {
   private readonly db: DatabaseSync;
@@ -273,10 +274,10 @@ export class MediaJobStore {
     const res = this.db
       .prepare(
         `UPDATE media_jobs SET recovery_claimed_at=?, recovery_claimed_by=?
-         WHERE job_id=? AND status IN ('delivered','interrupted')
+         WHERE job_id=? AND (status IN ('delivered','interrupted') OR (status='running' AND provider=? AND worker_job_id IS NOT NULL))
            AND (recovery_claimed_at IS NULL OR recovery_claimed_at <= ?)`,
       )
-      .run(now, this.serverInstance, jobId, now - staleAfterMs);
+      .run(now, this.serverInstance, jobId, LANGDOCK_VIDEO_PROVIDER, now - staleAfterMs);
     return Number(res.changes) === 1;
   }
 
@@ -375,6 +376,17 @@ export class MediaJobStore {
     return (rows as Row[]).map(toJob);
   }
 
+  /** Bind a provider receipt to the exact owned submission, including after restart. */
+  recordLangdockVideoReceipt(scope: MediaJobScope, jobId: string, providerJobId: string): boolean {
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(providerJobId)) return false;
+    return Boolean(this.db.prepare(
+      `UPDATE media_jobs SET worker_job_id=?, updated_at=?
+        WHERE tenant_id=? AND user_id=? AND job_id=? AND provider=? AND kind='video'
+          AND status IN ('running','interrupted')
+          AND (worker_job_id IS NULL OR worker_job_id=?)`,
+    ).run(providerJobId, Date.now(), scope.tenantId, scope.userId, jobId, LANGDOCK_VIDEO_PROVIDER, providerJobId).changes);
+  }
+
   markClientDisconnected(traceId: string) {
     this.db
       .prepare(
@@ -392,17 +404,17 @@ export class MediaJobStore {
    */
   linkDelivered(input: LinkDeliveredInput): MediaJob | undefined {
     const existing = this.db
-      .prepare("SELECT job_id FROM media_jobs WHERE worker_job_id=? AND tenant_id=?")
-      .get(input.workerJobId, input.tenantId) as { job_id: string } | undefined;
+      .prepare("SELECT job_id FROM media_jobs WHERE worker_job_id=? AND tenant_id=? AND (provider IS NULL OR provider=?)")
+      .get(input.workerJobId, input.tenantId, MEDIA_PROVIDER) as { job_id: string } | undefined;
     if (existing) return this.get(existing.job_id);
     const candidates = this.db
       .prepare(
         `SELECT job_id, prompt FROM media_jobs
-         WHERE tenant_id=? AND kind=? AND worker_job_id IS NULL
+         WHERE tenant_id=? AND kind=? AND worker_job_id IS NULL AND (provider IS NULL OR provider=?)
            AND status IN (${OPEN_STATUSES.map(() => "?").join(",")})
          ORDER BY created_at ASC`,
       )
-      .all(input.tenantId, input.kind, ...OPEN_STATUSES) as {
+      .all(input.tenantId, input.kind, MEDIA_PROVIDER, ...OPEN_STATUSES) as {
       job_id: string;
       prompt: string | null;
     }[];

@@ -1,0 +1,52 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it, vi } from "vitest";
+import { MediaJobStore } from "@orbaagent/agent-runtime/durable-media-jobs";
+import { serializeMediaJob } from "./recovery";
+import { prepareLangdockVideo, reconcileLangdockVideo } from "./langdock-video";
+
+it("recovers an owned fixture by its stored ID without submitting a render", async () => {
+  const directory = mkdtempSync(join(tmpdir(),"orba-langdock-video-"));
+  const file = join(directory,"jobs.sqlite");
+  const owner = {tenantId:"tenant-a",userId:"owner"};
+  const other = {...owner,userId:"another-user"};
+  let store = MediaJobStore.open(file,{serverInstance:"first"});
+  try {
+    const job = prepareLangdockVideo(store,{
+      ...owner, traceId:"video-pilot", toolCallId:"fixture", arguments:{prompt:"Vertical video"},
+    });
+    const pending = vi.fn(async (jobId:string) => ({jobId,state:"running" as const}));
+    expect(await reconcileLangdockVideo(store,owner,job.jobId,pending)).toMatchObject({status:"running"});
+    expect(pending).not.toHaveBeenCalled();
+    expect(store.recordLangdockVideoReceipt(other,job.jobId,"fixture-job")).toBe(false);
+    expect(store.recordLangdockVideoReceipt(owner,job.jobId,"fixture-job")).toBe(true);
+    expect(store.recordLangdockVideoReceipt(owner,job.jobId,"wrong")).toBe(false);
+    expect(await reconcileLangdockVideo(store,owner,job.jobId,pending)).toMatchObject({status:"running"});
+    expect(pending).toHaveBeenCalledExactlyOnceWith("fixture-job");
+    store.close();
+    store = MediaJobStore.open(file,{serverInstance:"second"});
+
+    expect(await reconcileLangdockVideo(store,other,job.jobId,pending)).toBeUndefined();
+    await expect(reconcileLangdockVideo(store,owner,job.jobId,async () => ({
+      jobId:"wrong",state:"failed",
+    }))).rejects.toThrow("status ID mismatch");
+    const delivery = {artifact:{url:"/api/artifacts/tenant-a/synthetic/video.mp4",mediaType:"video/mp4",
+      bytes:100,sha256:"a".repeat(64)},verified:true,retained:true,finalized:true};
+    await expect(reconcileLangdockVideo(store,owner,job.jobId,async jobId => ({
+      jobId,state:"completed",delivery:{...delivery,verified:false},
+    }))).rejects.toThrow("no verified owner artifact");
+    const completed = await reconcileLangdockVideo(store,owner,job.jobId,async jobId => ({
+      jobId,state:"completed",delivery,
+    }));
+    expect(completed).toMatchObject({status:"completed",workerJobId:"fixture-job",artifact:delivery.artifact});
+    expect(serializeMediaJob(completed!)).toMatchObject({
+      terminal:true, artifact:{url:delivery.artifact.url, verified:true},
+    });
+    expect(store.findForOwner(owner,{traceId:"video-pilot"})).toHaveLength(1);
+    expect(store.findForOwner(other,{traceId:"video-pilot"})).toEqual([]);
+  } finally {
+    store.close();
+    rmSync(directory,{recursive:true,force:true});
+  }
+});

@@ -57,3 +57,32 @@ node scripts/verify-langdock-video-pilot.mjs <downloaded.mp4> <published-sha256>
 ```
 
 This checks container, dimensions, duration, audio-stream presence and digest. Listening and visual review are required for voiceover, background music, lip sync and playback quality.
+
+## Read-only configuration evidence to capture
+
+1. Open Agents in Langdock, select Elite Execution Agent, and open Edit. Confirm the
+   published version in the editor. Under Integrations or Actions, expand HeyGen.
+   Capture the action names, enabled state, confirmation switches and connection
+   selector. Include the fields shown for submission and status, especially whether
+   status takes a video ID. Capture Skills and subagents to identify indirect access.
+2. In the same editor, open Share. Capture the named workspace API key entry and role.
+   Then open Plugins and the HeyGen integration's configuration and Connections.
+   Capture the remote server host and authentication method, plus the preselected
+   connection or its workspace-key sharing. The agent share and connection share
+   are separate. Hide credentials, headers, consent URLs and account details.
+3. Identify the billing route from the connection. Remote HeyGen MCP authenticated
+   by OAuth uses the HeyGen web-plan balance. An API-authenticated action needs
+   verification against the linked API balance. Capture only the applicable
+   credit balance, render mode and any provider-side limit.
+
+If the integration has no verifiable status operation, the one-render pilot can
+use operator reconciliation. Record the actual video ID in HeyGen, check the
+same ID in HeyGen's dashboard, and pass the completed MP4 through the verified
+artifact ingestion path. Never repeat ask_agent to check whether it finished.
+Automatic progress and recovery require an authenticated read-only status source.
+
+The synthetic reconciliation code uses the existing owner-scoped media journal and
+Chat result format. It persists the provider video ID, rejects mismatched receipts,
+and requires a verified retained MP4 before completion. Live Chat dispatch and
+provider status wiring remain disabled pending confirmation of the contract and
+explicit spending approval.
