@@ -5,12 +5,9 @@ import { join } from "node:path";
 import { MediaJobStore } from "@orbaagent/agent-runtime/durable-media-jobs";
 import { SqliteProjectStore } from "@orbaagent/agent-runtime/durable-store";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { type HeyGenStatusTransport, createHeyGenStatusClient } from "./heygen-status-client";
 import { prepareLangdockVideo } from "./langdock-video";
-import {
-  type AskVideoStudio,
-  LangdockVideoStatusError,
-  reconcileLangdockVideoJob,
-} from "./langdock-video-status";
+import { LangdockVideoStatusError, reconcileLangdockVideoJob } from "./langdock-video-status";
 
 // Minimal ISO-BMFF container: ftyp(isom) + free box. Enough for the content
 // sniffer and the Projects journal's magic-byte check; the ffprobe facts are
@@ -34,6 +31,33 @@ const probeFacts = {
   duration: 30,
   hasAudio: true,
 };
+
+/**
+ * A HeyGen MCP transport stub behind the real status client: the readers run
+ * against the production allowlist and reply parsing, only the wire is fake.
+ * The server advertises creation tools too — the readers must never call them.
+ */
+function heygenReturning(payload: Record<string, unknown> | string) {
+  const transport: HeyGenStatusTransport = {
+    listTools: vi.fn(async () => [
+      { name: "get_video_agent_session" },
+      { name: "get_video" },
+      { name: "create_video_agent" },
+      { name: "upload_asset" },
+    ]),
+    callTool: vi.fn(async () => ({
+      isError: false,
+      content: [
+        {
+          type: "text",
+          text: typeof payload === "string" ? payload : JSON.stringify(payload),
+        },
+      ],
+    })),
+    disconnect: vi.fn(async () => {}),
+  };
+  return { transport, heygen: createHeyGenStatusClient(async () => transport) };
+}
 
 function setup() {
   const directory = mkdtempSync(join(tmpdir(), "orba-langdock-status-"));
@@ -63,28 +87,25 @@ describe("Langdock video status readers", () => {
         arguments: { prompt: "Vertical video" },
       });
       expect(store.recordLangdockVideoSession(owner, job.jobId, "session-1")).toBe(true);
-      const ask = vi.fn<AskVideoStudio>(async () => ({
-        isError: false,
-        text: JSON.stringify({
-          session_id: "session-1",
-          state: "video_assigned",
-          video_id: "video-1",
-        }),
-      }));
+      const { transport, heygen } = heygenReturning({
+        session_id: "session-1",
+        status: "completed",
+        video_id: "video-1",
+      });
       const reconciled = await reconcileLangdockVideoJob(store, owner, store.get(job.jobId)!, {
-        ask,
+        heygen,
       });
       expect(reconciled).toMatchObject({
         status: "running",
         providerSessionId: "session-1",
         workerJobId: "video-1",
       });
-      expect(ask).toHaveBeenCalledTimes(1);
-      const prompt = ask.mock.calls[0][0];
-      expect(prompt).toContain(
-        'HeyGen "Get video agent session" action for session ID "session-1"',
-      );
-      expect(prompt).toContain("Do not create, submit, retry or upload anything");
+      // Exactly one provider call, and it is the read-only session tool —
+      // never a creation tool, even though the server advertises them.
+      expect(transport.callTool).toHaveBeenCalledTimes(1);
+      expect(transport.callTool).toHaveBeenCalledWith("get_video_agent_session", {
+        session_id: "session-1",
+      });
     } finally {
       store.close();
       rmSync(directory, { recursive: true, force: true });
@@ -101,12 +122,13 @@ describe("Langdock video status readers", () => {
         arguments: { prompt: "Vertical video" },
       });
       store.recordLangdockVideoSession(owner, job.jobId, "session-2");
-      const ask = vi.fn<AskVideoStudio>(async () => ({
-        isError: false,
-        text: JSON.stringify({ session_id: "session-2", state: "failed", video_id: null }),
-      }));
+      const { heygen } = heygenReturning({
+        session_id: "session-2",
+        status: "failed",
+        video_id: null,
+      });
       const reconciled = await reconcileLangdockVideoJob(store, owner, store.get(job.jobId)!, {
-        ask,
+        heygen,
       });
       expect(reconciled).toMatchObject({
         status: "failed",
@@ -130,16 +152,13 @@ describe("Langdock video status readers", () => {
       store.recordLangdockVideoSession(owner, job.jobId, "session-3");
       store.recordLangdockVideoReceipt(owner, job.jobId, "video-1");
       const download = vi.fn(async () => mp4);
-      const ask = vi.fn<AskVideoStudio>(async () => ({
-        isError: false,
-        text: JSON.stringify({
-          video_id: "video-1",
-          status: "completed",
-          video_url: "https://cdn.example.test/renders/video-1.mp4?sig=fixture",
-        }),
-      }));
+      const { transport, heygen } = heygenReturning({
+        video_id: "video-1",
+        status: "completed",
+        video_url: "https://cdn.example.test/renders/video-1.mp4?sig=fixture",
+      });
       const reconciled = await reconcileLangdockVideoJob(store, owner, store.get(job.jobId)!, {
-        ask,
+        heygen,
         ingestDeps: { download, probe: async () => probeFacts },
       });
       const url = "/api/artifacts/tenant-a/langdock-video/video-1.mp4";
@@ -152,8 +171,8 @@ describe("Langdock video status readers", () => {
         artifact: { url, mediaType: "video/mp4", bytes: mp4.length, sha256: hash(mp4) },
       });
       expect(reconciled?.provenance.projectId).toBeTruthy();
-      expect(ask).toHaveBeenCalledTimes(1);
-      expect(ask.mock.calls[0][0]).toContain('HeyGen "Get video" action for video ID "video-1"');
+      expect(transport.callTool).toHaveBeenCalledTimes(1);
+      expect(transport.callTool).toHaveBeenCalledWith("get_video", { video_id: "video-1" });
       expect(download).toHaveBeenCalledExactlyOnceWith(
         "https://cdn.example.test/renders/video-1.mp4?sig=fixture",
       );
@@ -177,12 +196,13 @@ describe("Langdock video status readers", () => {
       });
       store.recordLangdockVideoReceipt(owner, job.jobId, "video-9");
       const download = vi.fn(async () => mp4);
-      const ask = vi.fn<AskVideoStudio>(async () => ({
-        isError: false,
-        text: JSON.stringify({ video_id: "video-9", status: "failed", video_url: null }),
-      }));
+      const { heygen } = heygenReturning({
+        video_id: "video-9",
+        status: "failed",
+        video_url: null,
+      });
       const reconciled = await reconcileLangdockVideoJob(store, owner, store.get(job.jobId)!, {
-        ask,
+        heygen,
         ingestDeps: { download, probe: async () => probeFacts },
       });
       expect(reconciled).toMatchObject({ status: "failed", errorCode: "PROVIDER_VIDEO_FAILED" });
@@ -203,15 +223,12 @@ describe("Langdock video status readers", () => {
         arguments: { prompt: "Vertical video" },
       });
       store.recordLangdockVideoReceipt(owner, job.jobId, "video-7");
-      const ask = vi.fn<AskVideoStudio>(async () => ({
-        isError: false,
-        text: JSON.stringify({
-          error_code: "heygen_quota_exceeded",
-          error_message: "Quota exhausted",
-        }),
-      }));
+      const { heygen } = heygenReturning({
+        error_code: "heygen_quota_exceeded",
+        error_message: "Quota exhausted",
+      });
       const error = await reconcileLangdockVideoJob(store, owner, store.get(job.jobId)!, {
-        ask,
+        heygen,
       }).catch((caught: unknown) => caught);
       expect(error).toBeInstanceOf(LangdockVideoStatusError);
       expect(error).toMatchObject({ code: "heygen_quota_exceeded", message: "Quota exhausted" });
@@ -222,7 +239,7 @@ describe("Langdock video status readers", () => {
     }
   });
 
-  it("leaves the job running when the agent reply cannot be verified", async () => {
+  it("leaves the job running when the provider reply cannot be verified", async () => {
     const { directory, store } = setup();
     try {
       const job = prepareLangdockVideo(store, {
@@ -232,14 +249,11 @@ describe("Langdock video status readers", () => {
         arguments: { prompt: "Vertical video" },
       });
       store.recordLangdockVideoSession(owner, job.jobId, "session-4");
-      const ask = vi.fn<AskVideoStudio>(async () => ({
-        isError: false,
-        text: "The session is still rendering, check back later.",
-      }));
+      const { heygen } = heygenReturning("The session is still rendering, check back later.");
       const error = await reconcileLangdockVideoJob(store, owner, store.get(job.jobId)!, {
-        ask,
+        heygen,
       }).catch((caught: unknown) => caught);
-      expect(error).toMatchObject({ code: "LANGDOCK_VIDEO_STATUS_UNVERIFIED" });
+      expect(error).toMatchObject({ code: "HEYGEN_STATUS_UNVERIFIED" });
       expect(store.get(job.jobId)).toMatchObject({ status: "running", workerJobId: null });
     } finally {
       store.close();
@@ -259,21 +273,22 @@ describe("Langdock video status readers", () => {
         arguments: { prompt: "Vertical video" },
       });
       store.recordLangdockVideoReceipt(owner, job.jobId, "video-5");
-      const ask = vi.fn<AskVideoStudio>(async () => ({
-        isError: false,
-        text: JSON.stringify({ video_id: "video-5", status: "processing", video_url: null }),
-      }));
-      const deps = { ask };
+      const { transport, heygen } = heygenReturning({
+        video_id: "video-5",
+        status: "processing",
+        video_url: null,
+      });
+      const deps = { heygen };
       await reconcileLangdockVideoJob(store, owner, store.get(job.jobId)!, deps);
-      expect(ask).toHaveBeenCalledTimes(1);
+      expect(transport.callTool).toHaveBeenCalledTimes(1);
       await reconcileLangdockVideoJob(store, owner, store.get(job.jobId)!, deps);
-      expect(ask).toHaveBeenCalledTimes(1);
+      expect(transport.callTool).toHaveBeenCalledTimes(1);
       now += 29_999;
       await reconcileLangdockVideoJob(store, owner, store.get(job.jobId)!, deps);
-      expect(ask).toHaveBeenCalledTimes(1);
+      expect(transport.callTool).toHaveBeenCalledTimes(1);
       now += 1;
       await reconcileLangdockVideoJob(store, owner, store.get(job.jobId)!, deps);
-      expect(ask).toHaveBeenCalledTimes(2);
+      expect(transport.callTool).toHaveBeenCalledTimes(2);
       expect(store.get(job.jobId)).toMatchObject({ status: "running" });
     } finally {
       clock.mockRestore();
@@ -294,15 +309,16 @@ describe("Langdock video status readers", () => {
       store.recordLangdockVideoReceipt(owner, job.jobId, "video-6");
       // Another process holds a fresh recovery claim on this job.
       expect(store.claimRecovery(job.jobId, 10 * 60_000)).toBe(true);
-      const ask = vi.fn<AskVideoStudio>(async () => ({
-        isError: false,
-        text: JSON.stringify({ video_id: "video-6", status: "processing", video_url: null }),
-      }));
+      const { transport, heygen } = heygenReturning({
+        video_id: "video-6",
+        status: "processing",
+        video_url: null,
+      });
       const reconciled = await reconcileLangdockVideoJob(store, owner, store.get(job.jobId)!, {
-        ask,
+        heygen,
       });
       expect(reconciled).toMatchObject({ status: "running", workerJobId: "video-6" });
-      expect(ask).not.toHaveBeenCalled();
+      expect(transport.callTool).not.toHaveBeenCalled();
     } finally {
       store.close();
       rmSync(directory, { recursive: true, force: true });
