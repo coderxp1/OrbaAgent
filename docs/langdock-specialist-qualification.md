@@ -49,4 +49,8 @@ Use the same request in authenticated Orba Chat for the individual engineering a
 
 For each run retain the Chat trace, agent ID, observed upstream model or explicit unavailable marker, tool and skill events, build and repair evidence, asset paths, time, usage, authenticated preview URL, and desktop, tablet and mobile captures. Validate navigation, responsive layout, shopping interactions and imagery in the browser. Record initial and repaired build IDs where repair occurs.
 
-No specialist workload was dispatched, no skill was imported, and the coordinated benchmark remains unrun. The audit did not modify the shared runtime or the Dev's staging deployment.
+The existing staging web container reported the project worker and visual review disabled, with neither a worker owner nor a worker transport configured. Run the benchmark on a separate authenticated staging instance with its own project databases, upload volume, worker scope and preview credentials. Preserve the video staging service.
+
+The qualification branch extends the existing delegated planner with a server-owned dispatch hook and a task journal using the encrypted Hub store. Its focused test exercises proposal reuse and quarantine after ambiguous execution. Qualified-agent binding and evidence need to enter through `apps/web/src/app/api/chat/route.ts` and `apps/web/src/lib/mcp-hub/runtime.ts`. Coordinate those changes with the Dev's `feat/langdock-video-status-wiring` branch. The missing dependencies are a project-enabled isolated instance and an effective provider-side action allowlist for each candidate, including actions reachable through skills and subagents.
+
+No specialist workload was dispatched, no skill was imported, and the coordinated benchmark remains unrun. The audit did not modify the Dev's staging deployment.

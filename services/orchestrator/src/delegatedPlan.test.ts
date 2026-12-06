@@ -1,6 +1,7 @@
 import type { ChatCompletionRequest, NormalizedEvent } from "@orbaagent/shared";
 import { describe, expect, it, vi } from "vitest";
 import { runDelegatedPlan } from "./delegatedPlan.js";
+import { openDelegationJournal } from "./delegationJournal.js";
 
 const parent: ChatCompletionRequest = {
   modelId: "openai/gpt-oss-120b",
@@ -22,6 +23,32 @@ const tasks = [
 ];
 
 describe("delegated planning", () => {
+  it("reuses settled work after interruption and quarantines ambiguous dispatches", async () => {
+    const records = new Map<string, unknown>();
+    const store = {
+      get: <T>(namespace: string, id: string) => records.get(JSON.stringify([namespace, id])) as T | undefined,
+      put: (namespace: string, id: string, value: unknown) => records.set(JSON.stringify([namespace, id]), value),
+      transaction: <T>(operation: () => T) => operation(),
+    };
+    const scope = { tenantId: "tenant", userId: "owner", runId: "test" };
+    const plan = [tasks[0], { ...tasks[2], dependencies: ["ui"] }];
+    const journal = openDelegationJournal(store, scope, plan);
+    journal.claim("ui");
+    journal.settle("ui", { proposal: "Approved task proposal" });
+    const propose = vi.fn(async () => { throw new Error("remote timeout"); });
+    const gateway = { streamChat: vi.fn() };
+    await expect(runDelegatedPlan(gateway, parent, plan, new AbortController().signal, {
+      ...openDelegationJournal(store, scope, plan), propose,
+    })).rejects.toThrow("remote timeout");
+    expect(propose).toHaveBeenCalledTimes(1);
+    await expect(runDelegatedPlan(gateway, parent, plan, new AbortController().signal, {
+      ...openDelegationJournal(store, scope, plan), propose,
+    })).rejects.toThrow("requires reconciliation");
+    expect(propose).toHaveBeenCalledTimes(1);
+    expect(gateway.streamChat).not.toHaveBeenCalled();
+    const changed = [{ id: "unrelated", objective: "Changed plan", dependencies: [] }];
+    expect(() => openDelegationJournal(store, scope, changed).claim("unrelated")).toThrow("plan changed");
+  });
   it("runs independent sessions concurrently and passes their proposals to the dependent session", async () => {
     let release!: () => void;
     const parallel = new Promise<void>((resolve) => {
