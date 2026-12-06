@@ -3,9 +3,12 @@ import { isAbsolute } from "node:path";
 import {
   HEYGEN_HUB_ENDPOINT,
   LANGDOCK_ENDPOINT,
+  createLangdockAgentApiClient,
   createLangdockSpecialist,
+  createLangdockSpecialistExecution,
   httpAgentDiscovery,
   readLangdockAgent,
+  readLangdockApiKeyFile,
   listLangdockAgents,
   type LangdockSpecialistConfig,
   type HeyGenHubConfig,
@@ -21,6 +24,7 @@ import {
   createHeyGenHubClient,
   createPublicHttpsPost,
 } from "@orbaagent/agent-runtime";
+import { langdockSpecialistAgents } from "./specialist-config";
 
 interface ProvisionedKey {
   tenantId: string;
@@ -46,6 +50,7 @@ interface HubConfig {
 export interface WebHubRuntime {
   hub: McpHub;
   langdockSpecialist?: ReturnType<typeof createLangdockSpecialist>;
+  specialistExecution?: ReturnType<typeof createLangdockSpecialistExecution>;
   benchmarkSpecialist?: {
     owner: LangdockSpecialistConfig["owner"];
     agentId: string;
@@ -222,10 +227,31 @@ export function getWebHubRuntime(): WebHubRuntime {
       }
       return specialist;
     })();
+    // Specialist execution (agent API, structured deliveries) is a separate
+    // opt-in beside the MCP specialist above. It is built from the same
+    // specialist configuration (same owner pin, same budget fields) and the
+    // same hub store, so both transports share one spending ledger. The
+    // agent-API key comes only from the ORBA_LANGDOCK_API_KEY_FILE file,
+    // read per call by the client authorization callback.
+    const specialistExecution = (() => {
+      if (!specialistConfig || process.env.ORBA_LANGDOCK_SPECIALIST_EXECUTION !== "on") return undefined;
+      const client = createLangdockAgentApiClient({
+        authorization: async () => "Bearer " + (await readLangdockApiKeyFile()),
+      });
+      return createLangdockSpecialistExecution({
+        owner: specialistConfig.owner,
+        agents: Object.fromEntries(
+          Object.entries(langdockSpecialistAgents()).map(([role, agent]) => [role, agent.agentId])),
+        dailyTaskLimit: specialistConfig.dailyTaskLimit,
+        monthlyBudgetEuroCents: specialistConfig.monthlyBudgetEuroCents,
+        reservationEuroCents: specialistConfig.reservationEuroCents,
+      }, store, client);
+    })();
     hub.recoverInterrupted();
     const value: WebHubRuntime = {
       hub,
       langdockSpecialist,
+      specialistExecution,
       benchmarkSpecialist,
       oauth,
       oauthConfigIds: config.oauth.map((c) => c.id),

@@ -6,6 +6,7 @@ import { connectedAppTool } from "@/lib/managed-apps";
 import { chatPluginGrants, parsePluginIds, selectChatPluginGrants } from "@/lib/chat-plugins";
 import { externalMcpJobTool } from "@/lib/mcp-hub/jobs";
 import { formFoldSpecialistTool } from "@/lib/mcp-hub/form-fold-specialist";
+import { specialistExecutionTools } from "@/lib/mcp-hub/specialist-execution";
 import { acceptanceGitHubTools } from "@/lib/github-acceptance-tools";
 import {projectUsesReviewGuest} from "@/lib/project-worker-state";
 import { managedProjectTools, projectConversationExists } from "@/lib/managed-project-task";
@@ -188,6 +189,18 @@ export async function POST(request: Request) {
       const specialistTool = formFoldSpecialistTool(identity, body.messages.at(-1),
         agentRunId, request.signal);
       if (specialistTool) projectTools.push(specialistTool);
+      // General specialist execution, beside the benchmark hook above: the
+      // factory returns no tools unless execution is enabled, the caller is
+      // the configured specialist owner, and the runtime has the service.
+      const writeFile = projectTools.find((tool) => tool.definition.name === "project_write_file");
+      if (writeFile) {
+        projectTools.push(...specialistExecutionTools({
+          identity, conversation, run: agentRunId, signal: request.signal,
+          writeFile, dbPath: process.env.ORBA_PROJECT_WORKER_STATE_DB!,
+          photographyRequired: explicitlyRequiresProjectPhotography(body.messages),
+          sshConfig: reviewGuest ? reviewConfig : undefined,
+        }));
+      }
     }
     if (projectTools.length) connectionTools.push(...projectTools);
     else if (isolatedCommand && !projectTask) connectionTools.push(isolatedCommand);
