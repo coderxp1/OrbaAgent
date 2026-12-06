@@ -25,6 +25,43 @@ export function verifiedGeneratedPhoto(pathname: unknown, files: ReadonlyMap<str
   return !!bytes && createHash("sha256").update(bytes).digest("hex") === match[1];
 }
 
+interface MeasuredLayout {
+  brokenImages?: unknown;
+  horizontalOverflow?: unknown;
+  pageErrors?: unknown;
+  consoleErrors?: unknown;
+  failedRequests?: unknown;
+}
+
+function measuredErrorList(layout: MeasuredLayout, field: "pageErrors" | "consoleErrors" | "failedRequests"): string[] {
+  const value = layout[field];
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 32 ||
+      value.some((entry) => typeof entry !== "string" || entry.length > 300))
+    throw Error("Invalid measured viewport evidence");
+  return value;
+}
+
+/**
+ * The technical findings for one viewport: objective failures measured in
+ * the browser — JavaScript page errors, console errors, failed requests,
+ * broken or undecodable images, and horizontal overflow. These are the
+ * only findings that block publication and force an automatic revision;
+ * every other measured or vision-scored finding is advisory.
+ */
+export function technicalFindingsForLayout(layout: MeasuredLayout, width: number): string[] {
+  const findings: string[] = [];
+  const pageErrors = measuredErrorList(layout, "pageErrors");
+  if (pageErrors.length) findings.push(`JavaScript page errors at ${width}px: ${pageErrors.join("; ")}`);
+  const consoleErrors = measuredErrorList(layout, "consoleErrors");
+  if (consoleErrors.length) findings.push(`Console errors at ${width}px: ${consoleErrors.join("; ")}`);
+  const failedRequests = measuredErrorList(layout, "failedRequests");
+  if (failedRequests.length) findings.push(`Failed requests at ${width}px: ${failedRequests.join("; ")}`);
+  if (layout.brokenImages) findings.push("Broken or undecodable visible images at " + width + "px.");
+  if (layout.horizontalOverflow) findings.push("Horizontal overflow at " + width + "px.");
+  return findings;
+}
+
 export async function reviewProjectBuild(scope:{project:string;tenant:string;owner:string}, dispatchId:string,
   run:string, conversation:string, signal:AbortSignal, photographyRequired:boolean, stateDatabase:string, sshConfig?:string) {
   const {files,captures} = await fetchProjectSnapshot(scope,dispatchId,signal,true,sshConfig);
@@ -34,6 +71,7 @@ export async function reviewProjectBuild(scope:{project:string;tenant:string;own
   }];
   const images: Array<{width:number;bytes:Buffer;sha256:string}> = [];
   const layoutFindings: string[]=[];
+  const technicalFindings: string[]=[];
   for (const [index,width] of widths.entries()) {
     const capture=captures[index];
     if (capture?.width!==width || typeof capture.base64!=="string" || capture.base64.length>700000)
@@ -49,12 +87,13 @@ export async function reviewProjectBuild(scope:{project:string;tenant:string;own
     if (!Number.isSafeInteger(layout.brokenImages) || !Number.isSafeInteger(layout.clippedHeadings) ||
         typeof layout.fontsReady!=="boolean" || typeof layout.primaryActionVisible!=="boolean" ||
         typeof layout.usableNavigation!=="boolean") throw Error("Incomplete measured viewport evidence");
-    if (layout.brokenImages) layoutFindings.push("Broken visible images at "+width+"px.");
+    const technical = technicalFindingsForLayout(layout,width);
+    technicalFindings.push(...technical);
+    layoutFindings.push(...technical);
     if (!layout.fontsReady) layoutFindings.push("A required font did not finish loading at "+width+"px.");
     if (layout.clippedHeadings) layoutFindings.push("Clipped headings at "+width+"px.");
     if (!layout.primaryActionVisible) layoutFindings.push("No fully visible primary action in the first viewport at "+width+"px.");
     if (width===390 && !layout.usableNavigation) layoutFindings.push("No usable mobile navigation target.");
-    if (layout.horizontalOverflow) layoutFindings.push("Horizontal overflow at "+width+"px.");
     if (!layout.hasVisibleHeading) layoutFindings.push("No visible primary heading at "+width+"px.");
     if (photographyRequired && !layout.visiblePhotoPaths.some((path:unknown)=>verifiedGeneratedPhoto(path,files)))
       layoutFindings.push("No verified generated photograph rendered at "+width+"px.");
@@ -83,8 +122,12 @@ export async function reviewProjectBuild(scope:{project:string;tenant:string;own
     if (report.finding.trim().length<28) throw Error("Visual findings lack concrete evidence");
     return {criterion,pass:report.pass,finding:report.finding};
   });
+  // Publication policy: only technical findings revise the build. The
+  // vision criteria below are a subjective quality assessment; a low
+  // score, like an incomplete subjective review, never blocks a
+  // technically working preview from being published and delivered.
   const review = {reviewId, dispatchId, snapshot:snapshotDigest(files), upstreamModel:visionModel,viewportWidths:widths,
-    decision:!layoutFindings.length && findings.every(finding=>finding.pass)?"accepted":"revise",findings,layoutFindings} as const;
+    decision:technicalFindings.length?"revise":"accepted",findings,layoutFindings,technicalFindings} as const;
   const root=join(dirname(stateDatabase),"visual-reviews",scope.project);
   await mkdir(root,{mode:0o700,recursive:true});
   const staging=join(root,"."+reviewId);
