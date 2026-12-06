@@ -15,6 +15,10 @@ it("publishes the verified build before asking for review and preserves delivery
   const {flow,observe}=start();
   expect(flow.allows("project_publish")).toBe(false);
   observe("project_generate_image",false);
+  expect(flow.allows("project_generate_image")).toBe(true);
+  observe("project_generate_image",false);
+  expect(flow.allows("project_generate_image")).toBe(false);
+  expect(flow.allows("project_write_file")).toBe(true);
   expect(flow.allows("project_validate")).toBe(true);
   observe("project_validate",true,{dispatchId:"build-1"});
   expect(flow.nextEvidenceTool).toBe("project_publish");

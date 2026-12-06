@@ -13,6 +13,7 @@ export class ProjectSkillWorkflow {
   private reviewFinished = false;
   private needsCorrection = false;
   private reviews = 0;
+  private imageFailures = 0;
 
   constructor(private readonly options: {existingProject:boolean;reviewEnabled:boolean}) {}
 
@@ -28,6 +29,7 @@ export class ProjectSkillWorkflow {
   allows(name: string) {
     if (!this.wroteSource) return name === "project_write_file" ||
       (name === "project_read_file" && this.options.existingProject && this.sourceReads < 3);
+    if (name === "project_generate_image" && this.imageFailures >= 2) return false;
     if (name === "project_publish") return this.validated && !this.currentPublished;
     if (name === "project_visual_review") return this.nextEvidenceTool === name;
     if (this.nextEvidenceTool || this.complete) return false;
@@ -36,6 +38,7 @@ export class ProjectSkillWorkflow {
   }
 
   observe(name: string, result: ToolExecutionResult) {
+    if (name === "project_generate_image" && !result.success) this.imageFailures++;
     if (authoringTools.has(name) || name === "project_validate") {
       this.validated = false;
       this.validationDispatch = undefined;
