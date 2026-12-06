@@ -1,0 +1,45 @@
+# Langdock and HeyGen owner pilot
+
+Orba uses the existing company-managed Langdock MCP connection. The selected published agent can use the HeyGen connection configured inside Langdock, provided the workspace service account can use the action and its connection. The active Orba user authenticates to Orba. The transport does not require an Orba user to sign in to either provider.
+
+## Readiness evidence
+
+Staging MCP discovery reported protocol 2025-03-26 and advertised three tools. The observed ask_agent input requires agentId and prompt, accepts optional messageHistory, and advertises no output schema. There is no separate polling tool on that MCP endpoint. Agent metadata can describe actions and confirmation flags, but action IDs and configuration are insufficient to verify that the service account can submit or poll HeyGen. Verify the existing agent's actual connection and read-only status action in its Langdock configuration before the paid pilot.
+
+The owner must explicitly select one of the existing specialists. Inspect its published permissions, integrations, connection sharing, indirect skills and subagents. Confirm it can reach only the intended test HeyGen account and the required video submission and status actions. Use synthetic input. Keep customer eligibility disabled for privileged profiles. If restriction requires a separate customer-facing profile later, review its scope and obtain approval before creating it.
+
+## Execution and recovery
+
+1. Authorize the Orba owner and project. Resolve the enabled pilot agent by a server-side configured ID. Reserve the approved spend and record a durable submission intent. Bind it to the owner, tenant, project, and request trace.
+2. Submit one ask_agent call with a bounded synthetic brief. Treat its response as untrusted evidence. Validate the returned provider job ID and status. If the reply is ambiguous or the connection drops after dispatch, record unknown outcome and reconcile before any retry.
+3. Prefer a provider-verifiable read-only status lookup mapped to the confirmed job ID. Use a signed provider callback only if the selected connection can supply one, and validate its signature and job binding. A repeat ask_agent turn can itself consume Langdock usage and can execute configured tools. It requires independent authorization and a restricted status path before it can be used for polling.
+4. Reuse Orba's durable media job and finalization path once the provider contract is verified. Track submitted, running, completed, failed and unknown outcomes. Resume status checks after page reload or process restart. Keep provider job IDs server-side and tenant-scoped. Mark output completed only after verifying both the job outcome and the media artifact.
+5. Fetch only a provider-approved artifact URL through the bounded HTTPS downloader. Validate the content type, bytes, file signature, dimensions, duration and audio before publishing a tenant-scoped artifact. Persist the MP4 while its provider URL is available. Use the existing player and authenticated download route. An unverified URL or prose response cannot publish a video.
+
+## Pending owner acceptance
+
+Use an existing authorized profile after its permissions and the linked HeyGen billing account have been confirmed. Run one job with a spending ceiling that covers the selected render mode, Langdock usage and any authorized status calls.
+
+**Synthetic prompt**
+
+Create one 30-second 9:16 launch teaser for Northline, a fictional outdoor gear brand. Use a licensed stock presenter for the opening and closing lines, with natural lip synchronization, and clean product imagery in between. Use a professional English voiceover and a low-volume licensed instrumental track beneath it. Render a single 1080 × 1920 MP4. Submit exactly one render and return the verified HeyGen job ID and status.
+
+**Evidence**
+
+- Correlate the Orba request, Langdock agent ID, provider job ID and terminal status.
+- Check 1080 × 1920, 29–31 seconds, MP4 and an audible mix. Listen to the voice and music and inspect visible speech for lip synchronization.
+- Verify the owner can play it in Chat and download identical bytes. Verify cross-tenant denial and that reloading Chat or restarting Orba does not resubmit.
+- Record balance and usage before and after the call in both billing systems. Verify the failure and unknown-outcome cases locally without a paid request.
+
+## Expected usage
+
+For HeyGen remote MCP on a web-plan balance, the published 30-second Video Agent rate is 40 credits in Standard or 120 in Seedance. If the agent uses a pay-as-you-go API action instead, HeyGen's listed Prompt to Video rate gives about USD 2.91 for 30 seconds. Extra effects or other generation endpoints can have different rates. Existing balance, connection type and actual render mode need confirmation.
+
+For a Langdock Opus 5.5 call at EUR 4.07 per million input tokens and EUR 20.33 per million output tokens, 8,000 input and 3,000 output tokens would cost approximately EUR 0.09. Retries and separate model-driven status checks add usage. These figures estimate one synthetic run and do not constitute authorization.
+
+- [Langdock Agent MCP](https://docs.langdock.com/en/using-langdock/guides/integrations/mcp/langdock-agent-mcp-server)
+- [Langdock service account sharing](https://docs.langdock.com/en/developer/agents-api/agent-api-guide)
+- [Langdock model rates](https://langdock.com/models)
+- [HeyGen MCP billing](https://www.heygen.com/model-context-protocol)
+- [HeyGen web-plan credit rates](https://help.heygen.com/en/articles/15126059-how-to-use-credits-on-heygen)
+- [HeyGen API pricing](https://help.heygen.com/en/articles/10060327-heygen-api-pricing-credits-explained)
