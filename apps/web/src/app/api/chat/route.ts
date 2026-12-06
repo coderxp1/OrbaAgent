@@ -84,6 +84,17 @@ export async function POST(request: Request) {
     // host shell/filesystem/browser/database/Git execution through this surface.
     // Preserve the existing media backend and authenticated artifact workflows.
     if (routeUserIntent(body.messages).intent === "media_video") {
+      if (process.env.ORBA_LANGDOCK_VIDEO_PILOT === "discovery" && identity.authenticated &&
+          verifiedTenantId === process.env.ORBA_PRIVATE_WORKSPACE_TENANT &&
+          verifiedUserId === process.env.ORBA_PRIVATE_WORKSPACE_USER) {
+        try {
+          const { checkLangdockVideoPilot } = await import("@/lib/media-jobs/langdock-video-preflight");
+          await checkLangdockVideoPilot();
+          return Response.json({ error: "Video pilot preflight passed. Elite is reachable. Rendering is paused pending verified HeyGen billing and approval." }, { status:409 });
+        } catch {
+          return Response.json({ error: "Video pilot preflight could not verify Elite. No render was submitted." }, { status:503 });
+        }
+      }
       return Response.json({
         error: "No video provider is enabled for this chat. Open Orba Connectors to manage video provider access.",
       }, { status: 409 });

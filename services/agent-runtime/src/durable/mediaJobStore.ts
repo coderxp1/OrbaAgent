@@ -138,7 +138,7 @@ export function sanitizeForJournal(value: unknown, depth = 0): unknown {
   if (depth > 6) return undefined;
   if (typeof value === "string") {
     if (value.startsWith("data:") && value.length > 256) return "[inline data omitted]";
-    return value.length > MAX_JOURNALED_STRING ? `${value.slice(0, MAX_JOURNALED_STRING)}â€¦` : value;
+    return value.length > MAX_JOURNALED_STRING ? `${value.slice(0, MAX_JOURNALED_STRING)}\u2026` : value;
   }
   if (value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) return value.slice(0, 200).map((v) => sanitizeForJournal(v, depth + 1));
