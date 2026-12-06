@@ -109,6 +109,7 @@ export default function SkillsPage() {
         <div className="flex items-center gap-2 font-semibold"><Settings size={17} /> Settings</div>
         <nav aria-label="Settings">
           <a href="/app/settings/skills" aria-current="page" className="flex items-center gap-2 rounded-lg bg-zinc-800 p-2 text-sm"><BookOpen size={16}/> Skills</a>
+          <a href="/app/settings/agents" className="mt-1 block rounded-lg p-2 text-sm text-zinc-400 hover:bg-zinc-800 hover:text-white">Agents</a>
         </nav>
       </aside>
 

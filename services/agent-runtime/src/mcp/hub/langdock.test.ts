@@ -11,7 +11,7 @@ it("isolates discovery and reserves budget before dispatching only the fixed age
     transaction(operation) { return operation(); },
   };
   const owner = {tenantId:"tenant",userId:"owner"};
-  const settings = {owner,agentId:"fixed-agent",dailyTaskLimit:5,monthlyBudgetEuroCents:25,reservationEuroCents:25};
+  const settings = {owner,agentId:"fixed-agent",agentName:"Orba Creative Director",dailyTaskLimit:5,monthlyBudgetEuroCents:25,reservationEuroCents:25};
   const client = {
     listTools:vi.fn(async () => [
       {name:"ask_agent",inputSchema:{type:"object"}},
@@ -49,4 +49,41 @@ it("checks metadata for the requested ID without sending a task to the Agent API
   await expect(provider.verify({agentId:"fixed-agent",agentName:"Orba Creative Director"})).resolves.toEqual({enabled:false});
   await expect(provider.verify({agentId:"different",agentName:"Orba Creative Director"})).rejects.toThrow("CONFIGURED_AGENT_UNVERIFIED");
   expect(read).toHaveBeenNthCalledWith(1,"fixed-agent");
+});
+
+it("discovers multiple agents with no pinned name and keeps pilot choices private", async () => {
+  const rows = new Map<string,unknown>();
+  const store: Pick<HubStore, "get" | "put" | "transaction"> = {
+    get<T>(namespace: string, id: string) { return rows.get(namespace + "/" + id) as T | undefined; },
+    put(namespace, id, value) { rows.set(namespace + "/" + id,value); },
+    transaction(operation) { return operation(); },
+  };
+  const owner = {tenantId:"tenant",userId:"owner"};
+  const client = {
+    connect:vi.fn(async () => {}),
+    listTools:vi.fn(async () => ["find_agent","ask_agent"].map(name => ({name,inputSchema:{}}))),
+    callTool:vi.fn(),
+    disconnect:vi.fn(async () => {}),
+  };
+  const first = {id:"alpha",name:"First specialist",description:"One",model:null,upstreamEnabled:true};
+  const second = {id:"beta",name:"Second specialist",description:"Two",model:null,upstreamEnabled:false};
+  const inventory = vi.fn(async () => [first,second]);
+  const config = {owner,mode:"discovery" as const,dailyTaskLimit:1,monthlyBudgetEuroCents:0,reservationEuroCents:1};
+  const provider = createLangdockSpecialist(config,store,() => client,undefined,inventory);
+
+  await expect(provider.refreshCatalog({...owner,tenantId:"other"})).rejects.toThrow("ACCESS_DENIED");
+  expect(inventory).not.toHaveBeenCalled();
+  expect((await provider.refreshCatalog(owner)).agents).toEqual([
+    {...first,selected:false,enabled:false}, {...second,selected:false,enabled:false},
+  ]);
+  expect(() => provider.updateCatalog(owner,{id:"unknown",selected:true,enabled:true})).toThrow("SELECTION_DENIED");
+  expect(() => provider.updateCatalog(owner,{id:"beta",selected:true,enabled:true})).toThrow("SELECTION_DENIED");
+  expect(() => provider.updateCatalog({...owner,userId:"other"},{id:"alpha",selected:true,enabled:true})).toThrow("ACCESS_DENIED");
+  provider.updateCatalog(owner,{id:"alpha",selected:true,enabled:true});
+
+  const restarted = createLangdockSpecialist(config,store,() => client,undefined,inventory);
+  expect(restarted.catalog(owner).agents[0]).toMatchObject({selected:true,enabled:true});
+  expect(restarted.updateCatalog(owner,{id:"alpha",selected:true,enabled:false}).agents[0]).toMatchObject({selected:true,enabled:false});
+  await expect(restarted.invoke(owner,{traceId:"one",brief:"Example"})).rejects.toThrow("INVOCATION_DISABLED");
+  expect(client.callTool).not.toHaveBeenCalled();
 });

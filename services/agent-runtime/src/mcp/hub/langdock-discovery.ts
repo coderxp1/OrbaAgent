@@ -67,6 +67,10 @@ export function httpAgentDiscovery(read: (agentId: string) => Promise<unknown>):
 export async function readLangdockAgent(agentId: string, authorization: string) {
   const url = new URL("https://api.langdock.com/agent/v1/get");
   url.searchParams.set("agentId",agentId);
+  return readAgentApi(url, authorization);
+}
+
+async function readAgentApi(url: URL, authorization: string) {
   const response = await fetch(url,{
     headers:{ Authorization:authorization, Accept:"application/json" },
     redirect:"error", cache:"no-store", signal:AbortSignal.timeout(15_000),
@@ -93,4 +97,42 @@ export async function readLangdockAgent(agentId: string, authorization: string) 
     }
     return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
   } finally { reader.releaseLock(); }
+}
+
+export interface LangdockAgentSummary {
+  id: string;
+  name: string;
+  description: string;
+  model: string | null;
+  upstreamEnabled: boolean | null;
+}
+
+export async function listLangdockAgents(authorization: string): Promise<LangdockAgentSummary[]> {
+  const agents = new Map<string, LangdockAgentSummary>();
+  const cursors = new Set<string>();
+  const url = new URL("https://api.langdock.com/agent/v1/list");
+  for (let page = 0; page < 20; page++) {
+    const result = await readAgentApi(url, authorization) as {
+      agents?: Record<string, unknown>[];
+      nextCursor?: string;
+    };
+    if (!Array.isArray(result?.agents)) throw new HubError("LANGDOCK_INVALID_AGENT_LIST");
+    for (const row of result.agents) {
+      if (!row || typeof row.id !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(row.id) ||
+          typeof row.name !== "string" || !row.name.trim())
+        throw new HubError("LANGDOCK_INVALID_AGENT_LIST");
+      agents.set(row.id,{
+        id:row.id, name:row.name.slice(0,160),
+        description:typeof row.description==="string" ? row.description.slice(0,2048) : "",
+        model:typeof row.model==="string" ? row.model.slice(0,160) : null,
+        upstreamEnabled:typeof row.disabled==="boolean" ? !row.disabled : null,
+      });
+    }
+    if (!result.nextCursor) return [...agents.values()];
+    if (typeof result.nextCursor !== "string" || result.nextCursor.length > 128 || cursors.has(result.nextCursor))
+      throw new HubError("LANGDOCK_INVALID_AGENT_CURSOR");
+    cursors.add(result.nextCursor);
+    url.searchParams.set("cursor",result.nextCursor);
+  }
+  throw new HubError("LANGDOCK_AGENT_LIST_TOO_LARGE");
 }

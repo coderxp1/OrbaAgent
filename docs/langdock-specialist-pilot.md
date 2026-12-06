@@ -2,7 +2,7 @@
 
 Orba's Agents catalog can identify native agents and company-managed specialists by stable Orba IDs. An authenticated router resolves a catalog entry on the server, checks tenant and user eligibility, and calls the corresponding provider adapter. Native agents continue using Orba inference and installed skills. The Langdock pilot adapter uses the existing MCP Hub transport, protected credentials, and encrypted store. The adapter returns bounded plain text as evidence for Orba's normal project workflow. Orba controls KVM, connectors, assets, and publication. Customer prompts cannot set the upstream endpoint, credential, MCP tool or provider agent ID.
 
-The owner-only Settings page at /app/settings/agents checks the configured specialist and shows local budget reservations. Credentials and policy stay in the protected server configuration. Discovery uses MCP find_agent with the exact configured name and requires a matching agent ID. The hosted endpoint may not report the agent enabled state. No Chat registration is present. Invocation accepts one caller's explicitly selected task brief at a time and opens a separate MCP session for each. Orba owns conversation storage. Add a bounded, authenticated project excerpt only when routing is approved.
+The owner-only Settings page at /app/settings/agents verifies the MCP connection and loads the key-shared inventory from the official read-only Agent API. MCP find_agent searches by name and the Agent API inventory supplies stable IDs, descriptions and enabled status. The owner may select and enable entries for the pilot catalog. These settings grant no Chat access or agent invocation. Each agent remains unselected until the owner chooses it. Omit agentId and agentName for catalog-only discovery.
 
 The current picker reads the shared catalog shape for native profiles and searches names, categories and capabilities. Native selection still adds task framing to the Chat draft. The external entry is disabled and excluded from the picker. For future activation, resolve `@mentions` and automatic delegation to the same authenticated server lookup. Apply administrative enablement and plan allowances before dispatch. Persist agent execution records by tenant, user and task, and use those records for history and usage reporting. Keep provider options and secrets server-side.
 
@@ -17,8 +17,6 @@ The current picker reads the shared catalog shape for native profiles and search
 ```json
 {
   "owner": {"tenantId": "<verified owner tenant ID>", "userId": "<verified owner user ID>"},
-  "agentId": "<published Langdock agent ID>",
-  "agentName": "<exact published Langdock agent name>",
   "discoveryTransport": "mcp",
   "keyFile": "/run/secrets/orba-langdock-specialist",
   "mode": "discovery",

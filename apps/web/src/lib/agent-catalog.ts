@@ -53,16 +53,6 @@ const agents: readonly AgentCatalogEntry[] = [
     enabled: true,
     capabilities: ["Web fetching", "API extraction", "Architecture briefs"],
   },
-  {
-    id: "orba-creative-director",
-    name: "Orba Creative Director",
-    role: "Creative direction and frontend architecture",
-    description: "Designs premium websites across industries and reviews visual quality.",
-    category: "Design",
-    capabilities: ["Typography", "Art direction", "Responsive design", "Accessibility"],
-    execution: { kind: "company-managed", provider: "langdock" },
-    enabled: false,
-  },
 ];
 
 

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { HubError, type RemoteClient } from "./http.js";
 import type { HubPrincipal } from "./hub.js";
 import type { HubStore } from "./store.js";
-import { mcpAgentDiscovery, type AgentDiscovery } from "./langdock-discovery.js";
+import { mcpAgentDiscovery, type AgentDiscovery, type LangdockAgentSummary } from "./langdock-discovery.js";
 
 export const LANGDOCK_ENDPOINT = "https://api.langdock.com/mcp";
 export const CREATIVE_DIRECTOR = {
@@ -12,7 +12,7 @@ export const CREATIVE_DIRECTOR = {
 
 export interface LangdockSpecialistConfig {
   owner: { tenantId: string; userId: string };
-  agentId: string;
+  agentId?: string;
   agentName?: string;
   mode: "discovery" | "invoke";
   dailyTaskLimit: number;
@@ -28,11 +28,14 @@ export function createLangdockSpecialist(
   store: Pick<HubStore, "get" | "put" | "transaction">,
   newClient: () => RemoteClient,
   discovery: AgentDiscovery = mcpAgentDiscovery(newClient),
+  listInventory?: () => Promise<LangdockAgentSummary[]>,
 ) {
-  const { owner, agentId, agentName = CREATIVE_DIRECTOR.name, mode, dailyTaskLimit, monthlyBudgetEuroCents, reservationEuroCents } =
+  const { owner, agentId, agentName, mode, dailyTaskLimit, monthlyBudgetEuroCents, reservationEuroCents } =
     structuredClone(config);
-  if (!owner?.tenantId || !owner.userId || !/^[a-zA-Z0-9_-]{1,128}$/.test(agentId) ||
-      typeof agentName !== "string" || !agentName.trim() || agentName.length > 160 ||
+  if (!owner?.tenantId || !owner.userId ||
+      (agentId !== undefined && !/^[a-zA-Z0-9_-]{1,128}$/.test(agentId)) ||
+      (mode === "invoke" && !agentId) ||
+      (agentName !== undefined && (typeof agentName !== "string" || !agentName.trim() || agentName.length > 160)) ||
       !["discovery", "invoke"].includes(mode) ||
       ![dailyTaskLimit, monthlyBudgetEuroCents, reservationEuroCents].every(Number.isSafeInteger) ||
       dailyTaskLimit < 1 || reservationEuroCents < 1 || monthlyBudgetEuroCents < 0 ||
@@ -45,7 +48,58 @@ export function createLangdockSpecialist(
       throw new HubError("LANGDOCK_SPECIALIST_ACCESS_DENIED");
   }
 
+  const catalogNamespace = "langdock-specialist-catalog";
+  const catalogKey = JSON.stringify([owner.tenantId,owner.userId]);
+  const preferenceKey = (id: string) => JSON.stringify([owner.tenantId,owner.userId,id]);
+  function catalog() {
+    const snapshot = store.get<{ discoveredAt:number; agents:LangdockAgentSummary[] }>(catalogNamespace,catalogKey);
+    return {
+      discoveredAt:snapshot?.discoveredAt ?? null,
+      agents:(snapshot?.agents ?? []).map(agent => {
+        const preference = store.get<{ selected:boolean; enabled:boolean }>(catalogNamespace,preferenceKey(agent.id));
+        return { ...agent, selected:preference?.selected ?? false,
+          enabled:agent.upstreamEnabled===true && (preference?.selected ?? false) && (preference?.enabled ?? false) };
+      }),
+    };
+  }
+
   return {
+    catalog(principal: HubPrincipal) {
+      authorize(principal);
+      return catalog();
+    },
+    async refreshCatalog(principal: HubPrincipal) {
+      authorize(principal);
+      if (!listInventory) throw new HubError("LANGDOCK_AGENT_LIST_UNAVAILABLE");
+      if (busy) throw new HubError("LANGDOCK_SPECIALIST_BUSY");
+      busy = true;
+      try {
+        const client = newClient();
+        try {
+          const tools = await client.listTools();
+          if (!tools.some(tool => tool.name==="find_agent") || !tools.some(tool => tool.name==="ask_agent"))
+            throw new HubError("LANGDOCK_AGENT_LOOKUP_UNAVAILABLE");
+        } finally { await client.disconnect(); }
+        const agents = await listInventory();
+        store.transaction(() => {
+          const enabledIds = new Set(agents.filter(agent => agent.upstreamEnabled===true).map(agent => agent.id));
+          for (const previous of catalog().agents) {
+            if (!enabledIds.has(previous.id) && previous.enabled)
+              store.put(catalogNamespace,preferenceKey(previous.id),{selected:previous.selected,enabled:false});
+          }
+          store.put(catalogNamespace,catalogKey,{ discoveredAt:Date.now(), agents });
+        });
+        return catalog();
+      } finally { busy = false; }
+    },
+    updateCatalog(principal: HubPrincipal, input: { id:string; selected:boolean; enabled:boolean }) {
+      authorize(principal);
+      const agent = catalog().agents.find(candidate => candidate.id===input.id);
+      if (!agent || (input.enabled && (!input.selected || agent.upstreamEnabled!==true)))
+        throw new HubError("LANGDOCK_AGENT_SELECTION_DENIED");
+      store.put(catalogNamespace,preferenceKey(input.id),{selected:input.selected,enabled:input.enabled});
+      return catalog();
+    },
     descriptor: { ...CREATIVE_DIRECTOR, provider: "langdock" as const },
     usage(principal: HubPrincipal) {
       authorize(principal);
@@ -59,12 +113,13 @@ export function createLangdockSpecialist(
     },
     async discover(principal: HubPrincipal) {
       authorize(principal);
+      if (!agentId || !agentName) throw new HubError("LANGDOCK_CONFIGURED_AGENT_UNVERIFIED");
       const result = await discovery.verify({agentId,agentName});
       return { specialist: { ...CREATIVE_DIRECTOR, name:agentName }, transportAvailable:true as const, ...result };
     },
     async invoke(principal: HubPrincipal, input: { traceId: string; brief: string }) {
       authorize(principal);
-      if (mode !== "invoke") throw new HubError("LANGDOCK_INVOCATION_DISABLED");
+      if (mode !== "invoke" || !agentId) throw new HubError("LANGDOCK_INVOCATION_DISABLED");
       if (!/^[a-zA-Z0-9_-]{1,128}$/.test(input.traceId) ||
           !input.brief.trim() || Buffer.byteLength(input.brief) > 12_000)
         throw new HubError("INVALID_SPECIALIST_REQUEST");

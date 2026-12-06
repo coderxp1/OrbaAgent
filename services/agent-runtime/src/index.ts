@@ -54,4 +54,4 @@ export * from "./mcp/hub/heygen.js";
 export { createWorkspaceText, readWorkspaceText } from "./tools/privateWorkspaceText.js";
 
 export * from "./mcp/hub/langdock.js";
-export { httpAgentDiscovery, readLangdockAgent } from "./mcp/hub/langdock-discovery.js";
+export { httpAgentDiscovery, listLangdockAgents, readLangdockAgent } from "./mcp/hub/langdock-discovery.js";

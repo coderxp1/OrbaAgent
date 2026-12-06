@@ -6,6 +6,7 @@ import {
   createLangdockSpecialist,
   httpAgentDiscovery,
   readLangdockAgent,
+  listLangdockAgents,
   type LangdockSpecialistConfig,
   type HeyGenHubConfig,
   type HubCredential,
@@ -181,7 +182,8 @@ export function getWebHubRuntime(): WebHubRuntime {
           async () => ({ Authorization:credential }),
         );
       },transport === "agent-api" ? httpAgentDiscovery(agentId =>
-        readLangdockAgent(agentId,authorization(specialistConfig.keyFile))) : undefined);
+        readLangdockAgent(agentId,authorization(specialistConfig.keyFile))) : undefined,
+        () => listLangdockAgents(authorization(specialistConfig.keyFile)));
     })();
     hub.recoverInterrupted();
     const value: WebHubRuntime = {
