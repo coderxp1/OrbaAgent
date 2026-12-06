@@ -260,6 +260,7 @@ export async function ingestLangdockVideo(
 
   return {
     artifact: { url, sha256, bytes: bytes.length, mediaType: "video/mp4" },
+    durationSeconds: facts.duration,
     verified: true,
     retained: true,
     // HeyGen delivers the finished commercial (narration and music are mixed

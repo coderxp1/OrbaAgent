@@ -309,6 +309,48 @@ describe("MediaJobStore", () => {
     store.close();
   });
 
+  it("records audit usage events copied from the job row, facts only", () => {
+    const store = MediaJobStore.open(join(dir, "jobs.sqlite"), { serverInstance: "web-1" });
+    const job = store.create({
+      ...base, toolCallId: "call_audit", conversationId: "conv-audit",
+      provider: "langdock-heygen", arguments: { prompt: "audit video", durationSeconds: 30 },
+    });
+    const submitted = store.recordJobEvent({
+      jobId: job.jobId,
+      eventType: "submitted",
+      detail: { parameters: { durationSeconds: 30, aspectRatio: "9:16" } },
+    });
+    expect(submitted).toMatchObject({
+      jobId: job.jobId,
+      tenantId: "tenant-a",
+      userId: "alice",
+      conversationId: "conv-audit",
+      eventType: "submitted",
+      provider: "langdock-heygen",
+      providerSessionId: null,
+      workerJobId: null,
+      durationSeconds: null,
+      artifactBytes: null,
+    });
+    store.recordJobEvent({
+      jobId: job.jobId,
+      eventType: "completed",
+      durationSeconds: 32.4963,
+      artifactBytes: 8_824_287,
+    });
+    const events = store.listJobEvents(job.jobId);
+    expect(events.map((e) => e.eventType)).toEqual(["submitted", "completed"]);
+    expect(events[1]).toMatchObject({ durationSeconds: 32.4963, artifactBytes: 8_824_287 });
+    // No cost field exists anywhere on the recorded events.
+    for (const event of events) expect(event).not.toHaveProperty("cost");
+    expect(store.listTenantEventsSince("tenant-a", 0).map((e) => e.jobId))
+      .toEqual([job.jobId, job.jobId]);
+    expect(store.listTenantEventsSince("tenant-b", 0)).toEqual([]);
+    // Unknown jobs record nothing.
+    expect(store.recordJobEvent({ jobId: "mj_missing", eventType: "submitted" })).toBeUndefined();
+    store.close();
+  });
+
   it("counts provider submissions per tenant since a timestamp", () => {
     const store = MediaJobStore.open(join(dir, "jobs.sqlite"), { serverInstance: "web-1" });
     const before = Date.now();

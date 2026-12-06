@@ -110,6 +110,41 @@ export interface CompleteMediaJobInput {
   workerJobId?: string | null;
   provenance?: MediaJobProvenance;
   result?: Record<string, unknown> | null;
+  /** Provider-measured media duration in seconds, when known (audit use). */
+  durationSeconds?: number;
+}
+
+/**
+ * One audit-grade usage event for a media job. Facts only — timestamps,
+ * scopes, provider identifiers, requested parameters, media duration and
+ * artifact size. The journal deliberately records NO monetary cost: the
+ * providers reachable through these tools do not return a per-render price,
+ * so any figure stored here would be invented.
+ */
+export type MediaJobEventType = "submitted" | "completed" | "failed";
+
+export interface MediaJobEvent {
+  eventId: number;
+  jobId: string;
+  tenantId: string;
+  userId: string;
+  conversationId: string | null;
+  eventType: MediaJobEventType;
+  provider: string | null;
+  providerSessionId: string | null;
+  workerJobId: string | null;
+  detail: Record<string, unknown>;
+  durationSeconds: number | null;
+  artifactBytes: number | null;
+  createdAt: number;
+}
+
+export interface RecordMediaJobEventInput {
+  jobId: string;
+  eventType: MediaJobEventType;
+  detail?: Record<string, unknown>;
+  durationSeconds?: number | null;
+  artifactBytes?: number | null;
 }
 
 export interface LinkDeliveredInput {
@@ -210,6 +245,23 @@ CREATE TABLE IF NOT EXISTS media_jobs (
   recovery_claimed_by TEXT,
   last_recovery_attempt_at INTEGER
 );
+CREATE TABLE IF NOT EXISTS media_job_events (
+  event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_id TEXT NOT NULL,
+  tenant_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  conversation_id TEXT,
+  event_type TEXT NOT NULL CHECK (event_type IN ('submitted','completed','failed')),
+  provider TEXT,
+  provider_session_id TEXT,
+  worker_job_id TEXT,
+  detail_json TEXT NOT NULL DEFAULT '{}',
+  duration_seconds REAL,
+  artifact_bytes INTEGER,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS media_job_events_job ON media_job_events(job_id, created_at);
+CREATE INDEX IF NOT EXISTS media_job_events_tenant ON media_job_events(tenant_id, created_at);
 CREATE INDEX IF NOT EXISTS media_jobs_tenant_trace ON media_jobs(tenant_id, trace_id);
 CREATE INDEX IF NOT EXISTS media_jobs_tenant_request ON media_jobs(tenant_id, request_id);
 CREATE INDEX IF NOT EXISTS media_jobs_open ON media_jobs(tenant_id, kind, status, created_at);
@@ -465,6 +517,61 @@ export class MediaJobStore {
     return row ? Number(row.n) : 0;
   }
 
+  /**
+   * Append an audit usage event for a job. Scope, conversation and provider
+   * identifiers are copied from the job row itself, never from caller input,
+   * so the audit trail cannot be spoofed by a mismatched caller. Facts only:
+   * no cost figures are accepted or stored (see MediaJobEvent).
+   */
+  recordJobEvent(input: RecordMediaJobEventInput): MediaJobEvent | undefined {
+    const job = this.get(input.jobId);
+    if (!job) return undefined;
+    const detail = (sanitizeForJournal(input.detail ?? {}) ?? {}) as Record<string, unknown>;
+    const res = this.db
+      .prepare(
+        `INSERT INTO media_job_events (job_id, tenant_id, user_id, conversation_id, event_type,
+           provider, provider_session_id, worker_job_id, detail_json, duration_seconds,
+           artifact_bytes, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+      )
+      .run(
+        job.jobId,
+        job.tenantId,
+        job.userId,
+        job.conversationId,
+        input.eventType,
+        job.provider,
+        job.providerSessionId,
+        job.workerJobId,
+        JSON.stringify(detail),
+        input.durationSeconds ?? null,
+        input.artifactBytes ?? null,
+        Date.now(),
+      );
+    const row = this.db
+      .prepare("SELECT * FROM media_job_events WHERE event_id=?")
+      .get(Number(res.lastInsertRowid)) as Row | undefined;
+    return row ? toJobEvent(row) : undefined;
+  }
+
+  /** Audit events for one job, oldest first. */
+  listJobEvents(jobId: string): MediaJobEvent[] {
+    const rows = this.db
+      .prepare("SELECT * FROM media_job_events WHERE job_id=? ORDER BY created_at ASC, event_id ASC")
+      .all(jobId);
+    return (rows as Row[]).map(toJobEvent);
+  }
+
+  /** Audit events inside one tenant since a timestamp (usage reporting). */
+  listTenantEventsSince(tenantId: string, sinceMs: number): MediaJobEvent[] {
+    const rows = this.db
+      .prepare(
+        "SELECT * FROM media_job_events WHERE tenant_id=? AND created_at>=? ORDER BY created_at ASC, event_id ASC",
+      )
+      .all(tenantId, sinceMs);
+    return (rows as Row[]).map(toJobEvent);
+  }
+
   markClientDisconnected(traceId: string) {
     this.db
       .prepare(
@@ -594,6 +701,30 @@ export class MediaJobStore {
 }
 
 type Row = Record<string, string | number | null>;
+
+function toJobEvent(row: Row): MediaJobEvent {
+  const str = (k: string) => (row[k] == null ? null : String(row[k]));
+  const num = (k: string) => (row[k] == null ? null : Number(row[k]));
+  let detail: Record<string, unknown> = {};
+  try {
+    detail = JSON.parse(str("detail_json") ?? "{}") as Record<string, unknown>;
+  } catch {}
+  return {
+    eventId: Number(row.event_id),
+    jobId: String(row.job_id),
+    tenantId: String(row.tenant_id),
+    userId: String(row.user_id),
+    conversationId: str("conversation_id"),
+    eventType: String(row.event_type) as MediaJobEventType,
+    provider: str("provider"),
+    providerSessionId: str("provider_session_id"),
+    workerJobId: str("worker_job_id"),
+    detail,
+    durationSeconds: num("duration_seconds"),
+    artifactBytes: num("artifact_bytes"),
+    createdAt: Number(row.created_at),
+  };
+}
 
 function toJob(row: Row): MediaJob {
   const str = (k: string) => (row[k] == null ? null : String(row[k]));
