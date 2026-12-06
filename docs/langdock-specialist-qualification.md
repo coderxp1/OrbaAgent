@@ -95,3 +95,12 @@ operator-triggered. These results establish a live IONOS baseline only.
 No specialist workload was dispatched, no Langdock skill was imported, and the
 individual and coordinated Langdock benchmarks remain unrun. The work did not
 modify the Dev's staging deployment.
+
+Follow-up (branch `fix/website-asset-contract`): the image-reference cause of
+the hero 404 and the undecodable product images is fixed by contract, not by
+repairing this build. Generated images now live under `assets/`, references
+are document-relative, publication is gated server-side on every local
+HTML/CSS reference resolving to a snapshot file, and managed publication is
+bound to the digest of the exact snapshot that passed server validation.
+See `docs/managed-project-assets.md`. This build's files were never in the
+repository and are not migrated; the fix applies to new publications.
