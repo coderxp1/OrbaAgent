@@ -2,6 +2,9 @@ import { constants, closeSync, fstatSync, openSync, readFileSync } from "node:fs
 import { isAbsolute } from "node:path";
 import {
   HEYGEN_HUB_ENDPOINT,
+  LANGDOCK_ENDPOINT,
+  createLangdockSpecialist,
+  type LangdockSpecialistConfig,
   type HeyGenHubConfig,
   type HubCredential,
   HubError,
@@ -35,9 +38,11 @@ interface HubConfig {
   administrators: Array<{ tenantId: string; userId: string }>;
   apiKeys?: ProvisionedKey[];
   heygen?: HeyGenHubConfig;
+  langdockSpecialist?: LangdockSpecialistConfig & { keyFile: string };
 }
 export interface WebHubRuntime {
   hub: McpHub;
+  langdockSpecialist?: ReturnType<typeof createLangdockSpecialist>;
   oauth: HubOAuth;
   oauthConfigIds: string[];
   principal: (tenantId: string, userId: string) => HubPrincipal;
@@ -152,9 +157,29 @@ export function getWebHubRuntime(): WebHubRuntime {
       limit,
       customEndpoint,
     );
+    const specialistConfig = config.langdockSpecialist;
+    const langdockSpecialist = specialistConfig && process.env.ORBA_LANGDOCK_SPECIALIST_ENABLED === "true"
+      ? createLangdockSpecialist(specialistConfig, store, () => {
+          const secret = privateFile(specialistConfig.keyFile);
+          let authorization: string;
+          try {
+            const credential = secret.toString("utf8").trim();
+            if (!/^[!-~]{1,4096}$/.test(credential)) throw new HubError("INVALID_LANGDOCK_SPECIALIST_KEY");
+            authorization = "Bearer " + credential;
+          } finally {
+            secret.fill(0);
+          }
+          return new StreamableMcpClient(
+            LANGDOCK_ENDPOINT,
+            createPublicHttpsPost([LANGDOCK_ENDPOINT], 30000, 256000, deniedAddresses),
+            async () => ({ Authorization: authorization }),
+          );
+        })
+      : undefined;
     hub.recoverInterrupted();
     const value: WebHubRuntime = {
       hub,
+      langdockSpecialist,
       oauth,
       oauthConfigIds: config.oauth.map((c) => c.id),
       principal: (tenantId, userId) => ({
