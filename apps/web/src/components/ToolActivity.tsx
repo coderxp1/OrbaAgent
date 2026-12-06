@@ -23,7 +23,7 @@ const categories = {
   test: [TestTube2, "text-amber-400", "Validate the project"],
   repair: [Wrench, "text-orange-400", "Correct errors"],
   artifact: [Package, "text-cyan-400", "Publish project archive"],
-  preview: [Monitor, "text-cyan-400", "Prepare live preview"],
+  preview: [Monitor, "text-cyan-400", "Review website design"],
   research: [Search, "text-teal-400", "Research information"],
   document: [BookOpen, "text-sky-400", "Work on documents"],
   data: [Table2, "text-teal-400", "Analyze data"],

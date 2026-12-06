@@ -3,7 +3,7 @@ import type { ChatMessage } from "@orbaagent/shared";
 const build = /^(?:please\s+|can you\s+|could you\s+|i want you to\s+)*(?:build|create|make|develop|design|scaffold|implement|write)\b[^.!?\n]{0,180}\b(?:landing\s+page|website|storefront|dashboard|web\s+app(?:lication)?|application|app|browser\s+game|cli|command.line tool|script|api|software project)\b/i;
 const briefSite = /^(?:please\s+)?(?:build|create|design|make)\s+(?:me\s+)?(?:a\s+)?(?:landing page|website)(?:\s+(?:for|about)\s+[\w-]+(?:\s+[\w-]+)?)?[.!?]*$/i;
 const explicitSource = /\b(?:show|print|paste|display|give me)\b.{0,30}\b(?:the |raw |full )?(?:source code|html source|code)\b/i;
-const change = /^(?:please\s+|can you\s+|could you\s+)*(?:change|add|remove|update|edit|revise|replace|rename|fix|make|switch|simplify|improve|finish|continue|try again|use|keep)\b/i;
+const change = /^(?:please\s+|can you\s+|could you\s+)*(?:change|add|remove|update|edit|revise|redesign|restyle|replace|rename|fix|make|switch|simplify|improve|finish|continue|try again|use|keep)\b/i;
 
 function text(message?: ChatMessage) {
   return typeof message?.content === "string" ? message.content.trim()
