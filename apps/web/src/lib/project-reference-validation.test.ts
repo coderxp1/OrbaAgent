@@ -33,6 +33,19 @@ it("resolves stylesheet url() references relative to the stylesheet", () => {
   expect(extractCssReferences(`a{background:url( '../${image}' )}/* url("gone.png") */`)).toEqual([`../${image}`]);
 });
 
+// Regression fixture built from the recovered Form & Fold snapshot facts:
+// its stylesheet set the hero background to a file the snapshot never held.
+it("refuses a stylesheet background whose file is missing from the snapshot", () => {
+  const snapshot = files({
+    "index.html": page(`<section class="hero"><h1>Form &amp; Fold</h1></section>`),
+    "style.css": `.hero { background: url('hero.jpg') center/cover no-repeat; }`,
+  });
+  const problems = validateProjectReferences(snapshot);
+  expect(problems).toHaveLength(1);
+  expect(problems[0]).toMatchObject({ file: "style.css", reference: "hero.jpg" });
+  expect(formatProjectProblems(problems)).toContain("hero.jpg");
+});
+
 it("itemizes every reference that does not resolve, with its resolved path", () => {
   const missing = `assets/orba-image-${"b".repeat(64)}.webp`;
   const snapshot = files({

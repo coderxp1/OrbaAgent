@@ -28,6 +28,9 @@ export async function generateProjectImage(
   const encoded = await sharp(original,{limitInputPixels:24_000_000,failOn:"error"})
     .rotate().resize({width:1600,height:1200,fit:"inside",withoutEnlargement:true})
     .webp({quality:82}).toBuffer({resolveWithObject:true});
+  // Provenance starts here: only a genuine WebP produced by this re-encode
+  // may enter the assets contract under a digest-bound generated name.
+  if (encoded.info.format!=="webp") throw new Error("Image provenance unavailable");
   if (encoded.data.length>1024*1024) throw new Error("Optimized project image exceeds its transfer limit");
   const digest = createHash("sha256").update(encoded.data).digest("hex");
   const receipt = await forwardImport(scope,{id:randomUUID(),project:current.project,total:encoded.data.length,digest},

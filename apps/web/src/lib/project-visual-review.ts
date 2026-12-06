@@ -4,25 +4,93 @@ import {dirname,join} from "node:path";
 import {ModelGateway} from "@orbaagent/model-gateway";
 import type {ChatMessage} from "@orbaagent/shared";
 import {fetchProjectSnapshot,snapshotDigest} from "./project-worker-snapshot";
+import {extractCssReferences,extractHtmlReferences,localReferenceTarget} from "./project-reference-validation";
 
 const widths = [1440,768,390];
 const visionModel = "mistralai/Mistral-Small-24B-Instruct";
 const criteria = ["heroComposition","typography","spacing","hierarchy","photography","cropping","responsiveLayout","usability"] as const;
 
-// Resolved URL pathnames of generated project photographs. The canonical
-// contract stores images under assets/ (docs/managed-project-assets.md); the
-// legacy workspace-root form is still accepted here because the review
-// renderer serves the workspace at its server root, where both forms
-// resolve. Publication of new root-absolute references stays refused by the
-// publish gate: that form never resolves inside the signed preview prefix.
-const generatedPhotoPath = /^\/(?:assets\/)?orba-image-([0-9a-f]{64})\.webp$/;
+// Resolved URL pathnames of generated project photographs. Photography
+// credit requires generation provenance, not just a file that resolves:
+// the project's own image-generation path installs each asset under
+// assets/ with a worker receipt bound to the content digest, and the
+// filename embeds that digest (docs/managed-project-assets.md). The
+// legacy workspace-root form resolves in the review renderer, but no
+// generation receipt ever installs there, so it carries no provenance
+// and no longer qualifies as photography.
+const generatedPhotoPath = /^\/assets\/orba-image-([0-9a-f]{64})\.webp$/;
+
+/**
+ * Placeholder and stock-filler image services. Imagery served from these
+ * hosts is disqualified as original photography whether it is referenced
+ * remotely or downloaded into the project, even when it decodes: it is
+ * not the project's own generated photography.
+ */
+export const placeholderImageHosts = [
+  "via.placeholder.com",
+  "placehold.co",
+  "placehold.it",
+  "placeholder.com",
+  "dummyimage.com",
+  "picsum.photos",
+  "loremflickr.com",
+  "lorempixel.com",
+  "placekitten.com",
+  "fakeimg.pl",
+] as const;
+
+export function isPlaceholderImageReference(reference: unknown): boolean {
+  if (typeof reference !== "string") return false;
+  let host: string;
+  try {
+    host = new URL(reference.startsWith("//") ? "https:" + reference : reference).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  return placeholderImageHosts.some((placeholder) => host === placeholder || host.endsWith("." + placeholder));
+}
 
 export function verifiedGeneratedPhoto(pathname: unknown, files: ReadonlyMap<string, Uint8Array>) {
-  if (typeof pathname !== "string") return false;
+  if (typeof pathname !== "string" || isPlaceholderImageReference(pathname)) return false;
   const match = generatedPhotoPath.exec(pathname);
   if (!match) return false;
   const bytes = files.get(pathname.slice(1));
-  return !!bytes && createHash("sha256").update(bytes).digest("hex") === match[1];
+  if (!bytes) return false;
+  const buffer = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
+  // The generation path re-encodes every asset to WebP, so a genuine
+  // generated photograph is always a WebP container. A graphic wearing
+  // the generated name without that container — for example an SVG
+  // placeholder saved under an image filename — has no provenance.
+  if (buffer.length <= 12 || buffer.toString("ascii", 0, 4) !== "RIFF" ||
+      buffer.toString("ascii", 8, 12) !== "WEBP") return false;
+  return createHash("sha256").update(buffer).digest("hex") === match[1];
+}
+
+function snapshotReferences(files: ReadonlyMap<string, Uint8Array>): Array<{file: string; reference: string}> {
+  const decoder = new TextDecoder();
+  const references: Array<{file: string; reference: string}> = [];
+  for (const [name, data] of files) {
+    const lower = name.toLowerCase();
+    const found = lower.endsWith(".html") || lower.endsWith(".htm") ? extractHtmlReferences(decoder.decode(data))
+      : lower.endsWith(".css") ? extractCssReferences(decoder.decode(data)) : [];
+    for (const reference of found) references.push({file: name, reference});
+  }
+  return references;
+}
+
+/** Placeholder-service references anywhere in the snapshot's HTML or CSS. */
+export function placeholderPhotographyReferences(files: ReadonlyMap<string, Uint8Array>): string[] {
+  return snapshotReferences(files)
+    .filter(({reference}) => isPlaceholderImageReference(reference))
+    .map(({reference}) => reference);
+}
+
+/** Whether any image referenced by the snapshot is a verified generated photograph. */
+export function snapshotHasVerifiedPhotography(files: ReadonlyMap<string, Uint8Array>): boolean {
+  return snapshotReferences(files).some(({file, reference}) => {
+    const target = localReferenceTarget(file, reference);
+    return target !== undefined && verifiedGeneratedPhoto("/" + target, files);
+  });
 }
 
 interface MeasuredLayout {
@@ -100,6 +168,12 @@ export async function reviewProjectBuild(scope:{project:string;tenant:string;own
 
     content.push({type:"text",text:`Viewport width ${width} CSS pixels`},
       {type:"image_url",image_url:{url:"data:image/jpeg;base64,"+capture.base64}});
+  }
+  if (photographyRequired) {
+    const placeholders = [...new Set(placeholderPhotographyReferences(files))];
+    if (placeholders.length)
+      layoutFindings.push("Placeholder imagery does not qualify as original photography: " +
+        placeholders.slice(0, 4).join(", ") + ".");
   }
   signal.throwIfAborted();
   const reviewId=randomUUID();
