@@ -76,7 +76,90 @@ function oldCompletedJob() {
   return job;
 }
 
+/**
+ * The real acceptance job from the 2026-12-06 staging run, seeded with its
+ * exact production identifiers. It was recovered MANUALLY through this
+ * endpoint during acceptance; the behaviour under test here is that the
+ * history read returns it for its original conversation so the client can
+ * render it in place with no manual step (the client half is covered by
+ * the mediaRecovery fold test using the same identifiers).
+ */
+const acceptanceJob = {
+  jobId: "mj_74d684b4-3a07-47bb-8498-532f852a76f7",
+  videoId: "ce53495d31f84c58bed03823e1c3df31",
+  artifactBytes: 8_824_287,
+  conversationId: "conv-acceptance",
+  artifactUrl: "/api/artifacts/a/langdock-video/ce53495d31f84c58bed03823e1c3df31.mp4",
+};
+
+function seedAcceptanceJob() {
+  const store = MediaJobStore.open(jobsFile, { serverInstance: "history-test" });
+  store.close();
+  const raw = new DatabaseSync(jobsFile);
+  const created = Date.now() - 5 * 60 * 60_000;
+  raw
+    .prepare(
+      `INSERT INTO media_jobs (job_id, trace_id, request_id, tool_call_id, tenant_id, user_id,
+         conversation_id, tool_name, kind, provider, arguments_json, status, server_instance,
+         worker_job_id, artifact_url, artifact_sha256, artifact_bytes, artifact_media_type,
+         verified, retained, finalized, created_at, updated_at, completed_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    )
+    .run(
+      acceptanceJob.jobId,
+      "orba-video-studio-acceptance-render",
+      "req-acceptance",
+      "orba-video-studio-acceptance-render",
+      "a",
+      "alice",
+      acceptanceJob.conversationId,
+      "media_video_generate",
+      "video",
+      "langdock-heygen",
+      JSON.stringify({ prompt: "approved acceptance prompt" }),
+      "completed",
+      "history-test",
+      acceptanceJob.videoId,
+      acceptanceJob.artifactUrl,
+      "e".repeat(64),
+      acceptanceJob.artifactBytes,
+      "video/mp4",
+      1,
+      1,
+      1,
+      created,
+      created + 120_000,
+      created + 120_000,
+    );
+  raw.close();
+  resetMediaJobStores();
+}
+
 describe("GET /api/media/jobs conversation history", () => {
+  it("returns the real acceptance job for its original conversation", async () => {
+    seedAcceptanceJob();
+    const response = await jobs(`conversationId=${acceptanceJob.conversationId}`);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.jobs).toHaveLength(1);
+    expect(body.jobs[0]).toMatchObject({
+      jobId: acceptanceJob.jobId,
+      status: "completed",
+      terminal: true,
+      provider: "langdock-heygen",
+      workerJobId: acceptanceJob.videoId,
+      artifact: {
+        url: acceptanceJob.artifactUrl,
+        bytes: acceptanceJob.artifactBytes,
+        verified: true,
+        retained: true,
+      },
+    });
+    // And it stays invisible to everyone else.
+    expect((await jobs(`conversationId=${acceptanceJob.conversationId}`, "caller-b")).status).toBe(404);
+    expect((await jobs(`conversationId=${acceptanceJob.conversationId}`, "caller-c")).status).toBe(404);
+  });
+
   it("returns a completed job long after the recovery resume window", async () => {
     const job = oldCompletedJob();
     const response = await jobs(`conversationId=${conversationId}`);

@@ -130,6 +130,22 @@ describe("GET /api/media/jobs Langdock reconciliation", () => {
     expect(getMediaJobStore()!.get(job.jobId)).toMatchObject({ progress: 62 });
   });
 
+  it("serializes progress as null — never a synthesized number — when the provider reports none", async () => {
+    const job = langdockJob("trace_langdock_noprogress", "ld-call-noprogress");
+    wiring.handler = (store, scope, found) =>
+      reconcileLangdockVideo(store, scope, found.jobId, async (videoId) => ({
+        jobId: videoId,
+        state: "running",
+        // No progress field at all: the API must not invent one.
+      }));
+    const response = await jobs("traceId=trace_langdock_noprogress");
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.jobs[0].status).toBe("running");
+    expect(body.jobs[0].progress).toBeNull();
+    expect(getMediaJobStore()!.get(job.jobId)!.progress ?? null).toBeNull();
+  });
+
   it("answers 200 with the job still running when the status read fails", async () => {
     const job = langdockJob("trace_langdock_2", "ld-call-2");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

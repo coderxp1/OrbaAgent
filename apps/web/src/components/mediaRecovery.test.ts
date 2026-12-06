@@ -301,6 +301,63 @@ describe("conversation media job history", () => {
     expect(folded[1].toolResults).toEqual([completed.toolResult]);
   });
 
+  it("renders the real acceptance video in its original conversation with no manual step", () => {
+    // The 2026-12-06 acceptance job, with its exact production identifiers
+    // (HeyGen video ce53495d31f84c58bed03823e1c3df31, 8,824,287-byte
+    // artifact). During acceptance it was recovered manually; the history
+    // fold is what delivers it automatically on conversation load.
+    const artifactUrl = "/api/artifacts/a/langdock-video/ce53495d31f84c58bed03823e1c3df31.mp4";
+    const acceptance = job({
+      jobId: "mj_74d684b4-3a07-47bb-8498-532f852a76f7",
+      traceId: "orba-video-studio-acceptance-render",
+      requestId: "req-acceptance",
+      toolCallId: "orba-video-studio-acceptance-render",
+      status: "completed",
+      terminal: true,
+      artifact: {
+        url: artifactUrl,
+        sha256: "e".repeat(64),
+        verified: true,
+        retained: true,
+        finalized: true,
+      },
+      toolCall: {
+        id: "orba-video-studio-acceptance-render",
+        name: "media_video_generate",
+        arguments: { prompt: "approved acceptance prompt" },
+      },
+      toolResult: {
+        toolCallId: "orba-video-studio-acceptance-render",
+        name: "media_video_generate",
+        success: true,
+        output: JSON.stringify({ artifactUrl }),
+        metadata: { artifactUrl },
+      },
+    });
+    const stale = new Date(Date.now() - 5 * 3_600_000).toISOString();
+    const messages: ChatMessage[] = [
+      { role: "user", content: "approved acceptance prompt" },
+      {
+        id: "m-acceptance",
+        role: "assistant",
+        content: "",
+        mediaRecovery: {
+          requestId: "req-acceptance",
+          traceId: "orba-video-studio-acceptance-render",
+          status: "recovering",
+          startedAt: stale,
+          attempts: 12,
+        },
+      },
+    ];
+    expect(pendingRecovery(messages)).toBeNull();
+    const folded = foldHistoryJobs(messages, [acceptance]);
+    expect(folded).not.toBe(messages);
+    expect(folded[1].toolCalls).toEqual([acceptance.toolCall]);
+    expect(folded[1].toolResults).toEqual([acceptance.toolResult]);
+    expect(folded[1].toolResults?.[0].metadata?.artifactUrl).toBe(artifactUrl);
+  });
+
   it("leaves messages untouched when no turn owns the job", () => {
     const messages: ChatMessage[] = [{ role: "assistant", content: "plain" }];
     expect(foldHistoryJobs(messages, [completed])).toBe(messages);
