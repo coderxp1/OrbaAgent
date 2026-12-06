@@ -1,11 +1,12 @@
 import {importProjectFont, projectFonts} from "./project-fonts";
-import {recordArtifactReview} from "./project-worker-artifacts";
+import {publishProjectSnapshot, recordArtifactReview} from "./project-worker-artifacts";
 import {reviewProjectBuild} from "./project-visual-review";
 import { generateProjectImage, projectImageEnabled } from "./project-image";
 import type {CallerIdentity} from "@orbaagent/shared";
 import type {ITool} from "@orbaagent/agent-runtime";
 import {artifactsForRun,openProjectWorkerDatabase,markManagedProjectRun} from "./project-worker-state";
-import {collectProjectSnapshot} from "./project-worker-snapshot";
+import {fetchProjectSnapshot,snapshotDigest} from "./project-worker-snapshot";
+import {formatProjectProblems,validateProjectHtml,validateProjectReferences} from "./project-reference-validation";
 
 const writeScript = "const f=require('fs'),p=require('path');const [name,...chunks]=process.argv.slice(1);f.mkdirSync(p.dirname(name),{recursive:true});const tmp=name+'.orba-'+require('crypto').randomUUID();try{f.writeFileSync(tmp,Buffer.from(chunks.join(''),'base64'),{flag:'wx',mode:384});f.renameSync(tmp,name)}finally{f.rmSync(tmp,{force:true})}";
 const allowedPath = /^(?:[\w@.+() -]+\/)*[\w@.+() -]+$/;
@@ -32,6 +33,11 @@ export function managedProjectTools(command:ITool, identity:CallerIdentity, conv
       metadata:{...command.metadata!,name,description,parameters},execute};
   }
   let validatedDispatch: string | undefined;
+  // Digest of the exact snapshot that passed server-side validation.
+  // Publication is bound to this digest: any later change to the workspace
+  // (including a generated image) requires a fresh validation, and publish
+  // re-fetches and compares before it may publish those files.
+  let validatedSnapshotDigest: string | undefined;
   let visualReview: Awaited<ReturnType<typeof reviewProjectBuild>> | undefined;
   return [
     command,
@@ -55,6 +61,7 @@ export function managedProjectTools(command:ITool, identity:CallerIdentity, conv
           return {...output,success:false,error:"Invalid project file path or file exceeds 16 KiB."};
         const chunks=Buffer.from(args.content).toString("base64").match(/.{1,3500}/g)??[];
         const result=await command.execute({...args,argv:["/usr/bin/orba-node","-e",writeScript,args.path,...chunks]},context);
+        if(result.success) {validatedDispatch=undefined;validatedSnapshotDigest=undefined;}
         return {...result,name:output.name};
       }),
     tool("project_import_font",
@@ -66,13 +73,14 @@ export function managedProjectTools(command:ITool, identity:CallerIdentity, conv
           return {...output,success:false,error:"Font request is invalid or unauthorized."};
         if(!artifactsForRun(dbPath,scope)) return {...output,success:false,error:"Create a project file before importing a font."};
         validatedDispatch=undefined;
+        validatedSnapshotDigest=undefined;
         try {
           const font=await importProjectFont(args.family as keyof typeof projectFonts,command,context,output.toolCallId);
           return {...output,success:true,output:JSON.stringify(font)};
         }catch{return {...output,success:false,error:"The local font transfer could not be verified."};}
       }),
     ...(reviewPolicy.sshConfig && projectImageEnabled(identity) ? [tool("project_generate_image",
-      "Generate optimized original photography and save the image directly in this authorized project. First create at least one source file. Use the returned relative filename and add meaningful alt text.",
+      "Generate optimized original photography and save the image directly in this authorized project under assets/. First create at least one source file. The tool returns the project-relative path (assets/orba-image-...webp). Reference it relative to each file that uses it: a file at the project root uses the path unchanged, a file in a subfolder prefixes one ../ per folder level. Never start the reference with a slash. Add meaningful alt text.",
       {prompt:{type:"string",description:"Art direction with subject, setting, composition, crop and natural lighting."}},
       async(args,context)=>{
         const output={name:"project_generate_image",toolCallId:String(args._toolCallId??""),output:""};
@@ -82,17 +90,37 @@ export function managedProjectTools(command:ITool, identity:CallerIdentity, conv
         const dispatch=artifactsForRun(dbPath,scope);
         if(!dispatch) return {...output,success:false,error:"Create a project file before preparing an image."};
         validatedDispatch=undefined;
+        validatedSnapshotDigest=undefined;
         try {
           const image=await generateProjectImage(args.prompt,context,scope,dispatch,signal,reviewPolicy.sshConfig);
           return {...output,success:true,output:JSON.stringify(image)};
         }catch{return {...output,success:false,error:"The generated image could not be verified and saved to the project."};}
       })] : []),
-    tool("project_validate","Run a project-specific validation command in the isolated workspace. Pass the executable and arguments separately. Use the actual framework build or a file and behavior check appropriate for the deliverable.",
+    tool("project_validate","Run a project-specific validation command in the isolated workspace. Pass the executable and arguments separately. Use the actual framework build or a file and behavior check appropriate for the deliverable. The command result is reported, but validation only succeeds when Orba's server-side deliverable check also passes on the actual project files: every local reference in the project's HTML and CSS must resolve to a file in the project, and every HTML page must be a complete document (doctype and html root element).",
       {argv:{type:"array",items:{type:"string"},description:"Executable and arguments, as an array of strings."}},async(args,context)=>{
         validatedDispatch = undefined;
+        validatedSnapshotDigest = undefined;
         const result = await command.execute(args,context);
-        if (result.success && typeof result.metadata?.dispatchId === "string") validatedDispatch=result.metadata.dispatchId;
-        return {...result,name:"project_validate"};
+        if (!result.success || typeof result.metadata?.dispatchId !== "string")
+          return {...result,name:"project_validate"};
+        const dispatchId = result.metadata.dispatchId;
+        try {
+          const dispatch = artifactsForRun(dbPath,scope);
+          if (!dispatch || dispatch.id !== dispatchId)
+            return {...result,name:"project_validate",success:false,
+              error:"Server-side validation could not be bound to the current project state."};
+          const {files} = await fetchProjectSnapshot({...scope,project:dispatch.project},dispatchId,signal,false,reviewPolicy.sshConfig);
+          const problems = [...validateProjectReferences(files),...validateProjectHtml(files)];
+          if (problems.length)
+            return {...result,name:"project_validate",success:false,
+              error:"Server-side deliverable validation failed:\n" + formatProjectProblems(problems)};
+          validatedDispatch = dispatchId;
+          validatedSnapshotDigest = snapshotDigest(files);
+          return {...result,name:"project_validate"};
+        } catch {
+          return {...result,name:"project_validate",success:false,
+            error:"Server-side validation could not inspect the current project snapshot."};
+        }
       }),
     ...(reviewPolicy.sshConfig && process.env.ORBA_PROJECT_VISUAL_REVIEW_ENABLED === "true" ? [tool("project_visual_review",
       "Inspect actual rendered desktop, tablet and mobile captures using IONOS vision. Apply actionable findings before building and reviewing again.",
@@ -117,15 +145,25 @@ export function managedProjectTools(command:ITool, identity:CallerIdentity, conv
           return {...output,success:false,error:"The isolated render or IONOS review could not be verified."};
         }
       })] : []),
-    tool("project_publish","Publish the current project after a successful validation command. For renderable projects produce a working index.html in the workspace or a built static output. Call this only after checking the actual files and correcting all failures.",
+    tool("project_publish","Publish the current project after server-side validation passes. Publication re-fetches the project files, refuses if they changed after validation, and refuses with an itemized list if any local HTML or CSS reference does not resolve to a project file. For renderable projects produce a working index.html in the workspace or a built static output. Call this only after checking the actual files and correcting all failures.",
       {},async(args,context)=>{
         const output={name:"project_publish",toolCallId:String(args._toolCallId??""),output:""};
         if(context.userId!==scope.owner||context.tenantId!==scope.tenant||context.agentRunId!==run)
           return {...output,success:false,error:"Project task authorization mismatch."};
+        const dispatch=artifactsForRun(dbPath,scope);
+        if(!dispatch || dispatch.id!==validatedDispatch || !validatedSnapshotDigest)
+          return {...output,success:false,error:"Run a successful validation before publishing."};
         try {
-          const dispatch=artifactsForRun(dbPath,scope);
-          if(!dispatch || dispatch.id!==validatedDispatch) return {...output,success:false,error:"Run a successful validation command before publishing."};
-          const artifact=await collectProjectSnapshot(dbPath,{...scope,project:dispatch.project},dispatch.id,signal,reviewPolicy.required,reviewPolicy.sshConfig);
+          const {files}=await fetchProjectSnapshot({...scope,project:dispatch.project},dispatch.id,signal,false,reviewPolicy.sshConfig);
+          if(snapshotDigest(files)!==validatedSnapshotDigest)
+            return {...output,success:false,error:"Project files changed after validation. Run project_validate again before publishing."};
+          const problems=[...validateProjectReferences(files),...validateProjectHtml(files)];
+          if(problems.length)
+            return {...output,success:false,error:"Server-side deliverable validation failed:\n" + formatProjectProblems(problems)};
+          if(reviewPolicy.required && ![...files.keys()].some(path=>/(^|\/)index\.html$/i.test(path)))
+            return {...output,success:false,error:"No validated HTML entry point"};
+          const artifact=publishProjectSnapshot(dbPath,{...scope,project:dispatch.project},dispatch.id,files,
+            reviewPolicy.required?validatedSnapshotDigest:undefined);
           return {...output,success:true,output:JSON.stringify({project:dispatch.project,artifact:artifact.id,sha256:artifact.sha256,reviewId:visualReview?.reviewId,buildId:dispatch.id})};
         }catch{return {...output,success:false,error:"Project publication could not be verified."};}
       })
