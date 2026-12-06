@@ -6,6 +6,7 @@ const fields = {
 export const designBriefPrompt = `Develop a concrete, original creative brief for the website before writing code.
 Return a JSON object with seven concise string fields: identity, typography, palette, composition, photography, components, responsive.
 Specify a brand position, a primary customer action, distinct font roles, color values, and a hero composition with a deliberate focal point.
+Choose fonts that actually render with the project offline. Use a workspace-hosted WOFF2 with appropriate licensing if available, or name deliberate local fallback families. Specify weights, line heights and responsive scale. Compose the headline, primary action and image together in the first viewport. Use an intentional dominant color and one action accent. Vary section composition instead of repeating equal cards.
 Direct campaign-quality photography for the business, with subject placement, lighting and desktop and mobile crops.
 Use the rhythm of editorial design: vary section density, image scale and alignment while retaining a coherent grid.
 Describe how mobile reflows the composition and keeps the primary action usable.

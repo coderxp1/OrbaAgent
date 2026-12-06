@@ -5,7 +5,7 @@ const authoringTools = new Set(["project_write_file", "project_run_command", "pr
 
 export class ProjectSkillWorkflow {
   private wroteSource = false;
-  private readSource = false;
+  private sourceReads = 0;
   private validated = false;
   private validationDispatch?: string;
   private currentPublished = false;
@@ -27,7 +27,7 @@ export class ProjectSkillWorkflow {
 
   allows(name: string) {
     if (!this.wroteSource) return name === "project_write_file" ||
-      (name === "project_read_file" && this.options.existingProject && !this.readSource);
+      (name === "project_read_file" && this.options.existingProject && this.sourceReads < 3);
     if (name === "project_publish") return this.validated && !this.currentPublished;
     if (name === "project_visual_review") return this.nextEvidenceTool === name;
     if (this.nextEvidenceTool || this.complete) return false;
@@ -54,7 +54,7 @@ export class ProjectSkillWorkflow {
     }
     if (!result.success) return;
 
-    if (name === "project_read_file") this.readSource = true;
+    if (name === "project_read_file") this.sourceReads++;
     if (name === "project_write_file") { this.wroteSource=true;this.needsCorrection=false; }
     if (name === "project_validate") {
       this.validated = true;

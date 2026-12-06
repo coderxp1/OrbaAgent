@@ -40,6 +40,17 @@ it("requires a real source change after adverse findings and republishes only af
   expect(flow.nextEvidenceTool).toBe("project_publish");
 });
 
+it("lets an edit inspect HTML, styles, and scripts before writing",()=>{
+  const flow = new ProjectSkillWorkflow({existingProject:true,reviewEnabled:true});
+  for (let index=0; index<3; index++) {
+    expect(flow.allows("project_read_file")).toBe(true);
+    flow.observe("project_read_file",{name:"project_read_file",toolCallId:"read",success:true,output:"source"});
+  }
+  expect(flow.allows("project_read_file")).toBe(false);
+  expect(flow.allows("project_write_file")).toBe(true);
+  expect(flow.allows("project_publish")).toBe(false);
+});
+
 it("exposes only the frontend capabilities actually available to the project",()=>{
   const brief = frontendCapabilityInstructions(["project_validate","project_generate_image"]);
   expect(brief).toContain("Static HTML, CSS and JavaScript [available]");
