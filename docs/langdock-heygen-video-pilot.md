@@ -113,6 +113,19 @@ Automatic progress and recovery require an authenticated read-only status source
 
 The synthetic reconciliation code uses the existing owner-scoped media journal and
 Chat result format. It persists the provider video ID, rejects mismatched receipts,
-and requires a verified retained MP4 before completion. Live Chat dispatch and
-provider status wiring remain disabled pending confirmation of the contract and
-explicit spending approval.
+and requires a verified retained MP4 before completion. Live Chat dispatch remains
+disabled pending confirmation of the contract and explicit spending approval.
+
+Provider status wiring now exists (branch `feat/langdock-video-status-wiring`):
+`GET /api/media/jobs` reconciles running/interrupted Langdock jobs through
+read-only status reads — the Video Studio agent is asked, via the same key-file
+authorized MCP client as the dispatch, to call only "Get video agent session"
+(for a session-only job) or "Get video" (once a video ID is recorded), under the
+existing recovery lease and the 30-second minimum poll interval. A completed
+video's MP4 is downloaded through a bounded public HTTPS fetch, verified
+(container, picture and audio streams, duration, SHA-256), stored as a tenant
+artifact and retained in the owner's Projects before the job completes. Provider
+failures surface with their provider code; ambiguous replies leave the job open.
+The readers never create, retry or upload, so no new spend is possible from the
+status path. Live use still requires the pilot key file on the staging host and
+the owner's explicit approval; nothing was deployed with this change.
