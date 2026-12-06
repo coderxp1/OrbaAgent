@@ -53,4 +53,45 @@ The existing staging web container reported the project worker and visual review
 
 The qualification branch extends the existing delegated planner with a server-owned dispatch hook and a task journal using the encrypted Hub store. Its focused test exercises proposal reuse and quarantine after ambiguous execution. Qualified-agent binding and evidence need to enter through `apps/web/src/app/api/chat/route.ts` and `apps/web/src/lib/mcp-hub/runtime.ts`. Coordinate those changes with the Dev's `feat/langdock-video-status-wiring` branch. The missing dependencies are a project-enabled isolated instance and an effective provider-side action allowlist for each candidate, including actions reachable through skills and subagents.
 
-No specialist workload was dispatched, no skill was imported, and the coordinated benchmark remains unrun. The audit did not modify the Dev's staging deployment.
+## Form & Fold IONOS baseline
+
+The private benchmark deployment uses the `orba-formfold-web` and
+`orba-formfold-preview` services and a dedicated KVM guest on the existing
+execution host. Its signing key, worker account, project database and upload
+storage are separate. Signed commands confirmed that a file in one project
+workspace was absent from another and that the sandbox could not see the signing
+key. The staging owner received a signed preview and a ZIP whose digest matched
+the publication record. Anonymous project delivery returned HTTP 401.
+
+The exact prompt ran through authenticated Chat under conversation
+`session_1796577450609`. Model Gateway reported IONOS upstream
+`openai/gpt-oss-120b`. The initial trace
+`trace_eb0de2d8-c491-44ea-8c34-cac5d9b0f43e` stopped after 12 iterations
+without publication. It wrote site files and imported Inter and Playfair Display.
+A continuation edited the existing project. Later validation initially failed
+because the model selected unavailable `validate` and `npx` executables.
+It switched to a supported static check and published build
+`1f7832ea-f74a-455d-a617-299924175730`, artifact
+`034fa499-d186-4b23-884c-b3b1d8951b44`.
+
+The initial browser pass confirmed both fonts, three navigation targets,
+and a working menu toggle. It measured 200 px of horizontal overflow on
+tablet and mobile. It found no shopping controls and no successfully decoded
+product images. The original photography and automated visual review
+capabilities were unavailable on this deployment.
+
+Browser findings were fed back through Chat. Orba edited the existing project,
+validated and published build `d6e2073e-6093-464e-b833-3eb97b131780`,
+artifact `8407587d-d526-4db3-9c71-17c889173595`. The first version was retained.
+The repaired preview returned HTTP 200 at 1440, 768 and 390 px. All views
+loaded both fonts, reported zero horizontal overflow, and displayed a bag
+count of one after clicking Add to Bag. Tablet and mobile menus opened.
+The hero still returned HTTP 404 and the three product images failed to decode.
+The browser had no page-level JavaScript exceptions. Premium visual quality
+and original photography failed acceptance.
+The initial benchmark did not self-complete, and the visual repair was
+operator-triggered. These results establish a live IONOS baseline only.
+
+No specialist workload was dispatched, no Langdock skill was imported, and the
+individual and coordinated Langdock benchmarks remain unrun. The work did not
+modify the Dev's staging deployment.
