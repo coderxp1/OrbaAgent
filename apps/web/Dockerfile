@@ -14,6 +14,18 @@ RUN pnpm --filter @orbaagent/orchestrator build
 RUN pnpm --filter @orbaagent/web build
 
 FROM base AS runner
+# Build provenance: the deployed image self-identifies its exact source
+# commit. Pass at build time, e.g.
+#   docker build --build-arg ORBA_SOURCE_REVISION=$(git rev-parse HEAD) \
+#                --build-arg ORBA_BUILD_CREATED=$(date -u +%Y-%m-%dT%H:%M:%SZ) …
+# and read back from a running deployment with
+#   docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' <container>
+ARG ORBA_SOURCE_REVISION=unknown
+ARG ORBA_BUILD_CREATED=unknown
+LABEL org.opencontainers.image.revision=$ORBA_SOURCE_REVISION \
+      org.opencontainers.image.created=$ORBA_BUILD_CREATED \
+      org.opencontainers.image.source="https://github.com/coderxp1/OrbaAgent" \
+      org.opencontainers.image.title="Orba web"
 RUN apk add --no-cache ffmpeg poppler-utils
 WORKDIR /app
 ENV NODE_ENV=production
