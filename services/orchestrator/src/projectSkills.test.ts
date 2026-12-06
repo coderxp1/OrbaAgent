@@ -17,8 +17,14 @@ it("keeps the original project domain after a short clarification and marks unav
 
 it("selects motion when requested and never grants a capability", () => {
   expect(new Set(projectSkillRegistry.map(skill=>skill.id)).size).toBe(13);
+  // project_import_font belongs in this fixture: unlike the conditional
+  // image/review tools it is unconditionally part of the managed-project
+  // toolset (managedProjectTools), so an authorized list that models the
+  // full toolset includes it and the typography skill reports nothing
+  // missing. The first test covers honest "missing" reporting for a
+  // capability that is genuinely not authorized.
   const selected = selectProjectSkills([{role:"user",content:"Build a website with animated transitions."}],
-    [...tools,"project_generate_image","project_visual_review"]);
+    [...tools,"project_generate_image","project_visual_review","project_import_font"]);
   expect(selected.every(item => item.missing.length === 0)).toBe(true);
   expect(selected.map(item => item.skill.id)).toContain("motion-design");
 });
