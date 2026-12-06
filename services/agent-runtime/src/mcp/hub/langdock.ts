@@ -24,6 +24,100 @@ const usageNamespace = "langdock-specialist-usage";
 const auditNamespace = "langdock-specialist-audit";
 const submissionNamespace = "langdock-specialist-submission";
 
+export interface LangdockDispatchAudit {
+  tenantId: string;
+  userId: string;
+  runId: string;
+  traceId: string;
+  started: number;
+  specialist: string;
+  provider: string;
+  reservedEuroCents: number;
+  agentId?: string;
+  transport?: string;
+}
+
+/**
+ * The single spending-control ledger for every Langdock specialist transport
+ * (MCP ask_agent in this module and the agent-API execution path in
+ * langdock-execution.ts). The reservation is one atomic store transaction:
+ * the durable submission marker for (tenant, user, agent, traceId) is written
+ * before any network call, the daily attempt counter and the monthly budget
+ * reservation are consumed in the same transaction, and a repeated traceId is
+ * refused with LANGDOCK_SPECIALIST_ALREADY_DISPATCHED. A dispatch whose
+ * outcome cannot be verified is settled as "unverified" and is never
+ * resubmitted automatically. Both transports share the same store namespaces
+ * and key shapes, so one budget and one never-resubmit ledger cover all
+ * specialist spending regardless of which transport carried the call.
+ */
+export function reserveLangdockDispatch(
+  store: Pick<HubStore, "get" | "put" | "transaction">,
+  input: {
+    owner: { tenantId: string; userId: string };
+    agentId: string;
+    traceId: string;
+    specialist: string;
+    transport?: string;
+    dailyTaskLimit: number;
+    monthlyBudgetEuroCents: number;
+    reservationEuroCents: number;
+  },
+): LangdockDispatchAudit {
+  const runId = randomUUID();
+  const started = Date.now();
+  const utc = new Date(started).toISOString();
+  const dayKey = JSON.stringify([input.owner.tenantId, utc.slice(0, 10)]);
+  const monthKey = JSON.stringify([input.owner.tenantId, utc.slice(0, 7)]);
+  const submissionKey = JSON.stringify([input.owner.tenantId, input.owner.userId, input.agentId, input.traceId]);
+  const audit: LangdockDispatchAudit = {
+    ...input.owner,
+    runId,
+    traceId: input.traceId,
+    started,
+    specialist: input.specialist,
+    provider: "langdock",
+    reservedEuroCents: input.reservationEuroCents,
+    ...(input.transport ? { agentId: input.agentId, transport: input.transport } : {}),
+  };
+  store.transaction(() => {
+    if (store.get<string>(submissionNamespace, submissionKey))
+      throw new HubError("LANGDOCK_SPECIALIST_ALREADY_DISPATCHED");
+    const attempts = store.get<number>(usageNamespace, dayKey) ?? 0;
+    const reserved = store.get<number>(usageNamespace, monthKey) ?? 0;
+    if (attempts >= input.dailyTaskLimit || input.reservationEuroCents > input.monthlyBudgetEuroCents - reserved)
+      throw new HubError("LANGDOCK_SPECIALIST_BUDGET_LIMIT");
+    store.put(usageNamespace, dayKey, attempts + 1);
+    store.put(usageNamespace, monthKey, reserved + input.reservationEuroCents);
+    store.put(auditNamespace, runId, { ...audit, status: "dispatched" });
+    store.put(submissionNamespace, submissionKey, runId);
+  });
+  return audit;
+}
+
+export function settleLangdockDispatch(
+  store: Pick<HubStore, "get" | "put" | "transaction">,
+  audit: LangdockDispatchAudit,
+  outcome: { status: "completed" } | { status: "unverified"; code: string },
+): void {
+  store.put(auditNamespace, audit.runId, outcome.status === "completed"
+    ? { ...audit, finished: Date.now(), status: "completed" }
+    : { ...audit, finished: Date.now(), status: "unverified", code: outcome.code });
+}
+
+export function langdockSpecialistUsage(
+  store: Pick<HubStore, "get" | "put" | "transaction">,
+  owner: { tenantId: string },
+  limits: { dailyTaskLimit: number; monthlyBudgetEuroCents: number },
+) {
+  const utc = new Date().toISOString();
+  return {
+    dailyAttempts: store.get<number>(usageNamespace, JSON.stringify([owner.tenantId, utc.slice(0, 10)])) ?? 0,
+    monthlyReservedEuroCents: store.get<number>(usageNamespace, JSON.stringify([owner.tenantId, utc.slice(0, 7)])) ?? 0,
+    dailyTaskLimit: limits.dailyTaskLimit,
+    monthlyBudgetEuroCents: limits.monthlyBudgetEuroCents,
+  };
+}
+
 export function createLangdockSpecialist(
   config: LangdockSpecialistConfig,
   store: Pick<HubStore, "get" | "put" | "transaction">,
@@ -104,13 +198,7 @@ export function createLangdockSpecialist(
     descriptor: { ...CREATIVE_DIRECTOR, provider: "langdock" as const },
     usage(principal: HubPrincipal) {
       authorize(principal);
-      const utc = new Date().toISOString();
-      return {
-        dailyAttempts: store.get<number>(usageNamespace, JSON.stringify([owner.tenantId, utc.slice(0, 10)])) ?? 0,
-        monthlyReservedEuroCents: store.get<number>(usageNamespace, JSON.stringify([owner.tenantId, utc.slice(0, 7)])) ?? 0,
-        dailyTaskLimit,
-        monthlyBudgetEuroCents,
-      };
+      return langdockSpecialistUsage(store, owner, { dailyTaskLimit, monthlyBudgetEuroCents });
     },
     async discover(principal: HubPrincipal) {
       authorize(principal);
@@ -126,29 +214,12 @@ export function createLangdockSpecialist(
         throw new HubError("INVALID_SPECIALIST_REQUEST");
       if (busy) throw new HubError("LANGDOCK_SPECIALIST_BUSY");
       busy = true;
-      const runId = randomUUID();
-      const submissionKey = JSON.stringify([owner.tenantId,owner.userId,agentId,input.traceId]);
-      const started = Date.now();
-      const utc = new Date(started).toISOString();
-      const dayKey = JSON.stringify([owner.tenantId, utc.slice(0, 10)]);
-      const monthKey = JSON.stringify([owner.tenantId, utc.slice(0, 7)]);
-      const audit = {
-        ...owner, runId, traceId: input.traceId, started, specialist: CREATIVE_DIRECTOR.id,
-        provider: "langdock", reservedEuroCents: reservationEuroCents,
-      };
       try {
-        store.transaction(() => {
-          if (store.get<string>(submissionNamespace, submissionKey))
-            throw new HubError("LANGDOCK_SPECIALIST_ALREADY_DISPATCHED");
-          const attempts = store.get<number>(usageNamespace, dayKey) ?? 0;
-          const reserved = store.get<number>(usageNamespace, monthKey) ?? 0;
-          if (attempts >= dailyTaskLimit || reservationEuroCents > monthlyBudgetEuroCents - reserved)
-            throw new HubError("LANGDOCK_SPECIALIST_BUDGET_LIMIT");
-          store.put(usageNamespace, dayKey, attempts + 1);
-          store.put(usageNamespace, monthKey, reserved + reservationEuroCents);
-          store.put(auditNamespace, runId, { ...audit, status: "dispatched" });
-          store.put(submissionNamespace, submissionKey, runId);
+        const audit = reserveLangdockDispatch(store, {
+          owner, agentId, traceId: input.traceId, specialist: CREATIVE_DIRECTOR.id,
+          dailyTaskLimit, monthlyBudgetEuroCents, reservationEuroCents,
         });
+        const runId = audit.runId;
         try {
           const client = newClient();
           try {
@@ -161,14 +232,14 @@ export function createLangdockSpecialist(
               .map(block => block.text as string).join("\n");
             if (!text.trim() || Buffer.byteLength(text) > 48_000)
               throw new HubError("LANGDOCK_SPECIALIST_INVALID_RESULT");
-            store.put(auditNamespace, runId, { ...audit, finished: Date.now(), status: "completed" });
+            settleLangdockDispatch(store, audit, { status: "completed" });
             return { runId, text };
           } finally {
             await client.disconnect();
           }
         } catch (error) {
           const code = error instanceof HubError ? error.code : "LANGDOCK_SPECIALIST_UNAVAILABLE";
-          store.put(auditNamespace, runId, { ...audit, finished: Date.now(), status: "unverified", code });
+          settleLangdockDispatch(store, audit, { status: "unverified", code });
           throw new HubError(code);
         }
       } finally {
