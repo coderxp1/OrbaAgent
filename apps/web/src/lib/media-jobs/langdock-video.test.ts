@@ -21,18 +21,27 @@ it("recovers an owned fixture by its stored ID without submitting a render", asy
     const pending = vi.fn(async (jobId:string) => ({jobId,state:"running" as const}));
     expect(await reconcileLangdockVideo(store,owner,job.jobId,pending)).toMatchObject({status:"running"});
     expect(pending).not.toHaveBeenCalled();
-    expect(store.recordLangdockVideoReceipt(other,job.jobId,"fixture-job")).toBe(false);
-    expect(store.recordLangdockVideoReceipt(owner,job.jobId,"fixture-job")).toBe(true);
-    expect(store.recordLangdockVideoReceipt(owner,job.jobId,"wrong")).toBe(false);
-    expect(await reconcileLangdockVideo(store,owner,job.jobId,pending)).toMatchObject({status:"running"});
-    expect(pending).toHaveBeenCalledExactlyOnceWith("fixture-job");
+    expect(store.recordLangdockVideoSession(other,job.jobId,"fixture-session")).toBe(false);
+    expect(store.recordLangdockVideoSession(owner,job.jobId,"fixture-session")).toBe(true);
+    expect(store.recordLangdockVideoSession(owner,job.jobId,"wrong")).toBe(false);
     store.close();
     store = MediaJobStore.open(file,{serverInstance:"second"});
+
+    const readSession = vi.fn(async (sessionId:string) => ({
+      sessionId, state:"video_assigned" as const, videoId:"fixture-job",
+    }));
+    expect(await reconcileLangdockVideo(store,owner,job.jobId,pending,readSession)).toMatchObject({
+      providerSessionId:"fixture-session", workerJobId:"fixture-job",
+    });
+    expect(readSession).toHaveBeenCalledExactlyOnceWith("fixture-session");
+    expect(store.recordLangdockVideoReceipt(other,job.jobId,"fixture-job")).toBe(false);
+    expect(store.recordLangdockVideoReceipt(owner,job.jobId,"wrong")).toBe(false);
+    expect(pending).not.toHaveBeenCalled();
 
     expect(await reconcileLangdockVideo(store,other,job.jobId,pending)).toBeUndefined();
     now += 29_999;
     await reconcileLangdockVideo(store,owner,job.jobId,pending);
-    expect(pending).toHaveBeenCalledTimes(1);
+    expect(pending).not.toHaveBeenCalled();
     now += 1;
     await expect(reconcileLangdockVideo(store,owner,job.jobId,async () => ({
       jobId:"wrong",state:"failed",

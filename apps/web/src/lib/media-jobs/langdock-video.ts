@@ -18,21 +18,45 @@ type VerifiedStatus =
   | { jobId:string; state:"queued" | "running" | "failed" }
   | { jobId:string; state:"completed"; delivery:CompleteMediaJobInput };
 
+type VerifiedSession = {
+  sessionId: string;
+  state: "pending" | "failed" | "waiting_for_input";
+} | { sessionId: string; state: "video_assigned"; videoId: string };
+
 export async function reconcileLangdockVideo(
   store:MediaJobStore,
   owner:MediaJobScope,
   jobId:string,
   readOnlyStatus:(providerJobId:string) => Promise<VerifiedStatus>,
+  readOnlySession?: (sessionId: string) => Promise<VerifiedSession>,
 ) {
   const [job] = store.findForOwner(owner,{jobId});
   if (!job || job.provider!==LANGDOCK_VIDEO_PROVIDER) return undefined;
-  if (!job.workerJobId || !idPattern.test(job.workerJobId) ||
-      !["running","interrupted"].includes(job.status)) return job;
+  if (!["running","interrupted"].includes(job.status)) return job;
+  const videoId = job.workerJobId;
+  const sessionId = job.providerSessionId;
+  if (videoId ? !idPattern.test(videoId) : !readOnlySession || !sessionId || !idPattern.test(sessionId))
+    return job;
   if (!store.claimRecovery(job.jobId,recoveryLeaseMs,heyGenStatusIntervalMs)) return job;
 
   try {
-    const status = await readOnlyStatus(job.workerJobId);
-    if (status.jobId!==job.workerJobId) throw new Error("Langdock video status ID mismatch");
+    if (!videoId && sessionId && readOnlySession) {
+      const session = await readOnlySession(sessionId);
+      if (session.sessionId !== sessionId) throw new Error("HeyGen session ID mismatch");
+      if (session.state === "failed" || session.state === "waiting_for_input")
+        return store.fail(job.jobId, {
+          code: "PROVIDER_VIDEO_SESSION_STOPPED",
+          message: session.state === "failed"
+            ? "HeyGen reported a failed video session."
+            : "HeyGen paused for input. The one-shot pilot cannot submit another turn.",
+        });
+      if (session.state === "video_assigned" && !store.recordLangdockVideoReceipt(owner, job.jobId, session.videoId))
+        throw new Error("HeyGen session returned an invalid or conflicting video ID");
+      return store.get(job.jobId) ?? job;
+    }
+    if (!videoId) return job;
+    const status = await readOnlyStatus(videoId);
+    if (status.jobId!==videoId) throw new Error("Langdock video status ID mismatch");
     if (status.state==="failed")
       return store.fail(job.jobId,{code:"PROVIDER_VIDEO_FAILED",message:"The video provider reported a failed render."});
     if (status.state!=="completed") return store.get(job.jobId) ?? job;
@@ -44,7 +68,7 @@ export async function reconcileLangdockVideo(
         !delivery.artifact.bytes || delivery.artifact.bytes<1)
       throw new Error("Langdock video has no verified owner artifact");
     return store.complete(job.jobId,{
-      ...delivery, provider:LANGDOCK_VIDEO_PROVIDER, workerJobId:job.workerJobId,
+      ...delivery, provider:LANGDOCK_VIDEO_PROVIDER, workerJobId:videoId,
       result:{
         toolCallId:job.toolCallId, name:job.toolName, success:true,
         output:JSON.stringify({artifactUrl:delivery.artifact.url,mediaType:"video/mp4"}),

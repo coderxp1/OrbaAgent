@@ -68,6 +68,7 @@ export interface MediaJob extends MediaJobScope {
   recoveryState: MediaJobRecoveryState;
   serverInstance: string;
   workerJobId: string | null;
+  providerSessionId: string | null;
   rawArtifact: MediaJobArtifact | null;
   artifact: MediaJobArtifact | null;
   verified: boolean;
@@ -178,6 +179,7 @@ CREATE TABLE IF NOT EXISTS media_jobs (
   recovery_state TEXT NOT NULL DEFAULT 'client_connected',
   server_instance TEXT NOT NULL,
   worker_job_id TEXT,
+  provider_session_id TEXT,
   raw_artifact_url TEXT,
   raw_sha256 TEXT,
   raw_bytes INTEGER,
@@ -263,6 +265,9 @@ export class MediaJobStore {
     if (!columns.has("last_recovery_attempt_at")) {
       db.exec("ALTER TABLE media_jobs ADD COLUMN last_recovery_attempt_at INTEGER");
     }
+    if (!columns.has("provider_session_id")) {
+      db.exec("ALTER TABLE media_jobs ADD COLUMN provider_session_id TEXT");
+    }
     db.prepare(
       `UPDATE media_jobs SET provider=? WHERE provider IS NULL AND tool_name IN ('media_image_generate','media_video_generate')`,
     ).run(MEDIA_PROVIDER);
@@ -278,7 +283,8 @@ export class MediaJobStore {
     const res = this.db
       .prepare(
         `UPDATE media_jobs SET recovery_claimed_at=?, recovery_claimed_by=?, last_recovery_attempt_at=?
-         WHERE job_id=? AND (status IN ('delivered','interrupted') OR (status='running' AND provider=? AND worker_job_id IS NOT NULL))
+         WHERE job_id=? AND (status IN ('delivered','interrupted') OR
+           (status='running' AND provider=? AND (worker_job_id IS NOT NULL OR provider_session_id IS NOT NULL)))
            AND (recovery_claimed_at IS NULL OR recovery_claimed_at <= ?)
            AND (?=0 OR last_recovery_attempt_at IS NULL OR last_recovery_attempt_at <= ?)`,
       )
@@ -383,6 +389,16 @@ export class MediaJobStore {
   }
 
   /** Bind a provider receipt to the exact owned submission, including after restart. */
+  recordLangdockVideoSession(scope: MediaJobScope, jobId: string, sessionId: string): boolean {
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(sessionId)) return false;
+    return Boolean(this.db.prepare(
+      `UPDATE media_jobs SET provider_session_id=?, updated_at=?
+       WHERE tenant_id=? AND user_id=? AND job_id=? AND provider=? AND kind='video'
+         AND status IN ('running','interrupted')
+         AND (provider_session_id IS NULL OR provider_session_id=?)`,
+    ).run(sessionId, Date.now(), scope.tenantId, scope.userId, jobId, LANGDOCK_VIDEO_PROVIDER, sessionId).changes);
+  }
+
   recordLangdockVideoReceipt(scope: MediaJobScope, jobId: string, providerJobId: string): boolean {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(providerJobId)) return false;
     return Boolean(this.db.prepare(
@@ -565,6 +581,7 @@ function toJob(row: Row): MediaJob {
     recoveryState: String(row.recovery_state) as MediaJobRecoveryState,
     serverInstance: String(row.server_instance),
     workerJobId: str("worker_job_id"),
+    providerSessionId: str("provider_session_id"),
     rawArtifact: artifact("raw"),
     artifact: artifact("artifact"),
     verified: Number(row.verified) === 1,
