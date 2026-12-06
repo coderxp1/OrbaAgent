@@ -239,4 +239,90 @@ describe("MediaJobStore", () => {
     expect(upgraded.create({ ...base, toolCallId: "call_new" }).provider).toBe(MEDIA_PROVIDER);
     upgraded.close();
   });
+
+  it("records provider progress monotonically, clamped to 0-100, only while open", () => {
+    const store = MediaJobStore.open(join(dir, "jobs.sqlite"), { serverInstance: "web-1" });
+    const job = store.create({ ...base, toolCallId: "call_progress" });
+    expect(job.progress).toBeNull();
+    expect(store.recordProgress(job.jobId, 42.4)).toBe(true);
+    expect(store.get(job.jobId)?.progress).toBe(42);
+    // Out-of-order reads never move progress backwards.
+    expect(store.recordProgress(job.jobId, 10)).toBe(false);
+    expect(store.get(job.jobId)?.progress).toBe(42);
+    expect(store.recordProgress(job.jobId, 250)).toBe(true);
+    expect(store.get(job.jobId)?.progress).toBe(100);
+    expect(store.recordProgress(job.jobId, Number.NaN)).toBe(false);
+    // Terminal jobs no longer accept progress.
+    store.fail(job.jobId, { code: "X", message: "failed" });
+    expect(store.recordProgress(job.jobId, 55)).toBe(false);
+    store.close();
+  });
+
+  it("adds the progress column to journals written before it existed", () => {
+    const file = join(dir, "legacy-progress.sqlite");
+    const legacy = MediaJobStore.open(file, { serverInstance: "web_old" });
+    const job = legacy.create({ ...base, toolCallId: "call_legacy_progress" });
+    legacy.close();
+    const raw = new DatabaseSync(file);
+    raw.exec("ALTER TABLE media_jobs DROP COLUMN progress");
+    raw.close();
+    const upgraded = MediaJobStore.open(file, { serverInstance: "web_new" });
+    expect(upgraded.get(job.jobId)?.progress).toBeNull();
+    expect(upgraded.recordProgress(job.jobId, 30)).toBe(true);
+    expect(upgraded.get(job.jobId)?.progress).toBe(30);
+    upgraded.close();
+  });
+
+  it("scans open jobs by provider across tenants and reads conversation history owner-scoped", () => {
+    const store = MediaJobStore.open(join(dir, "jobs.sqlite"), { serverInstance: "web-1" });
+    const langdock = { provider: "langdock-heygen" };
+    const mine = store.create({
+      ...base, toolCallId: "call_mine", conversationId: "conv-1", ...langdock,
+    });
+    const otherTenant = store.create({
+      tenantId: "tenant-b", userId: "bob", traceId: "trace_2", toolCallId: "call_bob",
+      toolName: "media_video_generate", conversationId: "conv-1",
+      arguments: { prompt: "bob video" }, ...langdock,
+    });
+    const gpu = store.create({ ...base, toolCallId: "call_gpu", conversationId: "conv-1" });
+    const done = store.create({
+      ...base, toolCallId: "call_done", conversationId: "conv-1", ...langdock,
+    });
+    store.complete(done.jobId, {
+      artifact: { url: "/api/artifacts/tenant-a/langdock-video/v.mp4" },
+      verified: true, retained: true,
+    });
+
+    const open = store.listOpenByProvider("langdock-heygen");
+    expect(open.map((j) => j.jobId).sort()).toEqual([mine.jobId, otherTenant.jobId].sort());
+    // Each scanned job carries its own scope for reconciliation.
+    expect(open.find((j) => j.jobId === otherTenant.jobId)).toMatchObject({
+      tenantId: "tenant-b", userId: "bob",
+    });
+
+    // Conversation history spans providers; provider filtering is the caller's job.
+    const history = store.findForConversation(scope, "conv-1");
+    expect(history.map((j) => j.jobId)).toEqual([mine.jobId, gpu.jobId, done.jobId]);
+    // Another user in the same tenant sees nothing of this conversation.
+    expect(store.findForConversation({ tenantId: "tenant-a", userId: "mallory" }, "conv-1"))
+      .toEqual([]);
+    store.close();
+  });
+
+  it("counts provider submissions per tenant since a timestamp", () => {
+    const store = MediaJobStore.open(join(dir, "jobs.sqlite"), { serverInstance: "web-1" });
+    const before = Date.now();
+    store.create({ ...base, toolCallId: "call_c1", provider: "langdock-heygen" });
+    store.create({ ...base, toolCallId: "call_c2", provider: "langdock-heygen" });
+    store.create({
+      tenantId: "tenant-b", userId: "bob", traceId: "trace_2", toolCallId: "call_c3",
+      toolName: "media_video_generate", arguments: { prompt: "x" }, provider: "langdock-heygen",
+    });
+    store.create({ ...base, toolCallId: "call_c4" });
+    expect(store.countProviderJobsSince("tenant-a", "langdock-heygen", before)).toBe(2);
+    expect(store.countProviderJobsSince("tenant-b", "langdock-heygen", before)).toBe(1);
+    expect(store.countProviderJobsSince("tenant-a", "langdock-heygen", Date.now() + 60_000))
+      .toBe(0);
+    store.close();
+  });
 });

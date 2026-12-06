@@ -69,6 +69,8 @@ export interface MediaJob extends MediaJobScope {
   serverInstance: string;
   workerJobId: string | null;
   providerSessionId: string | null;
+  /** Provider-reported render progress (0-100), when the provider reports it. */
+  progress: number | null;
   rawArtifact: MediaJobArtifact | null;
   artifact: MediaJobArtifact | null;
   verified: boolean;
@@ -180,6 +182,7 @@ CREATE TABLE IF NOT EXISTS media_jobs (
   server_instance TEXT NOT NULL,
   worker_job_id TEXT,
   provider_session_id TEXT,
+  progress INTEGER,
   raw_artifact_url TEXT,
   raw_sha256 TEXT,
   raw_bytes INTEGER,
@@ -267,6 +270,9 @@ export class MediaJobStore {
     }
     if (!columns.has("provider_session_id")) {
       db.exec("ALTER TABLE media_jobs ADD COLUMN provider_session_id TEXT");
+    }
+    if (!columns.has("progress")) {
+      db.exec("ALTER TABLE media_jobs ADD COLUMN progress INTEGER");
     }
     db.prepare(
       `UPDATE media_jobs SET provider=? WHERE provider IS NULL AND tool_name IN ('media_image_generate','media_video_generate')`,
@@ -407,6 +413,56 @@ export class MediaJobStore {
           AND status IN ('running','interrupted')
           AND (worker_job_id IS NULL OR worker_job_id=?)`,
     ).run(providerJobId, Date.now(), scope.tenantId, scope.userId, jobId, LANGDOCK_VIDEO_PROVIDER, providerJobId).changes);
+  }
+
+  /**
+   * Record provider-reported render progress (0-100) for an open job.
+   * Progress is monotonic: a stale or out-of-order read never moves it
+   * backwards. Returns true when the stored value changed.
+   */
+  recordProgress(jobId: string, progress: number): boolean {
+    if (!Number.isFinite(progress)) return false;
+    const value = Math.max(0, Math.min(100, Math.round(progress)));
+    return Boolean(this.db.prepare(
+      `UPDATE media_jobs SET progress=?, updated_at=?
+       WHERE job_id=? AND status IN ('running','interrupted')
+         AND (progress IS NULL OR progress<?)`,
+    ).run(value, Date.now(), jobId, value).changes);
+  }
+
+  /**
+   * Every open job for one provider, across tenants (background
+   * reconciliation scan). Each returned job carries its own tenant/user
+   * scope; callers must reconcile it under that scope, never a caller's.
+   */
+  listOpenByProvider(provider: string): MediaJob[] {
+    const rows = this.db
+      .prepare(
+        "SELECT * FROM media_jobs WHERE provider=? AND status IN ('running','interrupted') ORDER BY created_at ASC, rowid ASC",
+      )
+      .all(provider);
+    return (rows as Row[]).map(toJob);
+  }
+
+  /** All jobs a principal owns inside one conversation, oldest first. */
+  findForConversation(scope: MediaJobScope, conversationId: string): MediaJob[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM media_jobs WHERE tenant_id=? AND user_id=? AND conversation_id=?
+         ORDER BY created_at ASC, rowid ASC`,
+      )
+      .all(scope.tenantId, scope.userId, conversationId);
+    return (rows as Row[]).map(toJob);
+  }
+
+  /** Submissions for one provider inside a tenant since a timestamp (limit accounting). */
+  countProviderJobsSince(tenantId: string, provider: string, sinceMs: number): number {
+    const row = this.db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM media_jobs WHERE tenant_id=? AND provider=? AND created_at>=?",
+      )
+      .get(tenantId, provider, sinceMs) as { n: number } | undefined;
+    return row ? Number(row.n) : 0;
   }
 
   markClientDisconnected(traceId: string) {
@@ -582,6 +638,7 @@ function toJob(row: Row): MediaJob {
     serverInstance: String(row.server_instance),
     workerJobId: str("worker_job_id"),
     providerSessionId: str("provider_session_id"),
+    progress: num("progress"),
     rawArtifact: artifact("raw"),
     artifact: artifact("artifact"),
     verified: Number(row.verified) === 1,
