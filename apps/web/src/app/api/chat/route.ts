@@ -26,6 +26,15 @@ import type { ChatCompletionRequest, NormalizedEvent } from "@orbaagent/shared";
 
 export const maxDuration = 600;
 
+const chatStreamHeaders = {
+  "Content-Type": "text/event-stream",
+  "Cache-Control": "no-cache",
+  Connection: "keep-alive",
+  // Keep proxies from buffering or compressing streamed Chat responses.
+  "X-Accel-Buffering": "no",
+  "Content-Encoding": "identity",
+};
+
 export async function POST(request: Request) {
   try {
     const body = (await request.json()) as ChatCompletionRequest & { pluginIds?: unknown; approvalMode?: unknown };
@@ -87,13 +96,22 @@ export async function POST(request: Request) {
       if (process.env.ORBA_LANGDOCK_VIDEO_PILOT === "discovery" && identity.authenticated &&
           verifiedTenantId === process.env.ORBA_PRIVATE_WORKSPACE_TENANT &&
           verifiedUserId === process.env.ORBA_PRIVATE_WORKSPACE_USER) {
+        let detail: string;
         try {
           const { checkLangdockVideoPilot } = await import("@/lib/media-jobs/langdock-video-preflight");
           await checkLangdockVideoPilot();
-          return Response.json({ error: "Video pilot preflight passed. Elite is reachable. Rendering is paused pending verified HeyGen billing and approval." }, { status:409 });
+          detail = "Langdock discovery passed. Rendering is paused until the HeyGen connection and spending limit are verified.";
         } catch {
-          return Response.json({ error: "Video pilot preflight could not verify Elite. No render was submitted." }, { status:503 });
+          detail = "Orba could not verify the Langdock specialist. No render was submitted.";
         }
+        const event: NormalizedEvent = {
+          type: "text_delta",
+          traceId,
+          textDelta: "Video provider setup incomplete.\n\n" + detail,
+        };
+        return new Response(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`, {
+          headers: chatStreamHeaders,
+        });
       }
       return Response.json({
         error: "No video provider is enabled for this chat. Open Orba Connectors to manage video provider access.",
@@ -496,15 +514,7 @@ export async function POST(request: Request) {
     });
 
     return new Response(stream, {
-      headers: {
-        "Content-Type": "text/event-stream",
-        "Cache-Control": "no-cache",
-        Connection: "keep-alive",
-        // Disable proxy buffering for SSE (Nginx/Traefik)
-        "X-Accel-Buffering": "no",
-        // Prevent Next/edge runtimes from attempting compression on streamed body
-        "Content-Encoding": "identity",
-      },
+      headers: chatStreamHeaders,
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
