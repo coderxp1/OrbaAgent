@@ -1,0 +1,126 @@
+/**
+ * Server-side validation of a managed project's deliverable snapshot.
+ *
+ * The canonical asset contract (docs/managed-project-assets.md): every local
+ * reference in HTML and CSS is written relative to the file that contains it,
+ * so it resolves identically in the published preview (served under the
+ * signed /api/project-preview/<project>/<version>/<token>/ prefix) and in
+ * the visual-review renderer (workspace served at the server root). A
+ * root-absolute reference can never resolve inside the preview prefix, and a
+ * bare filename only resolves from a referencing file at the project root;
+ * both are refused here, at publication time, by the server — the model
+ * cannot bypass this check.
+ */
+
+export interface ProjectProblem {
+  file: string;
+  reference?: string;
+  detail: string;
+}
+
+const scheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+
+function referencePath(raw: string): string | undefined {
+  const value = raw.trim();
+  if (!value || value.startsWith("#") || value.startsWith("//") || scheme.test(value)) return undefined;
+  const path = value.split(/[?#]/, 1)[0]!;
+  if (!path) return undefined;
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
+/** Resolve a document-relative reference against the referencing file's directory. */
+function resolveReference(fromFile: string, reference: string): string | undefined {
+  const segments = fromFile.split("/").slice(0, -1);
+  for (const segment of reference.split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") {
+      if (!segments.length) return undefined;
+      segments.pop();
+    } else segments.push(segment);
+  }
+  return segments.join("/");
+}
+
+const tagPattern = /<(img|script|link|source)\b[^>]*>/gi;
+const attributePattern = /(?<![-\w])(src|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i;
+
+/** Local references carried by img/script/link/source tags. Attribute values containing ">" are out of scope for this scanner. */
+export function extractHtmlReferences(html: string): string[] {
+  const references: string[] = [];
+  for (const tag of html.matchAll(tagPattern)) {
+    const attribute = attributePattern.exec(tag[0]);
+    const value = attribute?.[2] ?? attribute?.[3] ?? attribute?.[4];
+    if (typeof value === "string") references.push(value.replaceAll("&amp;", "&"));
+  }
+  return references;
+}
+
+/** Local references carried by CSS url() tokens, relative to the stylesheet itself. */
+export function extractCssReferences(css: string): string[] {
+  const references: string[] = [];
+  for (const match of css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\)/gi)) {
+    const value = (match[1] ?? match[2] ?? match[3] ?? "").trim();
+    if (value) references.push(value);
+  }
+  return references;
+}
+
+/**
+ * Every local reference in the snapshot's HTML and CSS must resolve to a file
+ * in the snapshot. External (scheme or protocol-relative), fragment-only and
+ * data references are exempt.
+ */
+export function validateProjectReferences(files: ReadonlyMap<string, Uint8Array>): ProjectProblem[] {
+  const problems: ProjectProblem[] = [];
+  const decoder = new TextDecoder();
+  for (const [name, data] of files) {
+    const lower = name.toLowerCase();
+    const isHtml = lower.endsWith(".html") || lower.endsWith(".htm");
+    const isCss = lower.endsWith(".css");
+    if (!isHtml && !isCss) continue;
+    const references = isHtml ? extractHtmlReferences(decoder.decode(data)) : extractCssReferences(decoder.decode(data));
+    for (const raw of references) {
+      const target = referencePath(raw);
+      if (target === undefined) continue;
+      if (target.startsWith("/")) {
+        problems.push({ file: name, reference: raw,
+          detail: "Root-absolute references resolve outside the published preview; use a path relative to this file." });
+        continue;
+      }
+      const resolved = resolveReference(name, target);
+      if (resolved === undefined) {
+        problems.push({ file: name, reference: raw, detail: "Reference escapes the project root." });
+      } else if (!files.has(resolved)) {
+        problems.push({ file: name, reference: raw,
+          detail: `Does not resolve to a file in the project (resolved to "${resolved}").` });
+      }
+    }
+  }
+  return problems;
+}
+
+/** Basic document sanity for the managed website path: every HTML page must be a complete document. */
+export function validateProjectHtml(files: ReadonlyMap<string, Uint8Array>): ProjectProblem[] {
+  const problems: ProjectProblem[] = [];
+  const decoder = new TextDecoder();
+  for (const [name, data] of files) {
+    if (!/\.html?$/i.test(name)) continue;
+    const text = decoder.decode(data);
+    if (!/<!doctype\s+html/i.test(text)) problems.push({ file: name, detail: "Missing <!doctype html> declaration." });
+    if (!/<html(?:\s[^>]*)?>/i.test(text)) problems.push({ file: name, detail: "Missing <html> root element." });
+    if (!/<\/html\s*>/i.test(text)) problems.push({ file: name, detail: "Missing closing </html> tag." });
+  }
+  return problems;
+}
+
+export function formatProjectProblems(problems: readonly ProjectProblem[]): string {
+  const shown = problems.slice(0, 50).map((problem) => problem.reference !== undefined
+    ? `- ${problem.file}: "${problem.reference}" - ${problem.detail}`
+    : `- ${problem.file}: ${problem.detail}`);
+  if (problems.length > shown.length) shown.push(`- ... and ${problems.length - shown.length} more`);
+  return shown.join("\n");
+}
