@@ -204,10 +204,12 @@ export async function ingestLangdockVideo(
 
   const probe = deps.probe ?? probeLangdockMp4;
   const directory = await mkdtemp(join(tmpdir(), "orba-langdock-ingest-"));
+  let durationSeconds: number | undefined;
   try {
     const file = join(directory, "video.mp4");
     await writeFile(file, bytes);
     const facts = await probe(file);
+    durationSeconds = facts.duration;
     if (!facts.formatNames.includes("mp4")) throw new Error("HeyGen video is not an MP4 container");
     if (!facts.width || !facts.height || facts.width < 1 || facts.height < 1)
       throw new Error("HeyGen video has no picture stream");
@@ -260,7 +262,7 @@ export async function ingestLangdockVideo(
 
   return {
     artifact: { url, sha256, bytes: bytes.length, mediaType: "video/mp4" },
-    durationSeconds: facts.duration,
+    durationSeconds,
     verified: true,
     retained: true,
     // HeyGen delivers the finished commercial (narration and music are mixed
