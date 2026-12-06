@@ -44,6 +44,80 @@ it("requires a real source change after adverse findings and republishes only af
   expect(flow.nextEvidenceTool).toBe("project_publish");
 });
 
+const reviewEvidence = (dispatchId: string, technicalFindings: string[]) => ({
+  decision: technicalFindings.length ? "revise" : "accepted",
+  dispatchId,
+  upstreamModel: "mistralai/Mistral-Small-24B-Instruct",
+  viewportWidths: [390, 768, 1440],
+  technicalFindings,
+});
+
+it("revises a technically failing build inside the same run and completes after a clean re-review",()=>{
+  const {flow,observe}=start();
+  observe("project_validate",true,{dispatchId:"build-1"});
+  expect(flow.nextEvidenceTool).toBe("project_publish");
+  observe("project_publish");
+  expect(flow.nextEvidenceTool).toBe("project_visual_review");
+  observe("project_visual_review",false,reviewEvidence("build-1",
+    ["JavaScript page errors at 390px: ReferenceError: startCheckout is not defined"]));
+  // The technical failure reopens authoring inside this run: no new user
+  // message is needed, and nothing else may proceed until a real change.
+  expect(flow.complete).toBe(false);
+  expect(flow.allows("project_write_file")).toBe(true);
+  expect(flow.allows("project_validate")).toBe(false);
+  expect(flow.allows("project_publish")).toBe(false);
+  observe("project_write_file");
+  observe("project_validate",true,{dispatchId:"build-2"});
+  expect(flow.nextEvidenceTool).toBe("project_publish");
+  observe("project_publish");
+  observe("project_visual_review",true,reviewEvidence("build-2",[]));
+  expect(flow.complete).toBe(true);
+  expect(flow.hasDelivered).toBe(true);
+});
+
+it("never blocks a technically clean build on a subjective-only review verdict",()=>{
+  const {flow,observe}=start();
+  observe("project_validate",true,{dispatchId:"build-1"});
+  observe("project_publish");
+  // The review ran, the page is technically clean, and the subjective
+  // criteria failed: the build stands as published and the run completes.
+  observe("project_visual_review",true,reviewEvidence("build-1",[]));
+  expect(flow.complete).toBe(true);
+  expect(flow.hasDelivered).toBe(true);
+  expect(flow.allows("project_write_file")).toBe(false);
+});
+
+it("treats a revise verdict with an explicitly empty technical list as subjective-only",()=>{
+  const {flow,observe}=start();
+  observe("project_validate",true,{dispatchId:"build-1"});
+  observe("project_publish");
+  observe("project_visual_review",false,{decision:"revise",dispatchId:"build-1",technicalFindings:[]});
+  expect(flow.complete).toBe(true);
+  expect(flow.hasDelivered).toBe(true);
+});
+
+it("stops demanding revisions after two automatic technical revision rounds",()=>{
+  const {flow,observe}=start();
+  const technical = ["Failed requests at 1440px: http://127.0.0.1/assets/hero.webp (HTTP 404)"];
+  observe("project_validate",true,{dispatchId:"build-1"});
+  observe("project_publish");
+  for (const build of ["build-2","build-3"]) {
+    const previous = build === "build-2" ? "build-1" : "build-2";
+    observe("project_visual_review",false,reviewEvidence(previous,technical));
+    expect(flow.complete).toBe(false);
+    expect(flow.allows("project_write_file")).toBe(true);
+    observe("project_write_file");
+    observe("project_validate",true,{dispatchId:build});
+    observe("project_publish");
+  }
+  // Third technical verdict: both rounds are spent, so the run ends with
+  // the delivery standing instead of demanding another correction.
+  observe("project_visual_review",false,reviewEvidence("build-3",technical));
+  expect(flow.complete).toBe(true);
+  expect(flow.hasDelivered).toBe(true);
+  expect(flow.allows("project_write_file")).toBe(false);
+});
+
 it("lets an edit inspect HTML, styles, and scripts before writing",()=>{
   const flow = new ProjectSkillWorkflow({existingProject:true,reviewEnabled:true});
   for (let index=0; index<3; index++) {

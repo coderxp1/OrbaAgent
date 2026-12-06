@@ -909,7 +909,15 @@ This is an executable project task. Treat the latest reply as part of the projec
 
         projectWorkflow?.observe(call.name,result);
         if (premiumReview && call.name === "project_visual_review" && result.metadata?.decision === "revise") {
-          currentMessages.push({role:"user",content:"Use the measured findings and screenshot review to correct the existing source. Make a meaningful change, then validate the new version and request a fresh review."});
+          // A revise verdict now means technical failures were measured.
+          // Feed them back as the correction brief for this same run; the
+          // workflow grants at most two automatic revision rounds.
+          const technical = result.metadata?.technicalFindings;
+          currentMessages.push({role:"user",content:Array.isArray(technical) && technical.length
+            ? "The published build has technical failures that must be corrected before this run can finish:\n" +
+              technical.map(finding=>"- "+String(finding)).join("\n") +
+              "\nCorrect the existing source to eliminate every one of them. Make a meaningful change, then validate the new version and request a fresh review."
+            : "Use the measured findings and screenshot review to correct the existing source. Make a meaningful change, then validate the new version and request a fresh review."});
         }
         if (managedProject && call.name === "project_publish" && result.success) {
           const reviewing = premiumReview && this.scopedToolNames.includes("project_visual_review");
