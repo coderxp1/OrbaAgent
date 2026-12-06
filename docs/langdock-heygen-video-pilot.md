@@ -118,14 +118,35 @@ disabled pending confirmation of the contract and explicit spending approval.
 
 Provider status wiring now exists (branch `feat/langdock-video-status-wiring`):
 `GET /api/media/jobs` reconciles running/interrupted Langdock jobs through
-read-only status reads — the Video Studio agent is asked, via the same key-file
-authorized MCP client as the dispatch, to call only "Get video agent session"
-(for a session-only job) or "Get video" (once a video ID is recorded), under the
-existing recovery lease and the 30-second minimum poll interval. A completed
-video's MP4 is downloaded through a bounded public HTTPS fetch, verified
-(container, picture and audio streams, duration, SHA-256), stored as a tenant
-artifact and retained in the owner's Projects before the job completes. Provider
-failures surface with their provider code; ambiguous replies leave the job open.
-The readers never create, retry or upload, so no new spend is possible from the
-status path. Live use still requires the pilot key file on the staging host and
-the owner's explicit approval; nothing was deployed with this change.
+read-only status reads, under the existing recovery lease and the 30-second
+minimum poll interval. A completed video's MP4 is downloaded through a bounded
+public HTTPS fetch, verified (container, picture and audio streams, duration,
+SHA-256), stored as a tenant artifact and retained in the owner's Projects
+before the job completes. Provider failures surface with their provider code;
+ambiguous replies leave the job open.
+
+The status reads do NOT go through the Video Studio agent: an agent turn
+chooses its own tools, so a read-only brief would be a request, not a
+guarantee. Instead the readers call HeyGen's MCP directly
+(`https://mcp.heygen.com/mcp/v1`) through the dedicated client in
+`apps/web/src/lib/media-jobs/heygen-status-client.ts`, whose callable tool set
+is a hard-coded allowlist of exactly two read tools —
+`get_video_agent_session` (for a session-only job) and `get_video` (once a
+video ID is recorded). The allowlist is checked before a transport is
+constructed, so any other tool name throws before any network call; the client
+exposes no generic tool-call escape hatch, and it verifies the requested read
+tool is advertised before calling it. Creation tools exist on the server but
+are unreachable from this code path, so no new spend is possible from the
+status path — enforced by the code, not by prompt wording. The client's
+credential comes only from the protected key file named by
+`ORBA_HEYGEN_STATUS_KEY_FILE` (absolute path, no symlink, owner-only mode
+0400, bounded size), held to the same standard as the pilot's Langdock key
+file, and is never logged. The hub client in the agent runtime was not used:
+`createHeyGenHubClient` wraps a locally launched stdio server for the
+avatar-video surface and has no Video Agent session tool, and invoking
+through `McpHub` requires the separately provisioned hub runtime (operator
+hub config, encrypted connection store, vault OAuth credential, per-tool
+administrator approvals, an agent-run binding), which the pilot's key-file
+deployment does not have. Live use still requires both key files on the
+staging host and the owner's explicit approval; nothing was deployed with
+this change.
