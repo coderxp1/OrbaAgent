@@ -12,6 +12,7 @@ type Record = {
   startedAt: number;
   settledAt?: number;
   outcome?: Outcome;
+  reconciliation?: { providerEvidenceId: string; reconciledAt: number };
 };
 
 /** Uses the exclusive MCP Hub store. An interrupted dispatch remains quarantined. */
@@ -19,7 +20,9 @@ export function openDelegationJournal(
   store: Pick<HubStore, "get" | "put" | "transaction">,
   scope: Record["scope"],
   tasks: readonly DelegatedTask[],
-): Pick<DelegationExecution, "claim" | "settle"> {
+): Pick<DelegationExecution, "claim" | "settle"> & {
+  reconcileDiscarded(taskId: string, providerEvidenceId: string): void;
+} {
   const { tenantId, userId, runId } = scope;
   if (!tenantId || !userId || !runId) throw new Error("Delegation requires an owned run");
   const planDigest = createHash("sha256").update(JSON.stringify(tasks)).digest("hex");
@@ -52,6 +55,21 @@ export function openDelegationJournal(
         if (!previous || previous.planDigest !== planDigest || previous.outcome)
           throw new Error("Delegated task has no open claim");
         store.put(namespace, key, { ...previous, outcome, settledAt: Date.now() });
+      });
+    },
+    // A verified operator disposition closes the audit record. It never
+    // publishes a late result or makes the same task eligible for dispatch.
+    reconcileDiscarded(taskId, providerEvidenceId) {
+      if (!/^[A-Za-z0-9_.:-]{1,160}$/.test(providerEvidenceId))
+        throw new Error("Reconciliation requires a verified provider evidence ID");
+      const key = keyFor(taskId);
+      store.transaction(() => {
+        const previous = store.get<Record>(namespace, key);
+        if (!previous || previous.planDigest !== planDigest || previous.reconciliation ||
+            (previous.outcome && "proposal" in previous.outcome))
+          throw new Error("Delegated task cannot be reconciled");
+        store.put(namespace, key, { ...previous, outcome: { unknown: true },
+          reconciliation: { providerEvidenceId, reconciledAt: Date.now() } });
       });
     },
   };

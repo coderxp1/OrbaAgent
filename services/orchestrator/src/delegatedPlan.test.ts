@@ -46,6 +46,9 @@ describe("delegated planning", () => {
     })).rejects.toThrow("requires reconciliation");
     expect(propose).toHaveBeenCalledTimes(1);
     expect(gateway.streamChat).not.toHaveBeenCalled();
+    journal.reconcileDiscarded("review", "provider-run-verified");
+    expect(() => journal.claim("review")).toThrow("requires reconciliation");
+    expect(() => journal.settle("review", { proposal: "late proposal" })).toThrow("no open claim");
     const changed = [{ id: "unrelated", objective: "Changed plan", dependencies: [] }];
     expect(() => openDelegationJournal(store, scope, changed).claim("unrelated")).toThrow("plan changed");
   });

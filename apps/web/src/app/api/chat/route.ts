@@ -5,6 +5,7 @@ import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
 import { connectedAppTool } from "@/lib/managed-apps";
 import { chatPluginGrants, parsePluginIds, selectChatPluginGrants } from "@/lib/chat-plugins";
 import { externalMcpJobTool } from "@/lib/mcp-hub/jobs";
+import { formFoldSpecialistTool } from "@/lib/mcp-hub/form-fold-specialist";
 import { acceptanceGitHubTools } from "@/lib/github-acceptance-tools";
 import {projectUsesReviewGuest} from "@/lib/project-worker-state";
 import { managedProjectTools, projectConversationExists } from "@/lib/managed-project-task";
@@ -180,6 +181,11 @@ export async function POST(request: Request) {
         sshConfig:reviewGuest ? reviewConfig : undefined,
         photography:explicitlyRequiresProjectPhotography(body.messages),
       }) : [];
+    if (projectTools.length && !readOnly) {
+      const specialistTool = formFoldSpecialistTool(identity, body.messages.at(-1),
+        agentRunId, request.signal);
+      if (specialistTool) projectTools.push(specialistTool);
+    }
     if (projectTools.length) connectionTools.push(...projectTools);
     else if (isolatedCommand && !projectTask) connectionTools.push(isolatedCommand);
     if (appTool) connectionTools.push(appTool);

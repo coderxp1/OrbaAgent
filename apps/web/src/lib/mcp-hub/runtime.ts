@@ -46,6 +46,11 @@ interface HubConfig {
 export interface WebHubRuntime {
   hub: McpHub;
   langdockSpecialist?: ReturnType<typeof createLangdockSpecialist>;
+  benchmarkSpecialist?: {
+    owner: LangdockSpecialistConfig["owner"];
+    agentId: string;
+    plan(runId: string, objective: string, signal: AbortSignal): Promise<{ runId: string; text: string }>;
+  };
   oauth: HubOAuth;
   oauthConfigIds: string[];
   principal: (tenantId: string, userId: string) => HubPrincipal;
@@ -161,6 +166,7 @@ export function getWebHubRuntime(): WebHubRuntime {
       customEndpoint,
     );
     const specialistConfig = config.langdockSpecialist;
+    let benchmarkSpecialist: WebHubRuntime["benchmarkSpecialist"];
     const langdockSpecialist = (() => {
       if (!specialistConfig || process.env.ORBA_LANGDOCK_SPECIALIST_ENABLED !== "true") return undefined;
       const transport = specialistConfig.discoveryTransport ?? "mcp";
@@ -174,7 +180,7 @@ export function getWebHubRuntime(): WebHubRuntime {
           return "Bearer " + credential;
         } finally { secret.fill(0); }
       }
-      return createLangdockSpecialist(specialistConfig,store,() => {
+      const specialist = createLangdockSpecialist(specialistConfig,store,() => {
         const credential = authorization(specialistConfig.keyFile);
         return new StreamableMcpClient(
           LANGDOCK_ENDPOINT,
@@ -184,11 +190,43 @@ export function getWebHubRuntime(): WebHubRuntime {
       },transport === "agent-api" ? httpAgentDiscovery(agentId =>
         readLangdockAgent(agentId,authorization(specialistConfig.keyFile))) : undefined,
         () => listLangdockAgents(authorization(specialistConfig.keyFile)));
+      const agentId = specialistConfig.agentId;
+      const owner = Object.freeze({ ...specialistConfig.owner });
+      if (process.env.ORBA_SPECIALIST_BENCHMARK_ENABLED === "true" &&
+          specialistConfig.mode === "invoke" && agentId) {
+        benchmarkSpecialist = {
+          owner, agentId,
+          async plan(runId, objective, signal) {
+            signal.throwIfAborted();
+            const record = await readLangdockAgent(
+              agentId, authorization(specialistConfig.keyFile),
+            ) as { agent?: Record<string, unknown> };
+            const agent = record.agent;
+            // Initial qualification is advisory. Require positive evidence of
+            // empty direct and indirect grants before an unattended call.
+            const grantFields = ["actions", "skillIds", "subAgents", "workflowIds", "knowledgeFolderIds", "attachments"];
+            if (!agent || agent.id !== agentId || agent.disabled !== false ||
+                !grantFields.every((field) => Array.isArray(agent[field]) && agent[field].length === 0) ||
+                agent.webSearchEnabled !== false || agent.imageGenerationEnabled !== false ||
+                agent.canvasEnabled !== false)
+              throw new HubError("LANGDOCK_BENCHMARK_PROFILE_UNQUALIFIED");
+            signal.throwIfAborted();
+            const result = await specialist.invoke({ ...owner, administrator: false }, {
+              traceId: runId,
+              brief: "Provide a creative and engineering proposal only. Orba owns all file writes, builds, tests, imagery and publication.\n\n" + objective,
+            });
+            signal.throwIfAborted();
+            return result;
+          },
+        };
+      }
+      return specialist;
     })();
     hub.recoverInterrupted();
     const value: WebHubRuntime = {
       hub,
       langdockSpecialist,
+      benchmarkSpecialist,
       oauth,
       oauthConfigIds: config.oauth.map((c) => c.id),
       principal: (tenantId, userId) => ({
