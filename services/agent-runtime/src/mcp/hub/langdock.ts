@@ -22,6 +22,7 @@ export interface LangdockSpecialistConfig {
 
 const usageNamespace = "langdock-specialist-usage";
 const auditNamespace = "langdock-specialist-audit";
+const submissionNamespace = "langdock-specialist-submission";
 
 export function createLangdockSpecialist(
   config: LangdockSpecialistConfig,
@@ -126,6 +127,7 @@ export function createLangdockSpecialist(
       if (busy) throw new HubError("LANGDOCK_SPECIALIST_BUSY");
       busy = true;
       const runId = randomUUID();
+      const submissionKey = JSON.stringify([owner.tenantId,owner.userId,agentId,input.traceId]);
       const started = Date.now();
       const utc = new Date(started).toISOString();
       const dayKey = JSON.stringify([owner.tenantId, utc.slice(0, 10)]);
@@ -136,6 +138,8 @@ export function createLangdockSpecialist(
       };
       try {
         store.transaction(() => {
+          if (store.get<string>(submissionNamespace, submissionKey))
+            throw new HubError("LANGDOCK_SPECIALIST_ALREADY_DISPATCHED");
           const attempts = store.get<number>(usageNamespace, dayKey) ?? 0;
           const reserved = store.get<number>(usageNamespace, monthKey) ?? 0;
           if (attempts >= dailyTaskLimit || reservationEuroCents > monthlyBudgetEuroCents - reserved)
@@ -143,6 +147,7 @@ export function createLangdockSpecialist(
           store.put(usageNamespace, dayKey, attempts + 1);
           store.put(usageNamespace, monthKey, reserved + reservationEuroCents);
           store.put(auditNamespace, runId, { ...audit, status: "dispatched" });
+          store.put(submissionNamespace, submissionKey, runId);
         });
         try {
           const client = newClient();

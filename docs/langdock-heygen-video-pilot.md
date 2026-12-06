@@ -43,3 +43,17 @@ For a Langdock Opus 5.5 call at EUR 4.07 per million input tokens and EUR 20.33 
 - [HeyGen MCP billing](https://www.heygen.com/model-context-protocol)
 - [HeyGen web-plan credit rates](https://help.heygen.com/en/articles/15126059-how-to-use-credits-on-heygen)
 - [HeyGen API pricing](https://help.heygen.com/en/articles/10060327-heygen-api-pricing-credits-explained)
+
+## Elite Execution Agent preflight
+
+The staged workspace key read the published agent record for bfda6b37-4f0a-4deb-86a8-c549c86fc09f. It is enabled and lists ten actions, nine without confirmation, and 34 skills. Its actions returned no connection IDs, and the key's integration inventory was empty. These responses verify agent visibility. The execution binding and HeyGen billing route need a Langdock admin to inspect the published agent's HeyGen connection, authentication mode, service-account sharing, video submission action and status action. No credential value is needed. Then verify the selected HeyGen workspace's current balance and cap in its billing UI.
+
+A paid pilot must confirm the selected render mode, render count, and provider-side spend ceiling. The published estimates above are planning figures. Repeating a submission with the same Orba trace is denied by the adapter's persistent submission record, including after a restart. Status checks require a separately verified read-only path.
+
+For the downloaded MP4, run:
+
+```text
+node scripts/verify-langdock-video-pilot.mjs <downloaded.mp4> <published-sha256>
+```
+
+This checks container, dimensions, duration, audio-stream presence and digest. Listening and visual review are required for voiceover, background music, lip sync and playback quality.

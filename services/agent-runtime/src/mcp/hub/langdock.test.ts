@@ -37,6 +37,7 @@ it("isolates discovery and reserves budget before dispatching only the fixed age
   expect(client.callTool).toHaveBeenCalledExactlyOnceWith("ask_agent",{agentId:"fixed-agent",prompt:"A webpage"});
   expect(store.get("langdock-specialist-audit",result.runId)).toMatchObject({traceId:"one",status:"completed",reservedEuroCents:25});
   const reopened = createLangdockSpecialist({...settings,mode:"invoke"},store,() => client);
+  await expect(reopened.invoke(owner,{traceId:"one",brief:"A webpage"})).rejects.toThrow("ALREADY_DISPATCHED");
   await expect(reopened.invoke(owner,{traceId:"two",brief:"A webpage"})).rejects.toThrow("BUDGET_LIMIT");
   expect(client.callTool).toHaveBeenCalledTimes(1);
   expect(active.usage(owner)).toMatchObject({dailyAttempts:1,monthlyReservedEuroCents:25});

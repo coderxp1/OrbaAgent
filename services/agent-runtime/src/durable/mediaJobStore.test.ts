@@ -220,11 +220,14 @@ describe("MediaJobStore", () => {
     raw.close();
 
     const upgraded = MediaJobStore.open(file, { serverInstance: "web_new" });
-    const columns = (
-      new DatabaseSync(file).prepare("PRAGMA table_info(media_jobs)").all() as Array<{
-        name: string;
-      }>
-    ).map((c) => c.name);
+    const inspector = new DatabaseSync(file);
+    let columns: string[];
+    try {
+      columns = (inspector.prepare("PRAGMA table_info(media_jobs)").all() as Array<{ name: string }>)
+        .map(column => column.name);
+    } finally {
+      inspector.close();
+    }
     expect(columns).toEqual(expect.arrayContaining(["recovery_claimed_at", "recovery_claimed_by"]));
     const row = upgraded.get(job.jobId)!;
     // Provider is implied by the tool; the model stays unknown rather than being invented.
