@@ -168,6 +168,52 @@ export async function POST(request: Request) {
           headers: chatStreamHeaders,
         });
       }
+      if (process.env.ORBA_LANGDOCK_VIDEO_PILOT === "general" && identity.authenticated) {
+        const {
+          langdockGeneralEnabledForTenant,
+          parseVideoRequest,
+          referenceImageFromAttachments,
+          submitGeneralVideo,
+        } = await import("@/lib/media-jobs/langdock-video-general");
+        const latest = body.messages.at(-1);
+        const promptText =
+          latest?.role === "user" && typeof latest.content === "string" ? latest.content : undefined;
+        let detail: string;
+        if (!promptText) {
+          detail = "Describe the video you want, and Orba will submit it to Video Studio.";
+        } else if (body.approvalMode === "read-only") {
+          detail = "This chat is in read-only mode, so Orba cannot submit a video render.";
+        } else if (!langdockGeneralEnabledForTenant(verifiedTenantId)) {
+          detail = "Video generation is not enabled for this workspace.";
+        } else {
+          const reference = referenceImageFromAttachments(rawAttachments, verifiedTenantId);
+          if (reference.unusable) {
+            detail =
+              "The attached file could not be used as a reference image, so Orba did not submit the video. Attach a PNG, JPEG or WebP image and try again.";
+          } else {
+            const store = getMediaJobStore();
+            detail = store
+              ? await submitGeneralVideo(
+                  store,
+                  { tenantId: verifiedTenantId, userId: verifiedUserId },
+                  {
+                    requestId: clientRequestId,
+                    conversationId:
+                      typeof body.trace?.conversationId === "string"
+                        ? body.trace.conversationId
+                        : null,
+                    traceId,
+                    params: parseVideoRequest(promptText, reference.url),
+                  },
+                )
+              : "The video job journal is unavailable. Orba did not submit a render.";
+          }
+        }
+        const event: NormalizedEvent = { type: "text_delta", traceId, textDelta: detail };
+        return new Response(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`, {
+          headers: chatStreamHeaders,
+        });
+      }
       return Response.json({
         error: "No video provider is enabled for this chat. Open Orba Connectors to manage video provider access.",
       }, { status: 409 });
