@@ -15,6 +15,12 @@ export interface ToolExecutionContext {
   githubToken?: string;
   env?: Record<string, string>;
   traceId?: string;
+  /**
+   * Run cancellation signal (client disconnect or explicit cancellation).
+   * Tools performing long work should stop early when it aborts; the
+   * orchestrator also checks it before every dispatch.
+   */
+  signal?: AbortSignal;
   isPreApproved?: boolean;
   readOnly?: boolean;
   attachments?: Array<{

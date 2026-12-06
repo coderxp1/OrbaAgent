@@ -12,6 +12,7 @@ import {
   parseDocument,
 } from "@orbaagent/agent-runtime";
 import { ModelGateway } from "@orbaagent/model-gateway";
+import type { TaskPlanStore } from "@orbaagent/agent-runtime";
 import type {
   ChatCompletionRequest,
   ChatMessage,
@@ -40,6 +41,19 @@ export interface AgentOrchestratorOptions {
   projectTask?: "clarify" | "execute" | "unavailable";
   autoApprove?: boolean;
   readOnly?: boolean;
+  /**
+   * Cancellation for the run: when the signal aborts (client disconnect or
+   * an explicit caller cancellation), the loop stops before the next model
+   * or tool dispatch and records a terminal `cancelled` state on the run's
+   * durable plan record.
+   */
+  signal?: AbortSignal;
+  /**
+   * Durable task plan journal. When supplied, plans created during the run
+   * are written through to the store and an interrupted plan from a previous
+   * process is restored before the run starts.
+   */
+  planStore?: TaskPlanStore;
 }
 
 export type OrchestratorLoopState =
@@ -85,6 +99,8 @@ export class AgentOrchestrator {
   private readonly workspacePath: string;
   private readonly autoApprove: boolean;
   private readonly readOnly: boolean;
+  private readonly signal?: AbortSignal;
+  private readonly planStore?: TaskPlanStore;
 
   private readonly existingProject: boolean;
   private readonly installedSkills: readonly InstalledChatSkill[];
@@ -105,6 +121,8 @@ export class AgentOrchestrator {
     this.scopedToolNames = options?.scopedToolNames ?? [];
     this.readOnly = options?.readOnly ?? false;
     this.autoApprove = options?.autoApprove ?? false;
+    this.signal = options?.signal;
+    this.planStore = options?.planStore;
   }
 
   getToolRegistry(): ToolRegistry {
@@ -225,6 +243,15 @@ export class AgentOrchestrator {
     const memoryPrompt = memoryManager.generateMemoryPrompt(workspaceId, userId);
 
     const planManager = TaskPlanManager.getInstance();
+    if (this.planStore) {
+      // Durable plans: write-through journaling for this run, and restore a
+      // plan a previous process left open (it comes back `interrupted`,
+      // with unknown-outcome steps marked and never silently re-executed).
+      planManager.attachStore(this.planStore);
+      if (isTechnical && !managedProject) {
+        planManager.restorePersistedPlan(workspaceId);
+      }
+    }
     const existingPlan = isTechnical && !managedProject ? planManager.getActivePlan(workspaceId) : null;
     let planContext = "";
     if (existingPlan && existingPlan.status !== "completed") {
@@ -403,11 +430,17 @@ This is an executable project task. Treat the latest reply as part of the projec
     const inlineImageCache = new Map<string, string | null>();
     let hasExecutedAnyTools = false;
     let isExplicitlyCompleted = false;
+    let runCancelled = false;
+    const aborted = () => this.signal?.aborted === true;
 
     const projectWorkflow = managedProject ? new ProjectSkillWorkflow({
       existingProject:this.existingProject, reviewEnabled:premiumReview && this.scopedToolNames.includes("project_visual_review"),
     }) : undefined;
     while (iteration < this.maxIterations && !isExplicitlyCompleted && !projectWorkflow?.complete) {
+      if (aborted()) {
+        runCancelled = true;
+        break;
+      }
       iteration++;
 
       // Dynamically inject only currently active tools into the model context
@@ -436,6 +469,7 @@ This is an executable project task. Treat the latest reply as part of the projec
       if (evidenceTool && currentTools.some(tool=>tool.name===evidenceTool)) {
         pendingToolCalls.push({id:"call_orba_evidence_"+iteration,name:evidenceTool,arguments:{}});
       } else for await (const event of this.gateway.streamChat(stepRequest)) {
+        if (aborted()) break;
         if (event.type === "tool_call_start" && event.toolCall) {
           if (managedProject && !currentTools.some(tool => tool.name === event.toolCall?.name)) continue;
           pendingToolCalls.push(event.toolCall);
@@ -528,6 +562,11 @@ This is an executable project task. Treat the latest reply as part of the projec
         break;
       }
 
+      if (aborted()) {
+        runCancelled = true;
+        break;
+      }
+
       // Case 1: No tool calls were produced in this turn
       if (pendingToolCalls.length === 0) {
         if (managedProject) {
@@ -616,6 +655,11 @@ This is an executable project task. Treat the latest reply as part of the projec
 
       // Execute each tool call autonomously with permission and secret isolation
       for (const call of pendingToolCalls) {
+        if (aborted()) {
+          // Cancelled between dispatches: nothing further is executed.
+          runCancelled = true;
+          break;
+        }
         if (projectWorkflow && !projectWorkflow.allows(call.name)) {
           currentMessages.push({role:"tool", name:call.name, toolCallId:call.id,
             content:"Workflow prerequisites are incomplete. This operation was not dispatched."});
@@ -692,6 +736,7 @@ This is an executable project task. Treat the latest reply as part of the projec
             entitlements: trace.entitlements as Entitlements | undefined,
             githubToken,
             traceId: trace.traceId,
+            signal: this.signal,
             readOnly: this.readOnly,
             isPreApproved: Boolean(this.autoApprove || (trace as any)?.isPreApproved),
             // Surface structured attachments to tools to enable artifact_list/read without relying on URLs in text
@@ -916,9 +961,43 @@ This is an executable project task. Treat the latest reply as part of the projec
       }
 
       if (stoppedAfterFailedWrite) break;
+      if (runCancelled) break;
       if (isExplicitlyCompleted) {
         break;
       }
+    }
+
+    if (runCancelled) {
+      // Record the terminal cancelled state on the run's plan(s) so the
+      // durable record shows why the run ended. No completion summary and
+      // no "completed work" memory is produced for a cancelled run.
+      const cancelScope = {
+        tenantId: trace.tenantId || "default-tenant",
+        userId,
+        agentRunId: trace.agentRunId || "default-run",
+      };
+      const planIds = new Set<string>();
+      const scopedPlan = planManager.getScopedActivePlan(cancelScope);
+      if (scopedPlan) planIds.add(scopedPlan.planId);
+      const workspacePlan = planManager.getActivePlan(workspaceId);
+      if (workspacePlan) planIds.add(workspacePlan.planId);
+      for (const planId of planIds) planManager.cancelPlan(planId);
+      yield {
+        type: "text_delta",
+        traceId: trace.traceId,
+        textDelta: "This run was cancelled. No further actions were taken.",
+      };
+      yield {
+        type: "agent_activity",
+        traceId: trace.traceId,
+        activity: {
+          step: "Run cancelled",
+          status: "cancelled",
+          details: `Cancelled after ${iteration} iteration(s); no further tool calls were dispatched`,
+        },
+      };
+      yield { type: "done", traceId: trace.traceId, finishReason: "stop" };
+      return;
     }
 
     if (managedProject && !isExplicitlyCompleted && !projectWorkflow?.complete && !stoppedAfterFailedWrite) {
