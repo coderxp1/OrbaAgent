@@ -35,6 +35,8 @@ export * from "./tools/ci.js";
 export * from "./tools/deployment.js";
 export * from "./tools/jobManager.js";
 export * from "./jobs/manager.js";
+export * from "./durable/taskPlanStore.js";
+export * from "./durable/jobStore.js";
 export * from "./connectors/types.js";
 export * from "./connectors/services.js";
 export * from "./connectors/provider.js";

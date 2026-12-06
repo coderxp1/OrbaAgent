@@ -18,6 +18,14 @@
       "types": "./dist/durable/mediaJobStore.d.ts",
       "default": "./dist/durable/mediaJobStore.js"
     },
+    "./durable-task-plans": {
+      "types": "./dist/durable/taskPlanStore.d.ts",
+      "default": "./dist/durable/taskPlanStore.js"
+    },
+    "./durable-jobs": {
+      "types": "./dist/durable/jobStore.d.ts",
+      "default": "./dist/durable/jobStore.js"
+    },
     "./media-video-finalize": {
       "types": "./dist/tools/mediaVideoFinalize.d.ts",
       "default": "./dist/tools/mediaVideoFinalize.js"
