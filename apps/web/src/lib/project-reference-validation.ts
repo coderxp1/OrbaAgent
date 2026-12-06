@@ -62,7 +62,7 @@ export function extractHtmlReferences(html: string): string[] {
 /** Local references carried by CSS url() tokens, relative to the stylesheet itself. */
 export function extractCssReferences(css: string): string[] {
   const references: string[] = [];
-  for (const match of css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\)/gi)) {
+  for (const match of css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*?))\s*\)/gi)) {
     const value = (match[1] ?? match[2] ?? match[3] ?? "").trim();
     if (value) references.push(value);
   }
