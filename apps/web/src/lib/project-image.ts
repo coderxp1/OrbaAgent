@@ -24,6 +24,21 @@ export async function generateProjectImage(
   const original = Buffer.from(asset.image_data ?? "", "base64");
   if (createHash("sha256").update(original).digest("hex") !== metadata.sha256)
     throw new Error("Image integrity check failed");
+  const installed = await installProjectImageBytes(original,scope,current,signal,sshConfig);
+  return {...installed, model:typeof metadata.model==="string"?metadata.model:undefined};
+}
+
+/**
+ * The one verified asset-install path for project photography, shared by
+ * Orba-generated images and by Langdock specialist assets: decode the source
+ * bytes with sharp (failOn error, pixel cap), re-encode to a bounded WebP,
+ * digest it, transfer it through the signed worker import as an "asset",
+ * and accept it only when the worker receipt proves the canonical
+ * assets/orba-image-<sha256>.webp path with a matching digest and length.
+ */
+export async function installProjectImageBytes(
+  original: Buffer, scope: ImportOwner, current: {project:string;id:string}, signal: AbortSignal, sshConfig?:string,
+) {
   signal.throwIfAborted();
   const encoded = await sharp(original,{limitInputPixels:24_000_000,failOn:"error"})
     .rotate().resize({width:1600,height:1200,fit:"inside",withoutEnlargement:true})
@@ -34,6 +49,5 @@ export async function generateProjectImage(
     "asset",0,encoded.data,signal,current.id,sshConfig);
   if (!receipt.complete || receipt.offset !== encoded.data.length || receipt.sha256 !== digest ||
       receipt.path !== "assets/orba-image-" + digest + ".webp") throw new Error("Project image receipt mismatch");
-  return {path:receipt.path,sha256:digest,width:encoded.info.width,height:encoded.info.height,
-    model:typeof metadata.model==="string"?metadata.model:undefined};
+  return {path:receipt.path,sha256:digest,width:encoded.info.width,height:encoded.info.height};
 }
