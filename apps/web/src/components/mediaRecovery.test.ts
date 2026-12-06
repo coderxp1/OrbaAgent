@@ -8,6 +8,8 @@ import {
   RECOVERY_NO_JOB_GRACE_MS,
   type RecoveredMediaJob,
   applyRecoveredJobs,
+  fetchMediaJobHistory,
+  foldHistoryJobs,
   nextPollDelay,
   pendingRecovery,
   recoveryOutcome,
@@ -257,5 +259,50 @@ describe("folding recovered jobs into the conversation", () => {
       ]),
     ).toBeNull();
     expect(pendingRecovery([{ role: "assistant", content: "plain" }])).toBeNull();
+  });
+});
+
+describe("conversation media job history", () => {
+  it("fetches history by conversation id and maps 404 to null", async () => {
+    const calls: string[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      return Response.json({ jobs: [completed] });
+    }) as typeof fetch;
+    await expect(fetchMediaJobHistory("conv-1", fetchImpl)).resolves.toEqual([completed]);
+    expect(calls).toEqual(["/api/media/jobs?conversationId=conv-1"]);
+    const notFound = (async () => new Response("nope", { status: 404 })) as typeof fetch;
+    await expect(fetchMediaJobHistory("conv-1", notFound)).resolves.toBeNull();
+    await expect(fetchMediaJobHistory("", fetchImpl)).resolves.toBeNull();
+  });
+
+  it("folds a completed history job into its original turn, beyond the resume window", () => {
+    const stale = new Date(Date.now() - 3 * 3_600_000).toISOString();
+    const messages: ChatMessage[] = [
+      { role: "user", content: "make a video" },
+      {
+        id: "m1",
+        role: "assistant",
+        content: "",
+        mediaRecovery: {
+          requestId: "trace_client",
+          traceId: "trace_server",
+          status: "recovering",
+          startedAt: stale,
+          attempts: 9,
+        },
+      },
+    ];
+    // Too old to resume polling, but history still delivers the outcome.
+    expect(pendingRecovery(messages)).toBeNull();
+    const folded = foldHistoryJobs(messages, [completed]);
+    expect(folded).not.toBe(messages);
+    expect(folded[1].toolCalls).toEqual([completed.toolCall]);
+    expect(folded[1].toolResults).toEqual([completed.toolResult]);
+  });
+
+  it("leaves messages untouched when no turn owns the job", () => {
+    const messages: ChatMessage[] = [{ role: "assistant", content: "plain" }];
+    expect(foldHistoryJobs(messages, [completed])).toBe(messages);
   });
 });
