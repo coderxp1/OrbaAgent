@@ -85,6 +85,7 @@ it("settles a contract-violating result as unverified instead of returning it", 
 it("shares one budget ledger with the MCP ask_agent specialist", async () => {
   const { store } = fakeStore();
   const mcpClient = {
+    connect: vi.fn(async () => {}),
     listTools: vi.fn(async () => []),
     callTool: vi.fn(async () => ({ content: [{ type: "text", text: "A bounded design brief" }] })),
     disconnect: vi.fn(async () => {}),
