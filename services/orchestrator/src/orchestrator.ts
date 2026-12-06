@@ -194,6 +194,11 @@ export class AgentOrchestrator {
       this.registry.activateTools([...this.scopedToolNames]);
     }
     let stoppedAfterFailedWrite = false;
+    // Bounded recovery from failed state-changing tools (the rule itself is
+    // at the tool-result handling below): consecutive-failure count and
+    // per-failure-signature repeat counts, kept for the whole run.
+    let consecutiveFailedWrites = 0;
+    const failedWriteSignatures = new Map<string, number>();
     const evidence = new Map<string, { name: string; success: boolean }>();
     const latestUser = [...rawRequest.messages].reverse().find(({ role }) => role === "user");
     const actionRequested = managedProject || !isMedia && (isTechnical || /\b(create|write|read|modify|commit|deploy|verify|list|inspect|delete|run|execute|update|install|send)\b/i.test(
@@ -871,15 +876,38 @@ This is an executable project task. Treat the latest reply as part of the projec
           currentMessages.push({role:"user",content:"The tool call arguments were incomplete and nothing ran. Retry the current operation with its required fields. Write a shorter file and split styles or scripts into separate calls."});
           continue;
         }
-        if (!result.success && riskTier !== "TIER_0_READ" &&
-            (!managedProject || result.error?.includes("outcome unavailable") || auditEvent?.approved === false)) {
-          stoppedAfterFailedWrite = true;
-          yield {
-            type: "text_delta",
-            traceId: trace.traceId,
-            textDelta: "A tool that can change state did not report success. The run stopped. Check the recorded results before retrying.",
-          };
-          break;
+        // Recovery rule (reconciles 1faca49 with the repair loop): a failed
+        // state-changing tool stops the run at once only when continuing is
+        // unsafe — its outcome is unknown ("outcome unavailable"), so a
+        // retry could apply the change twice, or it never ran under an
+        // approval (auditEvent.approved === false: permission denied,
+        // run-scope conflict, or authorization audit unavailable). A clean,
+        // reported failure (non-zero exit, failing verification, provider
+        // error) is already in the conversation, so the model can repair it
+        // or report it — but recovery is bounded: the run stops after 3
+        // consecutive failed state-changing attempts with no intervening
+        // success, or on the 3rd repeat of the same tool failing with the
+        // same error, so a hopeless write cannot burn the iteration budget.
+        if (riskTier !== "TIER_0_READ") {
+          if (result.success) {
+            consecutiveFailedWrites = 0;
+          } else {
+            const signature = `${call.name}\n${result.error ?? result.output ?? ""}`;
+            const repeats = (failedWriteSignatures.get(signature) ?? 0) + 1;
+            failedWriteSignatures.set(signature, repeats);
+            consecutiveFailedWrites += 1;
+            if (result.error?.includes("outcome unavailable") ||
+                auditEvent?.approved === false ||
+                consecutiveFailedWrites >= 3 || repeats >= 3) {
+              stoppedAfterFailedWrite = true;
+              yield {
+                type: "text_delta",
+                traceId: trace.traceId,
+                textDelta: "A tool that can change state did not report success. The run stopped. Check the recorded results before retrying.",
+              };
+              break;
+            }
+          }
         }
 
         if (call.name === "task_complete" && result.success) {
