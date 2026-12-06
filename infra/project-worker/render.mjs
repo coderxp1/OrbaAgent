@@ -88,8 +88,15 @@ try {
           const headings=Array.from(document.querySelectorAll("h1,h2,h3")).filter(visible);
           const primary=headings.find(node=>node.tagName==="H1");
           const visibleImages=Array.from(document.images).filter(visible);
-          const cta=Array.from(document.querySelectorAll("main a[href], main button, [role=main] a[href]")).filter(visible)
-            .find(node=>{const r=node.getBoundingClientRect();return r.top>=0 && r.bottom<=innerHeight && r.width>=40 && r.height>=32;});
+          const hero=primary?.closest("[data-hero], section, header, main, [role=main]") ?? document.body;
+          const cta=Array.from(hero.querySelectorAll("a[href], button, [role=button]"))
+            .find(node=>{
+              if (!visible(node) || node.closest("nav") || node.matches(":disabled, [aria-disabled=true]")) return false;
+              const r=node.getBoundingClientRect();
+              return r.top>=0 && r.bottom<=innerHeight && r.left>=0 && r.right<=innerWidth && r.width>=40 && r.height>=32;
+            });
+          const unresolvedStyles=Array.from(document.querySelectorAll('link[rel="stylesheet"]'))
+            .some(link=>!link.disabled && !link.sheet);
           const outside = rect => rect.left < -2 || rect.right > innerWidth+2;
           const clippedHeadings=headings.filter(node=>outside(node.getBoundingClientRect()) ||
             ((getComputedStyle(node).overflowX==="hidden" || getComputedStyle(node).overflowY==="hidden") &&
@@ -103,7 +110,7 @@ try {
             horizontalOverflow:document.documentElement.scrollWidth>innerWidth+2,
             hasVisibleHeading:!!primary,
             brokenImages:visibleImages.filter(image=>image.complete && !image.naturalWidth).length,
-            fontsReady:document.fonts.status==="loaded" && !Array.from(document.fonts).some(font=>font.status==="error"),
+            fontsReady:!unresolvedStyles && document.fonts.status==="loaded" && !Array.from(document.fonts).some(font=>font.status==="error"),
             clippedHeadings,primaryActionVisible:!!cta,usableNavigation,visiblePhotoPaths,
           };
         })()`,

@@ -7,7 +7,7 @@ export const frontendCapabilities = [
   {name:"Radix UI", tool:"project_install_dependency", use:"Accessible React primitives for dialogs, menus and other complex behavior."},
   {name:"Motion", tool:"project_install_dependency", use:"Interaction animation that benefits from an animation library."},
   {name:"Lucide", tool:"project_install_dependency", use:"Consistent icons where they aid recognition or navigation."},
-  {name:"Geist", tool:"project_import_font", use:"A locally served, licensed typeface when it fits the brand."},
+  {name:"Local typography", tool:"project_import_font", use:"Geist, Inter, Manrope, Plus Jakarta Sans, DM Sans, Space Grotesk, Playfair Display, Fraunces and Cormorant Garamond. Import the font, link its returned stylesheet, then use its exact family name."},
   {name:"Playwright", tool:"project_visual_review", use:"Isolated browser interaction and rendered viewport captures."},
   {name:"Orba Image Generation", tool:"project_generate_image", use:"Original campaign imagery transferred into the isolated project."},
 ] as const;

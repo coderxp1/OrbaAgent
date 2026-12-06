@@ -2,6 +2,7 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto
 import { readFile } from "node:fs/promises";
 import { projectResultSignatureHeader } from "@orbaagent/shared/project-worker-protocol";
 import { dispatchProjectOverSsh } from "./project-worker-ssh";
+import { projectFontStagingPath } from "./project-fonts";
 import { publishProjectSnapshot } from "./project-worker-artifacts";
 
 interface SnapshotScope {
@@ -30,6 +31,8 @@ export function verifySnapshot(key: Buffer, body: string, signature: string | nu
         createHash("sha256").update(bytes).digest("hex") !== file.sha256) throw new Error("Snapshot integrity check failed");
     files.set(file.path, bytes);
   }
+  for (const path of files.keys()) if (projectFontStagingPath.test(path)) files.delete(path);
+  if (!files.size) throw new Error("Empty project snapshot");
   return {files,captures:reply.captures as unknown};
 }
 

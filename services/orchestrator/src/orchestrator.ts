@@ -268,10 +268,11 @@ For project work, save source through authorized workspace tools. Summarize actu
     
     if (managedProject) {
       const skills = selectProjectSkills(rawRequest.messages, this.scopedToolNames);
+      const skillInstructions = projectSkillInstructions(skills) + "\n\n" + frontendCapabilityInstructions(this.scopedToolNames);
       if (skills.length && process.env.ORBA_PROJECT_DESIGN_FIRST === "true") {
         const designMessages = await inlineArtifactImages(rawRequest.messages.filter(message => message.role === "user"),
           { tenantId: trace.tenantId, cache: new Map() });
-        const response = await this.gateway.chat({...rawRequest, messages:[{role:"system",content:designBriefPrompt},...designMessages], workPhase:"creative_design", tools:[], maxTokens:2048});
+        const response = await this.gateway.chat({...rawRequest, messages:[{role:"system",content:designBriefPrompt + "\n\nApply these project skills to the brief.\n" + skillInstructions},...designMessages], workPhase:"creative_design", tools:[], maxTokens:2048});
         const brief = parseDesignBrief(response.text);
         if (brief && response.audit?.status === "success") {
           systemContext += "\n\nCreative brief for this build\n" + JSON.stringify(brief);
@@ -281,7 +282,7 @@ For project work, save source through authorized workspace tools. Summarize actu
         }
       }
       if (skills.length) {
-        systemContext += "\n\nProject skills and capability availability\n" + projectSkillInstructions(skills) + "\n\n" + frontendCapabilityInstructions(this.scopedToolNames);
+        systemContext += "\n\nProject skills and capability availability\n" + skillInstructions;
         yield {
           type: "agent_activity",
           traceId: trace.traceId,

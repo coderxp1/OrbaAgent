@@ -9,7 +9,7 @@ const names: Record<string, Category> = {
   artifact_read: "read", private_workspace_read_text: "read", project_read_file: "read", read_file: "read",
   private_workspace_create_text: "create", write_file: "create", edit_file: "edit",
   project_validate: "test", lint_typecheck: "test", test_runner: "test",
-  project_visual_review: "preview",
+  project_visual_review: "preview", project_import_font: "design",
   project_publish: "artifact", artifact_create: "artifact",
   media_image_generate: "image", project_generate_image: "image", media_video_generate: "video",
   github_acceptance_read: "inspect", github_acceptance_write: "edit", read_connected_app: "connected",

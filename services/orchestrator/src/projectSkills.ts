@@ -2,7 +2,7 @@ import type { ChatMessage } from "@orbaagent/shared";
 
 type ProjectType = "frontend" | "commerce" | "motion";
 type Capability = "project_write_file" | "project_validate" | "project_publish" |
-  "project_generate_image" | "project_visual_review";
+  "project_generate_image" | "project_visual_review" | "project_import_font";
 
 interface ProjectSkill {
   id: string;
@@ -33,9 +33,9 @@ export const projectSkills = [
     "Treat all unprovided customer claims as unknown. Do not invent credentials, ratings, quotes or certifications.",
     "Direct a campaign-scale lead image and supporting images with shared lighting and color. Choose an intentional focal point and crop for each breakpoint.", "Check image crops at desktop and mobile widths and verify factual copy.",
     "Imagery fits the business and the written claims are supported or clearly illustrative."],
-  ["typography", "frontend", "Establish a readable hierarchy that suits the brand.", ["project_write_file"],
+  ["typography", "frontend", "Establish a readable hierarchy that suits the brand.", ["project_write_file","project_import_font"],
     "Choose one strong family or a complementary pairing. Define heading, reading and label roles before setting each size.",
-    "Use responsive scales, comfortable measure and real font weights. Serve permitted fonts locally or use appropriate installed fallbacks.",
+    "Use responsive scales, comfortable measure and real font weights. Import licensed fonts through project_import_font and link the returned project-relative stylesheet. Use intentional system fallbacks when the tool is unavailable.",
     "Use editorial serif display with humanist sans body where appropriate. Consider Geist, Manrope, Inter, DM Sans, Space Grotesk, Playfair Display or Fraunces.",
     "Check wrap points, text zoom, line height and contrast.", "Key copy is legible and hierarchy holds without color alone."],
   ["image-generation", "frontend", "Create original visual assets when imagery advances the brief.", ["project_generate_image"],

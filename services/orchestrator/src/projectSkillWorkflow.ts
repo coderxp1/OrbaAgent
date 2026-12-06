@@ -1,7 +1,7 @@
 import type { ToolExecutionResult } from "@orbaagent/shared";
 
 const viewportWidths = [390, 768, 1440];
-const authoringTools = new Set(["project_write_file", "project_run_command", "project_generate_image"]);
+const authoringTools = new Set(["project_write_file", "project_run_command", "project_generate_image", "project_import_font"]);
 
 export class ProjectSkillWorkflow {
   private wroteSource = false;
@@ -33,7 +33,7 @@ export class ProjectSkillWorkflow {
     if (name === "project_publish") return this.validated && !this.currentPublished;
     if (name === "project_visual_review") return this.nextEvidenceTool === name;
     if (this.nextEvidenceTool || this.complete) return false;
-    if (this.needsCorrection) return name === "project_write_file" || name === "project_read_file" || name === "project_generate_image";
+    if (this.needsCorrection) return name === "project_write_file" || name === "project_read_file" || name === "project_generate_image" || name === "project_import_font";
     return !this.validated;
   }
 

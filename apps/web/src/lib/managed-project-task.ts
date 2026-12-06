@@ -1,3 +1,4 @@
+import {importProjectFont, projectFonts} from "./project-fonts";
 import {recordArtifactReview} from "./project-worker-artifacts";
 import {reviewProjectBuild} from "./project-visual-review";
 import { generateProjectImage, projectImageEnabled } from "./project-image";
@@ -55,6 +56,20 @@ export function managedProjectTools(command:ITool, identity:CallerIdentity, conv
         const chunks=Buffer.from(args.content).toString("base64").match(/.{1,3500}/g)??[];
         const result=await command.execute({...args,argv:["/usr/bin/orba-node","-e",writeScript,args.path,...chunks]},context);
         return {...result,name:output.name};
+      }),
+    tool("project_import_font",
+      "Import a licensed local font into this project. Create a source file first, then link the returned stylesheet relative to your page and use the exact returned font family. No external font requests are needed.",
+      {family:{type:"string",description:"Font ID: " + Object.keys(projectFonts).join(", ")}},async(args,context)=>{
+        const output={name:"project_import_font",toolCallId:String(args._toolCallId??""),output:""};
+        if(context.userId!==scope.owner||context.tenantId!==scope.tenant||context.agentRunId!==run||
+          typeof args.family!=="string"||!Object.hasOwn(projectFonts,args.family))
+          return {...output,success:false,error:"Font request is invalid or unauthorized."};
+        if(!artifactsForRun(dbPath,scope)) return {...output,success:false,error:"Create a project file before importing a font."};
+        validatedDispatch=undefined;
+        try {
+          const font=await importProjectFont(args.family as keyof typeof projectFonts,command,context,output.toolCallId);
+          return {...output,success:true,output:JSON.stringify(font)};
+        }catch{return {...output,success:false,error:"The local font transfer could not be verified."};}
       }),
     ...(reviewPolicy.sshConfig && projectImageEnabled(identity) ? [tool("project_generate_image",
       "Generate optimized original photography and save the image directly in this authorized project. First create at least one source file. Use the returned relative filename and add meaningful alt text.",
