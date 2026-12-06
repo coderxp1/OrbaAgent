@@ -383,6 +383,9 @@ export const TaskStepStatusSchema = z.enum([
   "completed",
   "failed",
   "skipped",
+  // A step that was running when its owning process stopped; its outcome is
+  // unknown, so it is never silently re-executed after a restore.
+  "interrupted",
 ]);
 export type TaskStepStatus = z.infer<typeof TaskStepStatusSchema>;
 
@@ -410,6 +413,9 @@ export const TaskPlanStatusSchema = z.enum([
   "completed",
   "failed",
   "interrupted",
+  // Terminal state recorded when a run is cancelled (client disconnect or an
+  // explicit cancellation) before completion.
+  "cancelled",
 ]);
 export type TaskPlanStatus = z.infer<typeof TaskPlanStatusSchema>;
 
@@ -458,7 +464,7 @@ export type NormalizedEventType = z.infer<typeof NormalizedEventTypeSchema>;
 
 export const AgentActivitySchema = z.object({
   step: z.string(),
-  status: z.enum(["in_progress", "completed", "failed"]),
+  status: z.enum(["in_progress", "completed", "failed", "cancelled"]),
   details: z.string().optional(),
 });
 export type AgentActivity = z.infer<typeof AgentActivitySchema>;
