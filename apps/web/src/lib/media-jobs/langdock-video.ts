@@ -14,11 +14,11 @@ export function prepareLangdockVideo(store: MediaJobStore, input: Omit<CreateMed
   return store.create({...input, provider:LANGDOCK_VIDEO_PROVIDER, toolName:"media_video_generate"});
 }
 
-type VerifiedStatus =
+export type VerifiedStatus =
   | { jobId:string; state:"queued" | "running" | "failed" }
   | { jobId:string; state:"completed"; delivery:CompleteMediaJobInput };
 
-type VerifiedSession = {
+export type VerifiedSession = {
   sessionId: string;
   state: "pending" | "failed" | "waiting_for_input";
 } | { sessionId: string; state: "video_assigned"; videoId: string };
