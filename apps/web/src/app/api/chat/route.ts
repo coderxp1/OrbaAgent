@@ -14,12 +14,14 @@ import { loadChatSkills } from "@/lib/load-chat-skills";
 import { recordSkillActivation, skillsDatabasePath } from "@/lib/personal-skills";
 import { privateWorkspaceTools } from "@/lib/private-workspace";
 import { getMediaJobStore } from "@/lib/media-jobs/store";
+import { getTaskPlanStore } from "@/lib/plans/store";
+import { getBackgroundJobStore } from "@/lib/jobs/store";
 import {
   MEDIA_TOOL_NAMES,
   openImageJournal,
   persistVerifiedImageOutcome,
 } from "@/lib/projects/image-journal";
-import { ToolRegistry } from "@orbaagent/agent-runtime";
+import { JobManager, ToolRegistry } from "@orbaagent/agent-runtime";
 import { AgentOrchestrator, explicitlyRequiresPremiumReview, explicitlyRequiresProjectPhotography, projectTaskIntent, routeUserIntent } from "@orbaagent/orchestrator";
 import type { ChatCompletionRequest, NormalizedEvent } from "@orbaagent/shared";
 
@@ -201,13 +203,30 @@ export async function POST(request: Request) {
         "artifact_list",
         "artifact_read",
         "media_image_generate",
+        "job_manager",
         ...connectionTools.map((tool) => tool.definition.name),
       ],
     });
     for (const tool of connectionTools) registry.registerTool(tool);
     const skillFile = skillsDatabasePath();
     const installedSkills = loadChatSkills(identity,body.messages);
+    // Run cancellation: a client disconnect (stream cancel below) or an
+    // aborted request signal stops the orchestrator loop before its next
+    // dispatch and records a terminal cancelled state on the run's plan.
+    const runAbort = new AbortController();
+    if (request.signal.aborted) runAbort.abort();
+    else request.signal.addEventListener("abort", () => runAbort.abort(), { once: true });
+    // Durable task plan journal. When configured it must be available:
+    // without it an accepted plan could not be restored after a restart.
+    let planStore: ReturnType<typeof getTaskPlanStore>;
+    try {
+      planStore = getTaskPlanStore();
+    } catch {
+      return Response.json({ error: "Task plan journal unavailable" }, { status: 503 });
+    }
     const orchestrator = new AgentOrchestrator({ registry, readOnly, projectTask, existingProject, installedSkills,
+      signal: runAbort.signal,
+      planStore,
       onSkillActivation: skillFile ? (skill,phase) => recordSkillActivation(skillFile,{tenant:verifiedTenantId,user:verifiedUserId},
         {id:skill.id,name:skill.name,version:skill.version,ownership:skill.ownership,sha256:skill.sha256,traceId,runId:agentRunId,phase}) : undefined,
       scopedToolNames: (projectTask === "execute" ? projectTools : connectionTools).map(tool => tool.definition.name) });
@@ -338,14 +357,25 @@ export async function POST(request: Request) {
       journal?.close();
       return Response.json({ error: "Media job journal unavailable" }, { status: 503 });
     }
+    // Durable background job journal (separate SQLite file, see lib/jobs).
+    // Attaching it to the process-wide JobManager is what makes the
+    // job_manager tool report real state instead of EXECUTOR_UNAVAILABLE.
+    try {
+      const backgroundJobStore = getBackgroundJobStore();
+      if (backgroundJobStore) JobManager.getInstance().attachJobStore(backgroundJobStore);
+    } catch {
+      journal?.close();
+      return Response.json({ error: "Background job journal unavailable" }, { status: 503 });
+    }
     const scope = { tenantId: verifiedTenantId, userId: verifiedUserId };
 
     // ------------------------------------------------------------------
-    // Streaming is decoupled from processing. The orchestrator loop below
-    // runs to completion even if the browser goes away: a client disconnect
-    // only stops *publishing* events. Accepted media jobs keep being
-    // consumed, verified, retained in Projects and journaled, so the result
-    // can be recovered through GET /api/media/jobs.
+    // Streaming is decoupled from publishing, but a client disconnect now
+    // cancels the run: it aborts the orchestrator loop (see runAbort),
+    // which stops before its next model/tool dispatch and records a
+    // terminal cancelled state on the run's plan. A media job already
+    // accepted stays journaled and its result can still be recovered
+    // through GET /api/media/jobs.
     // ------------------------------------------------------------------
     const encoder = new TextEncoder();
     let controllerRef: ReadableStreamDefaultController<Uint8Array> | null = null;
@@ -525,14 +555,16 @@ export async function POST(request: Request) {
         void drain();
       },
       cancel() {
-        // Browser closed the connection (e.g. iOS idle timeout on a weak link).
-        // Do NOT cancel generation: mark the trace as disconnected so the
-        // journal reflects why no client consumed the result.
+        // Browser closed the connection (e.g. iOS idle timeout on a weak
+        // link). Mark the trace as disconnected in the media journal and
+        // cancel the run: the orchestrator loop stops before its next
+        // dispatch and records the cancelled state on the run's plan.
         clientGone = true;
+        runAbort.abort();
         try {
           jobStore?.markClientDisconnected(traceId);
         } catch {}
-        console.info(`[CHAT] client disconnected during ${traceId}; processing continues detached`);
+        console.info(`[CHAT] client disconnected during ${traceId}; run cancellation requested`);
       },
     });
 
