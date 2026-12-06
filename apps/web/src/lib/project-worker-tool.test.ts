@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { projectCommandSignature, projectResultSignature, projectResultSignatureHeader } from "@orbaagent/shared/project-worker-protocol";
+import { projectCapabilitiesEndpoint, projectCommandSignature, projectResultSignature, projectResultSignatureHeader, projectWorkerResultSignature, projectWorkerSignature } from "@orbaagent/shared/project-worker-protocol";
 import { expect, it, vi } from "vitest";
 import { projectWorkerTool } from "./project-worker-tool.js";
 
@@ -15,6 +15,19 @@ it("signs a command from the scoped Chat tool and preserves failed exit status",
   const transport = vi.fn(async (url: URL, init: RequestInit) => {
     const body = String(init.body);
     const command = JSON.parse(body);
+    if (String(url) === "https://worker.example" + projectCapabilitiesEndpoint) {
+      expect(init.headers).toMatchObject({
+        authorization: "OrbaWorker " + projectWorkerSignature(key, projectCapabilitiesEndpoint, body).toString("hex"),
+      });
+      expect(command).toMatchObject({ tenantId: "tenant", argv: ["capabilities"] });
+      const payload = JSON.stringify({
+        requestId: command.requestId,
+        capabilities: { executables: ["node", "npm", "orba-node", "python3"], versions: { node: "v22.11.0" } },
+      });
+      return new Response(payload, { headers: {
+        [projectResultSignatureHeader]: projectWorkerResultSignature(key, projectCapabilitiesEndpoint, payload).toString("hex"),
+      } });
+    }
     expect(String(url)).toBe("https://worker.example/v1/project-command");
     expect(init.headers).toMatchObject({
       authorization: "OrbaWorker " + projectCommandSignature(key, body).toString("hex"),
@@ -51,7 +64,9 @@ it("signs a command from the scoped Chat tool and preserves failed exit status",
     expect(JSON.parse(result.output as string)).toMatchObject({ code: 7 });
     const followup = projectWorkerTool(identity, "followup", "session_1760000000000", signal, env)!;
     await followup.execute(args, { ...context, agentRunId: "followup" });
-    const dispatches = transport.mock.calls.map(([, request]) => JSON.parse(String(request.body)));
+    const dispatches = transport.mock.calls
+      .filter(([url]) => String(url).endsWith("/v1/project-command"))
+      .map(([, request]) => JSON.parse(String(request.body)));
     expect(dispatches).toHaveLength(2);
     expect(dispatches[0].taskId).toBe(dispatches[1].taskId);
     expect(dispatches[0].requestId).not.toBe(dispatches[1].requestId);

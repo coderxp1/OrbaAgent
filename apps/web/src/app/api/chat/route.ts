@@ -10,6 +10,7 @@ import { acceptanceGitHubTools } from "@/lib/github-acceptance-tools";
 import {projectUsesReviewGuest} from "@/lib/project-worker-state";
 import { managedProjectTools, projectConversationExists } from "@/lib/managed-project-task";
 import { projectWorkerTool } from "@/lib/project-worker-tool";
+import { getWorkerCapabilities, summarizeWorkerCapabilities } from "@/lib/project-worker-capabilities";
 import { loadChatSkills } from "@/lib/load-chat-skills";
 import { recordSkillActivation, skillsDatabasePath } from "@/lib/personal-skills";
 import { privateWorkspaceTools } from "@/lib/private-workspace";
@@ -224,9 +225,23 @@ export async function POST(request: Request) {
     } catch {
       return Response.json({ error: "Task plan journal unavailable" }, { status: 503 });
     }
+    // Surface the worker's measured executable inventory in the run
+    // context so the model plans commands from what the worker actually
+    // has. A failed lookup only loses the summary: the command tool still
+    // fails visibly at execution time rather than guessing.
+    let workerCapabilitySummary: string | undefined;
+    if (projectTask === "execute" && isolatedCommand) {
+      const workerEnv = reviewGuest && reviewConfig
+        ? { ...process.env, ORBA_PROJECT_WORKER_SSH_CONFIG_FILE: reviewConfig }
+        : process.env;
+      workerCapabilitySummary = await getWorkerCapabilities(workerEnv, identity.tenantId, request.signal)
+        .then(summarizeWorkerCapabilities)
+        .catch(() => undefined);
+    }
     const orchestrator = new AgentOrchestrator({ registry, readOnly, projectTask, existingProject, installedSkills,
       signal: runAbort.signal,
       planStore,
+      workerCapabilitySummary,
       onSkillActivation: skillFile ? (skill,phase) => recordSkillActivation(skillFile,{tenant:verifiedTenantId,user:verifiedUserId},
         {id:skill.id,name:skill.name,version:skill.version,ownership:skill.ownership,sha256:skill.sha256,traceId,runId:agentRunId,phase}) : undefined,
       scopedToolNames: (projectTask === "execute" ? projectTools : connectionTools).map(tool => tool.definition.name) });

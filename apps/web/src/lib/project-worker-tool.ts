@@ -3,14 +3,17 @@ import { readFile } from "node:fs/promises";
 import type { ITool } from "@orbaagent/agent-runtime";
 import type { CallerIdentity, ToolDefinition } from "@orbaagent/shared";
 import {
+  executableAvailability,
   projectCommandEndpoint,
   projectCommandRequest,
   projectResultSignatureHeader,
+  unavailableExecutableMessage,
   verifyProjectResult,
 } from "@orbaagent/shared/project-worker-protocol";
 
 import { startProjectDispatch } from "./project-worker-state";
 import { dispatchProjectOverSsh } from "./project-worker-ssh";
+import { getWorkerCapabilities } from "./project-worker-capabilities";
 
 export function projectWorkerTool(
   identity: Pick<CallerIdentity, "tenantId" | "userId" | "authenticated">,
@@ -18,6 +21,7 @@ export function projectWorkerTool(
   conversationId: unknown,
   signal: AbortSignal,
   env: Readonly<Record<string, string | undefined>> = process.env,
+  capabilitySummary?: string,
 ): ITool | undefined {
   if (
     env.ORBA_PROJECT_WORKER_ENABLED !== "true" ||
@@ -51,7 +55,8 @@ export function projectWorkerTool(
   const definition: ToolDefinition = {
     name,
     description:
-      "Run an argument vector in the private project workspace for this task. Use for development commands and tests. The sandbox has no network access.",
+      "Run an argument vector in the private project workspace for this task. Use for development commands and tests. The sandbox has no network access. Only executables actually installed on the worker can run: a command whose executable is not in the worker's reported inventory is rejected before it runs, with the available executables listed." +
+      (capabilitySummary ? " " + capabilitySummary : ""),
     parameters: {
       type: "object",
       properties: {
@@ -92,6 +97,25 @@ export function projectWorkerTool(
         args.argv.some((arg) => typeof arg !== "string" || arg.includes("\0") || arg.length > 4096)
       )
         return { ...base, success: false, error: "Invalid command arguments." };
+      // Capability gate: the worker's measured inventory decides what may
+      // run. If the inventory cannot be obtained the command is not run at
+      // all — failing visibly beats guessing a binary and surfacing a bare
+      // not-found error from inside the guest.
+      let capabilities;
+      try {
+        capabilities = await getWorkerCapabilities(env, tenantId, signal);
+      } catch {
+        return {
+          ...base, success: false,
+          error: "Project worker capabilities could not be determined, so the command was not run. Retry when the worker is reachable.",
+        };
+      }
+      const executable = (args.argv as string[])[0];
+      if (executableAvailability(capabilities.executables, executable) === "unavailable")
+        return {
+          ...base, success: false,
+          error: unavailableExecutableMessage(capabilities.executables, executable),
+        };
       let dispatch: ReturnType<typeof startProjectDispatch> | undefined;
       try {
         signal.throwIfAborted();
