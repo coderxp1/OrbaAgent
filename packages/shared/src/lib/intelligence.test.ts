@@ -57,3 +57,19 @@ describe("Orba Intelligence Family profiles", () => {
     expect(normalizeSelection({ profile: "light" }).reasoning).toBe("low");
   });
 });
+
+describe("selection persistence", () => {
+  it("new conversations inherit the last-used selection", async () => {
+    const store = new Map<string, string>();
+    (globalThis as Record<string, unknown>).localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    };
+    const { loadSelection, saveSelection } = await import("./intelligence.js");
+    saveSelection("conv-a", { profile: "max", reasoning: "high", context: "extended" });
+    expect(loadSelection("conv-a")).toEqual({ profile: "max", reasoning: "high", context: "extended" });
+    // A different, brand-new conversation inherits the last-used selection.
+    expect(loadSelection("conv-b")).toEqual({ profile: "max", reasoning: "high", context: "extended" });
+    delete (globalThis as Record<string, unknown>).localStorage;
+  });
+});

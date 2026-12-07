@@ -177,6 +177,8 @@ export function selectionLabel(selection: IntelligenceSelection): string {
 }
 
 const STORAGE_PREFIX = "orba.intelligence.";
+/** Last selection the user made anywhere; new conversations inherit it. */
+const LAST_USED_KEY = "orba.intelligence.last";
 
 export function storageKeyForConversation(conversationId: string): string {
   return `${STORAGE_PREFIX}${conversationId}`;
@@ -186,8 +188,12 @@ export function storageKeyForConversation(conversationId: string): string {
 export function loadSelection(conversationId: string): IntelligenceSelection {
   try {
     const raw = globalThis.localStorage?.getItem(storageKeyForConversation(conversationId));
-    if (!raw) return { ...DEFAULT_SELECTION };
-    return normalizeSelection(JSON.parse(raw));
+    if (raw) return normalizeSelection(JSON.parse(raw));
+    // A brand-new conversation inherits the user's last-used selection;
+    // only a user who never chose anything gets the product default.
+    const last = globalThis.localStorage?.getItem(LAST_USED_KEY);
+    if (last) return normalizeSelection(JSON.parse(last));
+    return { ...DEFAULT_SELECTION };
   } catch {
     return { ...DEFAULT_SELECTION };
   }
@@ -195,10 +201,9 @@ export function loadSelection(conversationId: string): IntelligenceSelection {
 
 export function saveSelection(conversationId: string, selection: IntelligenceSelection): void {
   try {
-    globalThis.localStorage?.setItem(
-      storageKeyForConversation(conversationId),
-      JSON.stringify(normalizeSelection(selection)),
-    );
+    const normalized = normalizeSelection(selection);
+    globalThis.localStorage?.setItem(storageKeyForConversation(conversationId), JSON.stringify(normalized));
+    globalThis.localStorage?.setItem(LAST_USED_KEY, JSON.stringify(normalized));
   } catch {
     // Storage unavailable (private mode, SSR) — selection still applies in-memory.
   }
