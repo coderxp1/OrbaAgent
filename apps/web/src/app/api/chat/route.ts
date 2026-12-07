@@ -284,6 +284,7 @@ export async function POST(request: Request) {
           writeFile, dbPath: process.env.ORBA_PROJECT_WORKER_STATE_DB!,
           photographyRequired: explicitlyRequiresProjectPhotography(body.messages),
           sshConfig: reviewGuest ? reviewConfig : undefined,
+          budget: { maxSpecialistCalls: resolveIntelligenceRoute(body.intelligence).budgets.maxSpecialistCalls },
         }));
       }
     }
