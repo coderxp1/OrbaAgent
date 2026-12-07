@@ -133,6 +133,17 @@ function provisionHubConfig(configPath: string): string {
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
   }
+  // Financial limits are NEVER invented here: the specialist section is
+  // provisioned only when the deployment supplies its approved limits
+  // (pinned as reviewed constants in the deployment gateway). Without
+  // them the hub provisions without specialists — fail-closed on money.
+  const dailyTaskLimit = Number(process.env.ORBA_LANGDOCK_SPECIALIST_DAILY_TASK_LIMIT);
+  const monthlyBudgetEuroCents = Number(process.env.ORBA_LANGDOCK_SPECIALIST_MONTHLY_BUDGET_EURO_CENTS);
+  const reservationEuroCents = Number(process.env.ORBA_LANGDOCK_SPECIALIST_RESERVATION_EURO_CENTS);
+  const limitsApproved =
+    [dailyTaskLimit, monthlyBudgetEuroCents, reservationEuroCents].every(
+      (v) => Number.isSafeInteger(v) && v > 0,
+    ) && reservationEuroCents <= monthlyBudgetEuroCents;
   const config: HubConfig = {
     version: 1,
     databaseFile: join(storeDir, "hub.sqlite"),
@@ -141,15 +152,20 @@ function provisionHubConfig(configPath: string): string {
     oauthEndpoints: [],
     oauth: [],
     administrators: [{ tenantId, userId }],
-    langdockSpecialist: {
-      owner: { tenantId, userId },
-      keyFile: process.env.ORBA_LANGDOCK_API_KEY_FILE || "/run/secrets/orba_langdock_specialist",
-      mode: "discovery",
-      discoveryTransport: "agent-api",
-      dailyTaskLimit: 20,
-      monthlyBudgetEuroCents: 5000,
-      reservationEuroCents: 100,
-    },
+    ...(limitsApproved
+      ? {
+          langdockSpecialist: {
+            owner: { tenantId, userId },
+            keyFile:
+              process.env.ORBA_LANGDOCK_API_KEY_FILE || "/run/secrets/orba_langdock_specialist",
+            mode: "discovery" as const,
+            discoveryTransport: "agent-api" as const,
+            dailyTaskLimit,
+            monthlyBudgetEuroCents,
+            reservationEuroCents,
+          },
+        }
+      : {}),
   };
   const serialized = JSON.stringify(config, null, 2);
   try {
@@ -265,7 +281,7 @@ export function getWebHubRuntime(): WebHubRuntime {
     const specialistConfig = config.langdockSpecialist;
     let benchmarkSpecialist: WebHubRuntime["benchmarkSpecialist"];
     const langdockSpecialist = (() => {
-      if (!specialistConfig || process.env.ORBA_LANGDOCK_SPECIALIST_ENABLED === "false") return undefined;
+      if (!specialistConfig || process.env.ORBA_LANGDOCK_SPECIALIST_ENABLED !== "true") return undefined;
       const transport = specialistConfig.discoveryTransport ?? "mcp";
       if (transport !== "mcp" && (transport !== "agent-api" || specialistConfig.mode !== "discovery"))
         throw new HubError("INVALID_LANGDOCK_DISCOVERY_TRANSPORT");

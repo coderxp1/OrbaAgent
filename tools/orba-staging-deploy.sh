@@ -354,6 +354,19 @@ cmd_activate() {
   [[ "$OWNER_TENANT" =~ ^[A-Za-z0-9._-]+$ ]] || fail "hub specialist owner tenantId has an unexpected format"
   [[ "$OWNER_USER" =~ ^[A-Za-z0-9._-]+$ ]] || fail "hub specialist owner userId has an unexpected format"
   echo "owner identity established from the hub configuration (identifiers only)"
+  # Hub prerequisites (non-secret configuration): the deployment must
+  # have the MCP hub enabled in single-process mode with an absolute
+  # configuration path, as recorded for this stack. Fail before any
+  # change otherwise.
+  grep -q '^ORBA_MCP_HUB_ENABLED=true' web.env || fail "prerequisite missing: ORBA_MCP_HUB_ENABLED is not true in web.env"
+  grep -q '^ORBA_MCP_HUB_SINGLE_PROCESS=true' web.env || fail "prerequisite missing: ORBA_MCP_HUB_SINGLE_PROCESS is not true in web.env"
+  grep -q '^ORBA_MCP_HUB_CONFIG_FILE=/' web.env || fail "prerequisite missing: ORBA_MCP_HUB_CONFIG_FILE is not an absolute path in web.env"
+  # The derived owner must be the verified staging account.
+  local STAGE_USER_CHECK
+  STAGE_USER_CHECK=$(grep '^ORBA_PRIVATE_STAGE_USER_ID=' web.env | head -1 | cut -d= -f2- | tr -d '\r' || true)
+  if [ -n "$STAGE_USER_CHECK" ] && [ "$OWNER_USER" != "$STAGE_USER_CHECK" ]; then
+    fail "derived owner user does not match the verified staging account (ORBA_PRIVATE_STAGE_USER_ID)"
+  fi
   local EXISTING_T EXISTING_U
   EXISTING_T=$(grep '^ORBA_PRIVATE_WORKSPACE_TENANT=' web.env | cut -d= -f2- | tr -d '\r' || true)
   EXISTING_U=$(grep '^ORBA_PRIVATE_WORKSPACE_USER=' web.env | cut -d= -f2- | tr -d '\r' || true)
@@ -397,6 +410,22 @@ cmd_activate() {
   else
     echo 'ORBA_LANGDOCK_SPECIALIST_EXECUTION=on' >> web.env
   fi
+  # Explicit specialist activation (deployment-level opt-in) with the
+  # approved staging acceptance limits for Langdock specialists, pinned
+  # here as reviewed gateway constants. The application provisions its
+  # hub specialist section from exactly these values and fails closed
+  # without them.
+  if grep -q '^ORBA_LANGDOCK_SPECIALIST_ENABLED=' web.env; then
+    sed -i 's/^ORBA_LANGDOCK_SPECIALIST_ENABLED=.*/ORBA_LANGDOCK_SPECIALIST_ENABLED=true/' web.env
+  else
+    echo 'ORBA_LANGDOCK_SPECIALIST_ENABLED=true' >> web.env
+  fi
+  sed -i '/^ORBA_LANGDOCK_SPECIALIST_DAILY_TASK_LIMIT=/d' web.env
+  echo 'ORBA_LANGDOCK_SPECIALIST_DAILY_TASK_LIMIT=10' >> web.env
+  sed -i '/^ORBA_LANGDOCK_SPECIALIST_MONTHLY_BUDGET_EURO_CENTS=/d' web.env
+  echo 'ORBA_LANGDOCK_SPECIALIST_MONTHLY_BUDGET_EURO_CENTS=1000' >> web.env
+  sed -i '/^ORBA_LANGDOCK_SPECIALIST_RESERVATION_EURO_CENTS=/d' web.env
+  echo 'ORBA_LANGDOCK_SPECIALIST_RESERVATION_EURO_CENTS=50' >> web.env
   grep -q '^ORBA_LANGDOCK_API_KEY_FILE=' web.env \
     || echo "ORBA_LANGDOCK_API_KEY_FILE=$KEY_PATH" >> web.env
   grep -q '^ORBA_LANGDOCK_VIDEO_PILOT_KEY_FILE=' web.env \
@@ -528,24 +557,44 @@ cmd_env_set() {
 cmd_provision_owner() {
   cd "$STAGE_DIR"
   acquire_lock
-  local T="${1:-}" U="${2:-}"
+  # The owner identity is DERIVED, never supplied: the deployment's
+  # verified staging account is ORBA_PRIVATE_STAGE_USER_ID, provisioned
+  # by the operator when this stack was created and used by the app as
+  # the private-stage gate. The running app's ModelGateway audit log
+  # verified tenantId == userId == that account for this single-user
+  # staging deployment. Provisioning is WRITE-ONCE: an existing identity
+  # that differs is refused, so the owner can never be reassigned
+  # through this verb.
+  local STAGE_USER
+  STAGE_USER=$(grep '^ORBA_PRIVATE_STAGE_USER_ID=' web.env | head -1 | cut -d= -f2- | tr -d '\r' || true)
+  [ -n "$STAGE_USER" ] || fail "ORBA_PRIVATE_STAGE_USER_ID is not configured; cannot derive the verified staging account"
   local UUID_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
-  [[ "$T" =~ $UUID_RE ]] || fail "provision-owner: tenant is not a UUID"
-  [[ "$U" =~ $UUID_RE ]] || fail "provision-owner: user is not a UUID"
+  [[ "$STAGE_USER" =~ $UUID_RE ]] || fail "ORBA_PRIVATE_STAGE_USER_ID is not a UUID; refusing to derive an owner identity from it"
+  local EXISTING_T EXISTING_U
+  EXISTING_T=$(grep '^ORBA_PRIVATE_WORKSPACE_TENANT=' web.env | cut -d= -f2- | tr -d '\r' || true)
+  EXISTING_U=$(grep '^ORBA_PRIVATE_WORKSPACE_USER=' web.env | cut -d= -f2- | tr -d '\r' || true)
+  if { [ -n "$EXISTING_T" ] && [ "$EXISTING_T" != "$STAGE_USER" ]; } \
+     || { [ -n "$EXISTING_U" ] && [ "$EXISTING_U" != "$STAGE_USER" ]; }; then
+    fail "an owner identity is already provisioned and differs from the verified staging account; refusing reassignment"
+  fi
+  if [ "$EXISTING_T" = "$STAGE_USER" ] && [ "$EXISTING_U" = "$STAGE_USER" ]; then
+    echo "owner identity already provisioned from the verified staging account; nothing to do"
+    return 0
+  fi
   local STAMP; STAMP=$(date -u +%Y%m%dT%H%M%SZ)
   install -d -o root -g root -m 0700 "$STATE_DIR"
   cp web.env "$STATE_DIR/web.env.bak-$STAMP"
-  if grep -q '^ORBA_PRIVATE_WORKSPACE_TENANT=' web.env; then
-    sed -i "s|^ORBA_PRIVATE_WORKSPACE_TENANT=.*|ORBA_PRIVATE_WORKSPACE_TENANT=$T|" web.env
+  if [ -n "$EXISTING_T" ]; then
+    sed -i "s|^ORBA_PRIVATE_WORKSPACE_TENANT=.*|ORBA_PRIVATE_WORKSPACE_TENANT=$STAGE_USER|" web.env
   else
-    echo "ORBA_PRIVATE_WORKSPACE_TENANT=$T" >> web.env
+    echo "ORBA_PRIVATE_WORKSPACE_TENANT=$STAGE_USER" >> web.env
   fi
-  if grep -q '^ORBA_PRIVATE_WORKSPACE_USER=' web.env; then
-    sed -i "s|^ORBA_PRIVATE_WORKSPACE_USER=.*|ORBA_PRIVATE_WORKSPACE_USER=$U|" web.env
+  if [ -n "$EXISTING_U" ]; then
+    sed -i "s|^ORBA_PRIVATE_WORKSPACE_USER=.*|ORBA_PRIVATE_WORKSPACE_USER=$STAGE_USER|" web.env
   else
-    echo "ORBA_PRIVATE_WORKSPACE_USER=$U" >> web.env
+    echo "ORBA_PRIVATE_WORKSPACE_USER=$STAGE_USER" >> web.env
   fi
-  echo "owner identity provisioned (identifiers only; backup web.env.bak-$STAMP)"
+  echo "owner identity provisioned from the verified staging account (backup web.env.bak-$STAMP)"
   # shellcheck disable=SC2046
   docker compose -p "$PROJECT" $(compose_files) up -d --no-deps web
   wait_for_staging || fail "staging did not become ready after owner provisioning"
@@ -588,6 +637,6 @@ case "${1:-}" in
   logs)     cmd_logs "${2:-100}" ;;
   env-set)  cmd_env_set "${2:-}" "${3:-}" ;;
   hub-owner) cmd_hub_owner ;;
-  provision-owner) cmd_provision_owner "${2:-}" "${3:-}" ;;
-  *) echo "usage: orba-staging-deploy build | activate | rollback | status | inspect | restart | logs [n] | env-set NAME VALUE | hub-owner | provision-owner TENANT USER" >&2; exit 2 ;;
+  provision-owner) cmd_provision_owner ;;
+  *) echo "usage: orba-staging-deploy build | activate | rollback | status | inspect | restart | logs [n] | env-set NAME VALUE | hub-owner | provision-owner" >&2; exit 2 ;;
 esac
