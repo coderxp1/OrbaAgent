@@ -85,7 +85,10 @@ export function createProjectWorker(options: {
   const ttlCeiling = vmDirect ? maxTtlVm : maxTtl;
   const discoverCapabilities = options.discoverCapabilities ?? projectWorkerCapabilities;
   let active = false;
-  return createServer({ headersTimeout: 5000, requestTimeout: 10000 }, async (req, res) => {
+  // vm-direct commands may run for minutes (installs, builds): the
+  // HTTP request must outlive the longest command budget. The sandbox
+  // profile keeps the tight pilot timeout.
+  return createServer({ headersTimeout: 5000, requestTimeout: vmDirect ? 960_000 : 10_000 }, async (req, res) => {
     const reply = (status: number, payload: object) => {
       if (!res.destroyed)
         res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(payload));
