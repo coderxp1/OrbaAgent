@@ -17,7 +17,6 @@ import {
   ShieldCheck,
   Sliders,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
   User,
   Users,

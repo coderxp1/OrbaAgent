@@ -23,7 +23,7 @@ import {
   MoreHorizontal,
   Play,
   RotateCcw,
-  Sparkles,
+  Circle,
   ThumbsDown,
   ThumbsUp,
   Upload,
@@ -1261,7 +1261,7 @@ function MediaToolItem({
               {/* Stage 4: Final Packaging (Pending) */}
               <div className="flex items-center justify-between text-zinc-500">
                 <div className="flex items-center gap-2.5">
-                  <Sparkles className="w-4 h-4 text-zinc-600 shrink-0" />
+                  <Circle className="w-3.5 h-3.5 text-zinc-600 shrink-0" />
                   <span>Assemble final commercial video</span>
                 </div>
                 <span className="text-[10px] font-mono text-zinc-600">Pending</span>
