@@ -171,6 +171,12 @@ perform_rollback() {
   else
     rm -f "$STAGE_DIR/compose.unified.yml"
   fi
+  if [ -d "$BACKUP/orba-worker-secrets" ]; then
+    rm -rf "$STAGE_DIR/secrets/orba-worker"
+    cp -a "$BACKUP/orba-worker-secrets" "$STAGE_DIR/secrets/orba-worker"
+  else
+    rm -rf "$STAGE_DIR/secrets/orba-worker"
+  fi
   docker image tag "$PREV_ID" "$ROLLBACK_TAG"
   local RESOLVED RUN_ID
   RESOLVED=$(docker image inspect "$ROLLBACK_TAG" --format '{{.Id}}')
@@ -330,6 +336,14 @@ cmd_activate() {
   else
     rm -f "$BACKUP/compose.unified.yml"
   fi
+  # The worker secrets are deployment state too: back them up so a
+  # rollback restores exactly the previous worker configuration.
+  if [ -d secrets/orba-worker ]; then
+    rm -rf "$BACKUP/orba-worker-secrets"
+    cp -a secrets/orba-worker "$BACKUP/orba-worker-secrets"
+  else
+    rm -rf "$BACKUP/orba-worker-secrets"
+  fi
   BACKUPS_DONE=1
   docker image tag "$PREV_ID" "$ROLLBACK_TAG"
   local OWNER_TENANT OWNER_USER TENANTS FIELDS
@@ -451,6 +465,20 @@ cmd_activate() {
     [ "$(stat -c %a "$PICKUP/dispatch-key")" -le 600 ] || fail "worker dispatch key permissions too open"
     ssh-keygen -y -f "$PICKUP/dispatch-key" >/dev/null 2>&1 || fail "worker dispatch key is not a valid private key"
     grep -q '^ssh-ed25519 ' "$PICKUP/dispatch-host-key.pub" || fail "worker dispatch host key has an unexpected format"
+    # Fingerprint pinning (paul, 2026-12-07): the pickup set is trusted
+    # only because it matches the reviewed fingerprints recorded here.
+    # Any substituted key fails activation; rotation requires a new
+    # reviewed gateway, exactly like the other pinned constants.
+    [ "$(sha256sum "$PICKUP/signing-key" | cut -d' ' -f1)" = "58b90b41641474b52d18258ef899b7cd4db019bac74da4c1302ccf42e0dc7987" ] \
+      || fail "worker signing key fingerprint mismatch; pickup set is not the reviewed set"
+    local DISPATCH_FP HOST_FP
+    DISPATCH_FP=$(ssh-keygen -y -f "$PICKUP/dispatch-key" > /tmp/orba-dispatch-pub.$$ && ssh-keygen -lf /tmp/orba-dispatch-pub.$$ | awk '{print $2}'; rm -f /tmp/orba-dispatch-pub.$$)
+    [ "$DISPATCH_FP" = "SHA256:pml/oxplwj0Bl16CKBfMi3jBcmlpiGp4SCNbnapUFwo" ] \
+      || fail "worker dispatch key fingerprint mismatch; pickup set is not the reviewed set"
+    HOST_FP=$(ssh-keygen -lf "$PICKUP/dispatch-host-key.pub" | awk '{print $2}')
+    [ "$HOST_FP" = "SHA256:VYvFct21TCd51e9loNFpDgSH78yVvYx+OnCwMxrCVe4" ] \
+      || fail "worker dispatch host key fingerprint mismatch; pickup set is not the reviewed set"
+    echo "worker pickup set verified against the pinned fingerprints"
     install -d -o 1000 -g 1000 -m 0500 "$STAGE_DIR/secrets/orba-worker"
     install -o 1000 -g 1000 -m 0400 "$PICKUP/signing-key" "$STAGE_DIR/secrets/orba-worker/signing-key"
     install -o 1000 -g 1000 -m 0400 "$PICKUP/dispatch-key" "$STAGE_DIR/secrets/orba-worker/dispatch-key"
@@ -469,7 +497,7 @@ Host orba-worker-dispatch
 SSHCFG
     chown 1000:1000 "$STAGE_DIR/secrets/orba-worker/known-hosts" "$STAGE_DIR/secrets/orba-worker/ssh-config"
     chmod 0400 "$STAGE_DIR/secrets/orba-worker/known-hosts" "$STAGE_DIR/secrets/orba-worker/ssh-config"
-    sed -i '/^ORBA_PROJECT_WORKER_ENABLED=/d; /^ORBA_PROJECT_WORKER_TENANT=/d; /^ORBA_PROJECT_WORKER_USER=/d; /^ORBA_PROJECT_WORKER_KEY_FILE=/d; /^ORBA_PROJECT_WORKER_SSH_CONFIG_FILE=/d; /^ORBA_PROJECT_WORKER_STATE_DB=/d' web.env
+    sed -i '/^ORBA_PROJECT_WORKER_ENABLED=/d; /^ORBA_PROJECT_WORKER_TENANT=/d; /^ORBA_PROJECT_WORKER_USER=/d; /^ORBA_PROJECT_WORKER_KEY_FILE=/d; /^ORBA_PROJECT_WORKER_SSH_CONFIG_FILE=/d; /^ORBA_PROJECT_WORKER_STATE_DB=/d; /^ORBA_PROJECT_WORKER_PROFILE=/d; /^ORBA_PROJECT_WORKER_GIT_TOKEN_FILE=/d' web.env
     {
       echo 'ORBA_PROJECT_WORKER_ENABLED=true'
       echo "ORBA_PROJECT_WORKER_TENANT=$OWNER_TENANT"
@@ -477,7 +505,25 @@ SSHCFG
       echo 'ORBA_PROJECT_WORKER_KEY_FILE=/run/secrets/orba_worker/signing-key'
       echo 'ORBA_PROJECT_WORKER_SSH_CONFIG_FILE=/run/secrets/orba_worker/ssh-config'
       echo 'ORBA_PROJECT_WORKER_STATE_DB=/data/private-workspace/project-worker-state.sqlite'
+      echo 'ORBA_PROJECT_WORKER_PROFILE=vm-direct'
     } >> web.env
+    # Optional GitHub token for worker git operations: when the pickup
+    # set carries one, it is installed with the other worker secrets
+    # and the app passes it to commands inside the signed envelope
+    # only (the worker exposes it via an askpass helper; it is never
+    # written into a workspace). When the pickup file disappears, the
+    # pin and the installed copy are removed — no stale credentials.
+    if [ -f "$PICKUP/git-token" ]; then
+      [ "$(stat -c %a "$PICKUP/git-token")" -le 600 ] || fail "worker git token permissions too open"
+      local GT_LINES GT_SIZE
+      GT_LINES=$(wc -l < "$PICKUP/git-token"); GT_SIZE=$(stat -c %s "$PICKUP/git-token")
+      [ "$GT_LINES" -le 1 ] && [ "$GT_SIZE" -ge 20 ] && [ "$GT_SIZE" -le 512 ] || fail "worker git token has an unexpected shape"
+      install -o 1000 -g 1000 -m 0400 "$PICKUP/git-token" "$STAGE_DIR/secrets/orba-worker/git-token"
+      echo 'ORBA_PROJECT_WORKER_GIT_TOKEN_FILE=/run/secrets/orba_worker/git-token' >> web.env
+      echo "worker git token installed (contents never printed); git operations authenticate via the signed envelope"
+    else
+      rm -f "$STAGE_DIR/secrets/orba-worker/git-token"
+    fi
     WORKER_ACTIVE=1
     echo "project worker configured: execution enabled for the verified owner identity; dispatch via the isolated guest worker (secrets installed, values never printed)"
   else
@@ -511,6 +557,17 @@ EOF
   if [ "$WORKER_ACTIVE" = "1" ]; then
     docker exec "$CONTAINER" test -x /usr/bin/ssh || fail "web image lacks the ssh client required for worker dispatch"
     docker exec "$CONTAINER" node -e "const fs=require('fs');const k=fs.readFileSync('/run/secrets/orba_worker/signing-key');if(k.length!==32)process.exit(1);fs.accessSync('/run/secrets/orba_worker/ssh-config',fs.constants.R_OK);fs.accessSync('/run/secrets/orba_worker/dispatch-key',fs.constants.R_OK);console.log('worker secrets verified in running container (signing key 32 bytes read; dispatch key and ssh config readable; contents never shown)')"
+    # Signed dispatch verification (paul, 2026-12-07): activation is
+    # not accepted until the deployed container proves the complete
+    # dispatch — worker capabilities and one harmless command, both
+    # result signatures verified in-container by the shipped probe.
+    local PROBE_OUT
+    PROBE_OUT=$(docker exec "$CONTAINER" node /app/scripts/worker-dispatch-probe.mjs 2>&1) \
+      || fail "worker dispatch probe failed during activation: $PROBE_OUT"
+    printf '%s\n' "$PROBE_OUT" | grep -q '^WORKER_DISPATCH_OK$' \
+      || fail "worker dispatch probe did not confirm dispatch: $PROBE_OUT"
+    printf '%s\n' "$PROBE_OUT" | grep -v '^WORKER_DISPATCH_OK$' || true
+    echo "worker dispatch verified during activation (signed capabilities + signed command through the real SSH transport)"
   fi
   BACKUPS_DONE=0
   trap - EXIT
