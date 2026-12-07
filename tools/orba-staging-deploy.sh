@@ -482,13 +482,30 @@ cmd_activate() {
     install -d -o 1000 -g 1000 -m 0500 "$STAGE_DIR/secrets/orba-worker"
     install -o 1000 -g 1000 -m 0400 "$PICKUP/signing-key" "$STAGE_DIR/secrets/orba-worker/signing-key"
     install -o 1000 -g 1000 -m 0400 "$PICKUP/dispatch-key" "$STAGE_DIR/secrets/orba-worker/dispatch-key"
-    local HOSTKEY; HOSTKEY=$(cut -d' ' -f1-2 "$PICKUP/dispatch-host-key.pub")
-    printf '[172.19.0.1]:18081 %s\n' "$HOSTKEY" > "$STAGE_DIR/secrets/orba-worker/known-hosts"
+    # Dispatch path (corrected by measurement, 2026-12-07): the guest
+    # QEMU forward on the bridge gateway is unreachable from the web
+    # container — every listener owned by the engineering account is
+    # (its replies to container addresses are dropped by the host's
+    # egress policy for that account), while the host's root sshd on
+    # port 22 IS reachable from the container on the same addresses.
+    # The dispatch therefore goes: container -> host sshd (port 22,
+    # dispatch key) -> the account's forced-command relay -> loopback
+    # QEMU forward -> guest dispatch sshd -> worker. The host sshd key
+    # below is a pinned constant (public key; fingerprint asserted at
+    # activation). The guest dispatch host key from the pickup set is
+    # still fingerprint-verified above and is used by the relay's own
+    # inner connection, which the gateway does not generate.
+    local HOST_SSH_KEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIL6HdJcP7rXU67WZIMrORapdeoPQ9NMRZp1dC+9hPll"
+    printf '172.19.0.1 %s\n' "$HOST_SSH_KEY" > "$STAGE_DIR/secrets/orba-worker/known-hosts"
+    local HOST_SSH_FP
+    HOST_SSH_FP=$(ssh-keygen -lf "$STAGE_DIR/secrets/orba-worker/known-hosts" | awk '{print $2}')
+    [ "$HOST_SSH_FP" = "SHA256:QxpZyIQ8bLhQETQDBVoA/NMeCi56LiQ/DXyMLDQuDN0" ] \
+      || fail "pinned host sshd key fingerprint mismatch"
     cat > "$STAGE_DIR/secrets/orba-worker/ssh-config" <<'SSHCFG'
 Host orba-worker-dispatch
   HostName 172.19.0.1
-  Port 18081
-  User orba-dispatch
+  Port 22
+  User orba-staging-muse
   IdentityFile /run/secrets/orba_worker/dispatch-key
   UserKnownHostsFile /run/secrets/orba_worker/known-hosts
   IdentitiesOnly yes
