@@ -227,7 +227,14 @@ export class AgentOrchestrator {
     const failedWriteSignatures = new Map<string, number>();
     const evidence = new Map<string, { name: string; success: boolean }>();
     const latestUser = [...rawRequest.messages].reverse().find(({ role }) => role === "user");
-    const actionRequested = managedProject || !isMedia && (isTechnical || /\b(create|write|read|modify|commit|deploy|verify|list|inspect|delete|run|execute|update|install|send)\b/i.test(
+    // The evidence guard replaces the model's final text with recorded
+    // tool results for genuine execution requests. It must NOT fire for
+    // conversational requests: the intent classifier has already decided
+    // those are answered directly (no execution tools are even active),
+    // and a bare verb match ("Write a one-sentence summary...") would
+    // otherwise discard a correct conversational answer and replace it
+    // with a refusal. Verified live on staging 2026-12-07.
+    const actionRequested = managedProject || !isMedia && !isConversational && (isTechnical || /\b(create|write|read|modify|commit|deploy|verify|list|inspect|delete|run|execute|update|install|send)\b/i.test(
       typeof latestUser?.content === "string" ? latestUser.content : JSON.stringify(latestUser?.content ?? ""),
     ));
 

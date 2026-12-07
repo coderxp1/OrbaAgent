@@ -107,6 +107,38 @@ function privateFile(path: string): Buffer {
  * overwritten — provisioning triggers only on ENOENT. Without the owner
  * identity the runtime fails closed exactly as before.
  */
+/**
+ * Financial limits are NEVER invented in code: the specialist section is
+ * created only when the deployment supplies its approved limits via env
+ * (pinned as reviewed constants in the deployment gateway). Without
+ * them the hub runs without specialists — fail-closed on money.
+ */
+function specialistLimitsApproved(): boolean {
+  const dailyTaskLimit = Number(process.env.ORBA_LANGDOCK_SPECIALIST_DAILY_TASK_LIMIT);
+  const monthlyBudgetEuroCents = Number(process.env.ORBA_LANGDOCK_SPECIALIST_MONTHLY_BUDGET_EURO_CENTS);
+  const reservationEuroCents = Number(process.env.ORBA_LANGDOCK_SPECIALIST_RESERVATION_EURO_CENTS);
+  return (
+    [dailyTaskLimit, monthlyBudgetEuroCents, reservationEuroCents].every(
+      (v) => Number.isSafeInteger(v) && v > 0,
+    ) && reservationEuroCents <= monthlyBudgetEuroCents
+  );
+}
+
+function buildSpecialistSection(): HubConfig["langdockSpecialist"] | undefined {
+  const tenantId = process.env.ORBA_PRIVATE_WORKSPACE_TENANT;
+  const userId = process.env.ORBA_PRIVATE_WORKSPACE_USER;
+  if (!tenantId || !userId || !specialistLimitsApproved()) return undefined;
+  return {
+    owner: { tenantId, userId },
+    keyFile: process.env.ORBA_LANGDOCK_API_KEY_FILE || "/run/secrets/orba_langdock_specialist",
+    mode: "discovery",
+    discoveryTransport: "agent-api",
+    dailyTaskLimit: Number(process.env.ORBA_LANGDOCK_SPECIALIST_DAILY_TASK_LIMIT),
+    monthlyBudgetEuroCents: Number(process.env.ORBA_LANGDOCK_SPECIALIST_MONTHLY_BUDGET_EURO_CENTS),
+    reservationEuroCents: Number(process.env.ORBA_LANGDOCK_SPECIALIST_RESERVATION_EURO_CENTS),
+  };
+}
+
 function provisionHubConfig(configPath: string): string {
   const tenantId = process.env.ORBA_PRIVATE_WORKSPACE_TENANT;
   const userId = process.env.ORBA_PRIVATE_WORKSPACE_USER;
@@ -133,17 +165,7 @@ function provisionHubConfig(configPath: string): string {
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
   }
-  // Financial limits are NEVER invented here: the specialist section is
-  // provisioned only when the deployment supplies its approved limits
-  // (pinned as reviewed constants in the deployment gateway). Without
-  // them the hub provisions without specialists — fail-closed on money.
-  const dailyTaskLimit = Number(process.env.ORBA_LANGDOCK_SPECIALIST_DAILY_TASK_LIMIT);
-  const monthlyBudgetEuroCents = Number(process.env.ORBA_LANGDOCK_SPECIALIST_MONTHLY_BUDGET_EURO_CENTS);
-  const reservationEuroCents = Number(process.env.ORBA_LANGDOCK_SPECIALIST_RESERVATION_EURO_CENTS);
-  const limitsApproved =
-    [dailyTaskLimit, monthlyBudgetEuroCents, reservationEuroCents].every(
-      (v) => Number.isSafeInteger(v) && v > 0,
-    ) && reservationEuroCents <= monthlyBudgetEuroCents;
+  const limitsApproved = specialistLimitsApproved();
   const config: HubConfig = {
     version: 1,
     databaseFile: join(storeDir, "hub.sqlite"),
@@ -153,18 +175,7 @@ function provisionHubConfig(configPath: string): string {
     oauth: [],
     administrators: [{ tenantId, userId }],
     ...(limitsApproved
-      ? {
-          langdockSpecialist: {
-            owner: { tenantId, userId },
-            keyFile:
-              process.env.ORBA_LANGDOCK_API_KEY_FILE || "/run/secrets/orba_langdock_specialist",
-            mode: "discovery" as const,
-            discoveryTransport: "agent-api" as const,
-            dailyTaskLimit,
-            monthlyBudgetEuroCents,
-            reservationEuroCents,
-          },
-        }
+      ? { langdockSpecialist: buildSpecialistSection()! }
       : {}),
   };
   const serialized = JSON.stringify(config, null, 2);
@@ -197,6 +208,26 @@ export function getWebHubRuntime(): WebHubRuntime {
     configBuffer = privateFile(provisionHubConfig(configuredPath));
   }
   const config = JSON.parse(configBuffer.toString("utf8")) as HubConfig;
+  // An existing operator configuration that predates the specialist
+  // section is augmented in memory (and persisted back when writable):
+  // the deployment supplies the owner identity and approved limits via
+  // env, and no existing field is altered. This is the staging case —
+  // the hub configuration exists but was provisioned before the
+  // Langdock specialist section was defined.
+  if (!config.langdockSpecialist) {
+    const augmented = buildSpecialistSection();
+    if (augmented) {
+      config.langdockSpecialist = augmented;
+      try {
+        const tmp = `${configuredPath}.tmp-${process.pid}`;
+        writeFileSync(tmp, JSON.stringify(config, null, 2), { mode: 0o600 });
+        renameSync(tmp, configuredPath);
+      } catch {
+        // Read-only configuration location: the in-memory augmentation
+        // is deterministic from env and is reapplied on every boot.
+      }
+    }
+  }
   if (
     config.version !== 1 ||
     !Array.isArray(config.mcpEndpoints) ||
