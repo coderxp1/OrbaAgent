@@ -56,5 +56,11 @@ RUN mkdir -p /data/uploads /data/projects && chown -R node:node /data
 WORKDIR /app/apps/web
 USER node
 EXPOSE 3000
-CMD ["pnpm", "start"]
+# Run the installed Next.js binary directly. The previous CMD
+# (["pnpm", "start"]) made the runtime invoke Corepack, which downloads
+# the package manager on startup and therefore fails without network
+# access; the "start" script it resolved to is exactly `next start`, so
+# this preserves the startup behavior with no runtime package-manager
+# resolution.
+CMD ["node", "node_modules/next/dist/bin/next", "start"]
 
