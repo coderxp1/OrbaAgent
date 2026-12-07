@@ -60,6 +60,14 @@ export function vmCommandEnvironment(
       env[name] = value;
     }
   }
+  // Repository-scoped deploy key (staging pilot): when the worker
+  // host carries a deploy key, git operations over SSH authenticate
+  // with it. The key is scoped by GitHub to a single repository and
+  // never leaves the worker host; no broad account token is exposed
+  // to the execution environment.
+  env.GIT_SSH_COMMAND =
+    "ssh -i /etc/orba-project-worker/git-deploy-key -o IdentitiesOnly=yes " +
+    "-o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/orba-project-worker/github-known-hosts";
   if (env.ORBA_GIT_TOKEN) {
     // GitHub authentication without credentials at rest: git asks the
     // helper, the helper answers from the process environment, and the

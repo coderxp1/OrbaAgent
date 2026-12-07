@@ -65,7 +65,7 @@ export function projectWorkerTool(
     name,
     description:
       (vmDirect
-        ? "Run an argument vector in the private project workspace for this task, as root inside the isolated execution VM. Use for development commands, dependency and system package installation, builds and tests. The VM has internet access (git clone, npm/pnpm install and apt-get all work); when a GitHub token is configured for this deployment, git operations against the authorized repositories authenticate automatically without any credential appearing in the workspace. Commands may run for up to eight minutes. "
+        ? "Run an argument vector in the private project workspace for this task, as root inside the isolated execution VM. Use for development commands, dependency and system package installation, builds and tests. The VM has internet access (git clone, npm/pnpm install and apt-get all work). For GitHub, this deployment is authorized for the repository phartmann80/orba-acceptance-test: clone and push it over SSH (git@github.com:phartmann80/orba-acceptance-test.git) — authentication is preconfigured in the execution environment, and no credential appears in the workspace. Public repositories can also be cloned over HTTPS. Commands may run for up to eight minutes. "
         : "Run an argument vector in the private project workspace for this task. Use for development commands and tests. The sandbox has no network access. ") +
       "Only executables actually installed on the worker can run: a command whose executable is not in the worker's reported inventory is rejected before it runs, with the available executables listed." +
       (capabilitySummary ? " " + capabilitySummary : ""),
