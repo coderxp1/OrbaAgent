@@ -176,11 +176,16 @@ export class TaskPlanManager {
     return evidence?.verified === true && evidence.revision === (this.revisions.get(scope) || 0);
   }
 
-  public getScopedPlan(planId: string, context: ToolExecutionContext): TaskPlan | undefined {
+  public getScopedPlan(
+    planId: string,
+    context: Pick<ToolExecutionContext, "tenantId" | "userId" | "agentRunId">,
+  ): TaskPlan | undefined {
     return this.owners.get(planId) === this.scopeKey(context) ? this.plans.get(planId) : undefined;
   }
 
-  public getScopedActivePlan(context: ToolExecutionContext): TaskPlan | undefined {
+  public getScopedActivePlan(
+    context: Pick<ToolExecutionContext, "tenantId" | "userId" | "agentRunId">,
+  ): TaskPlan | undefined {
     const id = this.activePlans.get(this.scopeKey(context));
     return id ? this.getScopedPlan(id, context) : undefined;
   }
