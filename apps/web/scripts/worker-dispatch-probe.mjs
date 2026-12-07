@@ -70,7 +70,23 @@ function dispatch(operation, authorization, body, timeoutMs) {
 // activation failure shows the network facts, not just a timeout.
 {
   const { connect } = await import("node:net");
-  const candidates = ["172.19.0.1", "172.22.0.1", "85.215.156.241"];
+  const { networkInterfaces } = await import("node:os");
+  const { readFileSync } = await import("node:fs");
+  const ifaces = Object.entries(networkInterfaces())
+    .flatMap(([name, addrs]) => (addrs ?? []).filter((a) => a.family === "IPv4" && !a.internal)
+      .map((a) => `${name}=${a.address}/${a.cidr?.split("/")[1] ?? "?"}`));
+  let gateway = "";
+  try {
+    for (const line of readFileSync("/proc/net/route", "utf8").split("\n").slice(1)) {
+      const fields = line.trim().split(/\s+/);
+      if (fields[1] === "00000000" && fields[2]) {
+        const hex = fields[2];
+        gateway = [6, 4, 2, 0].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(".");
+      }
+    }
+  } catch { /* route table unreadable; the interface list still helps */ }
+  console.log("container interfaces: " + (ifaces.join(" ") || "none") + (gateway ? ` default-gateway=${gateway}` : ""));
+  const candidates = [...new Set(["172.19.0.1", "172.22.0.1", "85.215.156.241", gateway].filter(Boolean))];
   const results = await Promise.all(candidates.map((host) => new Promise((resolve) => {
     const socket = connect({ host, port: 18081 });
     const done = (ok) => { socket.destroy(); resolve(`${host}:18081=${ok ? "reachable" : "unreachable"}`); };
