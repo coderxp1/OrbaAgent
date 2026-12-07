@@ -1,0 +1,489 @@
+#!/bin/bash
+# orba-staging-deploy — delegated staging deployment gateway for Orba.
+#
+# Installed root-owned at /usr/local/sbin/orba-staging-deploy and runnable
+# only via a sudoers rule limited to this exact path for the
+# orba-staging-muse account. Subcommands:
+#
+#   build      clean build + verification of the APPROVED commit, below
+#   activate   revalidate, configure, activate; automatic rollback on ANY
+#              failure after configuration backups exist (EXIT-trap based)
+#   rollback   restore the previous immutable image + original configuration
+#   status     deployment state + running image (no secrets)
+#   inspect    staging configuration WITHOUT credential values: compose
+#              services, container mounts, env variable NAMES only, and a
+#              functional read check of the Langdock key mount
+#   restart    restart the staging web service with the active compose set
+#   logs [n]   tail the staging web service logs (default 100 lines)
+#
+# Authorization boundary (v2, consolidated staging grant): the deployable
+# commit is the head of the designated staging branch below, resolved at
+# build time and recorded in the deployment state. Branch control (who
+# can push or merge to that branch) is the approval surface. This removes
+# the per-commit root pin edit that v1 required. Production is never
+# referenced.
+#
+# The Langdock credential mount is a known constant of this deployment,
+# confirmed by the operator: /run/secrets/orba_langdock_specialist.
+# Activation sets both key-path variables to it, and proves it by an
+# actual read inside the activated container; inspect verifies it against
+# the running container at any time. No discovery heuristics are used.
+#
+# State: root-controlled directory /var/lib/orba-staging-deploy (0700),
+# written only after every build check succeeds, read back through a
+# strict whitelist parser — never sourced or executed as shell code.
+#
+# Credential note: application code running inside the web container CAN
+# read credentials mounted into that container. The isolation boundary is
+# the container mount plus host file permissions (0400/0600, root-owned),
+# verified by activate and inspect. Secret values are never printed:
+# inspect shows variable names and mount paths only, and the key checks
+# report mode and byte count from an actual read, never content.
+#
+# Production is never touched: no production compose file, project or
+# path is referenced anywhere below.
+
+set -euo pipefail
+
+APPROVED_SHA=""
+TAG=""
+KEY_PATH=/run/secrets/orba_langdock_specialist
+KEY_HOST_FILE_NAME=langdock-specialist.key
+STAGE_DIR=/home/deploy/orba-composio-stage
+STATE_DIR=/var/lib/orba-staging-deploy
+STATE="$STATE_DIR/state"
+PROJECT=orba-connector-stage
+CONTAINER=orba-connector-stage-web-1
+BRANCH=staging/orba-unified-candidate
+REPO=https://github.com/coderxp1/OrbaAgent.git
+STATUS_AGENT_ID=26870b8b-b90f-4ee8-8f07-de84205d899c
+SMOKE_PORT=18099
+ROLLBACK_TAG=orba-web-candidate:rollback-pre-unified
+
+SHA=""; IMAGE_ID=""; BUILD=""; BACKUP=""; PREV_IMAGE=""; PREV_ID=""
+BACKUPS_DONE=0
+ROLLBACK_DONE=0
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+on_exit_rollback() {
+  local rc=$?
+  if [ "$rc" -ne 0 ] && [ "$BACKUPS_DONE" = "1" ] && [ "$ROLLBACK_DONE" = "0" ]; then
+    ROLLBACK_DONE=1
+    echo "activation failed (exit $rc) — automatic rollback"
+    if ( perform_rollback ); then
+      echo AUTO_ROLLBACK_OK
+    else
+      echo AUTO_ROLLBACK_FAILED
+    fi
+  fi
+}
+
+acquire_lock() {
+  exec 9>"$STAGE_DIR/staging-web-deploy.lock"
+  flock -n 9 || fail "deployment lock is held by another run"
+}
+
+parse_state() {
+  [ -f "$STATE" ] || fail "no deployment state; run build first"
+  local line key value
+  while IFS= read -r line; do
+    case "$line" in
+      *=*) ;;
+      *) fail "malformed state line" ;;
+    esac
+    key="${line%%=*}"; value="${line#*=}"
+    case "$key" in
+      SHA)       SHA="$value" ;;
+      TAG)       TAG="$value" ;;
+      IMAGE_ID)  IMAGE_ID="$value" ;;
+      BUILD)     BUILD="$value" ;;
+      BACKUP)    BACKUP="$value" ;;
+      PREV_IMAGE) PREV_IMAGE="$value" ;;
+      PREV_ID)   PREV_ID="$value" ;;
+      *) fail "unknown state key: $key" ;;
+    esac
+  done < "$STATE"
+  [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || fail "state SHA malformed"
+  [ "$TAG" = "orba-web-candidate:unified-${SHA:0:7}" ] || fail "state TAG does not match state SHA"
+  [[ "$IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "state IMAGE_ID malformed"
+  [[ "$PREV_ID" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "state PREV_ID malformed"
+  [[ "$BUILD" =~ ^/home/deploy/orba-composio-stage/build-unified-[0-9a-f]{7}\.[A-Za-z0-9]+$ ]] || fail "state BUILD path malformed"
+  [[ "$BACKUP" =~ ^/home/deploy/orba-composio-stage/backup-pre-unified-[0-9]{8}T[0-9]{6}Z$ ]] || fail "state BACKUP path malformed"
+  [[ "$PREV_IMAGE" =~ ^orba-web-candidate:[A-Za-z0-9._-]+$ ]] || fail "state PREV_IMAGE malformed"
+}
+
+hub_specialist_fields() {
+  docker exec "$CONTAINER" node -e '
+const fs = require("fs");
+try {
+  const c = JSON.parse(fs.readFileSync(process.env.ORBA_MCP_HUB_CONFIG_FILE, "utf8"));
+  const s = c.langdockSpecialist || {};
+  const o = s.owner || {};
+  const out = [o.tenantId, o.userId, s.mode, s.dailyTaskLimit, s.monthlyBudgetEuroCents, s.reservationEuroCents, s.keyFile];
+  console.log(out.map((v) => v === undefined || v === null ? "" : String(v)).join("\n"));
+} catch { console.log("\n\n\n\n\n\n"); }
+' 2>/dev/null || printf '\n\n\n\n\n\n'
+}
+
+wait_for_staging() {  # readiness wait instead of a single racing curl
+  local i
+  for i in $(seq 1 30); do
+    if curl -fsS https://staging.orbaagent.dev/app -o /dev/null 2>/dev/null; then return 0; fi
+    sleep 2
+  done
+  return 1
+}
+
+compose_files() {
+  # Echo the -f argument set matching the currently active configuration.
+  if [ -f "$STAGE_DIR/compose.unified.yml" ]; then
+    echo "-f compose.yml -f compose.unified.yml"
+  elif [ -f "$STAGE_DIR/compose.video-isolated.yml" ]; then
+    echo "-f compose.yml -f compose.video-isolated.yml"
+  else
+    echo "-f compose.yml"
+  fi
+}
+
+perform_rollback() {
+  cp "$BACKUP/web.env" "$STAGE_DIR/web.env"
+  cp "$BACKUP/compose.yml" "$STAGE_DIR/compose.yml"
+  cp "$BACKUP/compose.video-isolated.yml" "$STAGE_DIR/compose.video-isolated.yml"
+  rm -f "$STAGE_DIR/compose.unified.yml"
+  docker image tag "$PREV_ID" "$ROLLBACK_TAG"
+  local RESOLVED RUN_ID
+  RESOLVED=$(docker image inspect "$ROLLBACK_TAG" --format '{{.Id}}')
+  [ "$RESOLVED" = "$PREV_ID" ] || fail "rollback tag does not resolve to the previous image ID"
+  cat > "$STAGE_DIR/compose.rollback.yml" <<EOF
+services:
+  web:
+    image: $ROLLBACK_TAG
+EOF
+  docker compose -p "$PROJECT" -f compose.yml -f compose.rollback.yml up -d --no-deps web
+  RUN_ID=$(docker inspect "$CONTAINER" --format '{{.Image}}')
+  [ "$RUN_ID" = "$PREV_ID" ] || fail "rollback did not restore the previous immutable image"
+  docker image tag "$PREV_ID" "$PREV_IMAGE"
+  rm -f "$STAGE_DIR/compose.rollback.yml"
+  wait_for_staging || fail "staging did not become ready after rollback"
+}
+
+cmd_build() {
+  cd "$STAGE_DIR"
+  acquire_lock
+  trap 'docker rm -f orba-unified-smoke >/dev/null 2>&1 || true' ERR
+  local STAMP BUILD_DIR HEAD CREATED LABEL CAND_ID PREV_IMG PREV_I
+  STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+  BUILD_DIR=$(mktemp -d "$STAGE_DIR/build-unified-pending.XXXXXX")
+  git clone --branch "$BRANCH" "$REPO" "$BUILD_DIR/src"
+  HEAD=$(git -C "$BUILD_DIR/src" rev-parse HEAD)
+  [[ "$HEAD" =~ ^[0-9a-f]{40}$ ]] || fail "could not resolve branch head"
+  APPROVED_SHA="$HEAD"
+  TAG="orba-web-candidate:unified-${APPROVED_SHA:0:7}"
+  local RENAMED="$STAGE_DIR/build-unified-${APPROVED_SHA:0:7}.${BUILD_DIR##*.}"
+  mv "$BUILD_DIR" "$RENAMED"; BUILD_DIR="$RENAMED"
+  echo "deploy commit resolved from branch $BRANCH: $APPROVED_SHA"
+  CREATED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  docker build -f "$BUILD_DIR/src/apps/web/Dockerfile" \
+    --build-arg ORBA_SOURCE_REVISION="$APPROVED_SHA" \
+    --build-arg ORBA_BUILD_CREATED="$CREATED" \
+    -t "$TAG" "$BUILD_DIR/src"
+  LABEL=$(docker image inspect "$TAG" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')
+  [ "$LABEL" = "$APPROVED_SHA" ] || fail "revision label mismatch: $LABEL"
+  echo "revision label verified: $LABEL"
+  CAND_ID=$(docker image inspect "$TAG" --format '{{.Id}}')
+  echo "candidate image id recorded: $CAND_ID"
+  docker rm -f orba-unified-smoke >/dev/null 2>&1 || true
+  docker run -d --name orba-unified-smoke --network none -e NODE_ENV=production "$TAG" >/dev/null
+  local OFFLINE_OK=0 i RUNNING CODE SMOKE_OK=0
+  for i in $(seq 1 30); do
+    RUNNING=$(docker inspect orba-unified-smoke --format '{{.State.Running}}')
+    if [ "$RUNNING" = "true" ] && docker logs orba-unified-smoke 2>&1 | grep -q 'Ready'; then
+      OFFLINE_OK=1; break
+    fi
+    sleep 2
+  done
+  docker logs orba-unified-smoke 2>&1 | tail -5
+  if docker logs orba-unified-smoke 2>&1 | grep -qi 'corepack'; then
+    docker rm -f orba-unified-smoke >/dev/null
+    fail "runtime attempted Corepack resolution"
+  fi
+  docker rm -f orba-unified-smoke >/dev/null
+  [ "$OFFLINE_OK" = "1" ] || fail "default-command offline startup did not become ready"
+  echo "offline startup passed: default command, --network none, Ready, no Corepack"
+  docker run -d --name orba-unified-smoke -p 127.0.0.1:$SMOKE_PORT:3000 -e NODE_ENV=production "$TAG" >/dev/null
+  for i in $(seq 1 30); do
+    RUNNING=$(docker inspect orba-unified-smoke --format '{{.State.Running}}')
+    CODE=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$SMOKE_PORT/app || true)
+    if [ "$RUNNING" = "true" ]; then
+      case "$CODE" in 200|301|302|307|308) SMOKE_OK=1 ;; esac
+    fi
+    [ "$SMOKE_OK" = "1" ] && break
+    sleep 2
+  done
+  docker rm -f orba-unified-smoke >/dev/null
+  [ "$SMOKE_OK" = "1" ] || fail "smoke container did not become HTTP-responsive"
+  echo "smoke check passed: container healthy, HTTP responding"
+  PREV_IMG=$(docker inspect "$CONTAINER" --format '{{.Config.Image}}')
+  PREV_I=$(docker inspect "$CONTAINER" --format '{{.Image}}')
+  echo "running image recorded: $PREV_IMG"
+  local BACKUP_DIR="$STAGE_DIR/backup-pre-unified-$STAMP"
+  mkdir -p "$BACKUP_DIR"
+  chmod 700 "$BACKUP_DIR"
+  install -d -o root -g root -m 0700 "$STATE_DIR"
+  umask 077
+  cat > "$STATE" <<EOF
+SHA=$APPROVED_SHA
+TAG=$TAG
+IMAGE_ID=$CAND_ID
+BUILD=$BUILD_DIR
+BACKUP=$BACKUP_DIR
+PREV_IMAGE=$PREV_IMG
+PREV_ID=$PREV_I
+EOF
+  chmod 0600 "$STATE"
+  trap - ERR
+  echo BUILD_OK
+}
+
+cmd_activate() {
+  cd "$STAGE_DIR"
+  acquire_lock
+  parse_state
+  trap on_exit_rollback EXIT
+  local NOW_LABEL NOW_ID CUR_ID
+  NOW_LABEL=$(docker image inspect "$TAG" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')
+  NOW_ID=$(docker image inspect "$TAG" --format '{{.Id}}')
+  { [ "$NOW_LABEL" = "$SHA" ] && [ "$NOW_ID" = "$IMAGE_ID" ]; } \
+    || fail "candidate image changed since build verification"
+  CUR_ID=$(docker inspect "$CONTAINER" --format '{{.Image}}')
+  [ "$CUR_ID" = "$PREV_ID" ] \
+    || fail "running image changed since build; aborting before any configuration change"
+  echo "revalidation passed: candidate and running images match the verified state"
+  local KEY_HOST_FILE="$STAGE_DIR/secrets/$KEY_HOST_FILE_NAME"
+  [ -f "$KEY_HOST_FILE" ] || fail "Langdock key file missing on host"
+  local KEY_MODE KEY_SIZE KEY_OWNER
+  KEY_MODE=$(stat -c %a "$KEY_HOST_FILE")
+  KEY_SIZE=$(stat -c %s "$KEY_HOST_FILE")
+  KEY_OWNER=$(stat -c %u "$KEY_HOST_FILE")
+  case "$KEY_MODE" in
+    400|600) echo "key file permissions OK (mode $KEY_MODE, owner uid $KEY_OWNER, $KEY_SIZE bytes, value not read)" ;;
+    *) fail "key file mode $KEY_MODE is not 0400 or 0600" ;;
+  esac
+  { [ "$KEY_SIZE" -ge 1 ] && [ "$KEY_SIZE" -le 4096 ]; } || fail "key file size out of bounds"
+  # The key mount path is the operator-confirmed constant KEY_PATH. It
+  # must NOT exist inside the bare candidate image (nothing baked in);
+  # after activation it must be readable inside the running container.
+  if docker run --rm --network none -e KEYPATH="$KEY_PATH" --entrypoint node "$IMAGE_ID" \
+      -e 'process.exit(require("fs").existsSync(process.env.KEYPATH)?1:0)'; then
+    echo "credential isolation OK: key file is not baked into the candidate image"
+  else
+    fail "key file path exists inside the candidate image; refusing activation"
+  fi
+  echo "note: application code inside the web container can read credentials mounted into that container; the isolation boundary is the container mount plus host file permissions, verified above"
+  # Pre-existing key-path variables, if any, must agree with the constant.
+  local EXISTING_PATH
+  EXISTING_PATH=$(grep -h '^ORBA_LANGDOCK_API_KEY_FILE=' web.env | head -1 | cut -d= -f2- | tr -d '\r' || true)
+  if [ -n "$EXISTING_PATH" ] && [ "$EXISTING_PATH" != "$KEY_PATH" ]; then
+    fail "web.env sets ORBA_LANGDOCK_API_KEY_FILE to a different path than the confirmed mount $KEY_PATH"
+  fi
+  EXISTING_PATH=$(grep -h '^ORBA_LANGDOCK_VIDEO_PILOT_KEY_FILE=' web.env | head -1 | cut -d= -f2- | tr -d '\r' || true)
+  if [ -n "$EXISTING_PATH" ] && [ "$EXISTING_PATH" != "$KEY_PATH" ]; then
+    fail "web.env sets ORBA_LANGDOCK_VIDEO_PILOT_KEY_FILE to a different path than the confirmed mount $KEY_PATH"
+  fi
+  chmod 700 "$BACKUP"
+  cp compose.yml "$BACKUP/compose.yml"
+  cp compose.video-isolated.yml "$BACKUP/compose.video-isolated.yml"
+  cp web.env "$BACKUP/web.env"
+  cp db.env "$BACKUP/db.env"
+  cp rest.env "$BACKUP/rest.env"
+  BACKUPS_DONE=1
+  docker image tag "$PREV_ID" "$ROLLBACK_TAG"
+  local OWNER_TENANT OWNER_USER TENANTS FIELDS
+  FIELDS=$(hub_specialist_fields)
+  OWNER_TENANT=$(printf '%s\n' "$FIELDS" | sed -n '1p')
+  OWNER_USER=$(printf '%s\n' "$FIELDS" | sed -n '2p')
+  { [ -n "$OWNER_TENANT" ] && [ -n "$OWNER_USER" ]; } \
+    || fail "hub configuration has no langdockSpecialist owner; cannot establish the owner identity"
+  [[ "$OWNER_TENANT" =~ ^[A-Za-z0-9._-]+$ ]] || fail "hub specialist owner tenantId has an unexpected format"
+  [[ "$OWNER_USER" =~ ^[A-Za-z0-9._-]+$ ]] || fail "hub specialist owner userId has an unexpected format"
+  echo "owner identity established from the hub configuration (identifiers only)"
+  local EXISTING_T EXISTING_U
+  EXISTING_T=$(grep '^ORBA_PRIVATE_WORKSPACE_TENANT=' web.env | cut -d= -f2- | tr -d '\r' || true)
+  EXISTING_U=$(grep '^ORBA_PRIVATE_WORKSPACE_USER=' web.env | cut -d= -f2- | tr -d '\r' || true)
+  if [ -n "$EXISTING_T" ] && [ "$EXISTING_T" != "$OWNER_TENANT" ]; then
+    fail "web.env ORBA_PRIVATE_WORKSPACE_TENANT disagrees with the hub specialist owner"
+  fi
+  if [ -n "$EXISTING_U" ] && [ "$EXISTING_U" != "$OWNER_USER" ]; then
+    fail "web.env ORBA_PRIVATE_WORKSPACE_USER disagrees with the hub specialist owner"
+  fi
+  [ -n "$EXISTING_T" ] || echo "ORBA_PRIVATE_WORKSPACE_TENANT=$OWNER_TENANT" >> web.env
+  [ -n "$EXISTING_U" ] || echo "ORBA_PRIVATE_WORKSPACE_USER=$OWNER_USER" >> web.env
+  if grep -q '^ORBA_LANGDOCK_VIDEO_PILOT=' web.env; then
+    sed -i 's/^ORBA_LANGDOCK_VIDEO_PILOT=.*/ORBA_LANGDOCK_VIDEO_PILOT=general/' web.env
+  else
+    echo 'ORBA_LANGDOCK_VIDEO_PILOT=general' >> web.env
+  fi
+  if grep -q '^ORBA_LANGDOCK_VIDEO_GENERAL_TENANTS=' web.env; then
+    sed -i "s/^ORBA_LANGDOCK_VIDEO_GENERAL_TENANTS=.*/ORBA_LANGDOCK_VIDEO_GENERAL_TENANTS=$OWNER_TENANT/" web.env
+  else
+    echo "ORBA_LANGDOCK_VIDEO_GENERAL_TENANTS=$OWNER_TENANT" >> web.env
+  fi
+  TENANTS=$(grep '^ORBA_LANGDOCK_VIDEO_GENERAL_TENANTS=' web.env | cut -d= -f2- | tr -d '\r' || true)
+  [ "$TENANTS" = "$OWNER_TENANT" ] || fail "video general tenants do not exactly match the owner tenant"
+  echo "owner-tenant match enforced for video general mode (value not printed)"
+  grep -q '^ORBA_LANGDOCK_VIDEO_STATUS_AGENT_ID=' web.env \
+    || echo "ORBA_LANGDOCK_VIDEO_STATUS_AGENT_ID=$STATUS_AGENT_ID" >> web.env
+  grep '^ORBA_LANGDOCK_VIDEO_STATUS_AGENT_ID=' web.env | grep -q "$STATUS_AGENT_ID" \
+    || fail "status agent pinning mismatch"
+  if grep -q '^ORBA_LANGDOCK_VIDEO_DAILY_LIMIT_PER_TENANT=' web.env; then
+    sed -i 's/^ORBA_LANGDOCK_VIDEO_DAILY_LIMIT_PER_TENANT=.*/ORBA_LANGDOCK_VIDEO_DAILY_LIMIT_PER_TENANT=0/' web.env
+  else
+    echo 'ORBA_LANGDOCK_VIDEO_DAILY_LIMIT_PER_TENANT=0' >> web.env
+  fi
+  sed -i '/^ORBA_LANGDOCK_VIDEO_TENANT_DAILY_LIMITS=/d' web.env
+  echo "ORBA_LANGDOCK_VIDEO_TENANT_DAILY_LIMITS={\"$OWNER_TENANT\":0}" >> web.env
+  grep -q '^ORBA_LANGDOCK_VIDEO_DAILY_LIMIT_PER_TENANT=0' web.env
+  grep -q '^ORBA_LANGDOCK_VIDEO_TENANT_DAILY_LIMITS={' web.env
+  echo "video limits explicit: per-tenant limit 0 and per-tenant override map pinned to 0; new paid renders disabled for the acceptance window"
+  if grep -q '^ORBA_LANGDOCK_SPECIALIST_EXECUTION=' web.env; then
+    sed -i 's/^ORBA_LANGDOCK_SPECIALIST_EXECUTION=.*/ORBA_LANGDOCK_SPECIALIST_EXECUTION=on/' web.env
+  else
+    echo 'ORBA_LANGDOCK_SPECIALIST_EXECUTION=on' >> web.env
+  fi
+  grep -q '^ORBA_LANGDOCK_API_KEY_FILE=' web.env \
+    || echo "ORBA_LANGDOCK_API_KEY_FILE=$KEY_PATH" >> web.env
+  grep -q '^ORBA_LANGDOCK_VIDEO_PILOT_KEY_FILE=' web.env \
+    || echo "ORBA_LANGDOCK_VIDEO_PILOT_KEY_FILE=$KEY_PATH" >> web.env
+  echo "key path variables set to the confirmed mount $KEY_PATH (path only, no value)"
+  echo "specialist execution on, owner-gated in code to the configured owner identity"
+  docker image tag "$IMAGE_ID" "$TAG"
+  local RESOLVED
+  RESOLVED=$(docker image inspect "$TAG" --format '{{.Id}}')
+  [ "$RESOLVED" = "$IMAGE_ID" ] || fail "candidate tag does not resolve to the verified image ID"
+  cat > compose.unified.yml <<EOF
+services:
+  web:
+    image: $TAG
+EOF
+  docker compose -p "$PROJECT" -f compose.yml -f compose.unified.yml config >/dev/null
+  echo CONFIG_OK
+  docker compose -p "$PROJECT" -f compose.yml -f compose.unified.yml up -d --no-deps web
+  docker compose -p "$PROJECT" ps
+  local RUN_ID
+  RUN_ID=$(docker inspect "$CONTAINER" --format '{{.Image}}')
+  [ "$RUN_ID" = "$IMAGE_ID" ] || fail "running container is not the verified candidate image"
+  docker inspect "$CONTAINER" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}'
+  wait_for_staging || fail "staging did not become ready after activation"
+  docker exec "$CONTAINER" node -e "const fs=require('fs');const p='$KEY_PATH';const data=fs.readFileSync(p);const s=fs.statSync(p);console.log('key mount verified in running container (actual read, content never shown), mode '+(s.mode&0o777).toString(8)+', bytes '+data.length)"
+  BACKUPS_DONE=0
+  trap - EXIT
+  echo STAGING_OK
+  docker compose -p "$PROJECT" logs --tail=50 web
+}
+
+cmd_rollback() {
+  cd "$STAGE_DIR"
+  acquire_lock
+  parse_state
+  [ -f "$BACKUP/web.env" ] || fail "no configuration backup found; nothing to roll back"
+  perform_rollback
+  echo ROLLBACK_OK
+}
+
+cmd_status() {
+  if [ -f "$STATE" ]; then parse_state; cat "$STATE"; else echo "no deployment state"; fi
+  docker inspect "$CONTAINER" --format '{{.Config.Image}}' 2>/dev/null || true
+  docker inspect "$CONTAINER" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' 2>/dev/null || true
+}
+
+cmd_inspect() {
+  cd "$STAGE_DIR"
+  echo "== compose services =="
+  # shellcheck disable=SC2046
+  docker compose -p "$PROJECT" $(compose_files) ps 2>/dev/null || docker compose -p "$PROJECT" ps
+  echo "== running web container =="
+  docker inspect "$CONTAINER" --format 'image={{.Config.Image}} id={{.Image}}' 2>/dev/null || echo "container not found"
+  docker inspect "$CONTAINER" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' 2>/dev/null || true
+  echo "== mounts (source -> destination) =="
+  docker inspect "$CONTAINER" --format '{{range .Mounts}}{{.Source}} -> {{.Destination}} (rw={{.RW}}){{println}}{{end}}' 2>/dev/null || echo "no mounts readable"
+  echo "== env variable names (values never shown) =="
+  local f
+  for f in web.env rest.env db.env; do
+    if [ -f "$f" ]; then
+      echo "-- $f"
+      grep -oE '^[A-Za-z_][A-Za-z0-9_]*=' "$f" | tr -d '=' || true
+    fi
+  done
+  echo "== Langdock key mount check in running container =="
+  if docker exec "$CONTAINER" node -e "const fs=require('fs');const p='$KEY_PATH';const data=fs.readFileSync(p);const s=fs.statSync(p);console.log('READABLE mode '+(s.mode&0o777).toString(8)+' bytes '+data.length)" 2>/dev/null; then
+    echo "key mount $KEY_PATH: present and readable (content never shown)"
+  else
+    echo "key mount $KEY_PATH: NOT readable in the running container"
+  fi
+  echo "== deployment state =="
+  if [ -f "$STATE" ]; then cat "$STATE"; else echo "no deployment state"; fi
+}
+
+cmd_restart() {
+  cd "$STAGE_DIR"
+  acquire_lock
+  # shellcheck disable=SC2046
+  docker compose -p "$PROJECT" $(compose_files) restart web
+  sleep 3
+  docker inspect "$CONTAINER" --format '{{.Config.Image}} {{.State.Running}}'
+  wait_for_staging || fail "staging did not become ready after restart"
+  echo RESTART_OK
+}
+
+cmd_env_set() {
+  cd "$STAGE_DIR"
+  acquire_lock
+  local NAME="${1:-}" VALUE="${2:-}"
+  [[ "$NAME" =~ ^ORBA_[A-Z0-9_]+$ ]] || fail "env-set accepts ORBA_* configuration names only"
+  case "$NAME" in
+    *KEY*|*TOKEN*|*SECRET*|*PASSWORD*|*PEM*|*CREDENTIAL*) fail "env-set refuses credential-bearing variables" ;;
+  esac
+  [[ "$VALUE" =~ ^[A-Za-z0-9._:/{},=-]+$ ]] || fail "env-set value contains unsupported characters"
+  local STAMP; STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+  install -d -o root -g root -m 0700 "$STATE_DIR"
+  cp web.env "$STATE_DIR/web.env.bak-$STAMP"
+  if grep -q "^$NAME=" web.env; then
+    sed -i "s|^$NAME=.*|$NAME=$VALUE|" web.env
+  else
+    echo "$NAME=$VALUE" >> web.env
+  fi
+  echo "env-set OK: $NAME (value ${#VALUE} chars, not printed; backup web.env.bak-$STAMP)"
+  echo "note: restart the web service for the change to take effect"
+}
+
+cmd_hub_owner() {
+  local HF; HF=$(hub_specialist_fields)
+  echo "owner tenant: $(printf '%s\n' "$HF" | sed -n '1p')"
+  echo "owner user: $(printf '%s\n' "$HF" | sed -n '2p')"
+  echo "mode: $(printf '%s\n' "$HF" | sed -n '3p')"
+  echo "daily task limit: $(printf '%s\n' "$HF" | sed -n '4p')"
+  echo "monthly budget euro cents: $(printf '%s\n' "$HF" | sed -n '5p')"
+  echo "reservation euro cents: $(printf '%s\n' "$HF" | sed -n '6p')"
+  echo "key file: $(printf '%s\n' "$HF" | sed -n '7p')"
+}
+
+cmd_logs() {
+  cd "$STAGE_DIR"
+  local N="${1:-100}"
+  # shellcheck disable=SC2046
+  docker compose -p "$PROJECT" $(compose_files) logs --tail="$N" web
+}
+
+case "${1:-}" in
+  build)    cmd_build ;;
+  activate) cmd_activate ;;
+  rollback) cmd_rollback ;;
+  status)   cmd_status ;;
+  inspect)  cmd_inspect ;;
+  restart)  cmd_restart ;;
+  logs)     cmd_logs "${2:-100}" ;;
+  env-set)  cmd_env_set "${2:-}" "${3:-}" ;;
+  hub-owner) cmd_hub_owner ;;
+  *) echo "usage: orba-staging-deploy build | activate | rollback | status | inspect | restart | logs [n] | env-set NAME VALUE | hub-owner" >&2; exit 2 ;;
+esac
