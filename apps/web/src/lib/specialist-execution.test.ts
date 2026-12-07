@@ -367,7 +367,7 @@ it("publishes a specialist delivery with inlined placeholder photography but nev
     // is not the project's current preview.
     const delivery = projectDelivery(dbPath, "tenant", "owner", conversation)!;
     expect(delivery.currentPreview).toBeNull();
-    const version = delivery.versions[0]!;
+    const version = delivery.versions[0]! as { id: string; reviewStatus: string | null; current: boolean };
     expect(version.current).toBe(false);
     expect(version.reviewStatus).toBe("incomplete");
     expect(readProjectArchive(dbPath, { tenant: "tenant", owner: "owner", project }, version.id)).toBeDefined();
