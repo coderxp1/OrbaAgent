@@ -85,7 +85,9 @@ export async function runProjectCommandVm(
   const child = spawn("/usr/bin/sudo", [
     "-n", "/usr/bin/prlimit",
     "--cpu=600", "--as=8589934592", "--fsize=536870912", "--nofile=4096", "--",
-    "/usr/bin/env", "-i", ...assignments, "--", ...argv,
+    // Note: GNU env does not accept "--" after assignments; the
+    // assignments are consumed first and argv follows directly.
+    "/usr/bin/env", "-i", ...assignments, ...argv,
   ], { stdio: ["ignore", "pipe", "pipe"], cwd: workspace, env: {} });
 
   const capture = (stream: NodeJS.ReadableStream) => {
