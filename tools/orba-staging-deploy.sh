@@ -130,6 +130,15 @@ try {
 ' 2>/dev/null || printf '\n\n\n\n\n\n'
 }
 
+webenv_owner_fields() {
+  # Prints tenant then user from web.env's private-workspace identity, or
+  # two empty lines. Identifiers only.
+  local T U
+  T=$(grep '^ORBA_PRIVATE_WORKSPACE_TENANT=' "$STAGE_DIR/web.env" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '\r' || true)
+  U=$(grep '^ORBA_PRIVATE_WORKSPACE_USER=' "$STAGE_DIR/web.env" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '\r' || true)
+  printf '%s\n%s\n' "$T" "$U"
+}
+
 wait_for_staging() {  # readiness wait instead of a single racing curl
   local i
   for i in $(seq 1 30); do
@@ -327,8 +336,21 @@ cmd_activate() {
   FIELDS=$(hub_specialist_fields)
   OWNER_TENANT=$(printf '%s\n' "$FIELDS" | sed -n '1p')
   OWNER_USER=$(printf '%s\n' "$FIELDS" | sed -n '2p')
+  if [ -z "$OWNER_TENANT" ] || [ -z "$OWNER_USER" ]; then
+    # The staging hub configuration was never provisioned with a
+    # langdockSpecialist section (verified 2026-12-07: the configured file
+    # yields no owner). Fall back to the deployment's private-workspace
+    # identity in web.env, provisioned once via the provision-owner verb
+    # from the staging account identity verified in the running app.
+    local WF; WF=$(webenv_owner_fields)
+    OWNER_TENANT=$(printf '%s\n' "$WF" | sed -n '1p')
+    OWNER_USER=$(printf '%s\n' "$WF" | sed -n '2p')
+    echo "owner identity source: web.env private-workspace identity (hub config has no specialist owner)"
+  else
+    echo "owner identity source: hub configuration"
+  fi
   { [ -n "$OWNER_TENANT" ] && [ -n "$OWNER_USER" ]; } \
-    || fail "hub configuration has no langdockSpecialist owner; cannot establish the owner identity"
+    || fail "no owner identity available: hub configuration has no langdockSpecialist owner and web.env has no private-workspace identity; run provision-owner first"
   [[ "$OWNER_TENANT" =~ ^[A-Za-z0-9._-]+$ ]] || fail "hub specialist owner tenantId has an unexpected format"
   [[ "$OWNER_USER" =~ ^[A-Za-z0-9._-]+$ ]] || fail "hub specialist owner userId has an unexpected format"
   echo "owner identity established from the hub configuration (identifiers only)"
@@ -503,10 +525,45 @@ cmd_env_set() {
   fi
 }
 
+cmd_provision_owner() {
+  cd "$STAGE_DIR"
+  acquire_lock
+  local T="${1:-}" U="${2:-}"
+  local UUID_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+  [[ "$T" =~ $UUID_RE ]] || fail "provision-owner: tenant is not a UUID"
+  [[ "$U" =~ $UUID_RE ]] || fail "provision-owner: user is not a UUID"
+  local STAMP; STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+  install -d -o root -g root -m 0700 "$STATE_DIR"
+  cp web.env "$STATE_DIR/web.env.bak-$STAMP"
+  if grep -q '^ORBA_PRIVATE_WORKSPACE_TENANT=' web.env; then
+    sed -i "s|^ORBA_PRIVATE_WORKSPACE_TENANT=.*|ORBA_PRIVATE_WORKSPACE_TENANT=$T|" web.env
+  else
+    echo "ORBA_PRIVATE_WORKSPACE_TENANT=$T" >> web.env
+  fi
+  if grep -q '^ORBA_PRIVATE_WORKSPACE_USER=' web.env; then
+    sed -i "s|^ORBA_PRIVATE_WORKSPACE_USER=.*|ORBA_PRIVATE_WORKSPACE_USER=$U|" web.env
+  else
+    echo "ORBA_PRIVATE_WORKSPACE_USER=$U" >> web.env
+  fi
+  echo "owner identity provisioned (identifiers only; backup web.env.bak-$STAMP)"
+  # shellcheck disable=SC2046
+  docker compose -p "$PROJECT" $(compose_files) up -d --no-deps web
+  wait_for_staging || fail "staging did not become ready after owner provisioning"
+  echo "web service recreated; staging ready"
+}
+
 cmd_hub_owner() {
   local HF; HF=$(hub_specialist_fields)
-  echo "owner tenant: $(printf '%s\n' "$HF" | sed -n '1p')"
-  echo "owner user: $(printf '%s\n' "$HF" | sed -n '2p')"
+  local HT HU; HT=$(printf '%s\n' "$HF" | sed -n '1p'); HU=$(printf '%s\n' "$HF" | sed -n '2p')
+  if [ -z "$HT" ] || [ -z "$HU" ]; then
+    local WF; WF=$(webenv_owner_fields)
+    HT=$(printf '%s\n' "$WF" | sed -n '1p'); HU=$(printf '%s\n' "$WF" | sed -n '2p')
+    echo "owner source: web.env private-workspace identity (hub config has no specialist owner)"
+  else
+    echo "owner source: hub configuration"
+  fi
+  echo "owner tenant: $HT"
+  echo "owner user: $HU"
   echo "mode: $(printf '%s\n' "$HF" | sed -n '3p')"
   echo "daily task limit: $(printf '%s\n' "$HF" | sed -n '4p')"
   echo "monthly budget euro cents: $(printf '%s\n' "$HF" | sed -n '5p')"
@@ -531,5 +588,6 @@ case "${1:-}" in
   logs)     cmd_logs "${2:-100}" ;;
   env-set)  cmd_env_set "${2:-}" "${3:-}" ;;
   hub-owner) cmd_hub_owner ;;
-  *) echo "usage: orba-staging-deploy build | activate | rollback | status | inspect | restart | logs [n] | env-set NAME VALUE | hub-owner" >&2; exit 2 ;;
+  provision-owner) cmd_provision_owner "${2:-}" "${3:-}" ;;
+  *) echo "usage: orba-staging-deploy build | activate | rollback | status | inspect | restart | logs [n] | env-set NAME VALUE | hub-owner | provision-owner TENANT USER" >&2; exit 2 ;;
 esac

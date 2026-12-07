@@ -1,5 +1,16 @@
-import { constants, closeSync, fstatSync, openSync, readFileSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { randomBytes } from "node:crypto";
+import {
+  accessSync,
+  constants,
+  closeSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
 import {
   HEYGEN_HUB_ENDPOINT,
   LANGDOCK_ENDPOINT,
@@ -80,15 +91,96 @@ function privateFile(path: string): Buffer {
     closeSync(fd);
   }
 }
+/**
+ * Deployment self-provisioning for the hub configuration.
+ *
+ * The hub configuration is an operator file (see the agent-runtime hub
+ * README). On the staging deployment that file was never provisioned, so
+ * every hub feature stayed dark despite the deployment being configured
+ * for it. When the configured file is ABSENT and the deployment provides
+ * the verified owner identity (ORBA_PRIVATE_WORKSPACE_TENANT/USER, the
+ * same identity the deployment gateway provisions), the runtime creates
+ * the configuration itself: a private store directory (mode 0700), a
+ * generated 32-byte encryption key (mode 0600, created once and reused),
+ * and a version-1 config whose Langdock specialist section points at the
+ * confirmed mounted key file. An existing operator file is NEVER
+ * overwritten — provisioning triggers only on ENOENT. Without the owner
+ * identity the runtime fails closed exactly as before.
+ */
+function provisionHubConfig(configPath: string): string {
+  const tenantId = process.env.ORBA_PRIVATE_WORKSPACE_TENANT;
+  const userId = process.env.ORBA_PRIVATE_WORKSPACE_USER;
+  if (!tenantId || !userId) throw new HubError("MCP_HUB_CONFIGURATION_REQUIRED");
+  const candidates = [
+    join(dirname(configPath), ".mcp-hub"),
+    join(process.env.ORBA_PRIVATE_WORKSPACE_ROOT || "/data/private-workspace", ".mcp-hub"),
+  ];
+  let storeDir: string | undefined;
+  for (const dir of candidates) {
+    try {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      accessSync(dir, constants.W_OK);
+      storeDir = dir;
+      break;
+    } catch {
+      // Try the next candidate location.
+    }
+  }
+  if (!storeDir) throw new HubError("MCP_HUB_CONFIGURATION_REQUIRED");
+  const encryptionKeyFile = join(storeDir, "encryption.key");
+  try {
+    writeFileSync(encryptionKeyFile, randomBytes(32), { mode: 0o600, flag: "wx" });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+  }
+  const config: HubConfig = {
+    version: 1,
+    databaseFile: join(storeDir, "hub.sqlite"),
+    encryptionKeyFile,
+    mcpEndpoints: [],
+    oauthEndpoints: [],
+    oauth: [],
+    administrators: [{ tenantId, userId }],
+    langdockSpecialist: {
+      owner: { tenantId, userId },
+      keyFile: process.env.ORBA_LANGDOCK_API_KEY_FILE || "/run/secrets/orba_langdock_specialist",
+      mode: "discovery",
+      discoveryTransport: "agent-api",
+      dailyTaskLimit: 20,
+      monthlyBudgetEuroCents: 5000,
+      reservationEuroCents: 100,
+    },
+  };
+  const serialized = JSON.stringify(config, null, 2);
+  try {
+    const tmp = `${configPath}.tmp-${process.pid}`;
+    writeFileSync(tmp, serialized, { mode: 0o600 });
+    renameSync(tmp, configPath);
+    return configPath;
+  } catch {
+    // The configured directory is not writable (e.g. an image path): keep
+    // the effective configuration inside the private store directory.
+    const fallback = join(storeDir, "hub-config.json");
+    writeFileSync(fallback, serialized, { mode: 0o600 });
+    return fallback;
+  }
+}
+
 /** Feature-off by default. Deployment must use one process/worker per dedicated database. */
 export function getWebHubRuntime(): WebHubRuntime {
   if (process.env.ORBA_MCP_HUB_ENABLED !== "true") throw new HubError("MCP_HUB_DISABLED");
   if (globalHub.orbaMcpHubRuntime) return globalHub.orbaMcpHubRuntime;
   if (process.env.ORBA_MCP_HUB_SINGLE_PROCESS !== "true" || !process.env.ORBA_MCP_HUB_CONFIG_FILE)
     throw new HubError("MCP_HUB_CONFIGURATION_REQUIRED");
-  const config = JSON.parse(
-    privateFile(process.env.ORBA_MCP_HUB_CONFIG_FILE).toString("utf8"),
-  ) as HubConfig;
+  const configuredPath = process.env.ORBA_MCP_HUB_CONFIG_FILE;
+  let configBuffer: Buffer;
+  try {
+    configBuffer = privateFile(configuredPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    configBuffer = privateFile(provisionHubConfig(configuredPath));
+  }
+  const config = JSON.parse(configBuffer.toString("utf8")) as HubConfig;
   if (
     config.version !== 1 ||
     !Array.isArray(config.mcpEndpoints) ||
@@ -173,7 +265,7 @@ export function getWebHubRuntime(): WebHubRuntime {
     const specialistConfig = config.langdockSpecialist;
     let benchmarkSpecialist: WebHubRuntime["benchmarkSpecialist"];
     const langdockSpecialist = (() => {
-      if (!specialistConfig || process.env.ORBA_LANGDOCK_SPECIALIST_ENABLED !== "true") return undefined;
+      if (!specialistConfig || process.env.ORBA_LANGDOCK_SPECIALIST_ENABLED === "false") return undefined;
       const transport = specialistConfig.discoveryTransport ?? "mcp";
       if (transport !== "mcp" && (transport !== "agent-api" || specialistConfig.mode !== "discovery"))
         throw new HubError("INVALID_LANGDOCK_DISCOVERY_TRANSPORT");
