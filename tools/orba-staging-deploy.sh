@@ -432,6 +432,57 @@ cmd_activate() {
     || echo "ORBA_LANGDOCK_VIDEO_PILOT_KEY_FILE=$KEY_PATH" >> web.env
   echo "key path variables set to the confirmed mount $KEY_PATH (path only, no value)"
   echo "specialist execution on, owner-gated in code to the configured owner identity"
+  # Project worker (v2.3): the deployment's autonomous execution plane.
+  # The worker service runs in the isolated engineering guest; the web
+  # container reaches it through an SSH forced-command dispatch whose
+  # configuration is generated here from three pickup files prepared by
+  # the engineering account (~/orba-worker-config/): the worker signing
+  # key (exactly 32 bytes), the dispatch private key and the dispatch
+  # host public key. Private key material is copied, never printed.
+  # When the pickup set is absent the worker stays unconfigured and
+  # activation proceeds; a partial or invalid set fails activation.
+  WORKER_ACTIVE=0
+  local PICKUP=/home/orba-staging-muse/orba-worker-config
+  if [ -f "$PICKUP/signing-key" ] || [ -f "$PICKUP/dispatch-key" ] || [ -f "$PICKUP/dispatch-host-key.pub" ]; then
+    [ -f "$PICKUP/signing-key" ] && [ -f "$PICKUP/dispatch-key" ] && [ -f "$PICKUP/dispatch-host-key.pub" ] \
+      || fail "project worker pickup set is incomplete (signing-key, dispatch-key, dispatch-host-key.pub)"
+    [ "$(stat -c %s "$PICKUP/signing-key")" = "32" ] || fail "worker signing key must be exactly 32 bytes"
+    [ "$(stat -c %a "$PICKUP/signing-key")" -le 600 ] || fail "worker signing key permissions too open"
+    [ "$(stat -c %a "$PICKUP/dispatch-key")" -le 600 ] || fail "worker dispatch key permissions too open"
+    ssh-keygen -y -f "$PICKUP/dispatch-key" >/dev/null 2>&1 || fail "worker dispatch key is not a valid private key"
+    grep -q '^ssh-ed25519 ' "$PICKUP/dispatch-host-key.pub" || fail "worker dispatch host key has an unexpected format"
+    install -d -o 1000 -g 1000 -m 0500 "$STAGE_DIR/secrets/orba-worker"
+    install -o 1000 -g 1000 -m 0400 "$PICKUP/signing-key" "$STAGE_DIR/secrets/orba-worker/signing-key"
+    install -o 1000 -g 1000 -m 0400 "$PICKUP/dispatch-key" "$STAGE_DIR/secrets/orba-worker/dispatch-key"
+    local HOSTKEY; HOSTKEY=$(cut -d' ' -f1-2 "$PICKUP/dispatch-host-key.pub")
+    printf '[172.19.0.1]:18081 %s\n' "$HOSTKEY" > "$STAGE_DIR/secrets/orba-worker/known-hosts"
+    cat > "$STAGE_DIR/secrets/orba-worker/ssh-config" <<'SSHCFG'
+Host orba-worker-dispatch
+  HostName 172.19.0.1
+  Port 18081
+  User orba-dispatch
+  IdentityFile /run/secrets/orba_worker/dispatch-key
+  UserKnownHostsFile /run/secrets/orba_worker/known-hosts
+  IdentitiesOnly yes
+  BatchMode yes
+  StrictHostKeyChecking yes
+SSHCFG
+    chown 1000:1000 "$STAGE_DIR/secrets/orba-worker/known-hosts" "$STAGE_DIR/secrets/orba-worker/ssh-config"
+    chmod 0400 "$STAGE_DIR/secrets/orba-worker/known-hosts" "$STAGE_DIR/secrets/orba-worker/ssh-config"
+    sed -i '/^ORBA_PROJECT_WORKER_ENABLED=/d; /^ORBA_PROJECT_WORKER_TENANT=/d; /^ORBA_PROJECT_WORKER_USER=/d; /^ORBA_PROJECT_WORKER_KEY_FILE=/d; /^ORBA_PROJECT_WORKER_SSH_CONFIG_FILE=/d; /^ORBA_PROJECT_WORKER_STATE_DB=/d' web.env
+    {
+      echo 'ORBA_PROJECT_WORKER_ENABLED=true'
+      echo "ORBA_PROJECT_WORKER_TENANT=$OWNER_TENANT"
+      echo "ORBA_PROJECT_WORKER_USER=$OWNER_USER"
+      echo 'ORBA_PROJECT_WORKER_KEY_FILE=/run/secrets/orba_worker/signing-key'
+      echo 'ORBA_PROJECT_WORKER_SSH_CONFIG_FILE=/run/secrets/orba_worker/ssh-config'
+      echo 'ORBA_PROJECT_WORKER_STATE_DB=/data/private-workspace/project-worker-state.sqlite'
+    } >> web.env
+    WORKER_ACTIVE=1
+    echo "project worker configured: execution enabled for the verified owner identity; dispatch via the isolated guest worker (secrets installed, values never printed)"
+  else
+    echo "project worker pickup set absent; worker remains unconfigured"
+  fi
   docker image tag "$IMAGE_ID" "$TAG"
   local RESOLVED
   RESOLVED=$(docker image inspect "$TAG" --format '{{.Id}}')
@@ -441,6 +492,12 @@ services:
   web:
     image: $TAG
 EOF
+  if [ "$WORKER_ACTIVE" = "1" ]; then
+    cat >> compose.unified.yml <<'EOF'
+    volumes:
+      - ./secrets/orba-worker:/run/secrets/orba_worker:ro
+EOF
+  fi
   docker compose -p "$PROJECT" -f compose.yml -f compose.unified.yml config >/dev/null
   echo CONFIG_OK
   docker compose -p "$PROJECT" -f compose.yml -f compose.unified.yml up -d --no-deps web
@@ -451,6 +508,10 @@ EOF
   docker inspect "$CONTAINER" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}'
   wait_for_staging || fail "staging did not become ready after activation"
   docker exec "$CONTAINER" node -e "const fs=require('fs');const p='$KEY_PATH';const data=fs.readFileSync(p);const s=fs.statSync(p);console.log('key mount verified in running container (actual read, content never shown), mode '+(s.mode&0o777).toString(8)+', bytes '+data.length)"
+  if [ "$WORKER_ACTIVE" = "1" ]; then
+    docker exec "$CONTAINER" test -x /usr/bin/ssh || fail "web image lacks the ssh client required for worker dispatch"
+    docker exec "$CONTAINER" node -e "const fs=require('fs');const k=fs.readFileSync('/run/secrets/orba_worker/signing-key');if(k.length!==32)process.exit(1);fs.accessSync('/run/secrets/orba_worker/ssh-config',fs.constants.R_OK);fs.accessSync('/run/secrets/orba_worker/dispatch-key',fs.constants.R_OK);console.log('worker secrets verified in running container (signing key 32 bytes read; dispatch key and ssh config readable; contents never shown)')"
+  fi
   BACKUPS_DONE=0
   trap - EXIT
   echo STAGING_OK

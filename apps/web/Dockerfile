@@ -26,7 +26,7 @@ LABEL org.opencontainers.image.revision=$ORBA_SOURCE_REVISION \
       org.opencontainers.image.created=$ORBA_BUILD_CREATED \
       org.opencontainers.image.source="https://github.com/coderxp1/OrbaAgent" \
       org.opencontainers.image.title="Orba web"
-RUN apk add --no-cache ffmpeg poppler-utils
+RUN apk add --no-cache ffmpeg poppler-utils openssh-client
 WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=build /app/package.json /app/pnpm-workspace.yaml ./
