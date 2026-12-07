@@ -57,6 +57,10 @@ CONTAINER=orba-connector-stage-web-1
 BRANCH=staging/orba-unified-candidate
 REPO=https://github.com/coderxp1/OrbaAgent.git
 STATUS_AGENT_ID=26870b8b-b90f-4ee8-8f07-de84205d899c
+# Isolation invariants (paul, 2026-12-07): this gateway serves the staging
+# branch and the staging stage directory only. The branch constant and the
+# credential host path are asserted at activation time; production branches,
+# production paths and production credentials are never referenced.
 SMOKE_PORT=18099
 ROLLBACK_TAG=orba-web-candidate:rollback-pre-unified
 
@@ -147,10 +151,17 @@ compose_files() {
 }
 
 perform_rollback() {
+  # Restore the complete backed-up configuration set, file for file.
   cp "$BACKUP/web.env" "$STAGE_DIR/web.env"
+  cp "$BACKUP/db.env" "$STAGE_DIR/db.env"
+  cp "$BACKUP/rest.env" "$STAGE_DIR/rest.env"
   cp "$BACKUP/compose.yml" "$STAGE_DIR/compose.yml"
   cp "$BACKUP/compose.video-isolated.yml" "$STAGE_DIR/compose.video-isolated.yml"
-  rm -f "$STAGE_DIR/compose.unified.yml"
+  if [ -f "$BACKUP/compose.unified.yml" ]; then
+    cp "$BACKUP/compose.unified.yml" "$STAGE_DIR/compose.unified.yml"
+  else
+    rm -f "$STAGE_DIR/compose.unified.yml"
+  fi
   docker image tag "$PREV_ID" "$ROLLBACK_TAG"
   local RESOLVED RUN_ID
   RESOLVED=$(docker image inspect "$ROLLBACK_TAG" --format '{{.Id}}')
@@ -160,7 +171,8 @@ services:
   web:
     image: $ROLLBACK_TAG
 EOF
-  docker compose -p "$PROJECT" -f compose.yml -f compose.rollback.yml up -d --no-deps web
+  # shellcheck disable=SC2046
+  docker compose -p "$PROJECT" $(compose_files) -f compose.rollback.yml up -d --no-deps web
   RUN_ID=$(docker inspect "$CONTAINER" --format '{{.Image}}')
   [ "$RUN_ID" = "$PREV_ID" ] || fail "rollback did not restore the previous immutable image"
   docker image tag "$PREV_ID" "$PREV_IMAGE"
@@ -260,7 +272,12 @@ cmd_activate() {
   [ "$CUR_ID" = "$PREV_ID" ] \
     || fail "running image changed since build; aborting before any configuration change"
   echo "revalidation passed: candidate and running images match the verified state"
+  [ "$BRANCH" = "staging/orba-unified-candidate" ] || fail "deployment branch is not the designated staging branch"
   local KEY_HOST_FILE="$STAGE_DIR/secrets/$KEY_HOST_FILE_NAME"
+  case "$KEY_HOST_FILE" in
+    "$STAGE_DIR"/secrets/*) ;;
+    *) fail "credential host path is outside the staging stage directory" ;;
+  esac
   [ -f "$KEY_HOST_FILE" ] || fail "Langdock key file missing on host"
   local KEY_MODE KEY_SIZE KEY_OWNER
   KEY_MODE=$(stat -c %a "$KEY_HOST_FILE")
@@ -297,6 +314,13 @@ cmd_activate() {
   cp web.env "$BACKUP/web.env"
   cp db.env "$BACKUP/db.env"
   cp rest.env "$BACKUP/rest.env"
+  # Preserve the COMPLETE previous active configuration, including a
+  # previous unified deployment's override file when one is active.
+  if [ -f compose.unified.yml ]; then
+    cp compose.unified.yml "$BACKUP/compose.unified.yml"
+  else
+    rm -f "$BACKUP/compose.unified.yml"
+  fi
   BACKUPS_DONE=1
   docker image tag "$PREV_ID" "$ROLLBACK_TAG"
   local OWNER_TENANT OWNER_USER TENANTS FIELDS
@@ -441,20 +465,42 @@ cmd_env_set() {
   acquire_lock
   local NAME="${1:-}" VALUE="${2:-}"
   [[ "$NAME" =~ ^ORBA_[A-Z0-9_]+$ ]] || fail "env-set accepts ORBA_* configuration names only"
+  # Protected categories (paul, 2026-12-07): owner identity, credential
+  # routing, authorization gates and financial limits can NEVER be changed
+  # through env-set. They are managed only by the reviewed activation flow
+  # (identity derived from the hub configuration; limits pinned there).
   case "$NAME" in
-    *KEY*|*TOKEN*|*SECRET*|*PASSWORD*|*PEM*|*CREDENTIAL*) fail "env-set refuses credential-bearing variables" ;;
+    ORBA_PRIVATE_*|ORBA_LANGDOCK_*|ORBA_AUTH_*|ORBA_TENANTS|ORBA_CONNECTOR_*|\
+    ORBA_COMPOSIO_PILOT_TENANTS|ORBA_COMPOSIO_OWNER_NAMESPACE|\
+    ORBA_COMPOSIO_MAX_CALLS_PER_UTC_DAY|ORBA_STAGE_PRO_ACCESS_UNTIL|\
+    ORBA_MCP_HUB_*|ORBA_MCP_ISSUER_*|*_FILE|*_LIMIT*|*_BUDGET*|*_TENANTS)
+      fail "env-set refuses protected variable $NAME (owner identity, credential routing, authorization gate or financial limit)" ;;
+    *KEY*|*TOKEN*|*SECRET*|*PASSWORD*|*PEM*|*CREDENTIAL*)
+      fail "env-set refuses credential-bearing variables" ;;
   esac
   [[ "$VALUE" =~ ^[A-Za-z0-9._:/{},=-]+$ ]] || fail "env-set value contains unsupported characters"
   local STAMP; STAMP=$(date -u +%Y%m%dT%H%M%SZ)
   install -d -o root -g root -m 0700 "$STATE_DIR"
   cp web.env "$STATE_DIR/web.env.bak-$STAMP"
+  local OLD=""
+  OLD=$(grep "^$NAME=" web.env | head -1 | cut -d= -f2- | tr -d '\r' || true)
   if grep -q "^$NAME=" web.env; then
     sed -i "s|^$NAME=.*|$NAME=$VALUE|" web.env
   else
     echo "$NAME=$VALUE" >> web.env
   fi
   echo "env-set OK: $NAME (value ${#VALUE} chars, not printed; backup web.env.bak-$STAMP)"
-  echo "note: restart the web service for the change to take effect"
+  # Configuration only takes effect in a recreated container: recreate the
+  # staging web service with the active compose set whenever the value
+  # actually changed, and prove readiness afterwards.
+  if [ "$OLD" != "$VALUE" ]; then
+    # shellcheck disable=SC2046
+    docker compose -p "$PROJECT" $(compose_files) up -d --no-deps web
+    wait_for_staging || fail "staging did not become ready after env-set recreation"
+    echo "web service recreated with the active compose set; staging ready"
+  else
+    echo "value unchanged; no recreation needed"
+  fi
 }
 
 cmd_hub_owner() {
