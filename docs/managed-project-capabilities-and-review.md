@@ -73,3 +73,53 @@ Publication policy, as decided by the owner:
 - An incomplete review (the render or the vision call could not be
   verified) never blocks a technically working preview either; the
   artifact review is recorded as incomplete and delivery stands.
+
+## Preview promotion
+
+Publication and promotion are separate steps. Every published revision
+is preserved — its snapshot archive and its review record stay stored
+and inspectable for debugging, whatever its review outcome — but a
+revision becomes the project's **current preview**, the version served
+by default to the customer, only when both of these hold:
+
+1. it passed the server-side publish validation (the gate in
+   `publishProjectSnapshot`: every local HTML/CSS reference resolves,
+   on the exact snapshot digest that was validated), and
+2. its browser review is recorded as `reviewed`, which the review path
+   issues only when the technical-findings list is empty.
+
+The promotion is a durable marker (`worker_project_previews`), written
+when a review is recorded as `reviewed`, and `projectDelivery` reports
+it as `currentPreview`. If a newer revision fails technically, the
+previously promoted revision remains the default preview and the
+failure stays surfaced on the newer revision's own record (its
+`reviewStatus` and retained evidence); the failing build is never the
+default customer-facing preview. A revision earns the default only by
+passing, never by being newest.
+
+## Photography means generated photography
+
+An image counts toward the photography requirement only with generation
+provenance from the project's own image-generation path: the asset was
+produced by that path, re-encoded to WebP there, and installed under
+the assets contract as `assets/orba-image-<sha256>.webp` with a worker
+receipt bound to the content digest. `verifiedGeneratedPhoto` checks
+exactly that — canonical path, content digest equal to the name, and a
+genuine WebP container. The rule is provenance, not content sniffing:
+no attempt is made to judge whether a picture "looks like" a
+placeholder. Consequences, all deliberate:
+
+- Placeholder and stock-filler services are disqualified by host
+  (`via.placeholder.com`, `placehold.co`, `placehold.it`,
+  `placeholder.com`, `dummyimage.com`, `picsum.photos`,
+  `loremflickr.com`, `lorempixel.com`, `placekitten.com`, `fakeimg.pl`,
+  including subdomains), whether the image is referenced remotely or
+  downloaded into the project — even when it decodes perfectly. When
+  photography is required, the review names them as a finding.
+- A locally served graphic without generation provenance never
+  qualifies, including a text/placeholder graphic under an image
+  filename (the recovered Form & Fold snapshot's `product1.jpg` was an
+  SVG placeholder wearing a `.jpg` name) and a digest-named file that
+  is not a WebP container.
+- The legacy workspace-root image form resolves in the review renderer
+  but carries no receipt, so it does not qualify either.

@@ -103,6 +103,17 @@ export function validateProjectReferences(files: ReadonlyMap<string, Uint8Array>
   return problems;
 }
 
+/**
+ * Resolve a raw HTML/CSS reference to its snapshot path, or return
+ * undefined when the reference is not a resolvable local file (external,
+ * fragment-only, data, root-absolute, or escaping the project root).
+ */
+export function localReferenceTarget(fromFile: string, raw: string): string | undefined {
+  const target = referencePath(raw);
+  if (target === undefined || target.startsWith("/")) return undefined;
+  return resolveReference(fromFile, target);
+}
+
 /** Basic document sanity for the managed website path: every HTML page must be a complete document. */
 export function validateProjectHtml(files: ReadonlyMap<string, Uint8Array>): ProjectProblem[] {
   const problems: ProjectProblem[] = [];
