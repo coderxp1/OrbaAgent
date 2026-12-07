@@ -8,7 +8,8 @@ import type { HubStore } from "@orbaagent/agent-runtime";
 import type { CallerIdentity } from "@orbaagent/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { managedProjectTools } from "./managed-project-task";
-import { readProjectArchive } from "./project-worker-artifacts";
+import { projectDelivery, readProjectArchive, recordArtifactReview } from "./project-worker-artifacts";
+import { placeholderPhotographyReferences, snapshotHasVerifiedPhotography, technicalFindingsForLayout } from "./project-visual-review";
 import { startProjectDispatch } from "./project-worker-state";
 import { specialistExecutionTools } from "./mcp-hub/specialist-execution";
 
@@ -76,7 +77,7 @@ function fakeStore() {
 
 const commandState = { dispatchId: "" };
 
-function setup(deliveries: { run: (call: { agentId: string }) => Promise<unknown> }, options: { photographyRequired?: boolean } = {}) {
+function setup(deliveries: { run: (call: { agentId: string }) => Promise<unknown> }, options: { photographyRequired?: boolean; reviewRequired?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), "orba-specialist-"));
   const dbPath = join(root, "state.sqlite");
   const workspace = join(root, "workspace");
@@ -119,7 +120,7 @@ function setup(deliveries: { run: (call: { agentId: string }) => Promise<unknown
     },
   };
   const tools = managedProjectTools(command, identity, conversation, run,
-    new AbortController().signal, { required: false, photography: false });
+    new AbortController().signal, { required: options.reviewRequired ?? false, photography: false });
   const writeFile = tools.find((tool) => tool.definition.name === "project_write_file")!;
   const byName = (name: string) => tools.find((tool) => tool.definition.name === name)!;
   const specialist = specialistExecutionTools({
@@ -312,6 +313,64 @@ it("installs Visual Image Creator photography through the same verified asset pa
     expect(report.assets[0]).toMatchObject({ status: "installed" });
     expect(report.assets[0]!.path).toMatch(/^assets\/orba-image-[a-f0-9]{64}\.webp$/);
     expect(importState.calls).toEqual([expect.objectContaining({ action: "asset" })]);
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
+it("publishes a specialist delivery with inlined placeholder photography but never promotes it", async () => {
+  const { root, dbPath, workspace, byName, specialistByName, completeDispatch } = setup({
+    run: async () => ({
+      summary: "Landing page with placeholder product shots.",
+      files: [
+        { path: "index.html", content: "<!doctype html>\n<html><head><title>Form &amp; Fold</title></head><body><img src=\"https://via.placeholder.com/600x800?text=Product+1\" alt=\"Model wearing a flowing linen dress\"></body></html>" },
+      ],
+      assets: [],
+      notes: "",
+    }),
+  }, { reviewRequired: true });
+  try {
+    const project = completeDispatch("dispatch-1");
+    const build = specialistByName("project_specialist_build")!;
+    const built = await build.execute({ agent: "fullstack", task: "Build the landing page", _toolCallId: "b1" }, context);
+    expect(built.success).toBe(true);
+
+    // The placeholder is inlined in the file content, so there is no asset
+    // entry for the install gate to reject; reference validation exempts
+    // external URLs, so the delivery validates and publishes like any other.
+    const html = readFileSync(join(workspace, "index.html"), "utf8");
+    snapshotState.files = new Map([["index.html", Buffer.from(html)]]);
+    expect((await byName("project_validate").execute({ argv: ["check"], _toolCallId: "v1" }, context)).success).toBe(true);
+    const publish = await byName("project_publish").execute({ _toolCallId: "p1" }, context);
+    expect(publish.success).toBe(true);
+
+    // The review and promotion layer is what stands between this artifact
+    // and the customer-facing preview. The snapshot's only photography is a
+    // placeholder-service reference, which never qualifies as verified
+    // generated photography; and in the review renderer, which serves local
+    // origins only, the external request fails and the image never decodes,
+    // which the technical-findings classification records as failures. A
+    // review with technical findings is recorded incomplete, never
+    // reviewed, so the promotion marker is never written for it.
+    expect(placeholderPhotographyReferences(snapshotState.files))
+      .toEqual(["https://via.placeholder.com/600x800?text=Product+1"]);
+    expect(snapshotHasVerifiedPhotography(snapshotState.files)).toBe(false);
+    const technical = technicalFindingsForLayout({
+      brokenImages: 1, horizontalOverflow: false,
+      failedRequests: ["https://via.placeholder.com/600x800?text=Product+1"],
+    }, 1440);
+    expect(technical.length).toBeGreaterThan(0);
+    expect(recordArtifactReview(dbPath, { tenant: "tenant", owner: "owner", project },
+      "dispatch-1", "incomplete")).toBe(true);
+
+    // The artifact stays published and inspectable for debugging, but it
+    // is not the project's current preview.
+    const delivery = projectDelivery(dbPath, "tenant", "owner", conversation)!;
+    expect(delivery.currentPreview).toBeNull();
+    const version = delivery.versions[0]!;
+    expect(version.current).toBe(false);
+    expect(version.reviewStatus).toBe("incomplete");
+    expect(readProjectArchive(dbPath, { tenant: "tenant", owner: "owner", project }, version.id)).toBeDefined();
   } finally {
     rmSync(root, { force: true, recursive: true });
   }
