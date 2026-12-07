@@ -21,7 +21,6 @@ import {
   ShieldCheck,
   Sliders,
   SlidersHorizontal,
-  Sparkles,
   Users,
   X,
 } from "lucide-react";
@@ -496,7 +495,6 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
                     : "text-zinc-400 hover:bg-zinc-800/50 hover:text-zinc-200"
                 }`}
               >
-                <Sparkles className="w-3.5 h-3.5 shrink-0" />
                 <span>Orba AI</span>
               </button>
 

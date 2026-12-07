@@ -25,11 +25,11 @@ import {
   RotateCcw,
   Search,
   Settings,
-  Sparkles,
+  Users,
   Square,
   Table,
   Trash2,
-  Wand2,
+  Network,
   X,
 } from "lucide-react";
 import type React from "react";
@@ -823,7 +823,7 @@ export default function WorkspacePage() {
             className="p-1.5 text-zinc-400 hover:text-white rounded-lg hover:bg-zinc-800 transition-colors"
             title="Workforce Agents"
           >
-            <Sparkles className="w-4 h-4" />
+            <Users className="w-4 h-4" />
           </button>
         </div>
       </aside>
@@ -1176,7 +1176,7 @@ export default function WorkspacePage() {
                   type="button"
                   className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1b1b1b] border border-[#2b2b2b] hover:bg-[#252525] text-xs font-medium text-zinc-300 hover:text-white transition-colors"
                 >
-                  <Wand2 className="w-3.5 h-3.5 text-zinc-400" />
+                  <Network className="w-3.5 h-3.5 text-zinc-400" />
                   <span>Visualize</span>
                 </button>
               </div>
