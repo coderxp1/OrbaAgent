@@ -65,6 +65,22 @@ function dispatch(operation, authorization, body, timeoutMs) {
   });
 }
 
+// Connectivity map (diagnostics): which dispatch endpoints can this
+// container actually reach? Printed before the real dispatch so an
+// activation failure shows the network facts, not just a timeout.
+{
+  const { connect } = await import("node:net");
+  const candidates = ["172.19.0.1", "172.22.0.1", "85.215.156.241"];
+  const results = await Promise.all(candidates.map((host) => new Promise((resolve) => {
+    const socket = connect({ host, port: 18081 });
+    const done = (ok) => { socket.destroy(); resolve(`${host}:18081=${ok ? "reachable" : "unreachable"}`); };
+    socket.setTimeout(3000, () => done(false));
+    socket.once("connect", () => done(true));
+    socket.once("error", () => done(false));
+  })));
+  console.log("dispatch endpoint connectivity: " + results.join(" "));
+}
+
 try {
   // 1) Capabilities: the worker's measured executable inventory.
   const capRequestId = randomUUID();
