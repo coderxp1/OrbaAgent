@@ -86,10 +86,24 @@ function dispatch(operation, authorization, body, timeoutMs) {
     }
   } catch { /* route table unreadable; the interface list still helps */ }
   console.log("container interfaces: " + (ifaces.join(" ") || "none") + (gateway ? ` default-gateway=${gateway}` : ""));
-  const candidates = [...new Set(["172.19.0.1", "172.22.0.1", "85.215.156.241", gateway].filter(Boolean))];
-  const results = await Promise.all(candidates.map((host) => new Promise((resolve) => {
-    const socket = connect({ host, port: 18081 });
-    const done = (ok) => { socket.destroy(); resolve(`${host}:18081=${ok ? "reachable" : "unreachable"}`); };
+  // Port matrix: the dispatch port on the gateways, plus the host's
+  // root-owned sshd (port 22) as the discriminator between a blanket
+  // bridge-to-host block and a block specific to the engineering
+  // account's own listeners.
+  const targets = [
+    ["172.19.0.1", 18081], ["172.22.0.1", 18081], ["85.215.156.241", 18081],
+    ["172.19.0.1", 22], ["172.22.0.1", 22], ["85.215.156.241", 22],
+    ...(gateway ? [[gateway, 18081], [gateway, 22]] : []),
+  ];
+  const seen = new Set();
+  const results = await Promise.all(targets.filter(([h, p]) => {
+    const key = `${h}:${p}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).map(([host, port]) => new Promise((resolve) => {
+    const socket = connect({ host, port });
+    const done = (ok) => { socket.destroy(); resolve(`${host}:${port}=${ok ? "reachable" : "unreachable"}`); };
     socket.setTimeout(3000, () => done(false));
     socket.once("connect", () => done(true));
     socket.once("error", () => done(false));
