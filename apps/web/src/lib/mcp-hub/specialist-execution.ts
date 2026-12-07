@@ -30,6 +30,8 @@ export function specialistExecutionTools(input: {
   dbPath: string;
   photographyRequired: boolean;
   sshConfig?: string;
+  /** Orba Intelligence budget for this request: caps specialist invocations. */
+  budget?: { maxSpecialistCalls: number };
 }): ITool[] {
   if (!specialistExecutionEnabled() || !input.identity.authenticated) return [];
   let runtime: ReturnType<typeof getWebHubRuntime>;
@@ -61,6 +63,7 @@ export function specialistExecutionTools(input: {
     conversation: input.conversation,
   };
 
+  let specialistCalls = 0;
   function makeTool(
     definition: ToolDefinition,
     execute: ITool["execute"],
@@ -68,7 +71,17 @@ export function specialistExecutionTools(input: {
     return {
       definition,
       metadata: { ...definition, category: "mcp", provider: "mcp", riskTier: "TIER_1_WRITE", keywords: ["specialist", "project"] },
-      execute,
+      execute: async (args, context) => {
+        if (input.budget && specialistCalls >= input.budget.maxSpecialistCalls) {
+          return failure(
+            definition.name,
+            args as Record<string, unknown>,
+            `INTELLIGENCE_BUDGET_EXCEEDED: this conversation's Orba profile allows at most ${input.budget.maxSpecialistCalls} specialist invocation(s) per request. Raise the profile (Orba Pro / Orba Max) for multi-specialist work.`,
+          );
+        }
+        specialistCalls += 1;
+        return execute(args, context);
+      },
     };
   }
 

@@ -3,6 +3,7 @@
 import type { ChatPlugin } from "@/lib/chat-plugins";
 
 import type { AgentActivity, ChatMessage, NormalizedEvent, UsageStats } from "@orbaagent/shared";
+import { loadSelection } from "../lib/intelligence/profiles";
 import { useCallback, useRef, useState } from "react";
 import {
   type RecoveredMediaJob,
@@ -300,6 +301,7 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
               content: m.id === userMsgId ? apiPayloadContent : m.content,
             })),
             stream: true,
+            intelligence: loadSelection(conversationId),
             pluginIds: plugins.map(({ id }) => id),
             approvalMode,
             attachments:

@@ -1,0 +1,59 @@
+import { describe, expect, it } from "vitest";
+import {
+  DEFAULT_SELECTION,
+  PROFILE_DEFINITIONS,
+  normalizeSelection,
+  resolveIntelligenceRoute,
+  selectionLabel,
+} from "./intelligence.js";
+
+describe("Orba Intelligence Family profiles", () => {
+  it("defaults to Orba Pro · Medium with automatic context", () => {
+    expect(DEFAULT_SELECTION).toEqual({ profile: "pro", reasoning: "medium", context: "automatic" });
+    expect(selectionLabel(DEFAULT_SELECTION)).toBe("Orba Pro · Medium");
+  });
+
+  it("routes Light to the fast economical IONOS model with limited delegation", () => {
+    const route = resolveIntelligenceRoute({ profile: "light", reasoning: "low", context: "standard" });
+    expect(route.diagnostics.provider).toBe("ionos");
+    expect(route.diagnostics.modelId).toBe("mistralai/Mistral-Small-24B-Instruct");
+    expect(route.delegation).toBe("limited");
+    expect(route.multiAgent).toBe(false);
+    expect(route.budgets.maxSpecialistCalls).toBe(1);
+  });
+
+  it("routes Pro and Max to the reasoning model with escalating budgets", () => {
+    const pro = resolveIntelligenceRoute({ profile: "pro", reasoning: "medium", context: "automatic" });
+    const max = resolveIntelligenceRoute({ profile: "max", reasoning: "maximum", context: "maximum" });
+    expect(pro.diagnostics.modelId).toBe("openai/gpt-oss-120b");
+    expect(max.diagnostics.modelId).toBe("openai/gpt-oss-120b");
+    expect(pro.delegation).toBe("full");
+    expect(max.delegation).toBe("advanced");
+    expect(max.budgets.maxSteps).toBeGreaterThan(pro.budgets.maxSteps);
+    expect(max.budgets.maxSpecialistCalls).toBeGreaterThan(pro.budgets.maxSpecialistCalls);
+    expect(max.reasoningEffort).toBe(4);
+  });
+
+  it("caps every context budget at the routed model's catalogued window", () => {
+    for (const profile of ["light", "pro", "max"] as const) {
+      const route = resolveIntelligenceRoute({ profile, reasoning: "medium", context: "maximum" });
+      expect(route.contextTokenBudget).toBeLessThanOrEqual(PROFILE_DEFINITIONS[profile].modelContextWindow);
+      expect(route.contextTokenBudget).toBe(PROFILE_DEFINITIONS[profile].modelContextWindow);
+    }
+    const lightStd = resolveIntelligenceRoute({ profile: "light", reasoning: "low", context: "standard" });
+    expect(lightStd.contextTokenBudget).toBe(16384); // 50% of Mistral Small's 32768
+  });
+
+  it("falls back safely on invalid input instead of throwing", () => {
+    expect(normalizeSelection(null)).toEqual(DEFAULT_SELECTION);
+    expect(normalizeSelection({ profile: "ultra", reasoning: "extreme", context: "infinite" })).toEqual(
+      DEFAULT_SELECTION,
+    );
+    expect(normalizeSelection("pro")).toEqual(DEFAULT_SELECTION);
+  });
+
+  it("uses the profile's default reasoning when only a profile is given", () => {
+    expect(normalizeSelection({ profile: "max" }).reasoning).toBe("high");
+    expect(normalizeSelection({ profile: "light" }).reasoning).toBe("low");
+  });
+});

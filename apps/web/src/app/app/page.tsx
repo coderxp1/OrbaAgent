@@ -63,6 +63,7 @@ import { ErrorBanner } from "../../components/ErrorBanner";
 import { HelpModal } from "../../components/HelpModal";
 import { LibraryModal } from "../../components/LibraryModal";
 import { PluginChips, PluginsPicker } from "../../components/PluginsPicker";
+import { IntelligencePicker } from "../../components/IntelligencePicker";
 import type { ChatPlugin } from "@/lib/chat-plugins";
 import { MessageItem } from "../../components/MessageItem";
 import { RecoveryBanner } from "../../components/RecoveryBanner";
@@ -106,6 +107,7 @@ export default function WorkspacePage() {
   const approvalPicker = <ApprovalPicker value={approvalMode} onChange={setApprovalMode} />;
   const pluginChips = <PluginChips selected={selectedPlugins} remove={(id) =>
     setSelectedPlugins((current) => current.filter((plugin) => plugin.id !== id))} />;
+  const intelligencePicker = <IntelligencePicker conversationId={currentSessionId} />;
   const pluginsPicker = <PluginsPicker selected={selectedPlugins} select={(plugin) =>
     setSelectedPlugins((current) => current.some(({ id }) => id === plugin.id)
       ? current
@@ -912,6 +914,7 @@ export default function WorkspacePage() {
                     </div>
 
                     <div className="flex items-center gap-2">
+                      {intelligencePicker}
                       <button
                         onClick={toggleListening}
                         type="button"
@@ -1251,6 +1254,7 @@ export default function WorkspacePage() {
                     </div>
 
                     <div className="flex items-center gap-2">
+                      {intelligencePicker}
                       <button
                         onClick={toggleListening}
                         type="button"
