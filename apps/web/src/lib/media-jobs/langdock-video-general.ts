@@ -36,7 +36,10 @@ import { deliverLangdockVideoBrief } from "./langdock-video-dispatch";
  *    optionally overridden per tenant by the JSON map
  *    ORBA_LANGDOCK_VIDEO_TENANT_DAILY_LIMITS). Unset means Orba imposes no
  *    numeric allowance of its own; the provider's own limits still apply.
- *    No allowance is hard-coded here as a product decision.
+ *    No allowance is hard-coded here as a product decision. An explicit 0
+ *    disables new submissions entirely for the tenant (the acceptance-window
+ *    configuration; delivery, reconciliation and follow-ups for existing
+ *    jobs are unaffected).
  *
  * Reference images: when the user attached an image, its tenant artifact
  * URL is named in the brief and the agent is instructed to upload it via
@@ -204,13 +207,15 @@ export function langdockDailyLimitForTenant(
     try {
       const parsed = JSON.parse(map) as Record<string, unknown>;
       const value = parsed?.[tenantId];
-      if (typeof value === "number" && Number.isInteger(value) && value > 0) return value;
+      if (typeof value === "number" && Number.isInteger(value) && value >= 0) return value;
     } catch {
       // A malformed map falls back to the single-value setting below.
     }
   }
   const single = Number(env.ORBA_LANGDOCK_VIDEO_DAILY_LIMIT_PER_TENANT);
-  return Number.isInteger(single) && single > 0 ? single : undefined;
+  return Number.isInteger(single) && single >= 0 && env.ORBA_LANGDOCK_VIDEO_DAILY_LIMIT_PER_TENANT !== undefined
+    ? single
+    : undefined;
 }
 
 /** How long a completed identical request is reused instead of resubmitted. */

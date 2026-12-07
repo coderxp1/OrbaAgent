@@ -164,6 +164,11 @@ describe("tenant enablement and daily limits", () => {
     expect(langdockDailyLimitForTenant("b")).toBe(3);
     vi.stubEnv("ORBA_LANGDOCK_VIDEO_TENANT_DAILY_LIMITS", "not json");
     expect(langdockDailyLimitForTenant("a")).toBe(3);
+    vi.stubEnv("ORBA_LANGDOCK_VIDEO_DAILY_LIMIT_PER_TENANT", "0");
+    expect(langdockDailyLimitForTenant("a")).toBe(0);
+    vi.stubEnv("ORBA_LANGDOCK_VIDEO_TENANT_DAILY_LIMITS", JSON.stringify({ a: 0 }));
+    expect(langdockDailyLimitForTenant("a")).toBe(0);
+    expect(langdockDailyLimitForTenant("b")).toBe(0);
   });
 });
 
