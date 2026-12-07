@@ -40,8 +40,14 @@ function dispatch(operation, authorization, body, timeoutMs) {
       "-o", "IdentitiesOnly=yes", "-o", "ClearAllForwardings=yes",
       "-o", "ConnectTimeout=5", "orba-worker-dispatch",
       ...(operation === "command" ? [] : [operation]),
-    ], { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 25 * 1024 * 1024 }, (error, stdout) => {
-      if (error) return reject(new Error("ssh dispatch failed"));
+    ], { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 25 * 1024 * 1024 }, (error, stdout, stderr) => {
+      if (error) {
+        // Surface ssh's own diagnostic (connection refused, timeout,
+        // host-key or auth failure) so an activation failure is
+        // actionable; it never contains key material.
+        const detail = String(stderr ?? "").trim().split("\n").filter(Boolean).slice(-2).join(" | ").slice(0, 300);
+        return reject(new Error("ssh dispatch failed" + (detail ? ": " + detail : "")));
+      }
       try {
         const envelope = JSON.parse(stdout);
         if (!Number.isInteger(envelope.status) || typeof envelope.body !== "string")
