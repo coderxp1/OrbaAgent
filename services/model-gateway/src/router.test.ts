@@ -1,5 +1,5 @@
 import type { ChatCompletionRequest } from "@orbaagent/shared";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { recordLocalUsage, resetLocalUsage } from "./registry.js";
 import { IntelligenceRouter } from "./router.js";
 
@@ -203,5 +203,38 @@ describe("IntelligenceRouter", () => {
     } finally {
       process.env.NODE_ENV = originalEnv;
     }
+  });
+});
+
+describe("Orba Intelligence Family pinned IONOS routing", () => {
+  const prevKey = process.env.IONOS_API_KEY;
+  const prevOnly = process.env.ORBA_IONOS_ONLY;
+  beforeEach(() => {
+    process.env.IONOS_API_KEY = "test-ionos-key";
+    process.env.ORBA_IONOS_ONLY = "true";
+    resetLocalUsage();
+  });
+  afterEach(() => {
+    if (prevKey === undefined) delete process.env.IONOS_API_KEY; else process.env.IONOS_API_KEY = prevKey;
+    if (prevOnly === undefined) delete process.env.ORBA_IONOS_ONLY; else process.env.ORBA_IONOS_ONLY = prevOnly;
+  });
+
+  const req = (modelId: string): ChatCompletionRequest => ({
+    modelId,
+    messages: [{ role: "user", content: "Summarize this document for me" }],
+    stream: true,
+    trace: { traceId: "tr_intel", tenantId: "t_1", userId: "u_1", conversationId: "c_1", agentRunId: "r_1" },
+  });
+
+  it("routes Orba Light's pinned model to Mistral Small only", () => {
+    const routing = new IntelligenceRouter().selectRouting(req("mistralai/Mistral-Small-24B-Instruct"));
+    expect(routing.primaryModel.id).toBe("mistralai/Mistral-Small-24B-Instruct");
+    expect(routing.primaryModel.provider).toBe("ionos");
+  });
+
+  it("routes Orba Pro/Max's pinned model to GPT-OSS 120B only", () => {
+    const routing = new IntelligenceRouter().selectRouting(req("openai/gpt-oss-120b"));
+    expect(routing.primaryModel.id).toBe("openai/gpt-oss-120b");
+    expect(routing.primaryModel.provider).toBe("ionos");
   });
 });

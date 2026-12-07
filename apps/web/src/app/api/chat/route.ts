@@ -452,7 +452,12 @@ export async function POST(request: Request) {
     const fullRequest: ChatCompletionRequest = {
       ...body,
       messages: hydratedMessages,
-      modelId: "auto", // Always enforce automatic intelligence routing
+      // Orba Intelligence Family: on IONOS-only deployments the resolved
+      // profile pins its IONOS model (the gateway honors a pinned IONOS
+      // model as the sole eligible model for the request). On mixed
+      // deployments automatic routing stays in charge and the profile
+      // governs budgets, delegation and diagnostics via trace.
+      modelId: process.env.ORBA_IONOS_ONLY === "true" ? intelligenceRoute.modelId : "auto",
       trace: {
         traceId,
         tenantId: verifiedTenantId,
