@@ -56,9 +56,24 @@ export function IntelligencePicker({
         setSubmenu(null);
       }
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      // Two-stage dismissal, like native menus: the first Escape closes
+      // an open submenu, the second closes the menu itself.
+      if (submenu) {
+        setSubmenu(null);
+      } else {
+        setOpen(false);
+      }
+      e.stopPropagation();
+    };
     document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, [open ]);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open, submenu]);
 
   const apply = (next: IntelligenceSelection) => {
     setSelection(next);
