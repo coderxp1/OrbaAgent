@@ -8,7 +8,9 @@ import {
   type RecoveredMediaJob,
   type RecoveryIds,
   applyRecoveredJobs,
+  fetchMediaJobHistory,
   fetchMediaJobs,
+  foldHistoryJobs,
   pendingRecovery,
   runMediaRecovery,
 } from "./mediaRecovery";
@@ -584,8 +586,19 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
       // job; resume recovery instead of leaving the card stuck or regenerating.
       const pending = pendingRecovery(newMessages);
       if (pending?.message.id) startRecovery(pending.message.id, pending.ids);
+      // Persistent history: a job that completed while no client was polling
+      // (for example finished by the server's background reconciler) is
+      // folded back into its original turn, beyond the resume window, so
+      // Web and Desktop show the same finished video.
+      void fetchMediaJobHistory(conversationId)
+        .then((jobs) => {
+          if (jobs && jobs.length > 0) setMessages((prev) => foldHistoryJobs(prev, jobs));
+        })
+        .catch(() => {
+          // History is best-effort; the persisted conversation still renders.
+        });
     },
-    [cancelGeneration, stopRecovery, startRecovery],
+    [cancelGeneration, stopRecovery, startRecovery, conversationId],
   );
 
   return {

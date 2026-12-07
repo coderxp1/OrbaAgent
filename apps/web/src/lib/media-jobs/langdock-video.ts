@@ -14,13 +14,16 @@ export function prepareLangdockVideo(store: MediaJobStore, input: Omit<CreateMed
   return store.create({...input, provider:LANGDOCK_VIDEO_PROVIDER, toolName:"media_video_generate"});
 }
 
-type VerifiedStatus =
-  | { jobId:string; state:"queued" | "running" | "failed" }
+export type VerifiedStatus =
+  | { jobId:string; state:"queued" | "running"; progress?:number }
+  | { jobId:string; state:"failed" }
   | { jobId:string; state:"completed"; delivery:CompleteMediaJobInput };
 
-type VerifiedSession = {
+export type VerifiedSession = {
   sessionId: string;
   state: "pending" | "failed" | "waiting_for_input";
+  /** Provider-reported render progress (0-100), when the session read carries it. */
+  progress?: number;
 } | { sessionId: string; state: "video_assigned"; videoId: string };
 
 export async function reconcileLangdockVideo(
@@ -43,23 +46,42 @@ export async function reconcileLangdockVideo(
     if (!videoId && sessionId && readOnlySession) {
       const session = await readOnlySession(sessionId);
       if (session.sessionId !== sessionId) throw new Error("HeyGen session ID mismatch");
-      if (session.state === "failed" || session.state === "waiting_for_input")
-        return store.fail(job.jobId, {
+      if (session.state === "failed" || session.state === "waiting_for_input") {
+        const failed = store.fail(job.jobId, {
           code: "PROVIDER_VIDEO_SESSION_STOPPED",
           message: session.state === "failed"
             ? "HeyGen reported a failed video session."
             : "HeyGen paused for input. The one-shot pilot cannot submit another turn.",
         });
+        store.recordJobEvent({
+          jobId: job.jobId,
+          eventType: "failed",
+          detail: { errorCode: "PROVIDER_VIDEO_SESSION_STOPPED", source: "session" },
+        });
+        return failed;
+      }
       if (session.state === "video_assigned" && !store.recordLangdockVideoReceipt(owner, job.jobId, session.videoId))
         throw new Error("HeyGen session returned an invalid or conflicting video ID");
+      if (session.state === "pending" && session.progress !== undefined)
+        store.recordProgress(job.jobId, session.progress);
       return store.get(job.jobId) ?? job;
     }
     if (!videoId) return job;
     const status = await readOnlyStatus(videoId);
     if (status.jobId!==videoId) throw new Error("Langdock video status ID mismatch");
-    if (status.state==="failed")
-      return store.fail(job.jobId,{code:"PROVIDER_VIDEO_FAILED",message:"The video provider reported a failed render."});
-    if (status.state!=="completed") return store.get(job.jobId) ?? job;
+    if (status.state==="failed") {
+      const failed = store.fail(job.jobId,{code:"PROVIDER_VIDEO_FAILED",message:"The video provider reported a failed render."});
+      store.recordJobEvent({
+        jobId: job.jobId,
+        eventType: "failed",
+        detail: { errorCode: "PROVIDER_VIDEO_FAILED", source: "video" },
+      });
+      return failed;
+    }
+    if (status.state!=="completed") {
+      if (status.progress !== undefined) store.recordProgress(job.jobId, status.progress);
+      return store.get(job.jobId) ?? job;
+    }
     const delivery = status.delivery;
     if (!delivery.verified || !delivery.retained || delivery.finalized!==true ||
         delivery.artifact.mediaType!=="video/mp4" ||
@@ -67,7 +89,7 @@ export async function reconcileLangdockVideo(
         !/^[a-f0-9]{64}$/.test(delivery.artifact.sha256 ?? "") ||
         !delivery.artifact.bytes || delivery.artifact.bytes<1)
       throw new Error("Langdock video has no verified owner artifact");
-    return store.complete(job.jobId,{
+    const completed = store.complete(job.jobId,{
       ...delivery, provider:LANGDOCK_VIDEO_PROVIDER, workerJobId:videoId,
       result:{
         toolCallId:job.toolCallId, name:job.toolName, success:true,
@@ -76,5 +98,12 @@ export async function reconcileLangdockVideo(
           status:"COMPLETED",verified:true,sha256:delivery.artifact.sha256},
       },
     });
+    store.recordJobEvent({
+      jobId: job.jobId,
+      eventType: "completed",
+      durationSeconds: delivery.durationSeconds ?? null,
+      artifactBytes: delivery.artifact.bytes ?? null,
+    });
+    return completed;
   } finally { store.releaseRecoveryClaim(job.jobId); }
 }

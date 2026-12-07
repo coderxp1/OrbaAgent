@@ -118,6 +118,9 @@ services:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
+      args:
+        ORBA_SOURCE_REVISION: ${ORBA_SOURCE_REVISION:-unknown}
+        ORBA_BUILD_CREATED: ${ORBA_BUILD_CREATED:-unknown}
     container_name: orba-web
     restart: unless-stopped
     environment:

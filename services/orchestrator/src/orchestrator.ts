@@ -170,7 +170,7 @@ export class AgentOrchestrator {
     if (this.projectTask === "clarify" || this.projectTask === "unavailable") {
       yield {type:"text_delta",traceId:trace.traceId,textDelta:this.projectTask === "clarify"
         ? "What kind of business or audience is the site for? A name is enough if you want me to choose the other details."
-        : "Project execution is unavailable in this session. I couldn't create or verify project files."};
+        : "Project execution is unavailable in this session. I couldn’t create or verify project files."};
       return;
     }
     const intentResult = managedProject ? {intent:"software_engineering",confidence:1,toolsToActivate:[],systemGuidance:undefined,requiresLiveMedia:false,extractedParameters:undefined}

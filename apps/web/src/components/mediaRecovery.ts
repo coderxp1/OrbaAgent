@@ -27,6 +27,8 @@ export interface RecoveredMediaJob {
   toolName: string;
   kind: "image" | "video";
   status: "running" | "delivered" | "completed" | "failed" | "interrupted";
+  /** Provider-reported render progress (0-100); null/absent when not reported. */
+  progress?: number | null;
   terminal: boolean;
   recoveryState: string;
   prompt: string | null;
@@ -120,6 +122,59 @@ export async function fetchMediaJobs(
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const data = (await response.json()) as { jobs?: RecoveredMediaJob[] };
   return Array.isArray(data.jobs) ? data.jobs : [];
+}
+
+/**
+ * The caller's full media job history for one conversation, including jobs
+ * completed long after the recovery resume window (e.g. finished by the
+ * server's background reconciler while no client was connected). Returns
+ * `null` when the server knows no jobs for the conversation (404).
+ */
+export async function fetchMediaJobHistory(
+  conversationId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<RecoveredMediaJob[] | null> {
+  if (!conversationId) return null;
+  const response = await fetchImpl(
+    `/api/media/jobs?conversationId=${encodeURIComponent(conversationId)}`,
+    { headers: { accept: "application/json" }, cache: "no-store" },
+  );
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const data = (await response.json()) as { jobs?: RecoveredMediaJob[] };
+  return Array.isArray(data.jobs) ? data.jobs : [];
+}
+
+/**
+ * Fold history jobs back into their original assistant turns, matched by
+ * tool call id or by the recovery marker's trace/request ids. Jobs whose
+ * turn cannot be found are skipped — history never invents a message.
+ * Returns the original array when nothing changed.
+ */
+export function foldHistoryJobs(
+  messages: ChatMessage[],
+  jobs: RecoveredMediaJob[],
+): ChatMessage[] {
+  let next = messages;
+  let changed = false;
+  for (const job of jobs) {
+    const idx = next.findIndex(
+      (message) =>
+        message.role === "assistant" &&
+        ((message.toolCalls ?? []).some((tc) => tc.id === job.toolCallId) ||
+          (message.mediaRecovery !== undefined &&
+            (message.mediaRecovery.traceId === job.traceId ||
+              (job.requestId !== null && message.mediaRecovery.requestId === job.requestId)))),
+    );
+    if (idx < 0) continue;
+    const folded = applyRecoveredJobs(next[idx], [job]);
+    if (!changed) {
+      next = [...next];
+      changed = true;
+    }
+    next[idx] = folded;
+  }
+  return changed ? next : messages;
 }
 
 export interface RunRecoveryOptions {
