@@ -126,7 +126,7 @@ export function projectDelivery(path: string, tenant: string, owner: string, con
       SELECT a.id, a.dispatch, a.sha256, a.created, r.status AS reviewStatus FROM worker_artifacts a
       JOIN worker_dispatches d ON d.id = a.dispatch LEFT JOIN worker_artifact_reviews r ON r.artifact=a.id WHERE a.project = ?
       ORDER BY d.created DESC, d.rowid DESC
-    `).all(row.project);
+    `).all(row.project) as Array<{id: string; dispatch: string; sha256: string; created: number; reviewStatus: string | null}>;
     // The default customer-facing preview is the promoted revision: the
     // newest artifact whose browser review was recorded as reviewed (its
     // technical findings were empty). A newer revision that fails review
@@ -134,7 +134,7 @@ export function projectDelivery(path: string, tenant: string, owner: string, con
     // displaces the promoted preview. The durable marker is written by
     // recordArtifactReview; the fallback covers artifacts reviewed before
     // the marker existed.
-    const marker = db.prepare("SELECT artifact FROM worker_project_previews WHERE project = ?").get(row.project);
+    const marker = db.prepare("SELECT artifact FROM worker_project_previews WHERE project = ?").get(row.project) as {artifact: string} | undefined;
     let currentPreview = typeof marker?.artifact === "string" &&
       versions.some(v => v.id === marker.artifact) ? marker.artifact : undefined;
     currentPreview ??= versions.find(v => v.reviewStatus === "reviewed")?.id;

@@ -116,7 +116,7 @@ it("rejects an unavailable executable with the available alternatives and runs n
 it("fails visibly and runs nothing when the inventory cannot be obtained", async () => {
   const { root, env } = await fixture();
   clearWorkerCapabilitiesCache();
-  const transport = vi.fn(async () => new Response("down", { status: 503 }));
+  const transport = vi.fn(async (_url: URL, _init: RequestInit) => new Response("down", { status: 503 }));
   vi.stubGlobal("fetch", transport);
   try {
     const identity = { authenticated: true, tenantId: "tenant", userId: "owner" };
