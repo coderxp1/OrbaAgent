@@ -23,7 +23,8 @@ async function start() {
   const workspaceRoot = "/var/lib/orba-project-worker/workspaces";
   const replayRoot = "/var/lib/orba-project-worker/replay";
   await Promise.all([requirePrivateDirectory(workspaceRoot), requirePrivateDirectory(replayRoot)]);
-  const server = createProjectWorker({ key, workspaceRoot, replayRoot });
+  const profile = process.env.ORBA_WORKER_PROFILE === "vm-direct" ? "vm-direct" : "sandbox";
+  const server = createProjectWorker({ key, workspaceRoot, replayRoot, profile });
   server.listen(9466, "127.0.0.1");
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
     process.once(signal, () => {

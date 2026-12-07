@@ -77,6 +77,7 @@ it("authenticates scoped requests and rejects replays after worker restart", asy
       projectWorkspace(root, "tenant-a", "job"),
       command.argv,
       expect.any(AbortSignal),
+      { env: undefined, deadlineMs: expect.any(Number) },
     );
   } finally {
     await rm(root, { force: true, recursive: true });
@@ -140,6 +141,7 @@ it("reports its executable inventory and rejects unavailable executables before 
     expect((await allowed.json()).result.code).toBe(0);
     expect(execute).toHaveBeenCalledExactlyOnceWith(
       projectWorkspace(root, "tenant-a", "job"), ["/usr/bin/orba-node", "-e", "1"], expect.any(AbortSignal),
+      { env: undefined, deadlineMs: expect.any(Number) },
     );
   } finally {
     await new Promise<void>((resolve, reject) =>

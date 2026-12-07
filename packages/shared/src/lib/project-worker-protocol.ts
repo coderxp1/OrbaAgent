@@ -6,6 +6,13 @@ export interface ProjectCommandRequest {
   requestId: string;
   expiresAt: number;
   argv: string[];
+  /**
+   * Optional per-command environment for the vm-direct execution
+   * profile. Carried inside the signed request body; the worker
+   * enforces its own allowlist and never persists the values. The
+   * sandbox profile ignores this field entirely.
+   */
+  env?: Record<string, string>;
 }
 
 export const projectCommandEndpoint = "/v1/project-command";

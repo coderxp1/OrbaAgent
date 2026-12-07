@@ -7,6 +7,7 @@ export function dispatchProjectOverSsh(
   command: { headers: { authorization: string }; body: string },
   signal: AbortSignal,
   operation: "command" | "snapshot" | "import" | "capabilities" = "command",
+  timeoutMs = 42_000,
 ): Promise<Response> {
   if (!isAbsolute(configFile)) throw new Error("Worker SSH configuration path must be absolute");
   return new Promise((resolve, reject) => {
@@ -16,7 +17,7 @@ export function dispatchProjectOverSsh(
       "-o", "IdentitiesOnly=yes", "-o", "ClearAllForwardings=yes",
       "-o", "ConnectTimeout=5", "orba-worker-dispatch",
       ...(operation === "command" ? [] : [operation]),
-    ], { signal, timeout: 42_000, killSignal: "SIGKILL", maxBuffer: (operation === "snapshot" ? 25 : 1) * 1024 * 1024 },
+    ], { signal, timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: (operation === "snapshot" ? 25 : 1) * 1024 * 1024 },
     (error, stdout) => {
       if (error) {
         reject(new Error("Private worker transport failed"));

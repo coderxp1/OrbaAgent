@@ -7,6 +7,7 @@ import { join } from "node:path";
 import {receiveImport} from "./projectImport.js";
 import { readProjectSnapshot } from "./projectSnapshot.js";
 import { runProjectCommand } from "./projectCommand.js";
+import { runProjectCommandVm } from "./projectCommandVm.js";
 
 import {
   type ProjectCommandRequest as CommandRequest,
@@ -27,6 +28,9 @@ const id = /^[a-zA-Z0-9_-]{1,128}$/;
 const snapshotEndpoint = "/v1/project-snapshot";
 const maxBody = 32 * 1024;
 const maxTtl = 30_000;
+// vm-direct profile: long engineering commands (installs, builds) need
+// leases that match the web side's profile timeout.
+const maxTtlVm = 900_000;
 
 function parseCommand(body: Buffer): CommandRequest | undefined {
   let value: CommandRequest;
@@ -44,7 +48,14 @@ function parseCommand(body: Buffer): CommandRequest | undefined {
     !Array.isArray(value.argv) ||
     !value.argv.length ||
     value.argv.length > 64 ||
-    value.argv.some((arg) => typeof arg !== "string" || arg.includes("\0") || arg.length > 4096)
+    value.argv.some((arg) => typeof arg !== "string" || arg.includes("\0") || arg.length > 4096) ||
+    (value.env !== undefined &&
+      (typeof value.env !== "object" || value.env === null || Array.isArray(value.env) ||
+        Object.keys(value.env).length > 16 ||
+        Object.entries(value.env).some(
+          ([name, v]) => !/^[A-Z][A-Z0-9_]{0,63}$/.test(name) ||
+            typeof v !== "string" || v.length > 2048 || v.includes("\0"),
+        )))
   )
     return;
   return value;
@@ -62,11 +73,16 @@ export function createProjectWorker(options: {
   key: Buffer;
   workspaceRoot: string;
   replayRoot: string;
+  /** sandbox (default): offline bwrap pilot. vm-direct: root-in-VM
+   *  engineering profile for the isolated staging guest. */
+  profile?: "sandbox" | "vm-direct";
   execute?: typeof runProjectCommand;
   discoverCapabilities?: () => Promise<ProjectWorkerCapabilities>;
 }) {
   if (options.key.length < 32) throw new Error("Worker signing key requires at least 32 bytes");
-  const execute = options.execute ?? runProjectCommand;
+  const vmDirect = options.profile === "vm-direct";
+  const execute = options.execute ?? (vmDirect ? runProjectCommandVm : runProjectCommand);
+  const ttlCeiling = vmDirect ? maxTtlVm : maxTtl;
   const discoverCapabilities = options.discoverCapabilities ?? projectWorkerCapabilities;
   let active = false;
   return createServer({ headersTimeout: 5000, requestTimeout: 10000 }, async (req, res) => {
@@ -118,7 +134,7 @@ export function createProjectWorker(options: {
         return;
       }
       const ttl = command.expiresAt - Date.now();
-      if (ttl <= 0 || ttl > maxTtl) {
+      if (ttl <= 0 || ttl > ttlCeiling) {
         reply(403, { error: "expired_or_invalid_lease" });
         return;
       }
@@ -190,7 +206,10 @@ export function createProjectWorker(options: {
               finally { await checkpointDirectory.close(); }
             }
             await mkdir(workspace, { mode: 0o700, recursive: true });
-            const result = await execute(workspace, command.argv, abort.signal);
+            const result = await execute(workspace, command.argv, abort.signal, {
+              env: command.env,
+              deadlineMs: command.expiresAt - Date.now(),
+            });
             if (result.code === 0 && result.signal === null && !result.interrupted)
               await writeFile(checkpoint, command.requestId, { flag: "wx", mode: 0o600, flush: true });
             responseBody = JSON.stringify({ requestId: command.requestId, result });

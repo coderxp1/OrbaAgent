@@ -43,6 +43,10 @@ COPY --from=build /app/apps/web/.next ./apps/web/.next
 COPY --from=build /app/apps/web/public ./apps/web/public
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/apps/web/node_modules ./apps/web/node_modules
+# Deployment verification: the staging gateway runs this probe inside
+# the container during activation to prove the signed worker dispatch
+# before the deployment is accepted.
+COPY apps/web/scripts/worker-dispatch-probe.mjs /app/scripts/worker-dispatch-probe.mjs
 
 # Persistent upload/artifact storage mount point.
 #

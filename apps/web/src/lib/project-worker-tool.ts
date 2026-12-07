@@ -51,11 +51,23 @@ export function projectWorkerTool(
   )
     return;
 
+  // Execution profile: the default sandbox profile is the offline
+  // pilot (short leases, no network). The vm-direct profile is the
+  // staging engineering environment: commands run as root inside an
+  // isolated disposable VM with internet access, so dependencies and
+  // system packages can be installed and builds can run to completion.
+  const vmDirect = env.ORBA_PROJECT_WORKER_PROFILE === "vm-direct";
+  const leaseMs = vmDirect ? 540_000 : 20_000;
+  const deadlineMs = vmDirect ? 540_000 : 42_000;
+
   const name = "project_run_command";
   const definition: ToolDefinition = {
     name,
     description:
-      "Run an argument vector in the private project workspace for this task. Use for development commands and tests. The sandbox has no network access. Only executables actually installed on the worker can run: a command whose executable is not in the worker's reported inventory is rejected before it runs, with the available executables listed." +
+      (vmDirect
+        ? "Run an argument vector in the private project workspace for this task, as root inside the isolated execution VM. Use for development commands, dependency and system package installation, builds and tests. The VM has internet access (git clone, npm/pnpm install and apt-get all work); when a GitHub token is configured for this deployment, git operations against the authorized repositories authenticate automatically without any credential appearing in the workspace. Commands may run for up to eight minutes. "
+        : "Run an argument vector in the private project workspace for this task. Use for development commands and tests. The sandbox has no network access. ") +
+      "Only executables actually installed on the worker can run: a command whose executable is not in the worker's reported inventory is rejected before it runs, with the available executables listed." +
       (capabilitySummary ? " " + capabilitySummary : ""),
     parameters: {
       type: "object",
@@ -125,17 +137,32 @@ export function projectWorkerTool(
           tenant: tenantId, owner: userId, conversation: conversationId, run: agentRunId, request: requestId,
         });
         dispatch.running();
+        // vm-direct only: the deployment's GitHub token (when a token
+        // file is configured) rides inside the signed request envelope
+        // and is exposed to the command as ORBA_GIT_TOKEN; the worker
+        // turns it into git authentication via an askpass helper and
+        // never writes it to disk.
+        let requestEnv: Record<string, string> | undefined;
+        if (vmDirect) {
+          requestEnv = { CI: "true" };
+          const tokenFile = env.ORBA_PROJECT_WORKER_GIT_TOKEN_FILE;
+          if (tokenFile) {
+            const token = (await readFile(tokenFile, "utf8")).trim();
+            if (token) requestEnv.ORBA_GIT_TOKEN = token;
+          }
+        }
         const command = projectCommandRequest(key, {
           tenantId,
           taskId: dispatch.project,
           requestId,
-          expiresAt: Date.now() + 20_000,
+          expiresAt: Date.now() + leaseMs,
           argv: args.argv,
+          ...(requestEnv ? { env: requestEnv } : {}),
         });
         if (Buffer.byteLength(command.body) > 32 * 1024) throw new Error("Worker request exceeds limit");
-        const deadline = AbortSignal.any([signal, AbortSignal.timeout(42_000)]);
+        const deadline = AbortSignal.any([signal, AbortSignal.timeout(deadlineMs)]);
         const response = sshConfig
-          ? await dispatchProjectOverSsh(sshConfig, command, deadline)
+          ? await dispatchProjectOverSsh(sshConfig, command, deadline, "command", deadlineMs)
           : await fetch(new URL(projectCommandEndpoint, origin!), {
               ...command,
               redirect: "error",

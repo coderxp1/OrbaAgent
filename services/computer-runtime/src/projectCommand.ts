@@ -12,6 +12,9 @@ export async function runProjectCommand(
   workspace: string,
   argv: readonly string[],
   signal?: AbortSignal,
+  // Accepted for a uniform executor signature; the sandbox profile
+  // deliberately ignores request environment and deadlines.
+  _request?: { env?: Record<string, string>; deadlineMs?: number },
 ) {
   if (process.platform !== "linux" || process.arch !== "x64" || !process.getuid || process.getuid() === 0)
     throw new Error("Project execution requires an unprivileged Linux worker");
