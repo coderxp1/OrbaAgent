@@ -44,6 +44,14 @@ export function vmCommandEnvironment(
     PATH: "/usr/local/bin:/usr/bin:/bin",
     HOME: "/workspace",
     LANG: "C.UTF-8",
+    // Commands run as root while workspaces are owned by the worker
+    // account between commands; git's ownership guard would refuse
+    // every repository. Inside this disposable VM all workspaces are
+    // Orba's own, so the guard is lifted via environment config only
+    // (nothing is written to any git config file).
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: "safe.directory",
+    GIT_CONFIG_VALUE_0: "*",
   };
   if (requestEnv) {
     for (const [name, value] of Object.entries(requestEnv)) {
