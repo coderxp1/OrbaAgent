@@ -595,3 +595,4 @@ export type {
   SessionIdentity,
 } from "./lib/identity.js";
 export * from "./lib/entitlements.js";
+export * from "./lib/intelligence.js";

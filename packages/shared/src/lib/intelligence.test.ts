@@ -5,7 +5,7 @@ import {
   normalizeSelection,
   resolveIntelligenceRoute,
   selectionLabel,
-} from "./profiles";
+} from "./intelligence.js";
 
 describe("Orba Intelligence Family profiles", () => {
   it("defaults to Orba Pro · Medium with automatic context", () => {
