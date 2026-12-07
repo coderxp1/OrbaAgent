@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { containedArtifactPath } from "@/lib/artifact-path";
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
 import { connectedAppTool } from "@/lib/managed-apps";
+import { resolveIntelligenceRoute } from "@/lib/intelligence/profiles";
 import { chatPluginGrants, parsePluginIds, selectChatPluginGrants } from "@/lib/chat-plugins";
 import { externalMcpJobTool } from "@/lib/mcp-hub/jobs";
 import { formFoldSpecialistTool } from "@/lib/mcp-hub/form-fold-specialist";
@@ -42,7 +43,7 @@ const chatStreamHeaders = {
 
 export async function POST(request: Request) {
   try {
-    const body = (await request.json()) as ChatCompletionRequest & { pluginIds?: unknown; approvalMode?: unknown };
+    const body = (await request.json()) as ChatCompletionRequest & { pluginIds?: unknown; approvalMode?: unknown; intelligence?: unknown };
 
     if (!body.messages || !Array.isArray(body.messages)) {
       return Response.json({ error: "Missing messages array" }, { status: 400 });
@@ -426,6 +427,27 @@ export async function POST(request: Request) {
       }
     }
 
+    // Orba Intelligence Family: resolve the client's Light/Pro/Max
+    // selection server-side into an actual route (model, reasoning
+    // effort, context budget, execution budgets, delegation policy).
+    // Untrusted input is normalized; invalid values fall back safely.
+    const intelligenceRoute = (() => {
+      const r = resolveIntelligenceRoute(body.intelligence);
+      return {
+        profile: r.selection.profile,
+        reasoning: r.selection.reasoning,
+        context: r.selection.context,
+        modelId: r.diagnostics.modelId,
+        reasoningEffort: r.reasoningEffort,
+        contextTokenBudget: r.contextTokenBudget,
+        maxSteps: r.budgets.maxSteps,
+        maxSpecialistCalls: r.budgets.maxSpecialistCalls,
+        maxToolCalls: r.budgets.maxToolCalls,
+        delegation: r.delegation,
+        multiAgent: r.multiAgent,
+      };
+    })();
+
     const fullRequest: ChatCompletionRequest = {
       ...body,
       messages: hydratedMessages,
@@ -436,6 +458,7 @@ export async function POST(request: Request) {
         userId: verifiedUserId,
         conversationId: body.trace?.conversationId || "default-conversation",
         agentRunId,
+        intelligence: intelligenceRoute,
         githubToken: undefined,
         executionSessionId,
         // Entitlements come from the server-resolved identity only; whatever

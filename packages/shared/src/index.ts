@@ -249,6 +249,24 @@ export const TraceMetadataSchema = z.object({
   githubToken: z.string().optional(),
   executionSessionId: z.string().optional(),
   credentialId: z.string().optional(),
+  /** Server-resolved Orba Intelligence route (Light/Pro/Max profile,
+   * reasoning effort, context budget, execution budgets, delegation
+   * policy). Engineering diagnostics; never accepted from the client. */
+  intelligence: z
+    .object({
+      profile: z.enum(["light", "pro", "max"]),
+      reasoning: z.enum(["minimal", "low", "medium", "high", "maximum"]),
+      context: z.enum(["automatic", "standard", "extended", "maximum"]),
+      modelId: z.string(),
+      reasoningEffort: z.number().int().min(0).max(4),
+      contextTokenBudget: z.number().int().positive(),
+      maxSteps: z.number().int().positive(),
+      maxSpecialistCalls: z.number().int().nonnegative(),
+      maxToolCalls: z.number().int().positive(),
+      delegation: z.enum(["limited", "full", "advanced"]),
+      multiAgent: z.boolean(),
+    })
+    .optional(),
   /** Server-resolved entitlement snapshot. Never accepted from the client. */
   entitlements: z
     .object({
