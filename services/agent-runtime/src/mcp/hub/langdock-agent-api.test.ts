@@ -93,3 +93,50 @@ it("maps transport auth failures to a code-only error", async () => {
   expect((error as HubError).code).toBe("LANGDOCK_AGENT_API_UNAUTHORIZED");
   expect((error as Error).message).not.toContain("ldsk-test-key");
 });
+
+it("streams when a streamPost is wired: reassembles text deltas and structured output", async () => {
+  const seen: { url?: string; body?: string } = {};
+  const streamPost = vi.fn(async (url: string, _headers: Record<string, string>, body: string,
+    onChunk: (chunk: unknown) => void) => {
+    seen.url = url; seen.body = body;
+    onChunk({ type: "start" });
+    onChunk({ type: "text-delta", delta: JSON.stringify(delivery).slice(0, 20) });
+    onChunk({ type: "text-delta", delta: JSON.stringify(delivery).slice(20) });
+    onChunk({ type: "finish", output: delivery });
+    return { status: 200 };
+  });
+  const client = createLangdockAgentApiClient({
+    authorization: async () => "Bearer <redacted>",
+    streamPost: streamPost as never,
+  });
+  const value = await client.run({ agentId: "agent-1", brief: "Build it", outputSchema: { type: "object" } });
+  expect(value).toEqual(delivery);
+  expect(seen.url).toBe(LANGDOCK_AGENT_API_ENDPOINT);
+  const sent = JSON.parse(seen.body!);
+  expect(sent.stream).toBe(true);
+  expect(sent.imageResponseFormat).toBe("url");
+});
+
+it("streams: falls back to the accumulated assistant text when no output chunk arrives", async () => {
+  const streamPost = vi.fn(async (_url: string, _headers: Record<string, string>, _body: string,
+    onChunk: (chunk: unknown) => void) => {
+    onChunk({ type: "text-delta", textDelta: JSON.stringify(delivery) });
+    return { status: 200 };
+  });
+  const client = createLangdockAgentApiClient({
+    authorization: async () => "Bearer <redacted>",
+    streamPost: streamPost as never,
+  });
+  await expect(client.run({ agentId: "agent-1", brief: "Build it", outputSchema: { type: "object" } }))
+    .resolves.toEqual(delivery);
+});
+
+it("streams: an empty stream is an invalid result, not a silent success", async () => {
+  const streamPost = vi.fn(async () => ({ status: 200 }));
+  const client = createLangdockAgentApiClient({
+    authorization: async () => "Bearer <redacted>",
+    streamPost: streamPost as never,
+  });
+  await expect(client.run({ agentId: "agent-1", brief: "Build it", outputSchema: { type: "object" } }))
+    .rejects.toThrow("LANGDOCK_SPECIALIST_INVALID_RESULT");
+});

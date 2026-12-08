@@ -111,6 +111,7 @@ export function createLangdockSpecialistExecution(
             // (HTTP 524 at ~125 s on staging): fewer steps keep a
             // single-photograph call inside the provider window.
             maxSteps: input.assetsOnly ? 8 : 12,
+            signal: input.signal,
           });
           input.signal?.throwIfAborted();
           const delivery = parseLangdockDelivery(raw, { assetsOnly: input.assetsOnly });

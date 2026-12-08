@@ -191,6 +191,132 @@ export function createPublicHttpsPost(
     });
   };
 }
+export type StreamingChunkHandler = (chunk: unknown) => void;
+export type StreamingHttpPost = (
+  url: string,
+  headers: Record<string, string>,
+  body: string,
+  onChunk: StreamingChunkHandler,
+  signal?: AbortSignal,
+) => Promise<{ status: number }>;
+
+/**
+ * Streaming sibling of createPublicHttpsPost with the same allowlist,
+ * DNS pinning and TLS discipline. The timeout is an IDLE timeout: it
+ * resets on every received chunk, because the caller uses it for
+ * long-running provider streams (Langdock agent runs) whose total
+ * duration is legitimate as long as the provider keeps sending —
+ * the pattern that survives proxy idle limits (HTTP 524) that kill
+ * buffered responses. A hard byte cap still bounds the total reply,
+ * and an abort signal cancels the request.
+ */
+export function createStreamingHttpsPost(
+  approved: readonly string[],
+  idleTimeoutMs = 150_000,
+  maxBytes = 33_554_432,
+  deniedAddresses: readonly string[] = [],
+): StreamingHttpPost {
+  const allowlist = [...approved];
+  return async (endpoint, headers, body, onChunk, signal) => {
+    const url = validateEndpoint(endpoint, allowlist);
+    let dnsTimer: ReturnType<typeof setTimeout> | undefined;
+    let addresses: string[];
+    try {
+      addresses = await Promise.race([
+        resolve4(url.hostname),
+        new Promise<never>((_, reject) => {
+          dnsTimer = setTimeout(() => reject(new HubError("DNS_TIMEOUT")), idleTimeoutMs);
+        }),
+      ]);
+    } catch {
+      throw new HubError("DNS_FAILED");
+    } finally {
+      clearTimeout(dnsTimer);
+    }
+    if (!addresses.length || addresses.some((a) => !publicIPv4(a) || deniedAddresses.includes(a)))
+      throw new HubError("PRIVATE_DESTINATION_BLOCKED");
+    if (Buffer.byteLength(body) > maxBytes) throw new HubError("REQUEST_TOO_LARGE");
+    return new Promise<{ status: number }>((resolve, reject) => {
+      let settled = false;
+      let total = 0;
+      let buffer = "";
+      let timer: ReturnType<typeof setTimeout>;
+      const finish = (err?: HubError, status?: number) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        if (err) reject(err);
+        else resolve({ status: status ?? 0 });
+        req.destroy();
+      };
+      const armIdle = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => finish(new HubError("TRANSPORT_TIMEOUT")), idleTimeoutMs);
+      };
+      const onAbort = () => finish(new HubError("TRANSPORT_ABORTED"));
+      const req = request(
+        url,
+        {
+          method: "POST",
+          agent: false,
+          family: 4,
+          lookup: (_host, _options, callback) => callback(null, addresses[0], 4),
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "text/event-stream, application/json",
+            "User-Agent": "Orba-MCP-Hub/0.1.0",
+            ...headers,
+          },
+        },
+        (res) => {
+          const status = res.statusCode || 0;
+          if (status < 200 || status >= 300) {
+            finish(new HubError(status === 401 ? "AUTH_REQUIRED" : `HTTP_${status}`));
+            return;
+          }
+          res.setEncoding("utf8");
+          res.on("data", (chunk: string) => {
+            total += Buffer.byteLength(chunk);
+            if (total > maxBytes) {
+              finish(new HubError("RESPONSE_TOO_LARGE"));
+              return;
+            }
+            armIdle();
+            buffer += chunk;
+            let index;
+            while ((index = buffer.indexOf("\n")) >= 0) {
+              const line = buffer.slice(0, index).trim();
+              buffer = buffer.slice(index + 1);
+              if (!line.startsWith("data:")) continue;
+              const data = line.slice(5).trim();
+              if (!data || data === "[DONE]") continue;
+              try {
+                onChunk(JSON.parse(data));
+              } catch {
+                finish(new HubError("INVALID_SSE"));
+                return;
+              }
+            }
+          });
+          res.on("end", () => finish(undefined, status));
+          res.on("error", () => finish(new HubError("TRANSPORT_FAILED")));
+        },
+      );
+      armIdle();
+      if (signal) {
+        if (signal.aborted) {
+          finish(new HubError("TRANSPORT_ABORTED"));
+          return;
+        }
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+      req.on("error", () => finish(new HubError("TRANSPORT_FAILED")));
+      req.end(body);
+    });
+  };
+}
+
 export interface RemoteTool {
   name: string;
   description?: string;

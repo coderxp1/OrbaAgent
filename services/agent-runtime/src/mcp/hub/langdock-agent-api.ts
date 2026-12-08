@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import { createPublicHttpsPost, HubError, type HttpPost } from "./http.js";
+import { createPublicHttpsPost, HubError, type HttpPost, type StreamingHttpPost } from "./http.js";
 
 export const LANGDOCK_AGENT_API_ENDPOINT = "https://api.langdock.com/agent/v1/chat/completions";
 export const LANGDOCK_API_KEY_FILE_ENV = "ORBA_LANGDOCK_API_KEY_FILE";
@@ -39,6 +39,7 @@ export interface LangdockAgentApiCall {
   brief: string;
   outputSchema: unknown;
   maxSteps?: number;
+  signal?: AbortSignal;
 }
 
 export interface LangdockAgentApiClient {
@@ -105,6 +106,7 @@ export function extractLangdockStructuredValue(body: unknown): unknown {
 export function createLangdockAgentApiClient(deps: {
   authorization: () => Promise<string>;
   post?: HttpPost;
+  streamPost?: StreamingHttpPost;
   timeoutMs?: number;
 }): LangdockAgentApiClient {
   // Agent work is not a chat round-trip: image-generating agents
@@ -114,6 +116,10 @@ export function createLangdockAgentApiClient(deps: {
   // exactly 120 s twice; a build delivery RESPONSE_TOO_LARGE), so
   // the agent API gets limits sized for agent work.
   const post = deps.post ?? createPublicHttpsPost([LANGDOCK_AGENT_API_ENDPOINT], deps.timeoutMs ?? 300_000, 33_554_432);
+  // Streaming is used when the deployment wires a streamPost (the web
+  // runtime does); the buffered post remains for tests and any caller
+  // that cannot stream.
+  const streamPost = deps.streamPost;
   return {
     async run(call) {
       if (!/^[a-zA-Z0-9_-]{1,128}$/.test(call.agentId) ||
@@ -124,16 +130,62 @@ export function createLangdockAgentApiClient(deps: {
         throw new HubError("INVALID_SPECIALIST_REQUEST");
       const authorization = await deps.authorization();
       if (!/^Bearer [!-~]{10,4096}$/.test(authorization)) throw new HubError("LANGDOCK_API_KEY_UNSAFE");
-      const body = JSON.stringify({
+      const baseBody = {
         agentId: call.agentId,
         messages: [{ id: randomUUID(), role: "user", parts: [{ type: "text", text: call.brief }] }],
         maxSteps,
-        stream: false,
+        // Agent-generated images come back as signed URLs, which the
+        // delivery layer downloads, verifies and installs into Orba's
+        // own storage; projects never depend on the provider URL
+        // staying alive, and responses stay free of embedded base64.
+        imageResponseFormat: "url",
         output: { type: "object", schema: call.outputSchema },
-      });
+      };
+      // Streaming transport (documented by Langdock): the buffered
+      // response died at the provider's edge (HTTP 524 at ~125 s)
+      // whenever an agent worked longer than the proxy window, while
+      // a stream stays alive on keep-alive chunks. The stream is
+      // reassembled into the same shape the extractor already reads:
+      // accumulated assistant text plus any structured output the
+      // provider attaches to the stream.
       let reply;
       try {
-        reply = await post(LANGDOCK_AGENT_API_ENDPOINT, { Authorization: authorization }, body);
+        if (!streamPost) {
+          reply = await post(LANGDOCK_AGENT_API_ENDPOINT, { Authorization: authorization },
+            JSON.stringify({ ...baseBody, stream: false }));
+          if (reply.status < 200 || reply.status >= 300)
+            throw new HubError(`LANGDOCK_AGENT_API_UNAVAILABLE_HTTP_${reply.status}`);
+          return extractLangdockStructuredValue(reply.body);
+        }
+        let text = "";
+        let output: unknown;
+        let sawChunk = false;
+        await streamPost(
+          LANGDOCK_AGENT_API_ENDPOINT,
+          { Authorization: authorization },
+          JSON.stringify({ ...baseBody, stream: true }),
+          (chunk) => {
+            sawChunk = true;
+            if (!isRecord(chunk)) return;
+            if (chunk.type === "text-delta") {
+              if (typeof chunk.delta === "string") text += chunk.delta;
+              else if (typeof chunk.textDelta === "string") text += chunk.textDelta;
+            }
+            if (chunk.output !== undefined) output = chunk.output;
+            if (isRecord(chunk.message) && chunk.message.output !== undefined) output = chunk.message.output;
+          },
+          call.signal,
+        );
+        if (!sawChunk && output === undefined && !text)
+          throw new HubError("LANGDOCK_SPECIALIST_INVALID_RESULT");
+        reply = {
+          status: 200,
+          headers: {},
+          body: {
+            ...(output !== undefined ? { output } : {}),
+            messages: [{ id: randomUUID(), role: "assistant", content: text }],
+          },
+        };
       } catch (error) {
         // Error codes only: a transport error body or header could contain
         // provider detail, and the authorization value must never surface.

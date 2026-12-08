@@ -14,7 +14,9 @@ import { dirname, isAbsolute, join } from "node:path";
 import {
   HEYGEN_HUB_ENDPOINT,
   LANGDOCK_ENDPOINT,
+  LANGDOCK_AGENT_API_ENDPOINT,
   createLangdockAgentApiClient,
+  createStreamingHttpsPost,
   createLangdockSpecialist,
   createLangdockSpecialistExecution,
   httpAgentDiscovery,
@@ -376,6 +378,10 @@ export function getWebHubRuntime(): WebHubRuntime {
       if (!specialistConfig || process.env.ORBA_LANGDOCK_SPECIALIST_EXECUTION !== "on") return undefined;
       const client = createLangdockAgentApiClient({
         authorization: async () => "Bearer " + (await readLangdockApiKeyFile()),
+        // Streaming transport: long specialist runs stay alive on
+        // provider keep-alive chunks instead of dying at the
+        // provider edge (HTTP 524) on a buffered response.
+        streamPost: createStreamingHttpsPost([LANGDOCK_AGENT_API_ENDPOINT], 150_000, 33_554_432),
       });
       return createLangdockSpecialistExecution({
         owner: specialistConfig.owner,
