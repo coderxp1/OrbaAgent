@@ -131,6 +131,31 @@ it("streams: falls back to the accumulated assistant text when no output chunk a
     .resolves.toEqual(delivery);
 });
 
+it("runText: extracts agent-generated images from the image tool's output chunk", async () => {
+  const streamPost = vi.fn(async (_url: string, _headers: Record<string, string>, _body: string,
+    onChunk: (chunk: unknown) => void) => {
+    onChunk({ type: "text-delta", delta: "Here is your image." });
+    onChunk({
+      type: "tool-output-available", toolCallId: "call-1",
+      output: {
+        input: "prompt",
+        output: [{ text: "done" }],
+        images: [{ url: "https://cdn.example.test/bike.png?sig=abc", name: "bike.png", mimeType: "image/png", imageBlurHash: "xyz", model: {} }],
+      },
+    });
+    onChunk({ type: "finish", finishReason: "stop" });
+    return { status: 200 };
+  });
+  const client = createLangdockAgentApiClient({
+    authorization: async () => "Bearer ldsk-test-key-0123456789",
+    post: vi.fn(async () => ({ status: 200, headers: {}, body: {} })) as never,
+    streamPost: streamPost as never,
+  });
+  const result = await client.runText({ agentId: "agent-1", messages: [{ role: "user", text: "draw a bike" }], maxSteps: 4 });
+  expect(result.text).toBe("Here is your image.");
+  expect(result.images).toEqual([{ url: "https://cdn.example.test/bike.png?sig=abc", name: "bike.png", mimeType: "image/png" }]);
+});
+
 it("streams: an empty stream is an invalid result, not a silent success", async () => {
   const streamPost = vi.fn(async () => ({ status: 200 }));
   const client = createLangdockAgentApiClient({

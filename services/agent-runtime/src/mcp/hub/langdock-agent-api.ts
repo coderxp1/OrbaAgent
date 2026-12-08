@@ -64,6 +64,12 @@ export interface LangdockAgentTextResult {
    *  and value kinds only — never values, so signed URLs and tool
    *  payloads stay out of logs and journals. */
   toolOutputShapes?: string[];
+  /** Images the agent generated during the run, extracted from its
+   *  image tool's output (observed live 2026-12-08: the stream's
+   *  tool-output-available chunk carries output.images[] with
+   *  url/name/mimeType). Provider URLs are signed and expire; the
+   *  caller decides how to present and persist them. */
+  images?: Array<{ url: string; name?: string; mimeType?: string }>;
 }
 
 const USAGE_INPUT_KEYS = ["inputTokens", "promptTokens", "input_tokens", "prompt_tokens"];
@@ -243,6 +249,7 @@ export function createLangdockAgentApiClient(deps: {
         let usageChunkKeys: string[] | undefined;
         const chunkTypeSet = new Set<string>();
         const toolOutputShapeSet = new Set<string>();
+        const images: Array<{ url: string; name?: string; mimeType?: string }> = [];
         const describeShape = (value: unknown, path: string, depth: number): void => {
           if (toolOutputShapeSet.size > 40) return;
           if (value === null || value === undefined) { toolOutputShapeSet.add(`${path}:null`); return; }
@@ -282,8 +289,22 @@ export function createLangdockAgentApiClient(deps: {
               const keys = Object.keys(chunk).sort().join("+");
               chunkTypeSet.add(keys ? `${chunk.type}[${keys}]` : chunk.type);
             }
-            if (chunk.type === "tool-output-available" && "output" in chunk)
+            if (chunk.type === "tool-output-available" && "output" in chunk) {
               describeShape(chunk.output, "output", 0);
+              const toolOutput = chunk.output;
+              if (isRecord(toolOutput) && Array.isArray(toolOutput.images)) {
+                for (const entry of toolOutput.images) {
+                  if (!isRecord(entry) || typeof entry.url !== "string") continue;
+                  if (!entry.url.startsWith("https://") || entry.url.length > 4096) continue;
+                  if (images.some((image) => image.url === entry.url)) continue;
+                  images.push({
+                    url: entry.url,
+                    ...(typeof entry.name === "string" ? { name: entry.name.slice(0, 120) } : {}),
+                    ...(typeof entry.mimeType === "string" ? { mimeType: entry.mimeType.slice(0, 40) } : {}),
+                  });
+                }
+              }
+            }
             if (chunk.type === "text-delta") {
               const delta = typeof chunk.delta === "string" ? chunk.delta
                 : typeof chunk.textDelta === "string" ? chunk.textDelta : "";
@@ -300,7 +321,7 @@ export function createLangdockAgentApiClient(deps: {
         );
         emitText("", true);
         if (!sawChunk || !text.trim()) throw new HubError("LANGDOCK_AGENT_EMPTY_RESULT");
-        return { text, inputTokens, outputTokens, usageChunkKeys, chunkTypes: [...chunkTypeSet].slice(0, 24), toolOutputShapes: [...toolOutputShapeSet].slice(0, 40) };
+        return { text, inputTokens, outputTokens, usageChunkKeys, chunkTypes: [...chunkTypeSet].slice(0, 24), toolOutputShapes: [...toolOutputShapeSet].slice(0, 40), ...(images.length ? { images } : {}) };
       } catch (error) {
         if (error instanceof HubError) {
           if (error.code === "AUTH_REQUIRED" || error.code === "HTTP_401" || error.code === "HTTP_403")

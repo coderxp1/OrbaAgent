@@ -298,6 +298,19 @@ export async function POST(request: Request) {
                   send({ type: "text_delta", traceId, textDelta: delta } satisfies NormalizedEvent);
                 },
               });
+              // Agent-generated images ride the same text channel as
+              // markdown images: the chat UI renders ![alt](url) in
+              // assistant text, and the journal keeps the text, so
+              // the image shows live and after a reload. (Provider
+              // URLs are signed; Orba-side ingest is the durability
+              // follow-up.)
+              if (result.images?.length) {
+                const markdown = result.images
+                  .map((image) => `\n\n![${(image.name ?? "Generated image").replace(/[\][\n\r]/g, " ").trim() || "Generated image"}](${image.url})`)
+                  .join("");
+                try { chatRunStore?.appendText(agentRunId, markdown); } catch {}
+                send({ type: "text_delta", traceId, textDelta: markdown } satisfies NormalizedEvent);
+              }
               try {
                 chatRunStore?.finish(agentRunId, runAbort.signal.aborted ? "cancelled" : "completed");
                 chatRunStore?.recordTrace(agentRunId, {
@@ -307,7 +320,7 @@ export async function POST(request: Request) {
                   tools: [],
                 });
               } catch {}
-              console.info(`[CHAT] run ${agentRunId} engine=langdock agent=${agent.agentId} (${agent.agentName}) model=${agent.model} textChars=${result.text.length} inputTokens=${result.inputTokens ?? "?"} outputTokens=${result.outputTokens ?? "?"}${result.inputTokens === undefined && result.usageChunkKeys ? ` usageChunkKeys=[${result.usageChunkKeys.join(",")}]` : ""}${result.chunkTypes ? ` chunkTypes=[${result.chunkTypes.join(",")}]` : ""}${result.toolOutputShapes?.length ? ` toolOutputShapes=[${result.toolOutputShapes.join(",")}]` : ""}`);
+              console.info(`[CHAT] run ${agentRunId} engine=langdock agent=${agent.agentId} (${agent.agentName}) model=${agent.model} textChars=${result.text.length} images=${result.images?.length ?? 0} inputTokens=${result.inputTokens ?? "?"} outputTokens=${result.outputTokens ?? "?"}${result.inputTokens === undefined && result.usageChunkKeys ? ` usageChunkKeys=[${result.usageChunkKeys.join(",")}]` : ""}${result.chunkTypes ? ` chunkTypes=[${result.chunkTypes.join(",")}]` : ""}${result.toolOutputShapes?.length ? ` toolOutputShapes=[${result.toolOutputShapes.join(",")}]` : ""}`);
             } catch (error) {
               const code = error instanceof Error ? error.message : "LANGDOCK_AGENT_FAILED";
               try { chatRunStore?.finish(agentRunId, runAbort.signal.aborted ? "cancelled" : "failed"); } catch {}
@@ -315,7 +328,7 @@ export async function POST(request: Request) {
               if (!runAbort.signal.aborted)
                 send({
                   type: "text_delta", traceId,
-                  textDelta: `The ${routeProfile === "light" ? "Orba Light" : routeProfile === "max" ? "Orba Max" : "Orba Pro"} agent could not be reached (${code}). No fallback model was used. Please try again.`,
+                  textDelta: `The ${routeProfile === "light" ? "Orba Light" : routeProfile === "max" ? "Orba Max" : routeProfile === "image" ? "Orba Image" : routeProfile === "video" ? "Orba Video" : "Orba Pro"} agent could not be reached (${code}). No fallback model was used. Please try again.`,
                 } satisfies NormalizedEvent);
             }
             controller.enqueue(encoder.encode("data: [DONE]\n\n"));
