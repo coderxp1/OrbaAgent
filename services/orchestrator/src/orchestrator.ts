@@ -600,6 +600,19 @@ This is an executable project task. Treat the latest reply as part of the projec
           currentMessages.push({role:"user",content:"Continue the active project using the available project tools. Save real files, validate them, then publish the verified version."});
           continue;
         }
+        // Never end a task run in silence. An empty model turn (no text,
+        // no tool calls — GPT-OSS can return an empty final channel after
+        // reasoning) used to break this loop with no message at all when
+        // the run escaped the technical/action classifications (staging,
+        // 2026-12-07: a repository workflow cloned and listed files, then
+        // vanished mid-task). If real work happened this run and
+        // iterations remain, prompt the model to continue from the
+        // recorded results; if iterations are exhausted, the closing
+        // summary below still guarantees the user a final message.
+        if (!stepText.trim() && hasExecutedAnyTools && iteration < this.maxIterations) {
+          currentMessages.push({role:"user",content:"Your last response was empty, but the task is not finished. Continue from the recorded tool results: state the next step and execute it with your tools now. If you created a task plan, work its next incomplete step and update it with task_step, using a successful tool call ID from this run as the evidence."});
+          continue;
+        }
         const activePlan = isTechnical ? planManager.getActivePlan(workspaceId) : null;
         const planEval = activePlan ? planManager.evaluatePlanCompletion(activePlan.planId) : null;
 
@@ -662,7 +675,7 @@ This is an executable project task. Treat the latest reply as part of the projec
           continue;
         }
 
-        if (actionRequested) {
+        if (actionRequested || (hasExecutedAnyTools && !stepText.trim())) {
           const records = [...evidence.values()];
           const summary = records.length === 0
             ? "No tool execution was recorded. I have not performed or verified the requested action."
