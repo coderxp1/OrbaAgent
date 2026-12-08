@@ -166,3 +166,45 @@ describe("M0 completion evidence", () => {
     expect(manager.hasCurrentVerification(context, "echo")).toBe(false);
   });
 });
+
+describe("M0 completion integrity across runs (staging fabrication, 2026-12-08)", () => {
+  const conv = { tenantId: "a", userId: "u", workspaceDir: "/tmp/fixture", conversationId: "conv-1" };
+  const run1 = { ...conv, agentRunId: "run-1" };
+  const run2 = { ...conv, agentRunId: "run-2" };
+  const testResult = {
+    toolCallId: "check", name: "test_runner", success: true, output: "pass",
+    metadata: { exitCode: 0, passed: 2, failed: 0, skipped: 0 },
+  } as const;
+
+  it("a completed plan never resurfaces as active for the next request", async () => {
+    const manager = TaskPlanManager.getInstance();
+    const plan = manager.createPlan({
+      workspaceId: "conv-1", scope: run1, goal: "First task",
+      steps: [{ id: "step", title: "Test", acceptanceCriteria: ["Tests pass"] }],
+    });
+    manager.recordExecution(run1, "check", "test_runner", { action: "run" }, { ...testResult }, "TIER_2_EXEC");
+    manager.markStepCompleted(plan.planId, "step", "check");
+    expect((await new TaskCompleteTool().execute({ ...input }, run1)).success).toBe(true);
+    // The next request in the same conversation finds NO active plan.
+    expect(manager.getScopedActivePlan(run2)).toBeUndefined();
+    expect((await new TaskCompleteTool().execute({ ...input }, run2)).success).toBe(false);
+  });
+
+  it("verification from an earlier run does not verify the current run", () => {
+    const manager = TaskPlanManager.getInstance();
+    manager.recordExecution(run1, "check", "test_runner", { action: "run" }, { ...testResult }, "TIER_2_EXEC");
+    expect(manager.hasCurrentVerification(run1, "check")).toBe(true);
+    expect(manager.hasCurrentVerification(run2, "check")).toBe(false);
+    expect(manager.latestVerifiedEvidence(run2)).toBeUndefined();
+  });
+
+  it("plain worker commands are not verification; check commands are", () => {
+    const manager = TaskPlanManager.getInstance();
+    manager.recordExecution(run1, "ls1", "project_run_command", { argv: ["bash", "-lc", "ls -R conttest"] },
+      { toolCallId: "ls1", name: "project_run_command", success: true, output: "ok", metadata: { exitCode: 0 } }, "TIER_2_EXEC");
+    expect(manager.hasCurrentVerification(run1, "ls1")).toBe(false);
+    manager.recordExecution(run1, "t1", "project_run_command", { argv: ["bash", "-lc", "npm test"] },
+      { toolCallId: "t1", name: "project_run_command", success: true, output: "ok", metadata: { exitCode: 0 } }, "TIER_2_EXEC");
+    expect(manager.hasCurrentVerification(run1, "t1")).toBe(true);
+  });
+});

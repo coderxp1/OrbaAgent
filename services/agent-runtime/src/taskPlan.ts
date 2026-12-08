@@ -27,6 +27,15 @@ export interface CreatePlanParams {
   maxRetriesPerStep?: number;
 }
 
+/** A worker command counts as verification only when it is a check:
+ * a test run, a build, a lint or a validation command. Ordinary
+ * commands (ls, cat, git push, file writes via shell) are success
+ * evidence for step reconciliation, never verification. */
+function isCheckCommand(args: Record<string, unknown>): boolean {
+  const argv = Array.isArray(args.argv) ? args.argv.map(String).join(" ") : "";
+  return /\b(test|tests|lint|typecheck|type-check|validate|validation|verify|build|check|pytest|jest|vitest|mocha|html-validate|tsc|eslint|stylelint)\b/i.test(argv);
+}
+
 export class TaskPlanManager {
   private static instance: TaskPlanManager;
 
@@ -34,7 +43,7 @@ export class TaskPlanManager {
   private plans: Map<string, TaskPlan> = new Map();
   private owners = new Map<string, string>();
   private revisions = new Map<string, number>();
-  private evidence = new Map<string, { success: boolean; verified: boolean; revision: number }>();
+  private evidence = new Map<string, { success: boolean; verified: boolean; revision: number; runId?: string }>();
 
   private scopeKey(
     context: Pick<ToolExecutionContext, "tenantId" | "userId" | "agentRunId" | "conversationId">,
@@ -161,13 +170,17 @@ export class TaskPlanManager {
         meta.errorCount === 0) ||
       (name === "media_image_generate" &&
         (meta.verification as { verified?: boolean } | undefined)?.verified === true) ||
-      // The project worker reports success only for exit code 0 with no
-      // signal and no interruption, so a successful project_run_command
-      // IS a verified execution outcome. Until 2026-12-07 only the
-      // in-process check tools could produce verified evidence, which
-      // made task completion unreachable for every worker-based
-      // engineering task no matter how well it ran.
-      name === "project_run_command";
+      // The project worker reports success only for exit code 0 with
+      // no signal and no interruption. A successful worker command is
+      // a verified execution outcome ONLY when the command is itself
+      // a check (test, build, lint, validation): until 2026-12-07 only
+      // the in-process check tools could verify, which made completion
+      // unreachable for worker tasks — but counting ANY exit-0 command
+      // (ls, cat, git push) as verification let a later conversation
+      // turn "complete" new work it never ran on the strength of an
+      // earlier turn's tests (staging, 2026-12-08: a fabricated
+      // whisper.js completion with an invented commit hash).
+      (name === "project_run_command" && isCheckCommand(args));
     const isCheckTool = ["test_runner", "code_quality", "media_image_generate"].includes(name);
     const readonly = ["github_inspect", "ci_action"].includes(name);
     if ((!readonly && risk !== "TIER_0_READ" && !check) || (isCheckTool && !result.success)) {
@@ -177,6 +190,7 @@ export class TaskPlanManager {
       success: result.success,
       verified: result.success && check,
       revision: this.revisions.get(scope) || 0,
+      runId: context.agentRunId,
     });
   }
 
@@ -223,7 +237,15 @@ export class TaskPlanManager {
   public hasCurrentVerification(context: ToolExecutionContext, callId: string): boolean {
     const scope = this.scopeKey(context);
     const evidence = this.evidence.get(JSON.stringify([scope, callId]));
-    return evidence?.verified === true && evidence.revision === (this.revisions.get(scope) || 0);
+    if (evidence?.verified !== true) return false;
+    // Verification must come from THIS run: evidence recorded by an
+    // earlier turn of the same conversation describes that turn's
+    // work, and counting it here let a follow-up request complete on
+    // stale proof without doing any of its own work (staging,
+    // 2026-12-08). Falls back to scope-only matching only when a run
+    // id is unavailable on either side (unit contexts).
+    if (evidence.runId && context.agentRunId && evidence.runId !== context.agentRunId) return false;
+    return evidence.revision === (this.revisions.get(scope) || 0);
   }
 
   public getScopedPlan(
@@ -236,8 +258,19 @@ export class TaskPlanManager {
   public getScopedActivePlan(
     context: Pick<ToolExecutionContext, "tenantId" | "userId" | "agentRunId" | "conversationId">,
   ): TaskPlan | undefined {
-    const id = this.activePlans.get(this.scopeKey(context));
-    return id ? this.getScopedPlan(id, context) : undefined;
+    const key = this.scopeKey(context);
+    const id = this.activePlans.get(key);
+    if (!id) return undefined;
+    const plan = this.getScopedPlan(id, context);
+    // A completed or cancelled plan must not resurface as the active
+    // plan for a later request in the same conversation: its steps
+    // are all satisfied, so a fresh task_complete against it would
+    // pass on the old work alone (staging, 2026-12-08).
+    if (!plan || plan.status === "completed" || plan.status === "cancelled") {
+      this.activePlans.delete(key);
+      return undefined;
+    }
+    return plan;
   }
 
   /**
