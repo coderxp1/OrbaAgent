@@ -102,7 +102,7 @@ export function managedProjectTools(command:ITool, identity:CallerIdentity, conv
         try {
           const image=await generateProjectImage(args.prompt,context,scope,dispatch,signal,reviewPolicy.sshConfig);
           return {...output,success:true,output:JSON.stringify(image)};
-        }catch{return {...output,success:false,error:"The generated image could not be verified and saved to the project."};}
+        }catch(error){console.error("[ProjectImage] generation/verification failed:",error instanceof Error?error.message:String(error));return {...output,success:false,error:"The generated image could not be verified and saved to the project."};}
       })] : []),
     ...(projectVideoEnabled(identity) ? [tool("project_generate_video",
       "Request an original video for this project through Orba's approved video architecture — HeyGen via the Video Studio (Langdock) integration. If the identical video already completed in this conversation, the tool installs its verified MP4 into the project under assets/ and returns the project-relative path (assets/orba-video-...mp4); reference it relative to each file that uses it, never starting with a slash, in a <video autoplay muted loop playsinline> element with a poster image. Otherwise the tool submits the request to Video Studio and reports the submission: the finished video is delivered in this conversation when rendered, and NO video file exists in the project until then — in that case build with a poster image and do not reference a video file. First create at least one source file.",

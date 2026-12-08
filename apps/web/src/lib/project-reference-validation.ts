@@ -45,16 +45,26 @@ function resolveReference(fromFile: string, reference: string): string | undefin
   return segments.join("/");
 }
 
-const tagPattern = /<(img|script|link|source)\b[^>]*>/gi;
-const attributePattern = /(?<![-\w])(src|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i;
+const tagPattern = /<(img|script|link|source|video|audio|track|embed)\b[^>]*>/gi;
+const attributePattern = /(?<![-\w])(src|href|poster)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
 
-/** Local references carried by img/script/link/source tags. Attribute values containing ">" are out of scope for this scanner. */
+/**
+ * Local references carried by media/link tags. Every src/href/poster
+ * attribute in a tag is collected: a <video> element can carry its
+ * media on its own src attribute and a poster image at the same time,
+ * and both must resolve. (Found live 2026-12-08: a published page
+ * referenced a nonexistent assets/hero.mp4 from the <video> tag
+ * itself and validation passed, because only img/script/link/source
+ * tags were scanned.) Attribute values containing ">" are out of
+ * scope for this scanner.
+ */
 export function extractHtmlReferences(html: string): string[] {
   const references: string[] = [];
   for (const tag of html.matchAll(tagPattern)) {
-    const attribute = attributePattern.exec(tag[0]);
-    const value = attribute?.[2] ?? attribute?.[3] ?? attribute?.[4];
-    if (typeof value === "string") references.push(value.replaceAll("&amp;", "&"));
+    for (const attribute of tag[0].matchAll(attributePattern)) {
+      const value = attribute[2] ?? attribute[3] ?? attribute[4];
+      if (typeof value === "string") references.push(value.replaceAll("&amp;", "&"));
+    }
   }
   return references;
 }

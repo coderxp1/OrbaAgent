@@ -104,3 +104,29 @@ it("flags incomplete HTML documents for the managed website path", () => {
   expect(problems.filter((p) => p.file === "index.html")).toEqual([]);
   expect(problems.filter((p) => p.file === "styles.css")).toEqual([]);
 });
+
+it("refuses media references carried by the video/audio tags themselves and poster attributes", () => {
+  const filesMap = files({
+    "index.html": page(`
+      <video src="assets/hero.mp4" poster="assets/hero-poster.jpg" autoplay muted loop></video>
+      <audio src="assets/theme.mp3"></audio>
+      <video controls><source src="assets/clip.webm"></video>
+    `),
+    "assets/hero-poster.jpg": "x",
+  });
+  const problems = validateProjectReferences(filesMap);
+  const refs = problems.map((p) => p.reference);
+  expect(refs).toContain("assets/hero.mp4");
+  expect(refs).toContain("assets/theme.mp3");
+  expect(refs).toContain("assets/clip.webm");
+  expect(refs).not.toContain("assets/hero-poster.jpg");
+});
+
+it("accepts a video element whose src and poster both resolve", () => {
+  const filesMap = files({
+    "index.html": page(`<video src="assets/hero.mp4" poster="assets/poster.jpg"></video>`),
+    "assets/hero.mp4": "x",
+    "assets/poster.jpg": "x",
+  });
+  expect(validateProjectReferences(filesMap)).toEqual([]);
+});
