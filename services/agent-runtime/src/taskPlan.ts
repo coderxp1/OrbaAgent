@@ -239,18 +239,29 @@ export class TaskPlanManager {
     evidenceId: string,
   ): boolean {
     const plan = this.getScopedPlan(planId, context);
-    if (
-      !plan ||
-      !this.evaluatePlanCompletion(planId).canComplete ||
-      !this.hasCurrentVerification(context, evidenceId)
-    )
+    const evaluation = plan ? this.evaluatePlanCompletion(planId) : undefined;
+    const verificationOk = plan ? this.hasCurrentVerification(context, evidenceId) : false;
+    if (!plan || !evaluation?.canComplete || !verificationOk) {
+      console.warn(
+        `[TaskPlan] completion blocked: plan=${Boolean(plan)} canComplete=${evaluation?.canComplete ?? false} ` +
+          `pending=${evaluation?.pendingSteps.map((s) => s.title).join(";") ?? ""} failed=${evaluation?.failedSteps.map((s) => s.title).join(";") ?? ""} ` +
+          `verificationOk=${verificationOk} evidenceInScope=${this.evidence.size}`,
+      );
       return false;
+    }
     if (
       plan.steps.some(
         (step) => !step.resultEvidence || !this.hasExecutionEvidence(context, step.resultEvidence),
       )
-    )
+    ) {
+      console.warn(
+        `[TaskPlan] completion blocked: a completed step's evidence does not resolve: ${plan.steps
+          .filter((step) => !step.resultEvidence || !this.hasExecutionEvidence(context, step.resultEvidence))
+          .map((step) => step.title)
+          .join(";")}`,
+      );
       return false;
+    }
     plan.status = "completed";
     plan.completedAt = new Date().toISOString();
     plan.updatedAt = plan.completedAt;
@@ -263,14 +274,17 @@ export class TaskPlanManager {
   private activePlans: Map<string, string> = new Map();
 
   public static getInstance(): TaskPlanManager {
-    if (!TaskPlanManager.instance) {
-      TaskPlanManager.instance = new TaskPlanManager();
-    }
-    return TaskPlanManager.instance;
+    const g = globalThis as unknown as { [key: symbol]: TaskPlanManager | undefined };
+    const key = Symbol.for("orba.taskPlanManager");
+    if (!g[key]) g[key] = new TaskPlanManager();
+    TaskPlanManager.instance = g[key] as TaskPlanManager;
+    return g[key] as TaskPlanManager;
   }
 
   public static resetInstance(): void {
-    TaskPlanManager.instance = new TaskPlanManager();
+    const g = globalThis as unknown as { [key: symbol]: TaskPlanManager | undefined };
+    g[Symbol.for("orba.taskPlanManager")] = new TaskPlanManager();
+    TaskPlanManager.instance = g[Symbol.for("orba.taskPlanManager")] as TaskPlanManager;
   }
 
   /**

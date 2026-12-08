@@ -18,6 +18,7 @@ export async function GET(request: Request) {
   const store = getChatRunStore();
   if (!store) return Response.json({ runs: [] });
   const runs = store.listForConversation(conversationId, identity.tenantId, identity.userId);
+  console.info(`[CHAT] run journal query conversation=${conversationId} found=${runs.length}`);
   return Response.json({
     runs: runs.map((run) => ({
       runId: run.runId,

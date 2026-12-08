@@ -688,6 +688,8 @@ export async function POST(request: Request) {
         }
         try {
           chatRunStore?.finish(agentRunId, runAbort.signal.aborted ? "cancelled" : "completed");
+          const record = chatRunStore?.listForConversation(followUpConversationId ?? traceId, verifiedTenantId, verifiedUserId).find((r) => r.runId === agentRunId);
+          console.info(`[CHAT] run ${agentRunId} finished status=${record?.status ?? "unjournaled"} textChars=${record?.text.length ?? 0}`);
         } catch {}
         publish("data: [DONE]\n\n");
       } catch (err: unknown) {

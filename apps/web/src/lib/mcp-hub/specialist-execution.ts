@@ -157,6 +157,7 @@ export function specialistExecutionTools(input: {
           role, traceId: traceId(args), task: args.task, signal: input.signal,
         });
       } catch (error) {
+        console.warn(`[Specialist] photography delivery failed: ${error instanceof Error ? error.message : String(error)}`);
         return failure(name, args,
           error instanceof Error ? error.message : "Specialist execution unavailable.");
       }
@@ -219,6 +220,7 @@ export function specialistExecutionTools(input: {
           role: "visual", traceId: traceId(args), task: args.brief, assetsOnly: true, signal: input.signal,
         });
       } catch (error) {
+        console.warn(`[Specialist] photography delivery failed: ${error instanceof Error ? error.message : String(error)}`);
         return failure(name, args,
           error instanceof Error ? error.message : "Specialist execution unavailable.");
       }
