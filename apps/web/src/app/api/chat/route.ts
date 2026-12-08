@@ -257,16 +257,19 @@ export async function POST(request: Request) {
     } catch (journalErr: unknown) {
       console.warn(`[CHAT] run not journaled: ${journalErr instanceof Error ? journalErr.message : String(journalErr)}`);
     }
-    // Langdock-primary intelligence (paul, 2026-12-08): a
-    // conversational turn is handled by the selected profile's
+    // Langdock-primary intelligence (paul, 2026-12-08): every turn
+    // for a Langdock profile is handled by the selected profile's
     // configured Langdock agent — its premium model, skills, web
     // search and actions — streamed into this conversation and
-    // journaled like any other run. Execution/project turns stay
-    // on the Orba engine path below until the agents can drive it
-    // through the MCP bridge; the run trace names the engine that
-    // actually served the turn. An agent failure is reported as
-    // itself — IONOS is never silently substituted.
-    if (identity.authenticated && langdockPrimaryEnabled() && !projectBound) {
+    // journaled like any other run. Since the platform MCP bridge
+    // connected, execution and project turns go to the agent too:
+    // it drives Orba's execution engine through the bridge tools
+    // (per-run token bound to this user and conversation) instead
+    // of the IONOS orchestrator below, which now serves only
+    // non-Langdock contexts. The run trace names the engine that
+    // actually served the turn, and an agent failure is reported
+    // as itself — IONOS is never silently substituted.
+    if (identity.authenticated && langdockPrimaryEnabled()) {
       const history = body.messages
         .filter((m) => (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim())
         .map((m) => ({ role: m.role as "user" | "assistant", text: m.content as string }))

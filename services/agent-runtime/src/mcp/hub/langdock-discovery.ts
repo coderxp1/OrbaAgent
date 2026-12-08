@@ -146,6 +146,7 @@ export interface LangdockAgentInspection {
   imageGenerationEnabled: boolean | null;
   canvasEnabled: boolean | null;
   actions: Array<{ id?: string; name?: string; type?: string }>;
+  actionCount: number;
   skillIds: string[];
   subAgents: string[];
   workflowIds: string[];
@@ -201,7 +202,7 @@ export function inspectLangdockAgent(raw: unknown): LangdockAgentInspection {
   const root = asRecord(raw);
   const agent = asRecord(root?.agent) ?? root ?? {};
   const actionsRaw = Array.isArray(agent.actions) ? agent.actions : [];
-  const actions = actionsRaw.slice(0, 50).map((entry) => {
+  const actions = actionsRaw.slice(0, 250).map((entry) => {
     const record = asRecord(entry);
     if (!record) return typeof entry === "string" ? { name: entry.slice(0, 160) } : {};
     const summary: { id?: string; name?: string; type?: string } = {};
@@ -226,6 +227,7 @@ export function inspectLangdockAgent(raw: unknown): LangdockAgentInspection {
     imageGenerationEnabled: boolField(agent, "imageGenerationEnabled"),
     canvasEnabled: boolField(agent, "canvasEnabled"),
     actions,
+    actionCount: actionsRaw.length,
     skillIds: stringArray(agent, "skillIds"),
     subAgents: stringArray(agent, "subAgents"),
     workflowIds: stringArray(agent, "workflowIds"),
