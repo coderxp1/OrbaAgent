@@ -107,7 +107,13 @@ export function createLangdockAgentApiClient(deps: {
   post?: HttpPost;
   timeoutMs?: number;
 }): LangdockAgentApiClient {
-  const post = deps.post ?? createPublicHttpsPost([LANGDOCK_AGENT_API_ENDPOINT], deps.timeoutMs ?? 120_000, 1_048_576);
+  // Agent work is not a chat round-trip: image-generating agents
+  // legitimately take minutes and return base64 assets inside the
+  // structured delivery. The original limits (120 s, 1 MiB) killed
+  // real deliveries on staging (photography TRANSPORT_TIMEOUT at
+  // exactly 120 s twice; a build delivery RESPONSE_TOO_LARGE), so
+  // the agent API gets limits sized for agent work.
+  const post = deps.post ?? createPublicHttpsPost([LANGDOCK_AGENT_API_ENDPOINT], deps.timeoutMs ?? 300_000, 33_554_432);
   return {
     async run(call) {
       if (!/^[a-zA-Z0-9_-]{1,128}$/.test(call.agentId) ||
