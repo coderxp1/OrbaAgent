@@ -44,6 +44,24 @@ export interface LangdockSpecialistDelivery {
  * surface here is the transport (agent API with structured output instead of
  * MCP ask_agent plain text) and the delivery contract validation.
  */
+/** Shape-only summary of a specialist result for diagnostics: key
+ * names, value kinds and lengths. Never includes content, so it is
+ * safe to log next to a rejected delivery. */
+export function langdockDeliveryShape(value: unknown): unknown {
+  if (typeof value === "string") return { kind: "string", length: value.length };
+  if (Array.isArray(value)) return { kind: "array", length: value.length };
+  if (typeof value !== "object" || value === null) return { kind: typeof value };
+  const fields: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (Array.isArray(entry)) fields[key] = { kind: "array", length: entry.length };
+    else if (typeof entry === "string") fields[key] = { kind: "string", length: entry.length };
+    else if (typeof entry === "object" && entry !== null)
+      fields[key] = { kind: "object", keys: Object.keys(entry as Record<string, unknown>).slice(0, 8) };
+    else fields[key] = { kind: typeof entry };
+  }
+  return { kind: "object", fields };
+}
+
 export function createLangdockSpecialistExecution(
   config: LangdockSpecialistExecutionConfig,
   store: Pick<HubStore, "get" | "put" | "transaction">,
@@ -114,7 +132,19 @@ export function createLangdockSpecialistExecution(
             signal: input.signal,
           });
           input.signal?.throwIfAborted();
-          const delivery = parseLangdockDelivery(raw, { assetsOnly: input.assetsOnly });
+          let delivery;
+          try {
+            delivery = parseLangdockDelivery(raw, { assetsOnly: input.assetsOnly });
+          } catch (parseError) {
+            // Shape-only diagnostics (keys, types, lengths — never
+            // content): a rejected delivery otherwise leaves no way
+            // to tell a contract violation from a transport artifact.
+            // Live evidence (2026-12-08): the first streamed visual
+            // deliveries parsed as structured values but violated
+            // the delivery contract (LANGDOCK_DELIVERY_INVALID).
+            console.warn(`[Specialist] delivery rejected: ${parseError instanceof HubError ? parseError.code : "UNKNOWN"} shape=${JSON.stringify(langdockDeliveryShape(raw))}`);
+            throw parseError;
+          }
           settleLangdockDispatch(store, audit, { status: "completed" });
           return { runId: audit.runId, agentId, delivery };
         } catch (error) {
