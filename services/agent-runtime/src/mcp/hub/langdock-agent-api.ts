@@ -42,9 +42,31 @@ export interface LangdockAgentApiCall {
   signal?: AbortSignal;
 }
 
+export interface LangdockAgentTextCall {
+  agentId: string;
+  messages: Array<{ role: "user" | "assistant"; text: string }>;
+  maxSteps?: number;
+  signal?: AbortSignal;
+  onText?: (delta: string) => void;
+}
+
+export interface LangdockAgentTextResult {
+  text: string;
+  inputTokens?: number;
+  outputTokens?: number;
+}
+
 export interface LangdockAgentApiClient {
   /** Run one agent with a structured-output schema. Returns the unvalidated structured value. */
   run(call: LangdockAgentApiCall): Promise<unknown>;
+  /**
+   * Run one agent as a conversation: full message history in, the
+   * assistant's text out (streamed through onText when a streaming
+   * transport is wired). This is the primary-intelligence path —
+   * the agent answers with its own model, skills and actions; no
+   * structured-output contract is imposed.
+   */
+  runText(call: LangdockAgentTextCall): Promise<LangdockAgentTextResult>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -121,6 +143,78 @@ export function createLangdockAgentApiClient(deps: {
   // that cannot stream.
   const streamPost = deps.streamPost;
   return {
+    async runText(call) {
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(call.agentId) ||
+          !Array.isArray(call.messages) || call.messages.length < 1 || call.messages.length > 100)
+        throw new HubError("INVALID_AGENT_REQUEST");
+      let totalBytes = 0;
+      for (const message of call.messages) {
+        if ((message.role !== "user" && message.role !== "assistant") ||
+            typeof message.text !== "string" || !message.text.trim())
+          throw new HubError("INVALID_AGENT_REQUEST");
+        totalBytes += Buffer.byteLength(message.text);
+      }
+      if (totalBytes > 512_000) throw new HubError("INVALID_AGENT_REQUEST");
+      const maxSteps = call.maxSteps ?? 10;
+      if (!Number.isSafeInteger(maxSteps) || maxSteps < 1 || maxSteps > 20)
+        throw new HubError("INVALID_AGENT_REQUEST");
+      const authorization = await deps.authorization();
+      if (!/^Bearer [!-~]{10,4096}$/.test(authorization)) throw new HubError("LANGDOCK_API_KEY_UNSAFE");
+      const baseBody = {
+        agentId: call.agentId,
+        messages: call.messages.map((message) => ({
+          id: randomUUID(), role: message.role,
+          parts: [{ type: "text", text: message.text }],
+        })),
+        maxSteps,
+        imageResponseFormat: "url",
+      };
+      try {
+        if (!streamPost) {
+          const reply = await post(LANGDOCK_AGENT_API_ENDPOINT, { Authorization: authorization },
+            JSON.stringify({ ...baseBody, stream: false }));
+          if (reply.status < 200 || reply.status >= 300)
+            throw new HubError(`LANGDOCK_AGENT_API_UNAVAILABLE_HTTP_${reply.status}`);
+          const body = reply.body as { messages?: Array<{ content?: unknown; parts?: unknown }> } | null;
+          const last = Array.isArray(body?.messages) ? body.messages[body.messages.length - 1] : undefined;
+          const text = (typeof last?.content === "string" ? last.content : undefined) ?? textFromParts(last?.parts) ?? "";
+          if (!text.trim()) throw new HubError("LANGDOCK_AGENT_EMPTY_RESULT");
+          call.onText?.(text);
+          return { text };
+        }
+        let text = "";
+        let inputTokens: number | undefined;
+        let outputTokens: number | undefined;
+        let sawChunk = false;
+        await streamPost(
+          LANGDOCK_AGENT_API_ENDPOINT,
+          { Authorization: authorization },
+          JSON.stringify({ ...baseBody, stream: true }),
+          (chunk) => {
+            sawChunk = true;
+            if (!isRecord(chunk)) return;
+            if (chunk.type === "text-delta") {
+              const delta = typeof chunk.delta === "string" ? chunk.delta
+                : typeof chunk.textDelta === "string" ? chunk.textDelta : "";
+              if (delta) { text += delta; call.onText?.(delta); }
+            }
+            const usage = isRecord(chunk.usage) ? chunk.usage : chunk;
+            if (typeof usage.inputTokens === "number") inputTokens = usage.inputTokens;
+            if (typeof usage.outputTokens === "number") outputTokens = usage.outputTokens;
+          },
+          call.signal,
+        );
+        if (!sawChunk || !text.trim()) throw new HubError("LANGDOCK_AGENT_EMPTY_RESULT");
+        return { text, inputTokens, outputTokens };
+      } catch (error) {
+        if (error instanceof HubError) {
+          if (error.code === "AUTH_REQUIRED" || error.code === "HTTP_401" || error.code === "HTTP_403")
+            throw new HubError("LANGDOCK_AGENT_API_UNAUTHORIZED");
+          if (error.code.startsWith("HTTP_")) throw new HubError(`LANGDOCK_AGENT_API_UNAVAILABLE_${error.code}`);
+        }
+        throw error;
+      }
+    },
     async run(call) {
       if (!/^[a-zA-Z0-9_-]{1,128}$/.test(call.agentId) ||
           !call.brief.trim() || Buffer.byteLength(call.brief) > 64_000)

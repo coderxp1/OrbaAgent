@@ -4,6 +4,7 @@ import { containedArtifactPath } from "@/lib/artifact-path";
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
 import { connectedAppTool } from "@/lib/managed-apps";
 import { resolveIntelligenceRoute } from "@/lib/intelligence/profiles";
+import { langdockPrimaryEnabled, runLangdockPrimaryChat } from "@/lib/langdock-primary";
 import { chatPluginGrants, parsePluginIds, selectChatPluginGrants } from "@/lib/chat-plugins";
 import { externalMcpJobTool } from "@/lib/mcp-hub/jobs";
 import { formFoldSpecialistTool } from "@/lib/mcp-hub/form-fold-specialist";
@@ -255,6 +256,64 @@ export async function POST(request: Request) {
       registerRunController(agentRunId, runAbort);
     } catch (journalErr: unknown) {
       console.warn(`[CHAT] run not journaled: ${journalErr instanceof Error ? journalErr.message : String(journalErr)}`);
+    }
+    // Langdock-primary intelligence (paul, 2026-12-08): a
+    // conversational turn is handled by the selected profile's
+    // configured Langdock agent — its premium model, skills, web
+    // search and actions — streamed into this conversation and
+    // journaled like any other run. Execution/project turns stay
+    // on the Orba engine path below until the agents can drive it
+    // through the MCP bridge; the run trace names the engine that
+    // actually served the turn. An agent failure is reported as
+    // itself — IONOS is never silently substituted.
+    if (identity.authenticated && langdockPrimaryEnabled() && !projectBound) {
+      const history = body.messages
+        .filter((m) => (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim())
+        .map((m) => ({ role: m.role as "user" | "assistant", text: m.content as string }))
+        .slice(-40);
+      if (history.some((m) => m.role === "user")) {
+        const routeProfile = resolveIntelligenceRoute(body.intelligence).selection.profile;
+        const stream = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            const encoder = new TextEncoder();
+            const send = (value: unknown) =>
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`));
+            try {
+              const { agent, result } = await runLangdockPrimaryChat({
+                profile: routeProfile,
+                history,
+                signal: runAbort.signal,
+                onText: (delta) => {
+                  try { chatRunStore?.appendText(agentRunId, delta); } catch {}
+                  send({ type: "text_delta", traceId, textDelta: delta } satisfies NormalizedEvent);
+                },
+              });
+              try {
+                chatRunStore?.finish(agentRunId, runAbort.signal.aborted ? "cancelled" : "completed");
+                chatRunStore?.recordTrace(agentRunId, {
+                  profile: routeProfile,
+                  model: agent.model,
+                  reasoning: resolveIntelligenceRoute(body.intelligence).selection.reasoning,
+                  tools: [],
+                });
+              } catch {}
+              console.info(`[CHAT] run ${agentRunId} engine=langdock agent=${agent.agentId} (${agent.agentName}) model=${agent.model} textChars=${result.text.length} inputTokens=${result.inputTokens ?? "?"} outputTokens=${result.outputTokens ?? "?"}`);
+            } catch (error) {
+              const code = error instanceof Error ? error.message : "LANGDOCK_AGENT_FAILED";
+              try { chatRunStore?.finish(agentRunId, runAbort.signal.aborted ? "cancelled" : "failed"); } catch {}
+              console.warn(`[CHAT] run ${agentRunId} engine=langdock failed: ${code}`);
+              if (!runAbort.signal.aborted)
+                send({
+                  type: "text_delta", traceId,
+                  textDelta: `The ${routeProfile === "light" ? "Orba Light" : routeProfile === "max" ? "Orba Max" : "Orba Pro"} agent could not be reached (${code}). No fallback model was used. Please try again.`,
+                } satisfies NormalizedEvent);
+            }
+            controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+            controller.close();
+          },
+        });
+        return new Response(stream, { headers: chatStreamHeaders });
+      }
     }
     if (body.approvalMode !== undefined && body.approvalMode !== "standard" && body.approvalMode !== "read-only")
       return Response.json({ error: "Invalid tool permissions mode." }, { status: 400 });

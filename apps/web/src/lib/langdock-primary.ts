@@ -1,0 +1,75 @@
+import {
+  LANGDOCK_AGENT_API_ENDPOINT,
+  createLangdockAgentApiClient,
+  createStreamingHttpsPost,
+  readLangdockApiKeyFile,
+  type LangdockAgentApiClient,
+  type LangdockAgentTextResult,
+} from "@orbaagent/agent-runtime";
+import { langdockSpecialistAgents } from "./mcp-hub/specialist-config";
+
+/**
+ * Langdock-primary intelligence (paul, 2026-12-08): the branded
+ * profiles are the workspace's configured Langdock agents, not
+ * IONOS models. Mapping confirmed against the agents' actual
+ * configuration, inspected live on staging the same day:
+ *   Light → Full-Stack Developer (gpt-6-astra, 10 skills)
+ *   Pro   → Principal Engineer (claude-opus-5-5, 20 skills)
+ *   Max   → Elite Execution Agent (claude-opus-5-5, 29 skills)
+ * The agents answer with their own models, skills, web search and
+ * configured actions. IONOS is never silently substituted: when an
+ * agent call fails, the failure is reported as itself.
+ */
+export const LANGDOCK_PROFILE_AGENTS = {
+  light: { role: "fullstack", model: "gpt-6-astra", maxSteps: 8 },
+  pro: { role: "principal", model: "claude-opus-5-5@default", maxSteps: 12 },
+  max: { role: "elite", model: "claude-opus-5-5@default", maxSteps: 20 },
+} as const;
+
+export type LangdockProfile = keyof typeof LANGDOCK_PROFILE_AGENTS;
+
+export function langdockPrimaryEnabled(): boolean {
+  return process.env.ORBA_LANGDOCK_PRIMARY_ENABLED === "true";
+}
+
+export function langdockProfileAgent(profile: string): {
+  agentId: string;
+  agentName: string;
+  model: string;
+  maxSteps: number;
+} | null {
+  const entry = LANGDOCK_PROFILE_AGENTS[profile as LangdockProfile];
+  if (!entry) return null;
+  const configured = langdockSpecialistAgents()[entry.role];
+  if (!configured) return null;
+  return {
+    agentId: configured.agentId,
+    agentName: configured.name,
+    model: entry.model,
+    maxSteps: entry.maxSteps,
+  };
+}
+
+let client: LangdockAgentApiClient | undefined;
+
+export async function runLangdockPrimaryChat(input: {
+  profile: string;
+  history: Array<{ role: "user" | "assistant"; text: string }>;
+  signal?: AbortSignal;
+  onText?: (delta: string) => void;
+}): Promise<{ agent: NonNullable<ReturnType<typeof langdockProfileAgent>>; result: LangdockAgentTextResult }> {
+  const agent = langdockProfileAgent(input.profile);
+  if (!agent) throw new Error("LANGDOCK_PROFILE_UNMAPPED");
+  client ??= createLangdockAgentApiClient({
+    authorization: () => readLangdockApiKeyFile(),
+    streamPost: createStreamingHttpsPost([LANGDOCK_AGENT_API_ENDPOINT], 150_000, 33_554_432),
+  });
+  const result = await client.runText({
+    agentId: agent.agentId,
+    messages: input.history,
+    maxSteps: agent.maxSteps,
+    signal: input.signal,
+    onText: input.onText,
+  });
+  return { agent, result };
+}

@@ -85,7 +85,7 @@ function setup(deliveries: { run: (call: { agentId: string }) => Promise<unknown
   vi.stubEnv("ORBA_PROJECT_WORKER_STATE_DB", dbPath);
   vi.stubEnv("ORBA_LANGDOCK_SPECIALIST_EXECUTION", "on");
 
-  const client = { run: vi.fn(deliveries.run) };
+  const client = { run: vi.fn(deliveries.run), runText: vi.fn(async () => ({ text: "" })) };
   hubState.execution = createLangdockSpecialistExecution(
     {
       owner,
