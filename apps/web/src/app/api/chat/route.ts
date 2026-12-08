@@ -12,6 +12,7 @@ import { acceptanceGitHubTools } from "@/lib/github-acceptance-tools";
 import {projectUsesReviewGuest} from "@/lib/project-worker-state";
 import { managedProjectTools, projectConversationExists } from "@/lib/managed-project-task";
 import { projectWorkerTool } from "@/lib/project-worker-tool";
+import { getChatRunStore, registerRunController, unregisterRunController } from "@/lib/chat-runs";
 import { getWorkerCapabilities, summarizeWorkerCapabilities } from "@/lib/project-worker-capabilities";
 import { loadChatSkills } from "@/lib/load-chat-skills";
 import { recordSkillActivation, skillsDatabasePath } from "@/lib/personal-skills";
@@ -225,6 +226,27 @@ export async function POST(request: Request) {
       }, { status: 409 });
     }
     const agentRunId = `run_${randomUUID()}`;
+    // Run lifecycle (2026-12-07): runs are DETACHED from the browser
+    // connection. Refreshing or closing the tab must not kill a
+    // long-running task; the run completes server-side, its result is
+    // journaled (lib/chat-runs) and folded back into the conversation
+    // when the user returns. Cancellation is explicit and authorized
+    // via POST /api/chat/runs. The request signal is deliberately NOT
+    // wired to the run: a dead socket only stops publishing.
+    const runAbort = new AbortController();
+    const chatRunStore = getChatRunStore();
+    try {
+      chatRunStore?.start({
+        runId: agentRunId,
+        traceId,
+        conversationId: followUpConversationId ?? traceId,
+        tenantId: verifiedTenantId,
+        userId: verifiedUserId,
+      });
+      registerRunController(agentRunId, runAbort);
+    } catch (journalErr: unknown) {
+      console.warn(`[CHAT] run not journaled: ${journalErr instanceof Error ? journalErr.message : String(journalErr)}`);
+    }
     if (body.approvalMode !== undefined && body.approvalMode !== "standard" && body.approvalMode !== "read-only")
       return Response.json({ error: "Invalid tool permissions mode." }, { status: 400 });
     const selectedPluginIds = parsePluginIds(body.pluginIds);
@@ -247,7 +269,7 @@ export async function POST(request: Request) {
       ? externalMcpJobTool(identity)
       : undefined;
     const connectionTools = [...hubTools, ...privateWorkspaceTools(identity), ...acceptanceGitHubTools(identity)];
-    const baseCommand = projectWorkerTool(identity, agentRunId, body.trace?.conversationId, request.signal);
+    const baseCommand = projectWorkerTool(identity, agentRunId, body.trace?.conversationId, runAbort.signal);
     const conversation = body.trace?.conversationId;
     const existingProject = projectConversationExists(identity, conversation);
     const projectIntent = projectTaskIntent(body.messages, existingProject);
@@ -310,12 +332,6 @@ export async function POST(request: Request) {
     for (const tool of connectionTools) registry.registerTool(tool);
     const skillFile = skillsDatabasePath();
     const installedSkills = loadChatSkills(identity,body.messages);
-    // Run cancellation: a client disconnect (stream cancel below) or an
-    // aborted request signal stops the orchestrator loop before its next
-    // dispatch and records a terminal cancelled state on the run's plan.
-    const runAbort = new AbortController();
-    if (request.signal.aborted) runAbort.abort();
-    else request.signal.addEventListener("abort", () => runAbort.abort(), { once: true });
     // Durable task plan journal. When configured it must be available:
     // without it an accepted plan could not be restored after a restart.
     let planStore: ReturnType<typeof getTaskPlanStore>;
@@ -517,12 +533,12 @@ export async function POST(request: Request) {
     const scope = { tenantId: verifiedTenantId, userId: verifiedUserId };
 
     // ------------------------------------------------------------------
-    // Streaming is decoupled from publishing, but a client disconnect now
-    // cancels the run: it aborts the orchestrator loop (see runAbort),
-    // which stops before its next model/tool dispatch and records a
-    // terminal cancelled state on the run's plan. A media job already
-    // accepted stays journaled and its result can still be recovered
-    // through GET /api/media/jobs.
+    // Streaming is decoupled from the run: publishing stops when the
+    // client goes away, but the run itself continues server-side to
+    // completion (see the run lifecycle note at runAbort). Its result
+    // is journaled and recovered through GET /api/chat/runs. A media
+    // job already accepted stays journaled and its result can still be
+    // recovered through GET /api/media/jobs.
     // ------------------------------------------------------------------
     const encoder = new TextEncoder();
     let controllerRef: ReadableStreamDefaultController<Uint8Array> | null = null;
@@ -663,11 +679,22 @@ export async function POST(request: Request) {
               }
             }
           }
+          if (event.type === "text_delta" && typeof (event as { textDelta?: unknown }).textDelta === "string") {
+            try {
+              chatRunStore?.appendText(agentRunId, (event as { textDelta: string }).textDelta);
+            } catch {}
+          }
           publish(`data: ${JSON.stringify(published)}\n\n`);
         }
+        try {
+          chatRunStore?.finish(agentRunId, runAbort.signal.aborted ? "cancelled" : "completed");
+        } catch {}
         publish("data: [DONE]\n\n");
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
+        try {
+          chatRunStore?.finish(agentRunId, runAbort.signal.aborted ? "cancelled" : "failed");
+        } catch {}
         publish(
           `data: ${JSON.stringify({
             type: "error",
@@ -685,6 +712,7 @@ export async function POST(request: Request) {
           }
         }
       } finally {
+        unregisterRunController(agentRunId);
         journal?.close();
         clearInterval(heartbeat);
         if (!clientGone && controllerRef) {
@@ -703,15 +731,15 @@ export async function POST(request: Request) {
       },
       cancel() {
         // Browser closed the connection (e.g. iOS idle timeout on a weak
-        // link). Mark the trace as disconnected in the media journal and
-        // cancel the run: the orchestrator loop stops before its next
-        // dispatch and records the cancelled state on the run's plan.
+        // link, a refresh, or the tab was closed). Publishing stops; the
+        // run CONTINUES server-side and its result is journaled for
+        // recovery when the user returns. Cancellation is explicit via
+        // POST /api/chat/runs.
         clientGone = true;
-        runAbort.abort();
         try {
           jobStore?.markClientDisconnected(traceId);
         } catch {}
-        console.info(`[CHAT] client disconnected during ${traceId}; run cancellation requested`);
+        console.info(`[CHAT] client disconnected during ${traceId}; run continues in background`);
       },
     });
 

@@ -15,6 +15,7 @@ import {
   pendingRecovery,
   runMediaRecovery,
 } from "./mediaRecovery";
+import { fetchChatRuns, foldHistoryRuns } from "./runRecovery";
 
 export interface MediaRecoveryState {
   status: "recovering" | "recovered" | "failed" | "exhausted";
@@ -29,7 +30,12 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
   const [latestUsage, setLatestUsage] = useState<UsageStats | null>(null);
-  const [activeTraceId, setActiveTraceId] = useState<string | null>(null);
+  const [activeTraceId, setActiveTraceIdState] = useState<string | null>(null);
+  const activeTraceIdRef = useRef<string | null>(null);
+  const setActiveTraceId = (value: string | null) => {
+    activeTraceIdRef.current = value;
+    setActiveTraceIdState(value);
+  };
   const [activeActivity, setActiveActivity] = useState<AgentActivity | null>(null);
   const [recovery, setRecovery] = useState<MediaRecoveryState | null>(null);
 
@@ -167,6 +173,17 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
   );
 
   const cancelGeneration = useCallback(() => {
+    // Runs are detached from this connection: aborting the local fetch
+    // only stops the stream. Stopping the RUN is an explicit server
+    // action keyed by the active trace.
+    const traceId = activeTraceIdRef.current;
+    if (traceId) {
+      void fetch("/api/chat/runs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ traceId }),
+      }).catch(() => {});
+    }
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
@@ -360,8 +377,12 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
             if (trimmed.startsWith("data: ")) {
               try {
                 const event = JSON.parse(trimmed.slice(6)) as NormalizedEvent;
-                if (!serverTraceId && typeof event.traceId === "string" && event.traceId)
+                if (!serverTraceId && typeof event.traceId === "string" && event.traceId) {
                   serverTraceId = event.traceId;
+                  // The server's trace id keys the background-run journal;
+                  // it is the id explicit cancellation posts back.
+                  setActiveTraceId(event.traceId);
+                }
 
                 if (event.type === "stream_reset") {
                   setMessages((prev) =>
@@ -599,6 +620,13 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
         .catch(() => {
           // History is best-effort; the persisted conversation still renders.
         });
+      // Background runs that finished while no client was attached are
+      // folded back into the conversation the same way.
+      void fetchChatRuns(conversationId)
+        .then((runs) => {
+          if (runs && runs.length > 0) setMessages((prev) => foldHistoryRuns(prev, runs));
+        })
+        .catch(() => {});
     },
     [cancelGeneration, stopRecovery, startRecovery, conversationId],
   );
