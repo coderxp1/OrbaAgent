@@ -171,7 +171,7 @@ export default function WorkspacePage() {
           const latest = parsed[0] as ChatSession | undefined;
           if (latest && Array.isArray(latest.messages) && pendingRecovery(latest.messages)) {
             setCurrentSessionId(latest.id);
-            loadMessages(latest.messages);
+            loadMessages(latest.messages, latest.id);
           }
         }
       }
@@ -219,7 +219,7 @@ export default function WorkspacePage() {
 
   const handleSelectSession = (session: ChatSession) => {
     setCurrentSessionId(session.id);
-    loadMessages(session.messages);
+    loadMessages(session.messages, session.id);
     setIsMobileSidebarOpen(false);
   };
 

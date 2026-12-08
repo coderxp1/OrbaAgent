@@ -597,7 +597,15 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
   }, [cancelGeneration, stopRecovery]);
 
   const loadMessages = useCallback(
-    (newMessages: ChatMessage[]) => {
+    (newMessages: ChatMessage[], forConversationId?: string) => {
+      // History folds must query the conversation being restored, not
+      // the one the hook was rendered with: the page switches sessions
+      // with setCurrentSessionId + loadMessages in the same handler,
+      // and the state update lands only on the next render — querying
+      // with the stale id silently recovered nothing (staging,
+      // 2026-12-08: a background run's result never appeared in its
+      // reopened conversation).
+      const historyConversationId = forConversationId ?? conversationId;
       cancelGeneration();
       stopRecovery();
       setMessages(newMessages);
@@ -613,7 +621,7 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
       // (for example finished by the server's background reconciler) is
       // folded back into its original turn, beyond the resume window, so
       // Web and Desktop show the same finished video.
-      void fetchMediaJobHistory(conversationId)
+      void fetchMediaJobHistory(historyConversationId)
         .then((jobs) => {
           if (jobs && jobs.length > 0) setMessages((prev) => foldHistoryJobs(prev, jobs));
         })
@@ -622,7 +630,7 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
         });
       // Background runs that finished while no client was attached are
       // folded back into the conversation the same way.
-      void fetchChatRuns(conversationId)
+      void fetchChatRuns(historyConversationId)
         .then((runs) => {
           if (runs && runs.length > 0) setMessages((prev) => foldHistoryRuns(prev, runs));
         })
