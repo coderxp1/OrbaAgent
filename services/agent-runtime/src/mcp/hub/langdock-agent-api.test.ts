@@ -53,7 +53,11 @@ it("posts agentId, a UIMessage brief and the structured output schema, and parse
   expect(sent.agentId).toBe("agent-1");
   expect(sent.maxSteps).toBe(5);
   expect(sent.output).toEqual({ type: "object", schema: { type: "object" } });
-  expect(sent.messages).toEqual([{ role: "user", parts: [{ type: "text", text: "Build it" }] }]);
+  expect(sent.messages).toHaveLength(1);
+  expect(sent.messages[0].role).toBe("user");
+  expect(typeof sent.messages[0].id).toBe("string");
+  expect(sent.messages[0].id.length).toBeGreaterThan(0);
+  expect(sent.messages[0].parts).toEqual([{ type: "text", text: "Build it" }]);
 });
 
 it("accepts a direct delivery object and an output field", async () => {
@@ -61,6 +65,15 @@ it("accepts a direct delivery object and an output field", async () => {
   await expect(direct.run({ agentId: "a", brief: "b", outputSchema: {} })).resolves.toEqual(delivery);
   const wrapped = clientWith(async () => ({ status: 200, headers: {}, body: { output: delivery } }));
   await expect(wrapped.run({ agentId: "a", brief: "b", outputSchema: {} })).resolves.toEqual(delivery);
+});
+
+it("extracts the structured value from the documented messages-array response", async () => {
+  const viaMessages = clientWith(async () => ({
+    status: 200,
+    headers: {},
+    body: { messages: [{ id: "m1", role: "assistant", content: JSON.stringify(delivery) }] },
+  }));
+  await expect(viaMessages.run({ agentId: "a", brief: "b", outputSchema: {} })).resolves.toEqual(delivery);
 });
 
 it("rejects unparseable replies and out-of-range maxSteps without leaking key material", async () => {

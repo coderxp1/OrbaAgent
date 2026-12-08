@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { isAbsolute } from "node:path";
@@ -80,6 +81,15 @@ export function extractLangdockStructuredValue(body: unknown): unknown {
   if (Array.isArray(body.files) || Array.isArray(body.assets)) return body;
   if (body.output !== undefined)
     return typeof body.output === "string" ? parseJsonText(body.output) : body.output;
+  if (Array.isArray(body.messages)) {
+    const assistant = [...body.messages].reverse().find((m) => isRecord(m) && m.role === "assistant") ??
+      body.messages[body.messages.length - 1];
+    if (isRecord(assistant)) {
+      if (typeof assistant.content === "string") return parseJsonText(assistant.content);
+      const fromParts = textFromParts(assistant.parts) ?? textFromParts(assistant.content);
+      if (fromParts !== undefined) return parseJsonText(fromParts);
+    }
+  }
   const choices = body.choices;
   if (Array.isArray(choices) && isRecord(choices[0]) && isRecord(choices[0].message)) {
     const content = choices[0].message.content;
@@ -110,7 +120,7 @@ export function createLangdockAgentApiClient(deps: {
       if (!/^Bearer [!-~]{10,4096}$/.test(authorization)) throw new HubError("LANGDOCK_API_KEY_UNSAFE");
       const body = JSON.stringify({
         agentId: call.agentId,
-        messages: [{ role: "user", parts: [{ type: "text", text: call.brief }] }],
+        messages: [{ id: randomUUID(), role: "user", parts: [{ type: "text", text: call.brief }] }],
         maxSteps,
         stream: false,
         output: { type: "object", schema: call.outputSchema },
