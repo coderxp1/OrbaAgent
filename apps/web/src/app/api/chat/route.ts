@@ -307,7 +307,7 @@ export async function POST(request: Request) {
                   tools: [],
                 });
               } catch {}
-              console.info(`[CHAT] run ${agentRunId} engine=langdock agent=${agent.agentId} (${agent.agentName}) model=${agent.model} textChars=${result.text.length} inputTokens=${result.inputTokens ?? "?"} outputTokens=${result.outputTokens ?? "?"}${result.inputTokens === undefined && result.usageChunkKeys ? ` usageChunkKeys=[${result.usageChunkKeys.join(",")}]` : ""}`);
+              console.info(`[CHAT] run ${agentRunId} engine=langdock agent=${agent.agentId} (${agent.agentName}) model=${agent.model} textChars=${result.text.length} inputTokens=${result.inputTokens ?? "?"} outputTokens=${result.outputTokens ?? "?"}${result.inputTokens === undefined && result.usageChunkKeys ? ` usageChunkKeys=[${result.usageChunkKeys.join(",")}]` : ""}${result.chunkTypes ? ` chunkTypes=[${result.chunkTypes.join(",")}]` : ""}`);
             } catch (error) {
               const code = error instanceof Error ? error.message : "LANGDOCK_AGENT_FAILED";
               try { chatRunStore?.finish(agentRunId, runAbort.signal.aborted ? "cancelled" : "failed"); } catch {}

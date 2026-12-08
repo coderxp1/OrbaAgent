@@ -57,6 +57,9 @@ export interface LangdockAgentTextResult {
   /** Top-level keys of the stream's finish chunk, for diagnostics
    *  when the provider's usage fields move again. */
   usageChunkKeys?: string[];
+  /** Census of every chunk type the stream carried, for transport
+   *  diagnostics (e.g. where image parts actually travel). */
+  chunkTypes?: string[];
 }
 
 const USAGE_INPUT_KEYS = ["inputTokens", "promptTokens", "input_tokens", "prompt_tokens"];
@@ -234,6 +237,7 @@ export function createLangdockAgentApiClient(deps: {
         let inputTokens: number | undefined;
         let outputTokens: number | undefined;
         let usageChunkKeys: string[] | undefined;
+        const chunkTypeSet = new Set<string>();
         let sawChunk = false;
         await streamPost(
           LANGDOCK_AGENT_API_ENDPOINT,
@@ -242,6 +246,10 @@ export function createLangdockAgentApiClient(deps: {
           (chunk) => {
             sawChunk = true;
             if (!isRecord(chunk)) return;
+            if (typeof chunk.type === "string") {
+              const keys = Object.keys(chunk).sort().join("+");
+              chunkTypeSet.add(keys ? `${chunk.type}[${keys}]` : chunk.type);
+            }
             if (chunk.type === "text-delta") {
               const delta = typeof chunk.delta === "string" ? chunk.delta
                 : typeof chunk.textDelta === "string" ? chunk.textDelta : "";
@@ -258,7 +266,7 @@ export function createLangdockAgentApiClient(deps: {
         );
         emitText("", true);
         if (!sawChunk || !text.trim()) throw new HubError("LANGDOCK_AGENT_EMPTY_RESULT");
-        return { text, inputTokens, outputTokens, usageChunkKeys };
+        return { text, inputTokens, outputTokens, usageChunkKeys, chunkTypes: [...chunkTypeSet].slice(0, 24) };
       } catch (error) {
         if (error instanceof HubError) {
           if (error.code === "AUTH_REQUIRED" || error.code === "HTTP_401" || error.code === "HTTP_403")
