@@ -29,7 +29,11 @@ export const LANGDOCK_PROFILE_AGENTS = {
 export type LangdockProfile = keyof typeof LANGDOCK_PROFILE_AGENTS;
 
 export function langdockPrimaryEnabled(): boolean {
-  return process.env.ORBA_LANGDOCK_PRIMARY_ENABLED === "true";
+  // Langdock-primary is the architecture, not an experiment: it is
+  // on wherever the agents are configured, and the variable exists
+  // only as an emergency off-switch. (The staging gateway refuses
+  // to set routing flags by env, so the directive lives in code.)
+  return process.env.ORBA_LANGDOCK_PRIMARY_ENABLED !== "false";
 }
 
 export function langdockProfileAgent(profile: string): {
