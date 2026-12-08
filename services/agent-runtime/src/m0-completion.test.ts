@@ -198,6 +198,31 @@ describe("M0 completion integrity across runs (staging fabrication, 2026-12-08)"
     expect(manager.latestVerifiedEvidence(run2)).toBeUndefined();
   });
 
+  it("runtime-verified deliverables verify in their own run only", () => {
+    const manager = TaskPlanManager.getInstance();
+    // A successful publish is the server-side deliverable check passing.
+    manager.recordExecution(run1, "pub1", "project_publish", {},
+      { toolCallId: "pub1", name: "project_publish", success: true, output: "ok", metadata: {} }, "TIER_2_EXEC");
+    expect(manager.hasCurrentVerification(run1, "pub1")).toBe(true);
+    expect(manager.hasCurrentVerification(run2, "pub1")).toBe(false);
+    // A generated project video verifies only when it actually installed.
+    manager.recordExecution(run1, "vid1", "project_generate_video", { prompt: "waves" },
+      { toolCallId: "vid1", name: "project_generate_video", success: true, output: "ok", metadata: {} }, "TIER_2_EXEC");
+    expect(manager.hasCurrentVerification(run1, "vid1")).toBe(true);
+    manager.recordExecution(run1, "vid2", "project_generate_video", { prompt: "waves" },
+      { toolCallId: "vid2", name: "project_generate_video", success: false, output: "", metadata: {} }, "TIER_2_EXEC");
+    expect(manager.hasCurrentVerification(run1, "vid2")).toBe(false);
+    // Chat video verifies only on the finalize pipeline's own verdict.
+    manager.recordExecution(run1, "mv1", "media_video_generate", { prompt: "waves" },
+      { toolCallId: "mv1", name: "media_video_generate", success: true, output: "ok",
+        metadata: { verification: { verified: true } } }, "TIER_2_EXEC");
+    expect(manager.hasCurrentVerification(run1, "mv1")).toBe(true);
+    manager.recordExecution(run1, "mv2", "media_video_generate", { prompt: "waves" },
+      { toolCallId: "mv2", name: "media_video_generate", success: true, output: "ok",
+        metadata: { verification: { verified: false } } }, "TIER_2_EXEC");
+    expect(manager.hasCurrentVerification(run1, "mv2")).toBe(false);
+  });
+
   it("plain worker commands are not verification; check commands are", () => {
     const manager = TaskPlanManager.getInstance();
     manager.recordExecution(run1, "ls1", "project_run_command", { argv: ["bash", "-lc", "ls -R conttest"] },
