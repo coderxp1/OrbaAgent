@@ -131,6 +131,26 @@ it("streams: falls back to the accumulated assistant text when no output chunk a
     .resolves.toEqual(delivery);
 });
 
+it("runText: separates working narration from the final answer at the last tool step", async () => {
+  const streamPost = vi.fn(async (_url: string, _headers: Record<string, string>, _body: string,
+    onChunk: (chunk: unknown) => void) => {
+    onChunk({ type: "text-delta", delta: "Checking the workspace first." });
+    onChunk({ type: "tool-input-start", toolCallId: "call-1", toolName: "project_run_command" });
+    onChunk({ type: "tool-output-available", toolCallId: "call-1", output: { content: [{ type: "text", text: "uid=0(root)" }] } });
+    onChunk({ type: "text-delta", delta: "Yes. The shell runs as root (`uid=0(root)`)." });
+    onChunk({ type: "finish", finishReason: "stop" });
+    return { status: 200 };
+  });
+  const client = createLangdockAgentApiClient({
+    authorization: async () => "Bearer test-token-1234567890",
+    post: vi.fn(async () => ({ status: 200, headers: {}, body: {} })) as never,
+    streamPost: streamPost as never,
+  });
+  const result = await client.runText({ agentId: "agent-1", messages: [{ role: "user", text: "do you have root?" }], maxSteps: 4 });
+  expect(result.narration).toBe("Checking the workspace first.");
+  expect(result.text.slice((result.narration ?? "").length)).toBe("Yes. The shell runs as root (`uid=0(root)`).");
+});
+
 it("runText: extracts agent-generated images from the image tool's output chunk", async () => {
   const streamPost = vi.fn(async (_url: string, _headers: Record<string, string>, _body: string,
     onChunk: (chunk: unknown) => void) => {

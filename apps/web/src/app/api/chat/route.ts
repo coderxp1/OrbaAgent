@@ -286,6 +286,7 @@ export async function POST(request: Request) {
             const encoder = new TextEncoder();
             const send = (value: unknown) =>
               controller.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`));
+            const primaryStartedAt = Date.now();
             try {
               const { agent, result } = await runLangdockPrimaryChat({
                 profile: routeProfile,
@@ -340,6 +341,17 @@ export async function POST(request: Request) {
                   }
                 }
               }
+              // Finalize the run's presentation (paul, 2026-12-08):
+              // the client folds the agent's working narration into a
+              // collapsible "Worked for Ns" record — with the MEASURED
+              // duration of this run — and keeps only the final answer
+              // as the message body.
+              send({
+                type: "agent_activity", traceId,
+                activity: { step: "Completed", status: "completed" },
+                durationMs: Date.now() - primaryStartedAt,
+                ...(result.narration ? { narration: result.narration } : {}),
+              } satisfies NormalizedEvent);
               try {
                 chatRunStore?.finish(agentRunId, runAbort.signal.aborted ? "cancelled" : "completed");
                 chatRunStore?.recordTrace(agentRunId, {

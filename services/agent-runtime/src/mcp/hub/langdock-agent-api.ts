@@ -70,6 +70,13 @@ export interface LangdockAgentTextResult {
    *  url/name/mimeType). Provider URLs are signed and expire; the
    *  caller decides how to present and persist them. */
   images?: Array<{ url: string; name?: string; mimeType?: string }>;
+  /** The agent's working narration: the exact prefix of `text` that
+   *  was emitted before the last tool step. The final answer is
+   *  `text.slice(narration.length)`. Presentational only — the chat
+   *  UI folds the narration into a collapsible activity record
+   *  (paul, 2026-12-08) and shows the answer clean. Absent when the
+   *  run used no tools or produced no narration. */
+  narration?: string;
 }
 
 const USAGE_INPUT_KEYS = ["inputTokens", "promptTokens", "input_tokens", "prompt_tokens"];
@@ -278,6 +285,10 @@ export function createLangdockAgentApiClient(deps: {
           toolOutputShapeSet.add(`${path}:${typeof value}`);
         };
         let sawChunk = false;
+        // Offset into the emitted text where the final answer begins:
+        // everything emitted before the LAST tool step is the agent's
+        // working narration (see the narration field docs).
+        let answerStart = 0;
         await streamPost(
           LANGDOCK_AGENT_API_ENDPOINT,
           { Authorization: authorization },
@@ -289,6 +300,8 @@ export function createLangdockAgentApiClient(deps: {
               const keys = Object.keys(chunk).sort().join("+");
               chunkTypeSet.add(keys ? `${chunk.type}[${keys}]` : chunk.type);
             }
+            if (chunk.type === "tool-input-start" || chunk.type === "tool-output-available")
+              answerStart = text.length;
             if (chunk.type === "tool-output-available" && "output" in chunk) {
               describeShape(chunk.output, "output", 0);
               const toolOutput = chunk.output;
@@ -321,7 +334,11 @@ export function createLangdockAgentApiClient(deps: {
         );
         emitText("", true);
         if (!sawChunk || !text.trim()) throw new HubError("LANGDOCK_AGENT_EMPTY_RESULT");
-        return { text, inputTokens, outputTokens, usageChunkKeys, chunkTypes: [...chunkTypeSet].slice(0, 24), toolOutputShapes: [...toolOutputShapeSet].slice(0, 40), ...(images.length ? { images } : {}) };
+        // Split only when a real answer follows the last tool step;
+        // otherwise the whole text is the answer (e.g. an agent that
+        // announces its generated image before the tool output lands).
+        const narration = answerStart > 0 && text.slice(answerStart).trim() ? text.slice(0, answerStart) : "";
+        return { text, inputTokens, outputTokens, usageChunkKeys, chunkTypes: [...chunkTypeSet].slice(0, 24), toolOutputShapes: [...toolOutputShapeSet].slice(0, 40), ...(images.length ? { images } : {}), ...(narration.trim() ? { narration } : {}) };
       } catch (error) {
         if (error instanceof HubError) {
           if (error.code === "AUTH_REQUIRED" || error.code === "HTTP_401" || error.code === "HTTP_403")

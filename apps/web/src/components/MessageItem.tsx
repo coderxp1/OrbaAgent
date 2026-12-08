@@ -45,6 +45,46 @@ interface MessageItemProps {
   onReply?: (content: string) => void;
 }
 
+/** Measured run duration for the collapsed activity record heading:
+ *  "Worked for 6s" / "Worked for 2m 5s" / "Worked for 1h 2m". */
+function formatWorkedDuration(durationMs: number): string {
+  const totalSeconds = Math.max(1, Math.round(durationMs / 1000));
+  if (totalSeconds < 60) return `${totalSeconds}s`;
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes < 60) return `${minutes}m ${seconds}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+/** Collapsible execution-activity record for Langdock-primary runs
+ *  (paul, 2026-12-08): a compact "Worked for Ns" heading with the
+ *  measured duration; the agent's working narration is available on
+ *  expansion, and the message body below is the final answer only. */
+function RunSummary({ summary }: { summary: { durationMs: number; narration?: string } }) {
+  const [open, setOpen] = useState(false);
+  const narration = summary.narration?.trim();
+  return (
+    <div className="my-2 text-sm text-zinc-400">
+      <button
+        type="button"
+        onClick={() => { if (narration) setOpen((value) => !value); }}
+        aria-expanded={narration ? open : undefined}
+        className="inline-flex items-center gap-1 hover:text-zinc-200"
+      >
+        {narration ? (
+          <ChevronRight aria-hidden className={`size-4 transition-transform ${open ? "rotate-90" : ""}`} />
+        ) : null}
+        <span>Worked for {formatWorkedDuration(summary.durationMs)}</span>
+      </button>
+      {open && narration && (
+        <div className="mt-2 whitespace-pre-wrap border-l border-zinc-700 pl-3 text-[13px] leading-relaxed text-zinc-500">
+          {narration}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function MessageItem({
   message,
   pending = false,
@@ -257,6 +297,8 @@ export function MessageItem({
             />
           );
         })}
+
+        {message.runSummary && <RunSummary summary={message.runSummary} />}
 
         {(pending || activityCalls.length > 0) && (
           <ToolActivity calls={activityCalls} results={message.toolResults}

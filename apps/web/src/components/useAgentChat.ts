@@ -419,6 +419,22 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
                       return { ...msg, toolResults: [...existing, tr] };
                     }),
                   );
+                } else if (event.type === "agent_activity" && typeof event.durationMs === "number") {
+                  // Run finalization (Langdock-primary runs): fold the
+                  // working narration into the run summary and leave
+                  // only the final answer as the message body.
+                  const durationMs = event.durationMs;
+                  const narration = typeof event.narration === "string" ? event.narration : undefined;
+                  setMessages((prev) =>
+                    prev.map((msg) => {
+                      if (msg.id !== assistantMsgId) return msg;
+                      const content = typeof msg.content === "string" ? msg.content : "";
+                      const stripped = narration && content.startsWith(narration)
+                        ? content.slice(narration.length).replace(/^\s+/, "")
+                        : content;
+                      return { ...msg, content: stripped, runSummary: { durationMs, ...(narration ? { narration } : {}) } };
+                    }),
+                  );
                 } else if (event.type === "agent_activity" && event.activity) {
                   setActiveActivity(event.activity);
                   if (event.activity.step === "Activated installed skills" && event.activity.details) {

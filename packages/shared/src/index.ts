@@ -237,6 +237,10 @@ export const ChatMessageSchema = z.object({
   plugins: z.array(z.object({ id: z.string(), name: z.string() })).max(12).optional(),
   suggestions: z.array(z.string()).optional(),
   mediaRecovery: MediaRecoverySchema.optional(),
+  runSummary: z.object({
+    durationMs: z.number(),
+    narration: z.string().max(20_000).optional(),
+  }).optional(),
 });
 export type ChatMessage = z.infer<typeof ChatMessageSchema>;
 
@@ -529,6 +533,8 @@ export const NormalizedEventSchema = z.object({
   upstreamModel: z.string().optional(),
   finishReason: z.string().optional(),
   resetReason: z.string().optional(),
+  durationMs: z.number().optional(),
+  narration: z.string().optional(),
 });
 export type NormalizedEvent = z.infer<typeof NormalizedEventSchema>;
 
