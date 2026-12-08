@@ -1,0 +1,224 @@
+import { randomUUID } from "node:crypto";
+import { projectPatchTool, projectWorkerTool } from "./project-worker-tool";
+
+/**
+ * The Langdock execution bridge (paul, 2026-12-08): Orba's MCP
+ * endpoint exposes the workspace execution engine to authenticated
+ * external agents — principally the Langdock agents behind Orba
+ * Light / Pro / Max — so they can plan, execute, inspect, correct
+ * and complete real assignments inside Orba instead of merely
+ * talking about them.
+ *
+ * Isolation and audit: every call runs under the MCP token owner's
+ * identity; the worker gate additionally requires that identity to
+ * be the deployment's configured execution owner, commands run as
+ * root only inside the isolated execution VM, every dispatch is
+ * journaled in the worker state database, and each call is logged
+ * with owner, tool and conversation. Workspaces are keyed by the
+ * Orba conversation id, so an agent working through this bridge
+ * shares the exact project the user sees in Chat.
+ */
+
+const CONVERSATION_PATTERN = /^session_[0-9]{13}$/;
+const OUTPUT_CAP = 24_000;
+
+export interface McpScope {
+  tenantId: string;
+  userId: string;
+}
+
+const EXECUTION_TOOLS = [
+  {
+    name: "project_run_command",
+    description:
+      "Run a command (argument vector, no shell) in the Orba project workspace for a conversation, as root inside Orba's isolated execution VM. The VM has internet access: git, node, pnpm, python3 and apt are available; builds and tests may run for up to eight minutes. The workspace persists across calls for the same conversation_id. Use this to create and edit files (heredocs via sh -c are allowed as argv), run builds and tests, and operate git. Always pass the conversation_id given in your assignment.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        conversation_id: { type: "string", description: "The Orba conversation id, format session_<13 digits>." },
+        argv: {
+          type: "array", minItems: 1, maxItems: 64,
+          items: { type: "string", maxLength: 4096 },
+          description: "Command and arguments, e.g. [\"git\",\"status\"] or [\"sh\",\"-c\",\"npm test\"].",
+        },
+      },
+      required: ["conversation_id", "argv"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+  },
+  {
+    name: "project_patch_file",
+    description:
+      "Edit an existing file in the Orba project workspace with validated exact-match replacements. Each replacement's find text must occur exactly once in the live file; the patch applies completely or not at all and is verified by content hash. Prefer this over shell text manipulation for editing source files.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        conversation_id: { type: "string" },
+        path: { type: "string", maxLength: 512, description: "Path relative to the workspace root." },
+        replacements: {
+          type: "array", minItems: 1, maxItems: 50,
+          items: {
+            type: "object",
+            properties: { find: { type: "string" }, replace: { type: "string" } },
+            required: ["find", "replace"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["conversation_id", "path", "replacements"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: "project_list_files",
+    description: "List files in the Orba project workspace for a conversation (ls -la of a relative directory, default the workspace root).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        conversation_id: { type: "string" },
+        path: { type: "string", maxLength: 512, description: "Relative directory path; omit for the workspace root." },
+      },
+      required: ["conversation_id"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: "project_read_file",
+    description: "Read a text file from the Orba project workspace for a conversation. Output is truncated at 24000 characters.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        conversation_id: { type: "string" },
+        path: { type: "string", maxLength: 512, description: "Path relative to the workspace root." },
+      },
+      required: ["conversation_id", "path"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+] as const;
+
+export type McpExecutionToolName = (typeof EXECUTION_TOOLS)[number]["name"];
+
+export function isMcpExecutionTool(name: unknown): name is McpExecutionToolName {
+  return typeof name === "string" && EXECUTION_TOOLS.some((tool) => tool.name === name);
+}
+
+function executionAvailable(scope: McpScope): boolean {
+  const probe = projectWorkerTool(
+    { tenantId: scope.tenantId, userId: scope.userId, authenticated: true },
+    "mcp_probe",
+    "session_0000000000000",
+    new AbortController().signal,
+  );
+  return probe !== undefined;
+}
+
+export function mcpExecutionTools(scope: McpScope): readonly object[] {
+  return executionAvailable(scope) ? EXECUTION_TOOLS : [];
+}
+
+function textResult(text: string, isError = false) {
+  return {
+    content: [{ type: "text", text: text.slice(0, OUTPUT_CAP * 2) }],
+    ...(isError ? { isError: true } : {}),
+  };
+}
+
+function safeRelativePath(path: unknown): string | null {
+  if (typeof path !== "string" || !path || path.length > 512) return null;
+  if (path.startsWith("/") || path.includes("\0")) return null;
+  if (path.split("/").some((segment) => segment === "..")) return null;
+  return path;
+}
+
+interface WorkerRun {
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  success: boolean;
+  error?: string;
+}
+
+async function runWorker(
+  scope: McpScope,
+  conversationId: string,
+  argv: string[],
+): Promise<WorkerRun> {
+  const runId = `mcp_${randomUUID()}`;
+  const signal = AbortSignal.timeout(560_000);
+  const identity = { tenantId: scope.tenantId, userId: scope.userId, authenticated: true };
+  const tool = projectWorkerTool(identity, runId, conversationId, signal);
+  if (!tool) return { exitCode: null, stdout: "", stderr: "", success: false, error: "Execution is not available for this account." };
+  const result = await tool.execute(
+    { argv, _toolCallId: randomUUID() },
+    { ...identity, agentRunId: runId, workspaceDir: "/unused" },
+  );
+  let parsed: { code?: number | null; stdout?: { text?: string }; stderr?: { text?: string } } = {};
+  try { parsed = JSON.parse(result.output || "{}"); } catch { /* keep raw error path */ }
+  return {
+    exitCode: typeof parsed.code === "number" ? parsed.code : null,
+    stdout: (parsed.stdout?.text ?? "").slice(0, OUTPUT_CAP),
+    stderr: (parsed.stderr?.text ?? "").slice(0, OUTPUT_CAP),
+    success: result.success,
+    error: result.success ? undefined : result.error ?? "Command failed.",
+  };
+}
+
+export async function callMcpExecutionTool(
+  scope: McpScope,
+  name: McpExecutionToolName,
+  args: Record<string, unknown>,
+): Promise<object> {
+  const conversationId = args.conversation_id;
+  if (typeof conversationId !== "string" || !CONVERSATION_PATTERN.test(conversationId))
+    return textResult("Invalid conversation_id: expected the Orba conversation id in the form session_<13 digits>, exactly as given in the assignment.", true);
+  try {
+    if (name === "project_run_command") {
+      const argv = args.argv;
+      if (!Array.isArray(argv) || !argv.length || argv.some((a) => typeof a !== "string"))
+        return textResult("Invalid argv: a non-empty array of strings is required.", true);
+      const run = await runWorker(scope, conversationId, argv as string[]);
+      console.info(`[MCP] tool=project_run_command owner=${scope.userId} conversation=${conversationId} exit=${run.exitCode} ok=${run.success}`);
+      return textResult(JSON.stringify(run, null, 1), !run.success);
+    }
+    if (name === "project_patch_file") {
+      const path = safeRelativePath(args.path);
+      const replacements = args.replacements;
+      if (!path) return textResult("Invalid path: a relative workspace path is required.", true);
+      if (!Array.isArray(replacements) || !replacements.length ||
+          replacements.some((r) => !r || typeof r !== "object" || typeof (r as { find?: unknown }).find !== "string" || typeof (r as { replace?: unknown }).replace !== "string"))
+        return textResult("Invalid replacements: a non-empty array of {find, replace} string pairs is required.", true);
+      const runId = `mcp_${randomUUID()}`;
+      const signal = AbortSignal.timeout(560_000);
+      const identity = { tenantId: scope.tenantId, userId: scope.userId, authenticated: true };
+      const tool = projectPatchTool(identity, runId, conversationId, signal);
+      if (!tool) return textResult("Execution is not available for this account.", true);
+      const result = await tool.execute(
+        { path, replacements, _toolCallId: randomUUID() },
+        { ...identity, agentRunId: runId, workspaceDir: "/unused" },
+      );
+      console.info(`[MCP] tool=project_patch_file owner=${scope.userId} conversation=${conversationId} path=${path} ok=${result.success}`);
+      return textResult(result.success ? result.output || "Patch applied." : result.error ?? "Patch failed.", !result.success);
+    }
+    if (name === "project_list_files") {
+      const path = args.path === undefined ? "." : safeRelativePath(args.path);
+      if (!path) return textResult("Invalid path: a relative workspace path is required.", true);
+      const run = await runWorker(scope, conversationId, ["ls", "-la", "--", path]);
+      console.info(`[MCP] tool=project_list_files owner=${scope.userId} conversation=${conversationId} path=${path} ok=${run.success}`);
+      return textResult(run.success ? run.stdout : run.error ?? run.stderr, !run.success);
+    }
+    // project_read_file
+    const path = safeRelativePath(args.path);
+    if (!path) return textResult("Invalid path: a relative workspace path is required.", true);
+    const run = await runWorker(scope, conversationId, ["cat", "--", path]);
+    console.info(`[MCP] tool=project_read_file owner=${scope.userId} conversation=${conversationId} path=${path} ok=${run.success}`);
+    return textResult(run.success ? run.stdout : run.error ?? run.stderr, !run.success);
+  } catch {
+    console.warn(`[MCP] tool=${name} owner=${scope.userId} conversation=${conversationId} outcome=unavailable`);
+    return textResult("The execution outcome is unavailable. Inspect the workspace state before retrying.", true);
+  }
+}

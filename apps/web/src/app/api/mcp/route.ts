@@ -5,6 +5,7 @@ import { mcpOAuthConfig, mcpProjectScope, verifyMcpOAuthToken } from "@/lib/auth
 import { mcpChatEnabled, verifyMcpToken } from "@/lib/auth/mcp-token";
 import { isTrustedOrigin } from "@/lib/auth/session-cookie";
 import { chatWithOrba, orbaChatTool } from "@/lib/mcp-chat";
+import { callMcpExecutionTool, isMcpExecutionTool, mcpExecutionTools } from "@/lib/mcp-execution";
 import { projectView, readProjectsForScope } from "@/lib/projects/http";
 import { readPresentedApiKey } from "@orbaagent/shared";
 
@@ -171,10 +172,22 @@ export async function POST(request: Request) {
     case "ping":
       return reply({});
     case "tools/list":
-      return reply({ tools: chat ? [...tools, orbaChatTool] : tools });
+      return reply({
+        tools: [
+          ...tools,
+          ...(chat ? [orbaChatTool] : []),
+          ...mcpExecutionTools(scope),
+        ],
+      });
     case "tools/call": {
       if (chat && body.params?.name === orbaChatTool.name) {
         return reply(await chatWithOrba(scope, body.params.arguments));
+      }
+      if (isMcpExecutionTool(body.params?.name)) {
+        const toolArgs = body.params.arguments;
+        if (!toolArgs || typeof toolArgs !== "object" || Array.isArray(toolArgs))
+          return error(-32602, "Invalid tool arguments");
+        return reply(await callMcpExecutionTool(scope, body.params.name, toolArgs as Record<string, unknown>));
       }
       if (body.params?.name !== "list_projects") return error(-32602, "Unknown tool");
       const args = body.params.arguments ?? {};
