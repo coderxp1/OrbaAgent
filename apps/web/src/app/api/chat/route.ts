@@ -554,6 +554,7 @@ export async function POST(request: Request) {
       }
     };
     const jobIdsByToolCall = new Map<string, string>();
+    const toolTrace: string[] = [];
 
     const drain = async () => {
       // Keepalive comment lines every 3 seconds so proxies/browsers keep the stream open.
@@ -561,6 +562,9 @@ export async function POST(request: Request) {
       try {
         for await (const event of orchestrator.executeAgentLoop(fullRequest)) {
           if (event.type === "thinking_delta") continue;
+          if (event.type === "tool_call_result" && event.toolResult?.name) {
+            toolTrace.push(`${event.toolResult.name}:${event.toolResult.success ? "ok" : "FAIL"}`);
+          }
           let published: NormalizedEvent = event;
           if (
             jobStore &&
@@ -689,7 +693,7 @@ export async function POST(request: Request) {
         try {
           chatRunStore?.finish(agentRunId, runAbort.signal.aborted ? "cancelled" : "completed");
           const record = chatRunStore?.listForConversation(followUpConversationId ?? traceId, verifiedTenantId, verifiedUserId).find((r) => r.runId === agentRunId);
-          console.info(`[CHAT] run ${agentRunId} finished status=${record?.status ?? "unjournaled"} textChars=${record?.text.length ?? 0}`);
+          console.info(`[CHAT] run ${agentRunId} finished status=${record?.status ?? "unjournaled"} textChars=${record?.text.length ?? 0} tools=[${toolTrace.join(" ")}]`);
         } catch {}
         publish("data: [DONE]\n\n");
       } catch (err: unknown) {

@@ -334,6 +334,7 @@ For project work, save source through authorized workspace tools. Summarize actu
 5. If verification fails, diagnose the error and fix the IMPLEMENTATION under test, then rerun verification. Never rewrite tests to match broken behavior. Only change a test when it contradicts the task specification — then align it with the specification and say so in your summary.
 5b. When a completion call (task_step / task_complete) is rejected, its error names exactly what is missing. Fix precisely that and retry once — do not restart the task or repeat finished work.
 6. Call 'task_complete' only after all steps are completed and verification has confirmed the work.
+7. Environment facts: the project worker is a standard Linux environment (bash, git, node, npm/pnpm, python3, curl). There is NO 'apply_patch' command on it — never use it; create or rewrite whole files with the file tools, or with one cat > path <<'EOF' heredoc command.
 `;
 
     let systemContext = memoryPrompt ? `${capabilityPrompt}\n\n${memoryPrompt}` : capabilityPrompt;
