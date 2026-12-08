@@ -195,7 +195,8 @@ export function createLangdockAgentApiClient(deps: {
             throw new HubError(`LANGDOCK_AGENT_API_UNAVAILABLE_HTTP_${reply.status}`);
           const body = reply.body as { messages?: Array<{ content?: unknown; parts?: unknown }> } | null;
           const last = Array.isArray(body?.messages) ? body.messages[body.messages.length - 1] : undefined;
-          const text = (typeof last?.content === "string" ? last.content : undefined) ?? textFromParts(last?.parts) ?? "";
+          const rawText = (typeof last?.content === "string" ? last.content : undefined) ?? textFromParts(last?.parts) ?? "";
+          const text = rawText.replace(/【toolu_[^】]*】/g, "");
           if (!text.trim()) throw new HubError("LANGDOCK_AGENT_EMPTY_RESULT");
           call.onText?.(text);
           return { text };
@@ -204,15 +205,27 @@ export function createLangdockAgentApiClient(deps: {
         // Agents cite their tool calls with 【toolu_…】 markers in the
         // text stream. Those are provider-internal references, not
         // prose: strip them (including markers split across deltas)
-        // so they never reach a user surface or a journal.
+        // so they never reach a user surface or a journal. The
+        // holdback must also catch a split INSIDE the marker prefix
+        // itself (a delta ending in "【to" leaked the whole marker
+        // on 2026-12-08): any trailing "【…" fragment that could
+        // still grow into a marker is held until it resolves.
+        const partialMarkerSuffix = (value: string): string => {
+          const open = value.lastIndexOf("【");
+          if (open < 0) return "";
+          const tail = value.slice(open);
+          if (tail.includes("】")) return "";
+          const body = tail.slice(1);
+          return "toolu_".startsWith(body) || body.startsWith("toolu_") ? tail : "";
+        };
         let markerHoldback = "";
         const emitText = (delta: string, flush = false): void => {
           markerHoldback += delta;
           let out = markerHoldback.replace(/【toolu_[^】]*】/g, "");
-          const partial = out.match(/【toolu_[^】]*$/);
-          if (partial && !flush) {
-            markerHoldback = partial[0];
-            out = out.slice(0, out.length - partial[0].length);
+          const partial = flush ? "" : partialMarkerSuffix(out);
+          if (partial) {
+            markerHoldback = partial;
+            out = out.slice(0, out.length - partial.length);
           } else {
             markerHoldback = "";
           }
