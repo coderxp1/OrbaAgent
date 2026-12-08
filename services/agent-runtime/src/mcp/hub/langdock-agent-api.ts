@@ -60,6 +60,10 @@ export interface LangdockAgentTextResult {
   /** Census of every chunk type the stream carried, for transport
    *  diagnostics (e.g. where image parts actually travel). */
   chunkTypes?: string[];
+  /** Structural shape of tool outputs seen in the stream: key paths
+   *  and value kinds only — never values, so signed URLs and tool
+   *  payloads stay out of logs and journals. */
+  toolOutputShapes?: string[];
 }
 
 const USAGE_INPUT_KEYS = ["inputTokens", "promptTokens", "input_tokens", "prompt_tokens"];
@@ -238,6 +242,34 @@ export function createLangdockAgentApiClient(deps: {
         let outputTokens: number | undefined;
         let usageChunkKeys: string[] | undefined;
         const chunkTypeSet = new Set<string>();
+        const toolOutputShapeSet = new Set<string>();
+        const describeShape = (value: unknown, path: string, depth: number): void => {
+          if (toolOutputShapeSet.size > 40) return;
+          if (value === null || value === undefined) { toolOutputShapeSet.add(`${path}:null`); return; }
+          if (Array.isArray(value)) {
+            toolOutputShapeSet.add(`${path}:array(${value.length})`);
+            if (depth < 3 && value.length) describeShape(value[0], `${path}[0]`, depth + 1);
+            return;
+          }
+          if (typeof value === "object") {
+            if (depth >= 3) { toolOutputShapeSet.add(`${path}:object`); return; }
+            for (const [key, inner] of Object.entries(value as Record<string, unknown>))
+              describeShape(inner, path ? `${path}.${key}` : key, depth + 1);
+            return;
+          }
+          if (typeof value === "string") {
+            if (/^https:\/\//.test(value)) {
+              try {
+                const url = new URL(value);
+                const ext = url.pathname.includes(".") ? url.pathname.slice(url.pathname.lastIndexOf(".")).slice(0, 8) : "";
+                toolOutputShapeSet.add(`${path}:url(${url.origin}${ext})`);
+              } catch { toolOutputShapeSet.add(`${path}:str(${value.length})`); }
+            } else if (value.startsWith("data:")) toolOutputShapeSet.add(`${path}:data(${value.slice(5, value.indexOf(";"))})`);
+            else toolOutputShapeSet.add(`${path}:str(${value.length})`);
+            return;
+          }
+          toolOutputShapeSet.add(`${path}:${typeof value}`);
+        };
         let sawChunk = false;
         await streamPost(
           LANGDOCK_AGENT_API_ENDPOINT,
@@ -250,6 +282,8 @@ export function createLangdockAgentApiClient(deps: {
               const keys = Object.keys(chunk).sort().join("+");
               chunkTypeSet.add(keys ? `${chunk.type}[${keys}]` : chunk.type);
             }
+            if (chunk.type === "tool-output-available" && "output" in chunk)
+              describeShape(chunk.output, "output", 0);
             if (chunk.type === "text-delta") {
               const delta = typeof chunk.delta === "string" ? chunk.delta
                 : typeof chunk.textDelta === "string" ? chunk.textDelta : "";
@@ -266,7 +300,7 @@ export function createLangdockAgentApiClient(deps: {
         );
         emitText("", true);
         if (!sawChunk || !text.trim()) throw new HubError("LANGDOCK_AGENT_EMPTY_RESULT");
-        return { text, inputTokens, outputTokens, usageChunkKeys, chunkTypes: [...chunkTypeSet].slice(0, 24) };
+        return { text, inputTokens, outputTokens, usageChunkKeys, chunkTypes: [...chunkTypeSet].slice(0, 24), toolOutputShapes: [...toolOutputShapeSet].slice(0, 40) };
       } catch (error) {
         if (error instanceof HubError) {
           if (error.code === "AUTH_REQUIRED" || error.code === "HTTP_401" || error.code === "HTTP_403")
