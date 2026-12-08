@@ -82,8 +82,36 @@ describe("M0 completion evidence", () => {
     expect((await new TaskCompleteTool().execute(input, context)).success).toBe(false);
   });
   it("rejects missing step evidence", async () => {
-    const { plan } = prepare();
-    plan.steps[0].resultEvidence = undefined;
+    // Two steps, one recorded success. The success can reconcile the
+    // first step's missing citation (the runtime record is the ground
+    // truth), but nothing in the record backs the second step, so
+    // completion stays rejected.
+    const manager = TaskPlanManager.getInstance();
+    const plan = manager.createPlan({
+      workspaceId: "a",
+      scope: context,
+      goal: "Verify fixture",
+      steps: [
+        { id: "one", title: "Test", acceptanceCriteria: ["Tests pass"] },
+        { id: "two", title: "Ship", acceptanceCriteria: ["Shipped"] },
+      ],
+    });
+    manager.recordExecution(
+      context,
+      "check",
+      "test_runner",
+      { action: "run" },
+      {
+        toolCallId: "check",
+        name: "test_runner",
+        success: true,
+        output: "pass",
+        metadata: { exitCode: 0, passed: 2, failed: 0, skipped: 0 },
+      },
+      "TIER_2_EXEC",
+    );
+    manager.markStepCompleted(plan.planId, "one", "check");
+    manager.markStepCompleted(plan.planId, "two", "never-ran");
     expect((await new TaskCompleteTool().execute(input, context)).success).toBe(false);
   });
   it.each([{ tenantId: "other" }, { userId: "other" }, { agentRunId: "other" }])(

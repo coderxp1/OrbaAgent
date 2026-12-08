@@ -233,12 +233,71 @@ export class TaskPlanManager {
     return id ? this.getScopedPlan(id, context) : undefined;
   }
 
+  /**
+   * Reconcile the plan's step checkboxes with the runtime execution
+   * record at completion time. The record is the ground truth; the
+   * checkboxes are model bookkeeping, and models demonstrably execute
+   * every step yet leave a box unticked, then loop re-running the work
+   * when completion rejects them (staging, 2026-12-08: a finished
+   * GitHub assignment burned its whole budget with
+   * canComplete=false, pending="Run tests", verificationOk=true).
+   * Rule: walk the steps in order with a cursor over the scope's
+   * successful executions; a pending step is auto-completed only by
+   * a successful execution recorded after the evidence that satisfied
+   * the previous step. A step with no later successful execution —
+   * work that was never done — stays pending and keeps blocking, and
+   * failed steps always block.
+   */
+  private reconcileStepsWithEvidence(
+    plan: TaskPlan,
+    context: ToolExecutionContext,
+  ): void {
+    const scope = this.scopeKey(context);
+    // Evidence values carry no scope/name; both live in the map key.
+    const records: { callId: string }[] = [];
+    for (const [key, entry] of this.evidence) {
+      if (!entry.success) continue;
+      try {
+        const [entryScope, callId] = JSON.parse(key) as [string, string];
+        if (entryScope === scope) records.push({ callId });
+      } catch {}
+    }
+    if (records.length === 0) return;
+    let cursor = -1;
+    let changed = false;
+    for (const step of plan.steps) {
+      if (step.status === "completed" && step.resultEvidence) {
+        const idx = records.findIndex((r) => r.callId === step.resultEvidence);
+        if (idx > cursor) cursor = idx;
+        continue;
+      }
+      // "skipped" is a deliberate model decision to drop a required
+      // deliverable, not an unticked box: it blocks like "failed".
+      if (step.status === "failed" || step.status === "skipped") continue;
+      const next = records.findIndex((r, i) => i > cursor);
+      if (next === -1) break;
+      cursor = next;
+      step.status = "completed";
+      step.resultEvidence = records[next].callId;
+      step.error = undefined;
+      changed = true;
+      console.info(
+        `[TaskPlan] auto-completed step "${step.title}" from recorded execution ${records[next].callId}`,
+      );
+    }
+    if (changed) {
+      plan.updatedAt = new Date().toISOString();
+      this.persist(plan);
+    }
+  }
+
   public completeVerifiedPlan(
     planId: string,
     context: ToolExecutionContext,
     evidenceId: string,
   ): boolean {
     const plan = this.getScopedPlan(planId, context);
+    if (plan) this.reconcileStepsWithEvidence(plan, context);
     const evaluation = plan ? this.evaluatePlanCompletion(planId) : undefined;
     const verificationOk = plan ? this.hasCurrentVerification(context, evidenceId) : false;
     if (!plan || !evaluation?.canComplete || !verificationOk) {
