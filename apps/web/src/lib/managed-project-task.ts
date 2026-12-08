@@ -79,7 +79,14 @@ export function managedProjectTools(command:ITool, identity:CallerIdentity, conv
           return {...output,success:true,output:JSON.stringify(font)};
         }catch{return {...output,success:false,error:"The local font transfer could not be verified."};}
       }),
-    ...(reviewPolicy.sshConfig && projectImageEnabled(identity) ? [tool("project_generate_image",
+    // The image tool transfers through the signed worker import, whose
+    // sshConfig defaults to the standard worker dispatch config; the
+    // review guest is only an override for review-routed projects.
+    // Gating registration on the review guest left managed projects
+    // with no image tool at all while the workflow directed the model
+    // to use it (staging, 2026-12-08: "not registered in the Agent
+    // Capability Registry" on every Bean & Leaf imagery attempt).
+    ...(projectImageEnabled(identity) ? [tool("project_generate_image",
       "Generate optimized original photography and save the image directly in this authorized project under assets/. First create at least one source file. The tool returns the project-relative path (assets/orba-image-...webp). Reference it relative to each file that uses it: a file at the project root uses the path unchanged, a file in a subfolder prefixes one ../ per folder level. Never start the reference with a slash. Add meaningful alt text.",
       {prompt:{type:"string",description:"Art direction with subject, setting, composition, crop and natural lighting."}},
       async(args,context)=>{

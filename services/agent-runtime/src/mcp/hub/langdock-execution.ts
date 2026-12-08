@@ -107,7 +107,10 @@ export function createLangdockSpecialistExecution(
             agentId,
             brief,
             outputSchema: LANGDOCK_DELIVERY_JSON_SCHEMA,
-            maxSteps: 12,
+            // The visual agent works against Langdock's edge timeout
+            // (HTTP 524 at ~125 s on staging): fewer steps keep a
+            // single-photograph call inside the provider window.
+            maxSteps: input.assetsOnly ? 8 : 12,
           });
           input.signal?.throwIfAborted();
           const delivery = parseLangdockDelivery(raw, { assetsOnly: input.assetsOnly });

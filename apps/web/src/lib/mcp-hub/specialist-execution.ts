@@ -126,6 +126,17 @@ export function specialistExecutionTools(input: {
     return { installed, results };
   }
 
+  // Models name specialists naturally ("Full-Stack Developer",
+  // "fullstack", "FullStack Developer"); match forgivingly against
+  // role keys and display names instead of rejecting the call.
+  const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const matchRole = (value: string, roles: string[]): string | undefined => {
+    const wanted = normalize(value);
+    if (!wanted) return undefined;
+    return roles.find((role) =>
+      normalize(role) === wanted || normalize(configured[role]?.name ?? "") === wanted);
+  };
+
   const tools: ITool[] = [];
   const buildRoles = roles.filter((role) => configured[role] && !configured[role].assetsOnly);
   if (buildRoles.length) {
@@ -148,9 +159,11 @@ export function specialistExecutionTools(input: {
     tools.push(makeTool(definition, async (args, context) => {
       const name = definition.name;
       if (!authorized(args, context)) return failure(name, args, "Specialist access denied.");
-      const role = typeof args.agent === "string" ? args.agent : "";
-      if (!buildRoles.includes(role) || typeof args.task !== "string" || !args.task.trim())
-        return failure(name, args, "Specialist request is invalid.");
+      const role = matchRole(typeof args.agent === "string" ? args.agent : "", buildRoles);
+      if (!role || typeof args.task !== "string" || !args.task.trim()) {
+        console.warn(`[Specialist] build request rejected: agent=${JSON.stringify(args.agent)} roles=${buildRoles.join(",")}`);
+        return failure(name, args, "Specialist request is invalid. Name the specialist by role: " + buildRoles.join(", ") + ".");
+      }
       let outcome;
       try {
         outcome = await execution.deliver(principal, {
@@ -199,7 +212,7 @@ export function specialistExecutionTools(input: {
     const definition: ToolDefinition = {
       name: "project_specialist_photography",
       description:
-        "Request original photography from the configured Langdock Visual Image Creator. Orba downloads, verifies and installs each photograph under assets/ and returns the installed project paths to reference in project files. Undelivered photography is reported, never substituted.",
+        "Request original photography from the configured Langdock Visual Image Creator. Request ONE photograph per call (the provider answers slowly; a single photograph per call completes reliably) and make separate calls for additional photographs. Orba downloads, verifies and installs each photograph under assets/ and returns the installed project paths to reference in project files. Undelivered photography is reported, never substituted.",
       parameters: {
         type: "object",
         properties: {

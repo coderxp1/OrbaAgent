@@ -311,6 +311,18 @@ export async function POST(request: Request) {
         }));
       }
     }
+    if (projectTools.length && !readOnly) {
+      // The native patch tool belongs in managed projects as much as in
+      // plain workspaces: the workflow gate and the execution policy
+      // both direct the model to it for edits, but it was only added
+      // on the non-project branch, so project runs met "not
+      // registered" (staging, 2026-12-08).
+      const projectPatch = projectPatchTool(identity, agentRunId, conversation, runAbort.signal,
+        reviewGuest && reviewConfig
+          ? { ...process.env, ORBA_PROJECT_WORKER_SSH_CONFIG_FILE: reviewConfig }
+          : process.env);
+      if (projectPatch) projectTools.push(projectPatch);
+    }
     if (projectTools.length) connectionTools.push(...projectTools);
     else if (isolatedCommand && !projectTask) {
       connectionTools.push(isolatedCommand);
