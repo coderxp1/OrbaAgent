@@ -150,3 +150,9 @@ it("admits one advisory specialist attempt and publishes an existing validated s
   observe("project_publish",true);
   expect(flow.complete).toBe(true);
 });
+
+it("redirects chat video generation to the project video tool", () => {
+  const workflow = new ProjectSkillWorkflow({existingProject: false, reviewEnabled: false});
+  expect(workflow.allows("media_video_generate")).toBe(false);
+  expect(workflow.gateMessage("media_video_generate")).toContain("project_generate_video");
+});

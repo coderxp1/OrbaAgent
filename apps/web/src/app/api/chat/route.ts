@@ -137,7 +137,16 @@ export async function POST(request: Request) {
     // The HTTP app has no verified per-caller computer worker yet. Do not expose
     // host shell/filesystem/browser/database/Git execution through this surface.
     // Preserve the existing media backend and authenticated artifact workflows.
-    if (routeUserIntent(body.messages).intent === "media_video") {
+    // A website/project request that mentions a video is project work,
+    // not a standalone render: the one-render pilot below must not
+    // hijack it (staging, 2026-12-08: a surf-school site brief whose
+    // hero needed a generated video was refused with the pilot's
+    // reservation sentence and nothing was built). Project intent is
+    // evaluated with hasProject=true so both new builds and changes
+    // to an existing project stay on the project path; plain video
+    // requests still reach the pilot unchanged.
+    const projectBound = projectTaskIntent(body.messages, true) === "execute";
+    if (routeUserIntent(body.messages).intent === "media_video" && !projectBound) {
       if (process.env.ORBA_LANGDOCK_VIDEO_PILOT === "single-render" && identity.authenticated &&
           verifiedTenantId === process.env.ORBA_PRIVATE_WORKSPACE_TENANT &&
           verifiedUserId === process.env.ORBA_PRIVATE_WORKSPACE_USER) {

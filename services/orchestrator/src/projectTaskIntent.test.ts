@@ -19,3 +19,17 @@ it("resumes the original landing page after the name clarification",()=>{
   expect(projectTaskIntent(redesign,true)).toBe("execute");
   expect(projectTaskIntent(redesign,false)).toBeUndefined();
 });
+
+it("treats a website brief that asks for a generated video as project work, not a standalone render", () => {
+  // Staging, 2026-12-08: this exact shape of brief was hijacked by
+  // the chat route's one-render video pilot and refused outright.
+  // The route's pilot gate now defers to projectTaskIntent, so this
+  // classification is the contract that keeps website builds on the
+  // project path.
+  const brief: ChatMessage[] = [{role: "user", content: "Create a new project: a premium one-page website for a surf school called Northbreak. The hero must be led by a short original generated VIDEO of surfers riding ocean waves at golden hour — generate it with the project video tool and use it as the hero background video."}];
+  expect(projectTaskIntent(brief, true)).toBe("execute");
+  expect(projectTaskIntent(brief, false)).toBe("execute");
+  // A plain video request is not project work.
+  expect(projectTaskIntent([{role: "user", content: "Generate a video of a cat surfing."}], true)).toBeUndefined();
+  expect(projectTaskIntent([{role: "user", content: "Make a video about our product launch."}], true)).toBeUndefined();
+});

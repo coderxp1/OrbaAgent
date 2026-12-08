@@ -39,6 +39,7 @@ export class ProjectSkillWorkflow {
     // 2026-12-08). Project imagery must come from
     // project_generate_image, which creates project-relative assets.
     if (name === "media_image_generate") return false;
+    if (name === "media_video_generate") return false;
     if (name === "project_specialist_proposal") return !this.specialistAttempted && !this.wroteSource && !this.validated;
     if (name === "project_publish") return this.validated && !this.currentPublished;
     if (name === "project_visual_review") return this.nextEvidenceTool === name;
@@ -67,6 +68,8 @@ export class ProjectSkillWorkflow {
   gateMessage(name: string): string {
     if (name === "media_image_generate")
       return "Workflow gate: media_image_generate was not run because chat media artifacts use absolute URLs that a published project cannot reference. Use project_generate_image instead: it creates the image as a project asset with a relative path the page can reference (for example assets/hero.png).";
+    if (name === "media_video_generate")
+      return "Workflow gate: media_video_generate was not run because chat media artifacts use absolute URLs that a published project cannot reference. Use project_generate_video instead: it creates the clip as a project asset with a relative path the page can reference (for example assets/hero.mp4).";
     const reason = !this.wroteSource
       ? "no project file has been written yet — this workflow writes the page source first, then generates or imports assets, then validates and publishes"
       : this.nextEvidenceTool
