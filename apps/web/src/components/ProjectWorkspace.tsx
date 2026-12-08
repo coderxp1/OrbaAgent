@@ -30,51 +30,89 @@ function isExternalRef(ref:string){
 
 /**
  * Fallback preview built entirely in the browser from the verified
- * project archive (already downloaded and hash-checked above): every
- * file becomes a blob URL and relative references in HTML/CSS are
- * rewritten to those URLs. The iframe keeps sandbox="allow-scripts"
- * without allow-same-origin, so previewed scripts run in an opaque
- * origin and cannot reach the application's storage or DOM. The
- * isolated preview origin remains the primary path whenever the
- * deployment configures one; this fallback exists so a successful
- * build always produces a working preview. Known limitation: relative
- * module imports inside previewed JavaScript files are not rewritten.
+ * project archive (already downloaded and hash-checked above).
+ * Subresources are INLINED into the entry document — stylesheets as
+ * <style> blocks, scripts as inline <script>, images/fonts and other
+ * assets as data URIs — because the preview iframe is sandboxed
+ * without allow-same-origin, which gives it an opaque origin, and an
+ * opaque-origin document cannot load blob: URLs minted by the parent
+ * (staging, 2026-12-08: a published Bean & Leaf build rendered with
+ * no stylesheet and a broken hero image for exactly this reason).
+ * Only page-to-page links keep blob URLs, since navigating the
+ * iframe itself to a parent-minted blob URL is allowed. The isolated
+ * preview origin remains the primary path whenever the deployment
+ * configures one. Known limitation: relative module imports inside
+ * previewed JavaScript files are not rewritten.
  */
 function buildBlobPreview(files:Record<string,Uint8Array>, entry:string){
   const urls = new Map<string,string>();
   const decoder = new TextDecoder();
-  const make = (path:string, content:Uint8Array|string) => {
-    const type = previewMime[previewExt(path)] ?? "application/octet-stream";
-    const blob = typeof content === "string" ? new Blob([content],{type}) : new Blob([content as BlobPart],{type});
-    const url = URL.createObjectURL(blob);
+  const toBase64 = (data:Uint8Array) => {
+    let binary = "";
+    for (let i = 0; i < data.length; i += 0x8000)
+      binary += String.fromCharCode(...data.subarray(i, i + 0x8000));
+    return btoa(binary);
+  };
+  const dataUri = (path:string) =>
+    `data:${previewMime[previewExt(path)] ?? "application/octet-stream"};base64,${toBase64(files[path]!)}`;
+  const cssText = (path:string, depth:number):string => {
+    let text = decoder.decode(files[path]!);
+    if (depth < 4) text = text.replace(/@import\s+(?:url\(\s*)?(['"])([^'"]+)\1\s*\)?\s*;/g,(whole,quote,ref) => {
+      const target = typeof ref === "string" ? ref.trim() : "";
+      if (!target || isExternalRef(target)) return whole;
+      const resolved = resolveRef(path,target);
+      return files[resolved] && previewExt(resolved) === ".css" ? cssText(resolved, depth + 1) : whole;
+    });
+    return text.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g,(whole,quote,ref) => {
+      const target = typeof ref === "string" ? ref.trim() : "";
+      if (!target || isExternalRef(target)) return whole;
+      const resolved = resolveRef(path,target);
+      if (!files[resolved]) return whole;
+      return previewExt(resolved) === ".css"
+        ? `url(data:text/css;base64,${toBase64(new TextEncoder().encode(cssText(resolved, depth + 1)))})`
+        : `url(${dataUri(resolved)})`;
+    });
+  };
+  const pageUrl = (path:string, text:string) => {
+    const url = URL.createObjectURL(new Blob([text],{type:"text/html"}));
     urls.set(path,url);
     return url;
   };
-  const rewriteCss = (fromFile:string, text:string) => text.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g,(whole,quote,ref) => {
-    const target = typeof ref === "string" ? ref.trim() : "";
-    if (!target || isExternalRef(target)) return whole;
-    const resolved = urls.get(resolveRef(fromFile,target));
-    return resolved ? `url(${resolved})` : whole;
-  });
-  for (const [path,data] of Object.entries(files)) {
-    const ext = previewExt(path);
-    if (ext !== ".css" && ext !== ".html") make(path,data);
-  }
-  for (const [path,data] of Object.entries(files)) {
-    if (previewExt(path) === ".css") make(path, rewriteCss(path, decoder.decode(data)));
-  }
   let entryUrl: string | undefined;
   for (const [path,data] of Object.entries(files)) {
     if (previewExt(path) !== ".html") continue;
     let text = decoder.decode(data);
-    text = rewriteCss(path,text);
+    text = text.replace(/<link\b[^>]*>/gi,(tag) => {
+      const href = /\bhref\s*=\s*(['"])([^'"]+)\1/i.exec(tag)?.[2]?.trim() ?? "";
+      if (!href || isExternalRef(href)) return tag;
+      const resolved = resolveRef(path,href);
+      if (!files[resolved]) return tag;
+      if (previewExt(resolved) === ".css" && /\brel\s*=\s*(['"])[^'"]*stylesheet/i.test(tag))
+        return `<style>${cssText(resolved,0)}</style>`;
+      return tag.replace(/\bhref\s*=\s*(['"])([^'"]+)\1/i, (_m,quote) => `href=${quote}${dataUri(resolved)}${quote}`);
+    });
+    text = text.replace(/<script\b([^>]*)\bsrc\s*=\s*(['"])([^'"]+)\2([^>]*)>([\s\S]*?)<\/script>/gi,
+      (whole,pre,quote,ref,post) => {
+        const target = typeof ref === "string" ? ref.trim() : "";
+        if (!target || isExternalRef(target)) return whole;
+        const resolved = resolveRef(path,target);
+        if (!files[resolved] || !/\.m?js$/i.test(resolved)) return whole;
+        const type = /\btype\s*=\s*(['"])([^'"]+)\1/i.exec(pre + post)?.[2];
+        return `<script${type ? ` type="${type}"` : ""}>${decoder.decode(files[resolved]!)}</script>`;
+      });
     text = text.replace(/\b(src|href)\s*=\s*(['"])([^'"]+)\2/gi,(whole,attr,quote,ref) => {
       const target = typeof ref === "string" ? ref.trim() : "";
       if (!target || isExternalRef(target)) return whole;
-      const resolved = urls.get(resolveRef(path,target));
-      return resolved ? `${attr}=${quote}${resolved}${quote}` : whole;
+      const resolved = resolveRef(path,target);
+      if (!files[resolved]) return whole;
+      if (previewExt(resolved) === ".html") {
+        const existing = urls.get(resolved);
+        return existing ? `${attr}=${quote}${existing}${quote}` : whole;
+      }
+      if (previewExt(resolved) === ".css") return whole; // stylesheet links handled above
+      return `${attr}=${quote}${dataUri(resolved)}${quote}`;
     });
-    const url = make(path,text);
+    const url = pageUrl(path,text);
     if (path === entry) entryUrl = url;
   }
   return {url: entryUrl, revoke: () => { for (const url of urls.values()) URL.revokeObjectURL(url); }};
