@@ -5,6 +5,81 @@ import {unzipSync, strFromU8} from "fflate";
 type Version = {id:string; sha256:string; created:number; preview:string|null; reviewStatus?: "pending"|"incomplete"|"reviewed"|null; current?:boolean};
 type Delivery = {project:string; versions:Version[]; publishable:string|null; currentPreview?:string|null};
 
+
+const previewMime: Record<string,string> = {".html":"text/html",".css":"text/css",".js":"text/javascript",".mjs":"text/javascript",
+  ".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".svg":"image/svg+xml",".webp":"image/webp",
+  ".gif":"image/gif",".woff2":"font/woff2",".woff":"font/woff",".ico":"image/x-icon",".json":"application/json"};
+
+function previewExt(path:string){ const dot = path.lastIndexOf("."); return dot === -1 ? "" : path.slice(dot).toLowerCase(); }
+
+/** Resolve a reference found in `fromFile` against the archive's paths. */
+function resolveRef(fromFile:string, ref:string){
+  const clean = ref.split("#")[0]!.split("?")[0]!;
+  const base = clean.startsWith("/") ? [] : fromFile.split("/").slice(0,-1);
+  for (const part of clean.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") { base.pop(); continue; }
+    base.push(part);
+  }
+  return base.join("/");
+}
+
+function isExternalRef(ref:string){
+  return /^(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(ref) || ref.startsWith("data:") || ref.startsWith("#") || ref.startsWith("mailto:");
+}
+
+/**
+ * Fallback preview built entirely in the browser from the verified
+ * project archive (already downloaded and hash-checked above): every
+ * file becomes a blob URL and relative references in HTML/CSS are
+ * rewritten to those URLs. The iframe keeps sandbox="allow-scripts"
+ * without allow-same-origin, so previewed scripts run in an opaque
+ * origin and cannot reach the application's storage or DOM. The
+ * isolated preview origin remains the primary path whenever the
+ * deployment configures one; this fallback exists so a successful
+ * build always produces a working preview. Known limitation: relative
+ * module imports inside previewed JavaScript files are not rewritten.
+ */
+function buildBlobPreview(files:Record<string,Uint8Array>, entry:string){
+  const urls = new Map<string,string>();
+  const decoder = new TextDecoder();
+  const make = (path:string, content:Uint8Array|string) => {
+    const type = previewMime[previewExt(path)] ?? "application/octet-stream";
+    const blob = typeof content === "string" ? new Blob([content],{type}) : new Blob([content as BlobPart],{type});
+    const url = URL.createObjectURL(blob);
+    urls.set(path,url);
+    return url;
+  };
+  const rewriteCss = (fromFile:string, text:string) => text.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g,(whole,quote,ref) => {
+    const target = typeof ref === "string" ? ref.trim() : "";
+    if (!target || isExternalRef(target)) return whole;
+    const resolved = urls.get(resolveRef(fromFile,target));
+    return resolved ? `url(${resolved})` : whole;
+  });
+  for (const [path,data] of Object.entries(files)) {
+    const ext = previewExt(path);
+    if (ext !== ".css" && ext !== ".html") make(path,data);
+  }
+  for (const [path,data] of Object.entries(files)) {
+    if (previewExt(path) === ".css") make(path, rewriteCss(path, decoder.decode(data)));
+  }
+  let entryUrl: string | undefined;
+  for (const [path,data] of Object.entries(files)) {
+    if (previewExt(path) !== ".html") continue;
+    let text = decoder.decode(data);
+    text = rewriteCss(path,text);
+    text = text.replace(/\b(src|href)\s*=\s*(['"])([^'"]+)\2/gi,(whole,attr,quote,ref) => {
+      const target = typeof ref === "string" ? ref.trim() : "";
+      if (!target || isExternalRef(target)) return whole;
+      const resolved = urls.get(resolveRef(path,target));
+      return resolved ? `${attr}=${quote}${resolved}${quote}` : whole;
+    });
+    const url = make(path,text);
+    if (path === entry) entryUrl = url;
+  }
+  return {url: entryUrl, revoke: () => { for (const url of urls.values()) URL.revokeObjectURL(url); }};
+}
+
 export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:boolean}) {
   const panel = useRef<HTMLElement>(null);
   const [delivery,setDelivery] = useState<Delivery>();
@@ -16,6 +91,7 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
   const [hidden,hide] = useState(false);
   const [refresh,reload] = useState(0);
   const [error,setError] = useState("");
+  const [blobPreview,setBlobPreview] = useState<string>();
   useEffect(() => {
     const controller = new AbortController();
     const url = "/api/worker-projects/delivery?conversation="+encodeURIComponent(conversation);
@@ -64,6 +140,15 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
     open().catch(()=>{if (!controller.signal.aborted) setError("The project archive could not be verified.");});
     return () => controller.abort();
   },[download,version?.sha256]);
+  const entryPath = Object.keys(source ?? {}).find(p=>/(^|\/)index\.html$/i.test(p));
+  useEffect(() => {
+    setBlobPreview(undefined);
+    if (!source || !entryPath || version?.preview) return;
+    const built = buildBlobPreview(source, entryPath);
+    if (!built.url) return;
+    setBlobPreview(built.url);
+    return () => built.revoke();
+  },[source,entryPath,version?.preview,refresh]);
   if (!delivery || (!version && !error)) return null;
   if (hidden) return <button onClick={()=>hide(false)}>Open project</button>;
   const entry = Object.keys(source ?? {}).find(p=>/(^|\/)index\.html$/i.test(p));
@@ -92,7 +177,9 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
       <pre className="overflow-auto whitespace-pre">{source[file] && strFromU8(source[file].subarray(0,256*1024))}</pre></>}
     {tab==="Preview" && entry && (version?.preview
       ? <iframe key={version.id+refresh} title="Interactive project preview" sandbox="allow-scripts" referrerPolicy="no-referrer" className="mx-auto min-h-64 max-w-full flex-1 bg-white" style={{width}} src={version.preview+entry.split("/").map(encodeURIComponent).join("/")}/>
-      : <p>The isolated preview origin is unavailable.</p>)}
+      : blobPreview
+        ? <iframe key={"blob-"+(version?.id ?? "")+refresh} title="Interactive project preview" sandbox="allow-scripts" referrerPolicy="no-referrer" className="mx-auto min-h-64 max-w-full flex-1 bg-white" style={{width}} src={blobPreview}/>
+        : <p>The isolated preview origin is unavailable.</p>)}
     {tab==="Preview" && source && !entry && <p>This version has no static HTML entry point.</p>}
   </aside>;
 }
