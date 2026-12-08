@@ -225,6 +225,15 @@ export class AgentOrchestrator {
     // per-failure-signature repeat counts, kept for the whole run.
     let consecutiveFailedWrites = 0;
     const failedWriteSignatures = new Map<string, number>();
+    // Signatures already counted in the current tool-call batch. Calls in
+    // one batch were issued together, before any of their results existed,
+    // so N identical failures in a batch are ONE failed attempt for the
+    // recovery bounds — counting each call separately let a single batch
+    // of parallel writes exhaust the whole repair budget before the model
+    // ever saw a result (observed live on staging 2026-12-07: three
+    // project_write_file calls with one root cause stopped the run
+    // instantly). Reset at the start of every batch below.
+    let batchCountedSignatures = new Set<string>();
     const evidence = new Map<string, { name: string; success: boolean }>();
     const latestUser = [...rawRequest.messages].reverse().find(({ role }) => role === "user");
     // The evidence guard replaces the model's final text with recorded
@@ -671,6 +680,7 @@ This is an executable project task. Treat the latest reply as part of the projec
       hasExecutedAnyTools = true;
 
       // Execute each tool call autonomously with permission and secret isolation
+      batchCountedSignatures = new Set<string>();
       for (const call of pendingToolCalls) {
         if (aborted()) {
           // Cancelled between dispatches: nothing further is executed.
@@ -963,9 +973,13 @@ This is an executable project task. Treat the latest reply as part of the projec
             consecutiveFailedWrites = 0;
           } else {
             const signature = `${call.name}\n${result.error ?? result.output ?? ""}`;
-            const repeats = (failedWriteSignatures.get(signature) ?? 0) + 1;
-            failedWriteSignatures.set(signature, repeats);
-            consecutiveFailedWrites += 1;
+            let repeats = failedWriteSignatures.get(signature) ?? 0;
+            if (!batchCountedSignatures.has(signature)) {
+              batchCountedSignatures.add(signature);
+              repeats += 1;
+              failedWriteSignatures.set(signature, repeats);
+              consecutiveFailedWrites += 1;
+            }
             if (result.error?.includes("outcome unavailable") ||
                 auditEvent?.approved === false ||
                 consecutiveFailedWrites >= 3 || repeats >= 3) {
