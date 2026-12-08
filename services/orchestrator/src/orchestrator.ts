@@ -1077,6 +1077,16 @@ This is an executable project task. Treat the latest reply as part of the projec
 
         if (call.name === "task_complete" && result.success) {
           isExplicitlyCompleted = true;
+          // Deliver the verified completion summary as the run's final
+          // message. Without this the summary existed only inside the
+          // tool result: the run ended in silence even though the work
+          // was done (staging, 2026-12-08: a flawless zip run — one
+          // clone, one green test run, push, task_complete — left the
+          // user with no closing message at all).
+          const summary = (result.output ?? "").replace(/^\[TASK_COMPLETE\]\s*(Verified Success:\s*)?/, "").trim();
+          if (summary) {
+            yield { type: "text_delta", traceId: trace.traceId, textDelta: summary };
+          }
         }
       }
 
