@@ -79,6 +79,22 @@ export async function runLangdockPrimaryChat(input: {
   // appended only to the API-bound copy of the final user message —
   // the stored transcript keeps the user's own words.
   let history = input.history;
+  // Presentation guidance (paul, 2026-12-08): every primary run gets
+  // the house style — natural, concise prose; short questions get
+  // short answers; inline code for short technical values; headings,
+  // bold and code blocks only when the answer is genuinely
+  // structured or the user asked for detail.
+  const presentation =
+    "\n\n[Orba response style — system context for this run]\n" +
+    "Answer naturally and concisely, in plain prose. Short questions get short " +
+    "answers. Use inline code for short technical values (ids, paths, command " +
+    "results). Avoid headings, bold and code blocks unless the answer is " +
+    "genuinely structured or the user asked for detail.";
+  history = history.map((entry, index) =>
+    index === history.length - 1 && entry.role === "user"
+      ? { ...entry, text: entry.text + presentation }
+      : entry,
+  );
   if (
     input.identity && input.conversationId && input.runId &&
     /^session_[0-9]{13}$/.test(input.conversationId)
@@ -99,7 +115,11 @@ export async function runLangdockPrimaryChat(input: {
         "the work. Always pass conversation_id=\"" + input.conversationId + "\" and " +
         "run_token=\"" + runToken + "\" exactly as given. Verify results with the tools " +
         "(list files, run tests or builds) before reporting completion, and only claim " +
-        "deliverables the tools confirm.";
+        "deliverables the tools confirm." +
+        " Images generated in this conversation are also saved into the workspace " +
+        "under assets/generated/ — reference those local files in project work " +
+        "instead of the chat image links, and never retype a signed image URL " +
+        "from the conversation: the local copies are the reliable source.";
       history = history.map((entry, index) =>
         index === history.length - 1 && entry.role === "user"
           ? { ...entry, text: entry.text + bridge }

@@ -5,6 +5,7 @@ import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
 import { connectedAppTool } from "@/lib/managed-apps";
 import { resolveIntelligenceRoute } from "@/lib/intelligence/profiles";
 import { langdockPrimaryEnabled, runLangdockPrimaryChat } from "@/lib/langdock-primary";
+import { callMcpExecutionTool } from "@/lib/mcp-execution";
 import { chatPluginGrants, parsePluginIds, selectChatPluginGrants } from "@/lib/chat-plugins";
 import { externalMcpJobTool } from "@/lib/mcp-hub/jobs";
 import { formFoldSpecialistTool } from "@/lib/mcp-hub/form-fold-specialist";
@@ -310,6 +311,34 @@ export async function POST(request: Request) {
                   .join("");
                 try { chatRunStore?.appendText(agentRunId, markdown); } catch {}
                 send({ type: "text_delta", traceId, textDelta: markdown } satisfies NormalizedEvent);
+              }
+              // Orba-side ingest (paul, 2026-12-08): copy each
+              // generated image into the conversation's workspace
+              // (assets/generated/) server-side, so later turns use
+              // the local file. The signed provider URL must never
+              // travel through a model — the Bean & Leaf build lost
+              // its pastry photo because an agent could not reproduce
+              // the URL character-for-character ("Signature did not
+              // match"). Ingest failures never fail the answer.
+              if (result.images?.length) {
+                const ingestConversation = followUpConversationId ?? traceId;
+                if (/^session_[0-9]{13}$/.test(ingestConversation)) {
+                  for (const image of result.images) {
+                    try {
+                      const rawName = (image.name ?? "generated.png").split("/").pop() ?? "generated.png";
+                      const safeName = rawName.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 100) || "generated.png";
+                      const script = `mkdir -p assets/generated && curl -fsSL --max-time 120 '${image.url.replace(/'/g, "'\\''")}' -o 'assets/generated/${safeName}'`;
+                      const outcome = await callMcpExecutionTool(
+                        { tenantId: identity.tenantId, userId: identity.userId },
+                        "project_run_command",
+                        { conversation_id: ingestConversation, argv: ["bash", "-lc", script] },
+                      ) as { isError?: boolean };
+                      console.info(`[CHAT] run ${agentRunId} image ingest ${safeName} ok=${!outcome.isError}`);
+                    } catch {
+                      console.warn(`[CHAT] run ${agentRunId} image ingest failed`);
+                    }
+                  }
+                }
               }
               try {
                 chatRunStore?.finish(agentRunId, runAbort.signal.aborted ? "cancelled" : "completed");

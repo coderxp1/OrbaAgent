@@ -100,6 +100,30 @@ function buildBlobPreview(files:Record<string,Uint8Array>, entry:string){
         const type = /\btype\s*=\s*(['"])([^'"]+)\1/i.exec(pre + post)?.[2];
         return `<script${type ? ` type="${type}"` : ""}>${decoder.decode(files[resolved]!)}</script>`;
       });
+    // srcset candidates, data-full (lightbox) and poster references
+    // carry the same relative paths as src — rewrite them too, or a
+    // browser that prefers srcset over src (all modern ones) loads
+    // dead relative URLs from the opaque preview origin (the Bean &
+    // Leaf hero rendered as an empty gradient for exactly this
+    // reason, 2026-12-08).
+    text = text.replace(/\bsrcset\s*=\s*(['"])([^'"]+)\1/gi, (_whole, quote: string, value: string) => {
+      const rewritten = value.split(",").map((candidate) => {
+        const parts = candidate.trim().split(/\s+/).filter(Boolean);
+        const ref = parts[0] ?? "";
+        if (!ref || isExternalRef(ref)) return candidate.trim();
+        const resolved = resolveRef(path, ref);
+        if (!files[resolved] || previewExt(resolved) === ".html") return candidate.trim();
+        return [dataUri(resolved), ...parts.slice(1)].join(" ");
+      }).join(", ");
+      return `srcset=${quote}${rewritten}${quote}`;
+    });
+    text = text.replace(/\b(data-full|poster)\s*=\s*(['"])([^'"]+)\2/gi, (whole, attr: string, quote: string, ref: string) => {
+      const target = typeof ref === "string" ? ref.trim() : "";
+      if (!target || isExternalRef(target)) return whole;
+      const resolved = resolveRef(path, target);
+      if (!files[resolved] || previewExt(resolved) === ".html") return whole;
+      return `${attr}=${quote}${dataUri(resolved)}${quote}`;
+    });
     text = text.replace(/\b(src|href)\s*=\s*(['"])([^'"]+)\2/gi,(whole,attr,quote,ref) => {
       const target = typeof ref === "string" ? ref.trim() : "";
       if (!target || isExternalRef(target)) return whole;
@@ -126,8 +150,27 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
   const [file,setFile] = useState("");
   const [tab,setTab] = useState<"Preview"|"Code">("Preview");
   const [width,setWidth] = useState("100%");
-  const [hidden,hide] = useState(false);
   const [refresh,reload] = useState(0);
+  // Panel visibility (paul, 2026-12-08): the workspace stays CLOSED by
+  // default. Execution is not preview intent — Q&A, terminal commands,
+  // GitHub work, research and builds in progress never open it. It
+  // opens itself exactly once per promoted version: when a run that
+  // happened in this session finishes and a technically reviewed
+  // (promoted) preview version exists. The user can always open or
+  // close it manually; a load error is shown only inside an open panel,
+  // never as a panel by itself.
+  const [userOpen,setUserOpen] = useState<boolean|null>(null);
+  const wasBusy = useRef(false);
+  const openedFor = useRef<string|null>(null);
+  const closedFor = useRef<string|null>(null);
+  useEffect(() => { if (busy) wasBusy.current = true; },[busy]);
+  useEffect(() => {
+    const current = delivery?.currentPreview ?? null;
+    if (!busy && current && wasBusy.current && openedFor.current !== current && closedFor.current !== current) {
+      openedFor.current = current;
+      setUserOpen(true);
+    }
+  },[busy,delivery?.currentPreview]);
   const [error,setError] = useState("");
   const [blobPreview,setBlobPreview] = useState<string>();
   useEffect(() => {
@@ -187,12 +230,16 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
     setBlobPreview(built.url);
     return () => built.revoke();
   },[source,entryPath,version?.preview,refresh]);
-  if (!delivery || (!version && !error)) return null;
-  if (hidden) return <button onClick={()=>hide(false)}>Open project</button>;
+  if (!delivery) return null;
+  // Nothing renderable yet (a bare workspace with no published version,
+  // e.g. after a single terminal command): render nothing at all — the
+  // manual affordance appears once there is a version to open.
+  if (userOpen !== true && !delivery.versions.length && !delivery.currentPreview) return null;
+  if (userOpen !== true) return <button onClick={()=>setUserOpen(true)} className="self-start p-3 text-sm text-zinc-300 underline">Open project</button>;
   const entry = Object.keys(source ?? {}).find(p=>/(^|\/)index\.html$/i.test(p));
   return <aside ref={panel} aria-label="Project workspace" className="fixed inset-0 z-30 flex flex-col gap-3 border-l border-zinc-700 bg-zinc-950 p-3 text-sm text-zinc-100 md:static md:z-auto md:w-[45%] md:min-w-72 md:max-w-[75%] md:resize-x md:overflow-auto">
     <header className="flex items-center justify-between"><strong>Project workspace</strong>
-      <button onClick={()=>hide(true)}>Collapse</button></header>
+      <button onClick={()=>{closedFor.current = delivery?.currentPreview ?? null; setUserOpen(false);}}>Collapse</button></header>
     <div className="flex flex-wrap items-center gap-3">
       {(["Preview","Code"] as const).map(t=><button key={t} aria-pressed={tab===t} className={tab===t?"text-white underline":"text-zinc-400"} onClick={()=>setTab(t)}>{t}</button>)}
       <select aria-label="Preview viewport" value={width} onChange={e=>setWidth(e.target.value)}>
