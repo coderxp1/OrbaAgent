@@ -746,6 +746,27 @@ This is an executable project task. Treat the latest reply as part of the projec
           currentMessages.push({role:"tool", name:call.name, toolCallId:call.id, content:gate});
           continue;
         }
+        if (call.name.startsWith("project_") && this.scopedToolNames.length > 0 &&
+            !this.scopedToolNames.includes(call.name)) {
+          // Advertised-but-unregistered tools were a recurring defect
+          // class (project_generate_image and project_patch_file were
+          // directed by the workflow while unregistered in project
+          // runs, surfacing as a bare registry rejection). Any future
+          // registration gap now answers with the actual available
+          // surface instead, so the model can route around it.
+          const available = this.scopedToolNames.filter((name) => name.startsWith("project_"));
+          const note = `Tool '${call.name}' is not available in this workspace, so nothing was run. Available project tools: ${available.join(", ")}. Use one of those instead.`;
+          console.info(`[Workflow] unavailable ${call.name} in run ${trace.traceId}`);
+          const gateMeta = this.registry.getToolMetadata(call.name);
+          yield {type:"tool_call_start", traceId:trace.traceId, toolCall:{
+            ...call, activity:executionActivity(call,gateMeta,this.existingProject),
+          }};
+          yield {type:"tool_call_result", traceId:trace.traceId, toolResult:{
+            toolCallId:call.id, name:call.name, success:false, output:"", error:note,
+          }};
+          currentMessages.push({role:"tool", name:call.name, toolCallId:call.id, content:note});
+          continue;
+        }
         const toolMeta = this.registry.getToolMetadata(call.name);
         yield {type:"tool_call_start", traceId:trace.traceId, toolCall:{
           ...call, activity:executionActivity(call,toolMeta,this.existingProject),
