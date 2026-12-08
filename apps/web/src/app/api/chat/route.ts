@@ -338,6 +338,12 @@ export async function POST(request: Request) {
         .catch(() => undefined);
     }
     const orchestrator = new AgentOrchestrator({ registry, readOnly, projectTask, existingProject, installedSkills,
+      // The intelligence profile's step budget IS the run's iteration
+      // budget (Light 12, Pro 40, Max 120). Until 2026-12-07 the route
+      // never passed it, so every run silently inherited the
+      // orchestrator's default of 12 and multi-step engineering runs
+      // died mid-task with no message once the model spent its turns.
+      maxIterations: resolveIntelligenceRoute(body.intelligence).budgets.maxSteps,
       signal: runAbort.signal,
       planStore,
       workerCapabilitySummary,

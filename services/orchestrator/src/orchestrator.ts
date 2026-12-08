@@ -1060,6 +1060,20 @@ This is an executable project task. Treat the latest reply as part of the projec
       return;
     }
 
+    if (!runCancelled && !stoppedAfterFailedWrite && !isExplicitlyCompleted && !projectWorkflow?.complete && iteration >= this.maxIterations && hasExecutedAnyTools) {
+      // The loop ended on the step budget, not on completion. Until
+      // 2026-12-07 this exit was silent for non-project runs: the user
+      // watched the activity panel freeze mid-task. Always close with
+      // what was actually recorded and how to continue.
+      const records = [...evidence.values()];
+      yield {type:"text_delta",traceId:trace.traceId,textDelta:
+        "I reached this run's step budget (" + this.maxIterations + " steps) before the task was complete, so I stopped rather than continue silently.\n" +
+        (records.length
+          ? "Recorded tool results:\n" + records.map(({name,success}) => "- " + name + ": " + (success ? "succeeded" : "failed")).join("\n")
+          : "No tool execution was recorded.") +
+        "\nSend a follow-up message and I will continue from the recorded results."};
+    }
+
     if (managedProject && !isExplicitlyCompleted && !projectWorkflow?.complete && !stoppedAfterFailedWrite) {
       yield {type:"text_delta",traceId:trace.traceId,textDelta:projectWorkflow?.hasDelivered?"Visual review is incomplete. The latest validated preview and download remain available.":"I could not verify this build. Any previously published version remains available."};
     }
