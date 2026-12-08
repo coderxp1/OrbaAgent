@@ -76,7 +76,18 @@ export async function fetchWorkerCapabilities(
   return parseWorkerCapabilities(text, requestId);
 }
 
-const cache = new Map<string, Promise<WorkerCapabilities>>();
+const cache = new Map<string, { pending: Promise<WorkerCapabilities>; fetchedAt: number }>();
+
+/**
+ * The inventory describes the worker's live filesystem, which changes
+ * when the worker environment is provisioned (executables installed,
+ * runtimes added). A process-lifetime cache made such a change
+ * invisible until the web container restarted — observed live on
+ * staging 2026-12-07, where a worker-side install stayed rejected
+ * for hours. Entries therefore expire after a short TTL and are
+ * re-measured; in-flight requests still share one fetch.
+ */
+const CAPABILITIES_TTL_MS = 60_000;
 
 function cacheKey(env: Readonly<Record<string, string | undefined>>) {
   return JSON.stringify([
@@ -96,15 +107,16 @@ export function getWorkerCapabilities(
   signal: AbortSignal,
 ): Promise<WorkerCapabilities> {
   const key = cacheKey(env);
-  let pending = cache.get(key);
-  if (!pending) {
-    pending = fetchWorkerCapabilities(env, tenantId, signal);
-    cache.set(key, pending);
-    pending.catch(() => {
-      if (cache.get(key) === pending) cache.delete(key);
-    });
+  const existing = cache.get(key);
+  if (existing && Date.now() - existing.fetchedAt < CAPABILITIES_TTL_MS) {
+    return existing.pending;
   }
-  return pending;
+  const entry = { pending: fetchWorkerCapabilities(env, tenantId, signal), fetchedAt: Date.now() };
+  cache.set(key, entry);
+  entry.pending.catch(() => {
+    if (cache.get(key) === entry) cache.delete(key);
+  });
+  return entry.pending;
 }
 
 export function clearWorkerCapabilitiesCache() {
