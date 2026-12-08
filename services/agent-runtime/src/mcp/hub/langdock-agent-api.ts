@@ -54,6 +54,24 @@ export interface LangdockAgentTextResult {
   text: string;
   inputTokens?: number;
   outputTokens?: number;
+  /** Top-level keys of the stream's finish chunk, for diagnostics
+   *  when the provider's usage fields move again. */
+  usageChunkKeys?: string[];
+}
+
+const USAGE_INPUT_KEYS = ["inputTokens", "promptTokens", "input_tokens", "prompt_tokens"];
+const USAGE_OUTPUT_KEYS = ["outputTokens", "completionTokens", "output_tokens", "completion_tokens"];
+
+/** Find token counts wherever the provider nests them (usage,
+ *  totalUsage, messageMetadata, finish payloads, snake_case). */
+function scanUsage(value: unknown, depth: number, acc: { input?: number; output?: number }): void {
+  if (depth < 0 || typeof value !== "object" || value === null) return;
+  const record = value as Record<string, unknown>;
+  for (const key of USAGE_INPUT_KEYS)
+    if (typeof record[key] === "number") acc.input = record[key] as number;
+  for (const key of USAGE_OUTPUT_KEYS)
+    if (typeof record[key] === "number") acc.output = record[key] as number;
+  for (const nested of Object.values(record)) scanUsage(nested, depth - 1, acc);
 }
 
 export interface LangdockAgentApiClient {
@@ -185,6 +203,7 @@ export function createLangdockAgentApiClient(deps: {
         let text = "";
         let inputTokens: number | undefined;
         let outputTokens: number | undefined;
+        let usageChunkKeys: string[] | undefined;
         let sawChunk = false;
         await streamPost(
           LANGDOCK_AGENT_API_ENDPOINT,
@@ -198,14 +217,17 @@ export function createLangdockAgentApiClient(deps: {
                 : typeof chunk.textDelta === "string" ? chunk.textDelta : "";
               if (delta) { text += delta; call.onText?.(delta); }
             }
-            const usage = isRecord(chunk.usage) ? chunk.usage : chunk;
-            if (typeof usage.inputTokens === "number") inputTokens = usage.inputTokens;
-            if (typeof usage.outputTokens === "number") outputTokens = usage.outputTokens;
+            const acc: { input?: number; output?: number } = {};
+            scanUsage(chunk, 3, acc);
+            if (acc.input !== undefined) inputTokens = acc.input;
+            if (acc.output !== undefined) outputTokens = acc.output;
+            if (chunk.type === "finish" || chunk.type === "usage")
+              usageChunkKeys = Object.keys(chunk).sort().slice(0, 40);
           },
           call.signal,
         );
         if (!sawChunk || !text.trim()) throw new HubError("LANGDOCK_AGENT_EMPTY_RESULT");
-        return { text, inputTokens, outputTokens };
+        return { text, inputTokens, outputTokens, usageChunkKeys };
       } catch (error) {
         if (error instanceof HubError) {
           if (error.code === "AUTH_REQUIRED" || error.code === "HTTP_401" || error.code === "HTTP_403")
