@@ -32,6 +32,13 @@ export class ProjectSkillWorkflow {
   }
 
   allows(name: string) {
+    // Chat media generation produces artifacts addressed by absolute
+    // /api/artifacts URLs, which the published preview cannot resolve;
+    // a model that used it for a hero image produced a page whose
+    // validation then failed on the root-absolute reference (staging,
+    // 2026-12-08). Project imagery must come from
+    // project_generate_image, which creates project-relative assets.
+    if (name === "media_image_generate") return false;
     if (name === "project_specialist_proposal") return !this.specialistAttempted && !this.wroteSource && !this.validated;
     if (name === "project_publish") return this.validated && !this.currentPublished;
     if (name === "project_visual_review") return this.nextEvidenceTool === name;
@@ -58,6 +65,8 @@ export class ProjectSkillWorkflow {
    * Leaf runs executed zero operations this way).
    */
   gateMessage(name: string): string {
+    if (name === "media_image_generate")
+      return "Workflow gate: media_image_generate was not run because chat media artifacts use absolute URLs that a published project cannot reference. Use project_generate_image instead: it creates the image as a project asset with a relative path the page can reference (for example assets/hero.png).";
     const reason = !this.wroteSource
       ? "no project file has been written yet — this workflow writes the page source first, then generates or imports assets, then validates and publishes"
       : this.nextEvidenceTool

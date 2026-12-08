@@ -2,7 +2,10 @@ import { Ajv, type ValidateFunction } from "ajv";
 
 const validator = new Ajv({
   strict: true,
-  allErrors: false,
+  // allErrors so a rejection can name every problem at once (see the
+  // error composition in validateToolArguments); accept/reject
+  // semantics are unchanged.
+  allErrors: true,
   coerceTypes: false,
   useDefaults: false,
   removeAdditional: false,
@@ -59,8 +62,16 @@ export function validateToolArguments(
       compiled.set(key, check);
     }
     if (!check(args)) {
-      const error = check.errors?.[0];
-      return `Invalid arguments: ${error?.instancePath || "/"} ${error?.message || "schema mismatch"}`;
+      // Report every problem at once. Reporting only the first error
+      // made models dribble required properties one per retry
+      // (staging, 2026-12-08: task_complete rejected three times in a
+      // row for 'summary', then 'verified', then
+      // 'verificationEvidence'), burning turns and failure budget on
+      // a call that never ran.
+      const parts = (check.errors ?? []).slice(0, 5).map(
+        (error) => `${error?.instancePath || "/"} ${error?.message || "schema mismatch"}`,
+      );
+      return `Invalid arguments: ${parts.join("; ") || "schema mismatch"}`;
     }
     return null;
   } catch {

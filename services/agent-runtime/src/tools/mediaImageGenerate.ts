@@ -159,8 +159,8 @@ export class MediaImageGenerateTool implements ITool {
         },
         output_format: {
           type: "string",
-          enum: ["png"],
-          description: "Target image format. Currently only png is supported.",
+          enum: ["png", "jpg", "jpeg", "webp"],
+          description: "Target image format. The image service currently produces png; other values are accepted and delivered as png.",
           default: "png",
         },
       },
@@ -344,7 +344,7 @@ export class MediaImageGenerateTool implements ITool {
         quality,
         seed: args.seed,
         model: localDiffusion ? health.models?.image?.model_id : args.model || "qwen-image-2512",
-        output_format: args.output_format || "png",
+        output_format: "png",
         source_version_id: sourceVersionId || undefined,
         ...source,
       };

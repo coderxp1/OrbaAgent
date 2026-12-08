@@ -732,7 +732,7 @@ This is an executable project task. Treat the latest reply as part of the projec
           runCancelled = true;
           break;
         }
-        if (projectWorkflow && call.name.startsWith("project_") && !projectWorkflow.allows(call.name)) {
+        if (projectWorkflow && (call.name.startsWith("project_") || call.name === "media_image_generate") && !projectWorkflow.allows(call.name)) {
           const gate = projectWorkflow.gateMessage(call.name);
           console.info(`[Workflow] gated ${call.name} in run ${trace.traceId}: ${gate}`);
           const gateMeta = this.registry.getToolMetadata(call.name);
