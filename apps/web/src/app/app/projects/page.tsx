@@ -1,4 +1,5 @@
 "use client";
+import { WebsiteProjects } from "@/components/WebsiteProjects";
 import { useCallback, useEffect, useState } from "react";
 interface Project {
   id: string;
@@ -659,6 +660,7 @@ export default function ProjectsPage() {
           {loading ? "Loading…" : "Refresh"}
         </button>
       </header>
+      <WebsiteProjects />
       <div className="mx-auto max-w-6xl mt-6">
         {error && (
           <p

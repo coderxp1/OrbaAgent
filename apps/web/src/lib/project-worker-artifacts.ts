@@ -146,6 +146,31 @@ export function projectDelivery(path: string, tenant: string, owner: string, con
   } finally { db.close(); }
 }
 
+/** Every published website project owned by this tenant/user, newest
+ * activity first. The Projects page lists these so a published site
+ * stays reachable from the owner's account — until 2026-12-08 the
+ * only path to a worker project's preview was the originating
+ * conversation, which lives in one browser's local history, so the
+ * owner could not open their own published website from another
+ * browser (verified live with the Bean & Leaf project). */
+export function listProjectDeliveries(path: string, tenant: string, owner: string) {
+  const db = artifactDatabase(path);
+  try {
+    const rows = db.prepare(`
+      SELECT p.id AS project, p.conversation AS conversation, p.created AS created, p.updated AS updated,
+        (SELECT COUNT(*) FROM worker_artifacts a WHERE a.project = p.id) AS versions,
+        (SELECT a.id FROM worker_artifacts a WHERE a.project = p.id ORDER BY a.created DESC, a.rowid DESC LIMIT 1) AS latestArtifact,
+        (SELECT a.sha256 FROM worker_artifacts a WHERE a.project = p.id ORDER BY a.created DESC, a.rowid DESC LIMIT 1) AS latestSha256,
+        (SELECT a.created FROM worker_artifacts a WHERE a.project = p.id ORDER BY a.created DESC, a.rowid DESC LIMIT 1) AS latestCreated
+      FROM worker_projects p
+      WHERE p.tenant = ? AND p.owner = ?
+      ORDER BY p.updated DESC LIMIT 50
+    `).all(tenant, owner) as Array<{project: string; conversation: string; created: number; updated: number;
+      versions: number; latestArtifact: string | null; latestSha256: string | null; latestCreated: number | null}>;
+    return rows.filter(r => r.versions > 0);
+  } finally { db.close(); }
+}
+
 export function recordArtifactReview(databasePath:string, scope:ProjectOwner, dispatch:string,
   status:"incomplete"|"reviewed", evidence?:{snapshot:string;reviewId:string}) {
   if (status==="reviewed" && !evidence) return false;
