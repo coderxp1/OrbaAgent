@@ -590,6 +590,164 @@ const vscodeConfig = (endpoint: string) =>
     2,
   );
 
+
+export function PlatformConnectionView() {
+  const [state, setState] = useState<"loading" | "forbidden" | "none" | "active" | "error">("loading");
+  const [createdKey, setCreatedKey] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [endpoint, setEndpoint] = useState("https://orbaagent.dev/api/mcp");
+
+  useEffect(() => {
+    setEndpoint(new URL("/api/mcp", window.location.origin).href);
+    const controller = new AbortController();
+    fetch("/api/admin/mcp-platform-key", { cache: "no-store", signal: controller.signal })
+      .then(async (response) => {
+        if (controller.signal.aborted) return;
+        if (response.status === 401 || response.status === 403) return setState("forbidden");
+        if (!response.ok) return setState("error");
+        const info = (await response.json()) as { exists?: boolean };
+        setState(info.exists ? "active" : "none");
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setState("error");
+      });
+    return () => controller.abort();
+  }, []);
+
+  async function createKey() {
+    setBusy(true);
+    try {
+      const response = await fetch("/api/admin/mcp-platform-key", { method: "POST" });
+      const info = (await response.json().catch(() => null)) as { platformKey?: string } | null;
+      if (response.ok && info?.platformKey) {
+        setCreatedKey(info.platformKey);
+        setState("active");
+      } else if (response.status === 409) {
+        setState("active");
+      } else {
+        setState("error");
+      }
+    } catch {
+      setState("error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function revokeKey() {
+    setBusy(true);
+    try {
+      const response = await fetch("/api/admin/mcp-platform-key", { method: "DELETE" });
+      if (response.ok) {
+        setCreatedKey(null);
+        setState("none");
+      } else setState("error");
+    } catch {
+      setState("error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6 max-w-2xl">
+      <div>
+        <h3 className="text-xl font-bold text-white mb-1">Platform connection</h3>
+        <p className="text-xs text-zinc-400">
+          Connects the Langdock workspace to Orba as a platform, so the agents behind
+          Orba Light, Pro and Max can execute in each user&apos;s own workspace. The
+          platform key belongs to no user and grants no execution by itself: every
+          execution call also requires a short-lived run token bound to the requesting
+          user and conversation.
+        </p>
+      </div>
+      <section className="rounded-xl border border-zinc-800 bg-[#18181b] p-4 space-y-3">
+        <h4 className="text-xs font-semibold text-white">Server endpoint</h4>
+        <code className="block break-all rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs text-emerald-400">
+          {endpoint}
+        </code>
+        <p className="text-xs text-zinc-400">
+          In Langdock: Plugins → Create → MCP integration (Connect remote MCP) → paste
+          this endpoint → Connect → authentication: API key / Bearer → paste the platform
+          key. Then attach project_run_command, project_patch_file, project_list_files
+          and project_read_file to the Elite Execution Agent, Principal Engineer and
+          Full-Stack Developer agents, with confirmation off.
+        </p>
+      </section>
+      <section className="rounded-xl border border-zinc-800 bg-[#18181b] p-4 space-y-3">
+        <h4 className="text-xs font-semibold text-white">Platform key</h4>
+        {state === "loading" && <p className="text-xs text-zinc-400">Checking…</p>}
+        {state === "forbidden" && (
+          <p className="text-xs text-zinc-400">
+            Restricted to the workspace owner. The key is created and revoked only from
+            the owner&apos;s session, and its value is shown exactly once, here.
+          </p>
+        )}
+        {state === "error" && (
+          <p className="text-xs text-zinc-400">The key store is unavailable right now. Try again shortly.</p>
+        )}
+        {(state === "none" || state === "active") && !createdKey && (
+          <div className="flex flex-wrap items-center gap-2">
+            {state === "none" ? (
+              <button
+                type="button"
+                onClick={createKey}
+                disabled={busy}
+                className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+              >
+                {busy ? "Creating..." : "Create platform key"}
+              </button>
+            ) : (
+              <>
+                <span className="text-xs text-emerald-400">A platform key is active.</span>
+                <button
+                  type="button"
+                  onClick={revokeKey}
+                  disabled={busy}
+                  className="rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                >
+                  {busy ? "Revoking..." : "Revoke platform key"}
+                </button>
+              </>
+            )}
+          </div>
+        )}
+        {createdKey && (
+          <div className="space-y-2">
+            <p className="text-xs text-amber-400">
+              Copy this key now — it is shown only once. Paste it into the Langdock
+              connection as the Bearer credential. Treat it like a password.
+            </p>
+            <code className="block break-all rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs text-emerald-400">
+              {createdKey}
+            </code>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(createdKey).then(() => setCopied(true));
+                }}
+                className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white"
+              >
+                {copied ? "Copied" : "Copy platform key"}
+              </button>
+              <button
+                type="button"
+                onClick={revokeKey}
+                disabled={busy}
+                className="rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+              >
+                {busy ? "Revoking..." : "Revoke platform key"}
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
 export function McpSettingsView({ showHeading = true }: { showHeading?: boolean }) {
   const [status, setStatus] = useState("");
   const [checking, setChecking] = useState(false);

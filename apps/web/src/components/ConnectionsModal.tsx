@@ -50,6 +50,7 @@ import {
   ImportView,
   MailCalendarView,
   McpSettingsView,
+  PlatformConnectionView,
   MeetingNotesView,
   NotificationsView,
   PeopleView,
@@ -81,7 +82,8 @@ type SettingsNavId =
   | "import"
   | "ai_settings"
   | "meeting_notes"
-  | "mcp";
+  | "mcp"
+  | "platform_connection";
 
 const appReads: Partial<Record<IntegrationName, string>> = {
   github: "List your repositories",
@@ -548,6 +550,22 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
                 <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
                 <span>Orba MCP</span>
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveNav("platform_connection");
+                  setSelectedApp(null);
+                  setVerifyResult(null);
+                }}
+                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors text-left ${
+                  activeNav === "platform_connection"
+                    ? "bg-zinc-800/90 text-white font-semibold"
+                    : "text-zinc-400 hover:bg-zinc-800/50 hover:text-zinc-200"
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                <span>Platform connection</span>
+              </button>
             </div>
           </div>
 
@@ -840,6 +858,7 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
               {activeNav === "ai_settings" && <AiSettingsView />}
               {activeNav === "meeting_notes" && <MeetingNotesView />}
               {activeNav === "mcp" && <McpSettingsView />}
+              {activeNav === "platform_connection" && <PlatformConnectionView />}
             </div>
           )}
         </div>
