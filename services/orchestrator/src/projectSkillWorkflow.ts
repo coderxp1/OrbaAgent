@@ -44,6 +44,33 @@ export class ProjectSkillWorkflow {
     return !this.validated;
   }
 
+  /** Project tools that may run in the current workflow state. */
+  allowedNow(): string[] {
+    const candidates = ["project_write_file", "project_read_file", "project_generate_image", "project_import_font", "project_validate", "project_publish", "project_visual_review", "project_specialist_proposal"];
+    return candidates.filter((name) => this.allows(name));
+  }
+
+  /**
+   * Why a call is gated and what to do instead. The previous feedback
+   * ("Workflow prerequisites are incomplete") named neither the missing
+   * prerequisite nor the allowed operations, so models retried the same
+   * gated call until the run gave up (staging, 2026-12-08: three Bean &
+   * Leaf runs executed zero operations this way).
+   */
+  gateMessage(name: string): string {
+    const reason = !this.wroteSource
+      ? "no project file has been written yet — this workflow writes the page source first, then generates or imports assets, then validates and publishes"
+      : this.nextEvidenceTool
+        ? `the build is validated and the required next step is ${this.nextEvidenceTool}`
+        : this.needsCorrection
+          ? "the visual review requires corrections before anything else can proceed"
+          : this.validated
+            ? "the build is already validated"
+            : "the current workflow stage does not include it";
+    const allowed = this.allowedNow();
+    return `Workflow gate: ${name} was not run because ${reason}. Currently allowed: ${allowed.length ? allowed.join(", ") : "(no project operation — the build is complete)"}. Continue with an allowed operation; do not repeat ${name} until its prerequisite is met.`;
+  }
+
   observe(name: string, result: ToolExecutionResult) {
     if (name === "project_specialist_proposal") this.specialistAttempted = true;
     if (name === "project_generate_image" && !result.success) this.imageFailures++;

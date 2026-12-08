@@ -510,7 +510,14 @@ This is an executable project task. Treat the latest reply as part of the projec
       } else for await (const event of this.gateway.streamChat(stepRequest)) {
         if (aborted()) break;
         if (event.type === "tool_call_start" && event.toolCall) {
-          if (managedProject && !currentTools.some(tool => tool.name === event.toolCall?.name)) continue;
+          // Never drop a call silently. Calls outside the currently
+          // offered set (in a managed project: tools the workflow has
+          // not unlocked yet, which the brief and skill instructions
+          // still tell the model to use) used to vanish here, so the
+          // turn looked empty, the model got no feedback, and the run
+          // died after three "empty" turns having executed nothing
+          // (staging, 2026-12-08). They now flow into the execution
+          // loop, whose workflow gate answers them visibly.
           pendingToolCalls.push(event.toolCall);
         } else if (event.type === "text_delta" && event.textDelta) {
           stepText += event.textDelta;
@@ -718,9 +725,17 @@ This is an executable project task. Treat the latest reply as part of the projec
           runCancelled = true;
           break;
         }
-        if (projectWorkflow && !projectWorkflow.allows(call.name)) {
-          currentMessages.push({role:"tool", name:call.name, toolCallId:call.id,
-            content:"Workflow prerequisites are incomplete. This operation was not dispatched."});
+        if (projectWorkflow && call.name.startsWith("project_") && !projectWorkflow.allows(call.name)) {
+          const gate = projectWorkflow.gateMessage(call.name);
+          console.info(`[Workflow] gated ${call.name} in run ${trace.traceId}: ${gate}`);
+          const gateMeta = this.registry.getToolMetadata(call.name);
+          yield {type:"tool_call_start", traceId:trace.traceId, toolCall:{
+            ...call, activity:executionActivity(call,gateMeta,this.existingProject),
+          }};
+          yield {type:"tool_call_result", traceId:trace.traceId, toolResult:{
+            toolCallId:call.id, name:call.name, success:false, output:"", error:gate,
+          }};
+          currentMessages.push({role:"tool", name:call.name, toolCallId:call.id, content:gate});
           continue;
         }
         const toolMeta = this.registry.getToolMetadata(call.name);
