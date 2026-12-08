@@ -951,9 +951,17 @@ This is an executable project task. Treat the latest reply as part of the projec
             : "Visual review is incomplete. The validated preview and download remain available."};
           break;
         }
-        if (managedProject && !result.success && auditEvent?.approved === false &&
+        if (!result.success && auditEvent?.approved === false &&
             result.error?.includes("Invalid arguments:")) {
-          currentMessages.push({role:"user",content:"The tool call arguments were incomplete and nothing ran. Retry the current operation with its required fields. Write a shorter file and split styles or scripts into separate calls."});
+          // A schema rejection means the call was refused before anything
+          // ran, so retrying with corrected arguments cannot double-apply
+          // a change. This recovery used to be limited to managed website
+          // projects; a general engineering run (staging, 2026-12-07: a
+          // repository test command rejected for an extra argument
+          // property) hit the same class of failure and stopped dead.
+          // It now applies to every run, with the validator's own
+          // complaint quoted so the model can fix the exact problem.
+          currentMessages.push({role:"user",content:`The tool call was rejected before anything ran: ${result.error} Retry the current operation using exactly the tool's declared arguments — no additional properties. If you were writing a long file, write it shorter and split styles or scripts into separate calls.`});
           continue;
         }
         // Recovery rule (reconciles 1faca49 with the repair loop): a failed
