@@ -91,6 +91,25 @@ export function markManagedProjectRun(path: string, run: string) {
   } finally { db.close(); }
 }
 
+/**
+ * After a successful asset install the worker rotates its validation
+ * checkpoint to the install's transfer id (the install becomes the
+ * latest verified workspace state). Record that token as a completed
+ * dispatch so artifactsForRun returns it as the current dispatch and
+ * the next asset install in the run chains from it instead of
+ * failing against a deleted checkpoint.
+ */
+export function recordAssetCheckpoint(path: string, scope: {
+  tenant: string; owner: string; conversation: string; run: string;
+}, project: string, checkpointId: string) {
+  const db = openProjectWorkerDatabase(path);
+  try {
+    const now = Date.now();
+    db.prepare("INSERT INTO worker_dispatches VALUES (?, ?, ?, 'completed', ?, ?, 0)")
+      .run(checkpointId, project, scope.run, now, now);
+  } finally { db.close(); }
+}
+
 export function artifactsForRun(path: string, scope: {tenant:string;owner:string;conversation:string;run:string}) {
   const db = openProjectWorkerDatabase(path);
   try {

@@ -5,7 +5,7 @@ import { generateProjectImage, projectImageEnabled } from "./project-image";
 import { generateProjectVideo, projectVideoEnabled } from "./project-video";
 import type {CallerIdentity} from "@orbaagent/shared";
 import type {ITool} from "@orbaagent/agent-runtime";
-import {artifactsForRun,openProjectWorkerDatabase,markManagedProjectRun} from "./project-worker-state";
+import {artifactsForRun,openProjectWorkerDatabase,markManagedProjectRun,recordAssetCheckpoint} from "./project-worker-state";
 import {fetchProjectSnapshot,snapshotDigest} from "./project-worker-snapshot";
 import {formatProjectProblems,validateProjectHtml,validateProjectReferences} from "./project-reference-validation";
 
@@ -101,7 +101,8 @@ export function managedProjectTools(command:ITool, identity:CallerIdentity, conv
         validatedSnapshotDigest=undefined;
         try {
           const image=await generateProjectImage(args.prompt,context,scope,dispatch,signal,reviewPolicy.sshConfig);
-          return {...output,success:true,output:JSON.stringify(image)};
+          recordAssetCheckpoint(dbPath,scope,dispatch.project,image.checkpoint);
+          return {...output,success:true,output:JSON.stringify({path:image.path,sha256:image.sha256,width:image.width,height:image.height,model:image.model})};
         }catch(error){console.error("[ProjectImage] generation/verification failed:",error instanceof Error?error.message:String(error));return {...output,success:false,error:"The generated image could not be verified and saved to the project."};}
       })] : []),
     ...(projectVideoEnabled(identity) ? [tool("project_generate_video",
@@ -118,9 +119,11 @@ export function managedProjectTools(command:ITool, identity:CallerIdentity, conv
         validatedSnapshotDigest=undefined;
         try {
           const outcome=await generateProjectVideo(args.prompt,context,scope,dispatch,signal,reviewPolicy.sshConfig);
-          if(outcome.kind==="installed")
+          if(outcome.kind==="installed") {
+            recordAssetCheckpoint(dbPath,scope,dispatch.project,outcome.checkpoint);
             return {...output,success:true,output:JSON.stringify({path:outcome.path,sha256:outcome.sha256,size:outcome.size,provider:"heygen-langdock"}),
               metadata:{verification:{verified:true},path:outcome.path}};
+          }
           if(outcome.kind==="submitted")
             return {...output,success:true,output:JSON.stringify({submitted:true,note:outcome.message}),
               metadata:{submitted:true}};

@@ -1,5 +1,5 @@
 import {createHash} from "node:crypto";
-import {lstat, mkdir, open, readFile, realpath, rename, rm} from "node:fs/promises";
+import {lstat, mkdir, open, readFile, realpath, rename, rm, writeFile} from "node:fs/promises";
 import {join, dirname} from "node:path";
 
 async function syncDirectory(path: string) {
@@ -32,12 +32,21 @@ export async function receiveProjectAsset(workspace: string, checkpoint: string,
   try {
     try { await file.writeFile(bytes); await file.sync(); } finally { await file.close(); }
     signal.throwIfAborted();
-    // Invalidate the previous validation before installing the new asset.
+    // Invalidate the previous validation before installing the new asset,
+    // then rotate the checkpoint to this transfer: the install becomes
+    // the latest verified workspace state, so the NEXT asset install in
+    // the same run chains from it (the web side learns the token from
+    // its own transfer id). Before this rotation, the deleted
+    // checkpoint made every second image install in a run fail with a
+    // scope error the web side reported as a transfer failure
+    // (staging, 2026-12-08: exactly one image installed per run).
     await rm(checkpoint);
     await syncDirectory(dirname(checkpoint));
     await rename(temp,join(workspace,filename));
     await syncDirectory(directory);
     await syncDirectory(workspace);
+    await writeFile(checkpoint, transfer as string, {mode: 0o600, flush: true});
+    await syncDirectory(dirname(checkpoint));
     return {offset:bytes.length,complete:true,path:filename,sha256:digest};
   } finally { await rm(temp,{force:true}); }
 }
@@ -98,6 +107,10 @@ export async function receiveProjectVideoAsset(workspace: string, checkpoint: st
     await rename(temp,join(workspace,filename));
     await syncDirectory(directory);
     await syncDirectory(workspace);
+    // Same checkpoint rotation as the image path: the finished install
+    // is the latest verified state the next asset install chains from.
+    await writeFile(checkpoint, transfer as string, {mode: 0o600, flush: true});
+    await syncDirectory(dirname(checkpoint));
     return {offset:bytes.length,complete:true,path:filename,sha256:digest};
   }
   throw new Error("Invalid project video phase");

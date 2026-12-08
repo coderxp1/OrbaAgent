@@ -1,6 +1,6 @@
 import type { ITool } from "@orbaagent/agent-runtime";
 import type { CallerIdentity, ToolDefinition } from "@orbaagent/shared";
-import { artifactsForRun } from "../project-worker-state";
+import { artifactsForRun, recordAssetCheckpoint } from "../project-worker-state";
 import { getWebHubRuntime } from "./runtime";
 import { langdockSpecialistAgents, specialistExecutionEnabled } from "./specialist-config";
 import { installSpecialistAsset } from "./specialist-assets";
@@ -105,7 +105,7 @@ export function specialistExecutionTools(input: {
   ): Promise<{ installed: Map<string, string>; results: Array<Record<string, unknown>> }> {
     const installed = new Map<string, string>();
     const results: Array<Record<string, unknown>> = [];
-    const dispatch = artifactsForRun(input.dbPath, scope);
+    let dispatch = artifactsForRun(input.dbPath, scope);
     for (const asset of assets) {
       if (!dispatch) {
         results.push({ name: asset.name, status: "undelivered", reason: "No project workspace exists yet; create a project file before requesting specialist assets." });
@@ -114,6 +114,11 @@ export function specialistExecutionTools(input: {
       try {
         const result = await installSpecialistAsset(
           asset.sourceUrl, importScope, dispatch, input.signal, input.sshConfig);
+        // Each install rotates the worker checkpoint to its transfer
+        // id; record and chain it so the next asset installs against
+        // the fresh state instead of failing on a deleted checkpoint.
+        recordAssetCheckpoint(input.dbPath, scope, dispatch.project, result.checkpoint);
+        dispatch = { project: dispatch.project, id: result.checkpoint };
         installed.set(asset.name, result.path);
         results.push({ name: asset.name, status: "installed", path: result.path, sha256: result.sha256 });
       } catch (error) {

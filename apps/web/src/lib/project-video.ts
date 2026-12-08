@@ -39,7 +39,7 @@ async function resolveArtifactBytes(artifact: string, tenant: string): Promise<B
 }
 
 export type ProjectVideoOutcome =
-  | {kind: "installed"; path: string; sha256: string; size: number}
+  | {kind: "installed"; path: string; sha256: string; size: number; checkpoint: string}
   | {kind: "submitted"; message: string}
   | {kind: "refused"; message: string};
 
@@ -135,5 +135,5 @@ export async function installProjectVideoBytes(
     {kind: "video", phase: "finish"});
   if (!receipt.complete || receipt.offset !== bytes.length || receipt.sha256 !== digest ||
       receipt.path !== "assets/orba-video-" + digest + ".mp4") throw new Error("Project video receipt mismatch");
-  return {path: receipt.path, sha256: digest, size: bytes.length};
+  return {path: receipt.path, sha256: digest, size: bytes.length, checkpoint: transfer.id};
 }

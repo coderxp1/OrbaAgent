@@ -48,9 +48,12 @@ export async function installProjectImageBytes(
   if (encoded.info.format!=="webp") throw new Error("Image provenance unavailable");
   if (encoded.data.length>1024*1024) throw new Error("Optimized project image exceeds its transfer limit");
   const digest = createHash("sha256").update(encoded.data).digest("hex");
-  const receipt = await forwardImport(scope,{id:randomUUID(),project:current.project,total:encoded.data.length,digest},
+  const transferId = randomUUID();
+  const receipt = await forwardImport(scope,{id:transferId,project:current.project,total:encoded.data.length,digest},
     "asset",0,encoded.data,signal,current.id,sshConfig);
   if (!receipt.complete || receipt.offset !== encoded.data.length || receipt.sha256 !== digest ||
       receipt.path !== "assets/orba-image-" + digest + ".webp") throw new Error("Project image receipt mismatch");
-  return {path:receipt.path,sha256:digest,width:encoded.info.width,height:encoded.info.height};
+  // The worker rotated its checkpoint to this transfer id; callers
+  // record it as the current dispatch so the next install chains.
+  return {path:receipt.path,sha256:digest,width:encoded.info.width,height:encoded.info.height,checkpoint:transferId};
 }
