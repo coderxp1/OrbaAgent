@@ -95,7 +95,7 @@ export class TaskPlanTool implements ITool {
       const manager = TaskPlanManager.getInstance();
       const plan = manager.createPlan({
         goal,
-        workspaceId: context.tenantId || "default-workspace",
+        workspaceId: context.conversationId || context.tenantId || "default-workspace",
         scope: context,
         steps: rawSteps,
         verificationCriteria,

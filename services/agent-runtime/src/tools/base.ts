@@ -10,6 +10,8 @@ export interface ToolExecutionContext {
   tenantId: string;
   userId: string;
   agentRunId: string;
+  /** Conversation the run belongs to; plan/evidence ownership is scoped to it (not to the per-message run id). */
+  conversationId?: string;
   /** Server-resolved subscription entitlements of the caller (absent for credential-only callers). */
   entitlements?: Entitlements;
   githubToken?: string;

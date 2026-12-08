@@ -12,7 +12,7 @@ export interface CreatePlanParams {
   planId?: string;
   goal: string;
   workspaceId: string;
-  scope?: Pick<ToolExecutionContext, "tenantId" | "userId" | "agentRunId">;
+  scope?: Pick<ToolExecutionContext, "tenantId" | "userId" | "agentRunId" | "conversationId">;
   steps: Array<{
     id: string;
     title: string;
@@ -37,9 +37,16 @@ export class TaskPlanManager {
   private evidence = new Map<string, { success: boolean; verified: boolean; revision: number }>();
 
   private scopeKey(
-    context: Pick<ToolExecutionContext, "tenantId" | "userId" | "agentRunId">,
+    context: Pick<ToolExecutionContext, "tenantId" | "userId" | "agentRunId" | "conversationId">,
   ): string {
-    return JSON.stringify([context.tenantId, context.userId, context.agentRunId]);
+    // Ownership is scoped to the CONVERSATION, not the run: a run id
+    // changes with every message, so run-scoped plans could be seen by
+    // the orchestrator (which looks plans up by workspace) but never
+    // updated or completed by the tools in a follow-up run — restored
+    // plans were unusable ghosts that hijacked later runs (staging,
+    // 2026-12-08). The run id remains the fallback for callers that
+    // have no conversation.
+    return JSON.stringify([context.tenantId, context.userId, context.conversationId ?? context.agentRunId]);
   }
 
   // Optional durable journal. When attached, every plan mutation is written
@@ -98,7 +105,7 @@ export class TaskPlanManager {
 
   /** Scope-owned variant of restorePersistedPlan. */
   public restorePersistedScopedPlan(
-    context: Pick<ToolExecutionContext, "tenantId" | "userId" | "agentRunId">,
+    context: Pick<ToolExecutionContext, "tenantId" | "userId" | "agentRunId" | "conversationId">,
   ): TaskPlan | undefined {
     if (!this.store) return undefined;
     const existing = this.getScopedActivePlan(context);
@@ -221,13 +228,13 @@ export class TaskPlanManager {
 
   public getScopedPlan(
     planId: string,
-    context: Pick<ToolExecutionContext, "tenantId" | "userId" | "agentRunId">,
+    context: Pick<ToolExecutionContext, "tenantId" | "userId" | "agentRunId" | "conversationId">,
   ): TaskPlan | undefined {
     return this.owners.get(planId) === this.scopeKey(context) ? this.plans.get(planId) : undefined;
   }
 
   public getScopedActivePlan(
-    context: Pick<ToolExecutionContext, "tenantId" | "userId" | "agentRunId">,
+    context: Pick<ToolExecutionContext, "tenantId" | "userId" | "agentRunId" | "conversationId">,
   ): TaskPlan | undefined {
     const id = this.activePlans.get(this.scopeKey(context));
     return id ? this.getScopedPlan(id, context) : undefined;
@@ -408,6 +415,10 @@ export class TaskPlanManager {
     const activeKey = params.scope ? this.scopeKey(params.scope) : params.workspaceId;
     if (params.scope) this.owners.set(planId, activeKey);
     this.activePlans.set(activeKey, planId);
+    // Also register under the plan's workspace (the conversation), the
+    // key the orchestrator looks plans up by; without it a live plan is
+    // invisible to the loop's continuation/completion logic.
+    this.activePlans.set(params.workspaceId, planId);
     this.persist(validated);
 
     return validated;

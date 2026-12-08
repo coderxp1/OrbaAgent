@@ -147,6 +147,10 @@ export class AgentOrchestrator {
     const trace = rawRequest.trace;
     const userId = trace.userId || "default-user";
     const workspaceId = trace.tenantId || "default-workspace";
+    // Plans belong to a conversation: lookups and restores use the
+    // conversation id so a plan left open by an earlier conversation
+    // can never leak into this one.
+    const planWorkspaceId = trace.conversationId || workspaceId;
     const githubToken = trace.githubToken || process.env.GITHUB_TOKEN;
     const executionSessionId = trace.executionSessionId || `exec_${Date.now()}`;
 
@@ -282,10 +286,10 @@ export class AgentOrchestrator {
       // with unknown-outcome steps marked and never silently re-executed).
       planManager.attachStore(this.planStore);
       if (isTechnical && !managedProject) {
-        planManager.restorePersistedPlan(workspaceId);
+        planManager.restorePersistedPlan(planWorkspaceId);
       }
     }
-    const existingPlan = isTechnical && !managedProject ? planManager.getActivePlan(workspaceId) : null;
+    const existingPlan = isTechnical && !managedProject ? planManager.getActivePlan(planWorkspaceId) : null;
     let planContext = "";
     if (existingPlan && existingPlan.status !== "completed") {
       const pendingSteps = existingPlan.steps.filter(
@@ -295,7 +299,7 @@ export class AgentOrchestrator {
         .map((s) => `- ${s.id}: ${s.title} [${s.status}]`)
         .join(
           "\n",
-        )}\nResume execution from the next pending step. Do not repeat already completed steps.\n`;
+        )}\nThis plan was left open by an earlier message in this conversation. The user's CURRENT request takes precedence: work on the current request first. Resume this plan only when the current request is part of it or the user asks you to continue it; never let it replace the current request. Do not repeat already completed steps.\n`;
     }
 
     const conversationFirstBaseline = `
@@ -640,7 +644,7 @@ This is an executable project task. Treat the latest reply as part of the projec
           currentMessages.push({role:"user",content:"Your last response was empty, but the task is not finished. Continue from the recorded tool results: state the next step and execute it with your tools now. If you created a task plan, work its next incomplete step and update it with task_step, using a successful tool call ID from this run as the evidence."});
           continue;
         }
-        const activePlan = isTechnical ? planManager.getActivePlan(workspaceId) : null;
+        const activePlan = isTechnical ? planManager.getActivePlan(planWorkspaceId) : null;
         const planEval = activePlan ? planManager.evaluatePlanCompletion(activePlan.planId) : null;
 
         if (isTechnical && planEval && !planEval.canComplete && iteration < this.maxIterations) {
@@ -809,6 +813,7 @@ This is an executable project task. Treat the latest reply as part of the projec
             tenantId: trace.tenantId || "default-tenant",
             userId: trace.userId || "default-user",
             agentRunId: trace.agentRunId || "default-run",
+            conversationId: trace.conversationId || undefined,
             entitlements: trace.entitlements as Entitlements | undefined,
             githubToken,
             traceId: trace.traceId,
@@ -1084,7 +1089,7 @@ This is an executable project task. Treat the latest reply as part of the projec
       // an unrequested task it found in workspace memory, and died on
       // the step budget without ever calling task_complete).
       if (isTechnical && !isExplicitlyCompleted && !stoppedAfterFailedWrite) {
-        const activeNow = planManager.getActivePlan(workspaceId);
+        const activeNow = planManager.getActivePlan(planWorkspaceId);
         const evalNow = activeNow ? planManager.evaluatePlanCompletion(activeNow.planId) : null;
         if (activeNow && evalNow?.canComplete) {
           completionNudges += 1;
@@ -1113,7 +1118,7 @@ This is an executable project task. Treat the latest reply as part of the projec
       const planIds = new Set<string>();
       const scopedPlan = planManager.getScopedActivePlan(cancelScope);
       if (scopedPlan) planIds.add(scopedPlan.planId);
-      const workspacePlan = planManager.getActivePlan(workspaceId);
+      const workspacePlan = planManager.getActivePlan(planWorkspaceId);
       if (workspacePlan) planIds.add(workspacePlan.planId);
       for (const planId of planIds) planManager.cancelPlan(planId);
       yield {
