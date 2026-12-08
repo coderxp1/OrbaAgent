@@ -35,7 +35,24 @@ describe("M0 completion evidence", () => {
       false,
     ));
   it("rejects forged verification text", async () => {
-    prepare();
+    // A plan and a completed step exist, but NO verified execution was
+    // recorded by the runtime: confident prose is not evidence.
+    const manager = TaskPlanManager.getInstance();
+    const plan = manager.createPlan({
+      workspaceId: "a",
+      scope: context,
+      goal: "Verify fixture",
+      steps: [{ id: "step", title: "Test", acceptanceCriteria: ["Tests pass"] }],
+    });
+    manager.recordExecution(
+      context,
+      "work",
+      "project_run_command",
+      { argv: ["bash", "-lc", "echo hi"] },
+      { toolCallId: "work", name: "project_run_command", success: false, output: "", error: "boom" },
+      "TIER_2_EXEC",
+    );
+    manager.markStepCompleted(plan.planId, "step", "work");
     expect(
       (
         await new TaskCompleteTool().execute(
@@ -44,6 +61,19 @@ describe("M0 completion evidence", () => {
         )
       ).success,
     ).toBe(false);
+  });
+  it("completes on runtime-recorded verification when the citation is prose", async () => {
+    // The runtime recorded a real passing verification in this scope;
+    // the server resolves it — the model's citation is advisory.
+    prepare();
+    expect(
+      (
+        await new TaskCompleteTool().execute(
+          { ...input, verificationEvidence: "all tests passed" },
+          context,
+        )
+      ).success,
+    ).toBe(true);
   });
   it("rejects skipped required deliverables", async () => {
     const { manager, plan } = prepare();

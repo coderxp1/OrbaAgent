@@ -52,22 +52,53 @@ export class TaskCompleteTool implements ITool {
       typeof args.verificationEvidence === "string" ? args.verificationEvidence.trim() : "";
     const manager = TaskPlanManager.getInstance();
     const plan = manager.getScopedActivePlan(context);
+    // The server resolves verification evidence from its own records:
+    // models cannot reliably read protocol call IDs out of results,
+    // and twice on staging (2026-12-07) real, fully verified work
+    // could not complete because the citation was prose or stale.
+    // The cited ID is honored when it resolves; otherwise the latest
+    // verified, still-current execution in this run scope is used.
+    // Nothing here trusts the model's word: completion still requires
+    // a scoped plan, every step evidenced, and a real verified
+    // execution recorded by the runtime itself.
+    const resolvedEvidence =
+      evidenceId && plan && manager.hasCurrentVerification(context, evidenceId)
+        ? evidenceId
+        : (manager.latestVerifiedEvidence(context) ?? evidenceId);
     const verified =
       summary.length > 0 &&
       args.verified === true &&
       Boolean(plan) &&
-      manager.completeVerifiedPlan(plan!.planId, context, evidenceId);
-    if (!verified)
+      manager.completeVerifiedPlan(plan!.planId, context, resolvedEvidence);
+    if (!verified) {
+      // Name the exact blockers so a retry is surgical instead of the
+      // model guessing (and burning its step budget) — staging,
+      // 2026-12-07.
+      const blockers: string[] = [];
+      if (!summary) blockers.push("a non-empty summary is required");
+      if (args.verified !== true) blockers.push("verified must be true");
+      if (!plan) blockers.push("no active plan exists for this run");
+      else {
+        const evaluation = manager.evaluatePlanCompletion(plan.planId);
+        if (evaluation.pendingSteps.length > 0)
+          blockers.push(
+            `steps not yet marked complete: ${evaluation.pendingSteps.map((step) => step.title).join("; ")} (mark each with task_step, citing its execution — the latest successful call is accepted)`,
+          );
+        if (evaluation.failedSteps.length > 0)
+          blockers.push(`steps marked failed: ${evaluation.failedSteps.map((step) => step.title).join("; ")}`);
+        if (!manager.latestVerifiedEvidence(context))
+          blockers.push("no current verified execution exists yet: run the verification (tests/check command) so it succeeds, then complete");
+      }
       return {
         toolCallId,
         name: this.definition.name,
         success: false,
         output: "",
-        error:
-          "COMPLETION_NOT_VERIFIED: a scoped plan, all required steps with execution evidence, and a current successful verification tool call are required",
+        error: `COMPLETION_NOT_VERIFIED: ${blockers.join(" | ") || "a scoped plan, all required steps with execution evidence, and a current successful verification tool call are required"}`,
         metadata: { verified: false },
         executionTimeMs: Date.now() - startTime,
       };
+    }
     return {
       toolCallId,
       name: this.definition.name,

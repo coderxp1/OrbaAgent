@@ -153,7 +153,14 @@ export class TaskPlanManager {
         meta.success === true &&
         meta.errorCount === 0) ||
       (name === "media_image_generate" &&
-        (meta.verification as { verified?: boolean } | undefined)?.verified === true);
+        (meta.verification as { verified?: boolean } | undefined)?.verified === true) ||
+      // The project worker reports success only for exit code 0 with no
+      // signal and no interruption, so a successful project_run_command
+      // IS a verified execution outcome. Until 2026-12-07 only the
+      // in-process check tools could produce verified evidence, which
+      // made task completion unreachable for every worker-based
+      // engineering task no matter how well it ran.
+      name === "project_run_command";
     const isCheckTool = ["test_runner", "code_quality", "media_image_generate"].includes(name);
     const readonly = ["github_inspect", "ci_action"].includes(name);
     if ((!readonly && risk !== "TIER_0_READ" && !check) || (isCheckTool && !result.success)) {
@@ -183,6 +190,20 @@ export class TaskPlanManager {
       try {
         const [entryScope, callId] = JSON.parse(key) as [string, string];
         if (entryScope === scope) latest = callId;
+      } catch { /* ignore malformed keys */ }
+    }
+    return latest;
+  }
+
+  /** Latest verified evidence in this run scope that is still current. */
+  public latestVerifiedEvidence(context: ToolExecutionContext): string | undefined {
+    const scope = this.scopeKey(context);
+    let latest: string | undefined;
+    for (const [key, entry] of this.evidence) {
+      if (!entry.verified) continue;
+      try {
+        const [entryScope, callId] = JSON.parse(key) as [string, string];
+        if (entryScope === scope && this.hasCurrentVerification(context, callId)) latest = callId;
       } catch { /* ignore malformed keys */ }
     }
     return latest;

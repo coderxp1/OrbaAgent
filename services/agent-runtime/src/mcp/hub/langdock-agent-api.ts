@@ -128,7 +128,8 @@ export function createLangdockAgentApiClient(deps: {
         }
         throw error;
       }
-      if (reply.status < 200 || reply.status >= 300) throw new HubError("LANGDOCK_AGENT_API_UNAVAILABLE");
+      if (reply.status < 200 || reply.status >= 300)
+        throw new HubError(`LANGDOCK_AGENT_API_UNAVAILABLE_HTTP_${reply.status}`);
       return extractLangdockStructuredValue(reply.body);
     },
   };

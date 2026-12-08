@@ -82,7 +82,6 @@ describe("M0 dispatch safety", () => {
     {},
     { id: 42 },
     { id: "" },
-    { id: "x", extra: true },
     { id: "x", _toolCallId: "forged" },
   ])("rejects invalid arguments before execution: %j", async (args) => {
     const { tool, router } = fixture();
@@ -91,6 +90,18 @@ describe("M0 dispatch safety", () => {
     expect(tool.execute).not.toHaveBeenCalled();
     expect(res.auditEvent?.success).toBe(false);
   });
+  it("strips undeclared properties and executes with declared ones only", async () => {
+    // Models decorate calls with harmless extras; the tool receives
+    // only its declared properties (staging, 2026-12-07).
+    const { tool, router } = fixture();
+    const res = await router.routeAndExecute("call", "fixture_read", { id: "x", extra: true }, context);
+    expect(res.result.success).toBe(true);
+    expect(tool.execute).toHaveBeenCalled();
+    const executedArgs = (tool.execute as unknown as { mock: { calls: unknown[][] } }).mock.calls[0][0] as Record<string, unknown>;
+    expect(executedArgs.id).toBe("x");
+    expect(executedArgs.extra).toBeUndefined();
+  });
+
   it("denies missing metadata", async () => {
     const { tool, router } = fixture();
     Reflect.deleteProperty(tool, "metadata");

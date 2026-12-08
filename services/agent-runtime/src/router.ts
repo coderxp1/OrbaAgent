@@ -8,7 +8,7 @@ import {
   featureForToolCall,
   hasFeature,
 } from "@orbaagent/shared";
-import { validateToolArguments } from "./argumentValidation.js";
+import { stripUnknownArguments, validateToolArguments } from "./argumentValidation.js";
 import { ChangeReviewManager } from "./changes.js";
 import { type PermissionDecision, PermissionEngine } from "./permissions.js";
 import type { ToolRegistry } from "./registry.js";
@@ -102,10 +102,11 @@ export class ToolRouter {
           parameters: {},
           requiresApproval: true,
         };
+    const effectiveArgs = stripUnknownArguments(tool.definition.parameters, args);
     const validationError =
       !parsedMetadata.success || metadata.name !== name || tool.definition.name !== name
         ? "Tool metadata is missing or invalid"
-        : validateToolArguments(tool.definition.parameters, args);
+        : validateToolArguments(tool.definition.parameters, effectiveArgs);
 
     // If GITHUB_TOKEN or secret passed in context, register in SecretManager
     if (context.githubToken) {
@@ -114,7 +115,7 @@ export class ToolRouter {
 
     // Pass managed PIDs into process check
     const managedPids = ProcessManager.getInstance().getManagedPids();
-    const argsWithInternal = { ...args, _managedPids: managedPids };
+    const argsWithInternal = { ...(effectiveArgs as Record<string, unknown>), _managedPids: managedPids };
 
     // Evaluate permissions
     const decision: PermissionDecision = this.permissionEngine.evaluate({
@@ -192,7 +193,7 @@ export class ToolRouter {
     this.registry.activateTools([name]);
 
     try {
-      const fullArgs = { ...args, _toolCallId: toolCallId };
+      const fullArgs = { ...(effectiveArgs as Record<string, unknown>), _toolCallId: toolCallId };
       const rawResult = await tool.execute(fullArgs, context);
       const checked = ToolExecutionResultSchema.safeParse(rawResult);
       if (!checked.success || rawResult.name !== name || rawResult.toolCallId !== toolCallId) {
