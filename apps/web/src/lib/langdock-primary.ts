@@ -65,7 +65,7 @@ export async function runLangdockPrimaryChat(input: {
   const agent = langdockProfileAgent(input.profile);
   if (!agent) throw new Error("LANGDOCK_PROFILE_UNMAPPED");
   client ??= createLangdockAgentApiClient({
-    authorization: () => readLangdockApiKeyFile(),
+    authorization: async () => "Bearer " + (await readLangdockApiKeyFile()),
     streamPost: createStreamingHttpsPost([LANGDOCK_AGENT_API_ENDPOINT], 150_000, 33_554_432),
   });
   const result = await client.runText({
