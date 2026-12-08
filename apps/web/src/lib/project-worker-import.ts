@@ -42,12 +42,12 @@ export function reserveImport(path:string,scope:ImportOwner,total:number,digest:
   } finally {db.close();}
 }
 
-export async function forwardImport(scope:ImportOwner,transfer:Pick<Transfer,"id"|"project"|"total"|"digest">,action:string,offset:number,data:Buffer|undefined,signal:AbortSignal,dispatchId?:string,sshConfig=process.env.ORBA_PROJECT_WORKER_SSH_CONFIG_FILE!) {
+export async function forwardImport(scope:ImportOwner,transfer:Pick<Transfer,"id"|"project"|"total"|"digest">,action:string,offset:number,data:Buffer|undefined,signal:AbortSignal,dispatchId?:string,sshConfig=process.env.ORBA_PROJECT_WORKER_SSH_CONFIG_FILE!,extra?:Record<string,unknown>) {
   const key=await readFile(process.env.ORBA_PROJECT_WORKER_KEY_FILE!);
   if(key.length<32) throw new Error("Signing unavailable");
   const requestId=randomUUID();
   const body=JSON.stringify({tenantId:scope.tenant,taskId:transfer.project,requestId,expiresAt:Date.now()+20000,
-    argv:["import"],action,transfer:transfer.id,total:transfer.total,digest:transfer.digest,offset,dispatchId,base64:data?.toString("base64")});
+    argv:["import"],action,transfer:transfer.id,total:transfer.total,digest:transfer.digest,offset,dispatchId,base64:data?.toString("base64"),...extra});
   const signature=createHmac("sha256",key).update("POST /v1/project-import\n"+body).digest("hex");
   const response=await dispatchProjectOverSsh(sshConfig,
     {body,headers:{authorization:"OrbaWorker "+signature}},signal,"import");

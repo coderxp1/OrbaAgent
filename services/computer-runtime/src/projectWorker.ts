@@ -1,5 +1,5 @@
 import { renderProjectOverSocket } from "./projectReviewClient.js";
-import { receiveProjectAsset } from "./projectAsset.js";
+import { receiveProjectAsset, receiveProjectVideoAsset } from "./projectAsset.js";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -170,7 +170,9 @@ export function createProjectWorker(options: {
         } else if (importing) {
           const payload = JSON.parse(body.toString());
           const result = payload.action === "asset"
-            ? await receiveProjectAsset(workspace,checkpoint,payload,abort.signal)
+            ? payload.kind === "video"
+              ? await receiveProjectVideoAsset(workspace,checkpoint,payload,abort.signal)
+              : await receiveProjectAsset(workspace,checkpoint,payload,abort.signal)
             : await receiveImport(options.replayRoot,workspace,body,abort.signal);
           responseBody = JSON.stringify({requestId:command.requestId,tenantId:command.tenantId,taskId:command.taskId,result});
         } else if (snapshot) {

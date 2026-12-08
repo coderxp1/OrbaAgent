@@ -14,6 +14,7 @@ const CANONICAL_PROJECT_SURFACE = new Set([
   "project_read_file",
   "project_run_command",
   "project_generate_image",
+  "project_generate_video",
   "project_import_font",
   "project_validate",
   "project_publish",

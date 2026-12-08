@@ -2,6 +2,7 @@ import {importProjectFont, projectFonts} from "./project-fonts";
 import {publishProjectSnapshot, recordArtifactReview} from "./project-worker-artifacts";
 import {reviewProjectBuild} from "./project-visual-review";
 import { generateProjectImage, projectImageEnabled } from "./project-image";
+import { generateProjectVideo, projectVideoEnabled } from "./project-video";
 import type {CallerIdentity} from "@orbaagent/shared";
 import type {ITool} from "@orbaagent/agent-runtime";
 import {artifactsForRun,openProjectWorkerDatabase,markManagedProjectRun} from "./project-worker-state";
@@ -102,6 +103,23 @@ export function managedProjectTools(command:ITool, identity:CallerIdentity, conv
           const image=await generateProjectImage(args.prompt,context,scope,dispatch,signal,reviewPolicy.sshConfig);
           return {...output,success:true,output:JSON.stringify(image)};
         }catch{return {...output,success:false,error:"The generated image could not be verified and saved to the project."};}
+      })] : []),
+    ...(projectVideoEnabled(identity) ? [tool("project_generate_video",
+      "Generate one short original video clip (about 5 seconds) with Orba's video pipeline and save it directly in this authorized project under assets/. Use it for a landing-page hero or a feature section when motion serves the page better than a still image. First create at least one source file. The tool returns the project-relative path (assets/orba-video-...mp4). Reference it relative to each file that uses it, never starting with a slash, in a <video autoplay muted loop playsinline> element with a poster image where possible.",
+      {prompt:{type:"string",description:"Art direction for the clip: subject, setting, camera motion, lighting and mood."}},
+      async(args,context)=>{
+        const output={name:"project_generate_video",toolCallId:String(args._toolCallId??""),output:""};
+        if(context.userId!==scope.owner||context.tenantId!==scope.tenant||context.agentRunId!==run||
+          typeof args.prompt!=="string"||!args.prompt.trim()||args.prompt.length>2400)
+          return {...output,success:false,error:"Video request is invalid or unauthorized."};
+        const dispatch=artifactsForRun(dbPath,scope);
+        if(!dispatch) return {...output,success:false,error:"Create a project file before preparing a video."};
+        validatedDispatch=undefined;
+        validatedSnapshotDigest=undefined;
+        try {
+          const video=await generateProjectVideo(args.prompt,context,scope,dispatch,signal,reviewPolicy.sshConfig);
+          return {...output,success:true,output:JSON.stringify(video)};
+        }catch{return {...output,success:false,error:"The generated video could not be verified and saved to the project."};}
       })] : []),
     tool("project_validate","Run a project-specific validation command in the isolated workspace. Pass the executable and arguments separately. Use the actual framework build or a file and behavior check appropriate for the deliverable. The command result is reported, but validation only succeeds when Orba's server-side deliverable check also passes on the actual project files: every local reference in the project's HTML and CSS must resolve to a file in the project, and every HTML page must be a complete document (doctype and html root element).",
       {argv:{type:"array",items:{type:"string"},description:"Executable and arguments, as an array of strings."}},async(args,context)=>{

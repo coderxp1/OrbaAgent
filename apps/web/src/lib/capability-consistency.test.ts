@@ -52,11 +52,12 @@ const command: ITool = {
   },
 };
 
-function buildTools(imageEnabled: boolean): string[] {
+function buildTools(imageEnabled: boolean, videoEnabled = false): string[] {
   const root = mkdtempSync(join(tmpdir(), "orba-capability-"));
   roots.push(root);
   vi.stubEnv("ORBA_PROJECT_WORKER_STATE_DB", join(root, "state.sqlite"));
   vi.stubEnv("ORBA_PROJECT_IMAGE_ENABLED", imageEnabled ? "true" : "false");
+  vi.stubEnv("ORBA_PROJECT_VIDEO_ENABLED", videoEnabled ? "true" : "false");
   const identity: CallerIdentity = {
     tenantId: "tenant", userId: "owner", authenticated: true, source: "session",
     entitlements: entitlementsForPlan("pro"),
@@ -84,9 +85,14 @@ describe("managed project capability registration", () => {
     expect(buildTools(false)).not.toContain("project_generate_image");
   });
 
+  it("registers project_generate_video only when video generation is enabled", () => {
+    expect(buildTools(true, true)).toContain("project_generate_video");
+    expect(buildTools(true, false)).not.toContain("project_generate_video");
+  });
+
   it("keeps the canonical surface fully accounted for", () => {
-    const names = new Set([...buildTools(true), ...ROUTE_ADDED]);
-    for (const name of [...ALWAYS_REGISTERED, "project_generate_image", ...ROUTE_ADDED])
+    const names = new Set([...buildTools(true, true), ...ROUTE_ADDED]);
+    for (const name of [...ALWAYS_REGISTERED, "project_generate_image", "project_generate_video", ...ROUTE_ADDED])
       expect(names.has(name), `canonical surface tool ${name} is unaccounted for`).toBe(true);
   });
 });

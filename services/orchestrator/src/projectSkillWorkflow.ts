@@ -1,7 +1,7 @@
 import type { ToolExecutionResult } from "@orbaagent/shared";
 
 const viewportWidths = [390, 768, 1440];
-const authoringTools = new Set(["project_write_file", "project_run_command", "project_generate_image", "project_import_font"]);
+const authoringTools = new Set(["project_write_file", "project_run_command", "project_generate_image", "project_generate_video", "project_import_font"]);
 // Automatic revision rounds granted to technical review failures inside
 // one run. Subjective findings never consume a round: they are advisory.
 const maxTechnicalRevisions = 2;
@@ -47,13 +47,13 @@ export class ProjectSkillWorkflow {
       (this.options.existingProject &&
         (name === "project_validate" || (name === "project_read_file" && this.sourceReads < 3)));
     if (name === "project_generate_image" && this.imageFailures >= 2) return false;
-    if (this.needsCorrection) return name === "project_write_file" || name === "project_read_file" || name === "project_generate_image" || name === "project_import_font";
+    if (this.needsCorrection) return name === "project_write_file" || name === "project_read_file" || name === "project_generate_image" || name === "project_generate_video" || name === "project_import_font";
     return !this.validated;
   }
 
   /** Project tools that may run in the current workflow state. */
   allowedNow(): string[] {
-    const candidates = ["project_write_file", "project_read_file", "project_generate_image", "project_import_font", "project_validate", "project_publish", "project_visual_review", "project_specialist_proposal"];
+    const candidates = ["project_write_file", "project_read_file", "project_generate_image", "project_generate_video", "project_import_font", "project_validate", "project_publish", "project_visual_review", "project_specialist_proposal"];
     return candidates.filter((name) => this.allows(name));
   }
 

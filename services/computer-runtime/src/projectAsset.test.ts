@@ -3,7 +3,7 @@ import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { receiveProjectAsset } from "./projectAsset.js";
+import { receiveProjectAsset, receiveProjectVideoAsset } from "./projectAsset.js";
 
 const transfer = "123e4567-e89b-12d3-a456-426614174000";
 
@@ -49,6 +49,53 @@ it("rejects an asset whose dispatch no longer matches the validation checkpoint"
     await expect(receiveProjectAsset(workspace, checkpoint, { ...data, dispatchId: "dispatch-2" },
       new AbortController().signal)).rejects.toThrow("Project image scope is no longer current");
     await expect(access(join(workspace, "assets"))).rejects.toThrow();
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+function mp4Bytes() {
+  const payload = Buffer.from("orba-project-video-fixture".repeat(64));
+  return Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypisom"), Buffer.alloc(16), payload]);
+}
+
+it("installs generated video in chunks under assets/ with the canonical path", async () => {
+  const { root, workspace, checkpoint } = await fixture();
+  try {
+    const bytes = mp4Bytes();
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    const base = {digest, total: bytes.length, transfer, dispatchId: "dispatch-1", kind: "video"};
+    const half = Math.floor(bytes.length / 2);
+    const first = await receiveProjectVideoAsset(workspace, checkpoint,
+      {...base, phase: "chunk", offset: 0, base64: bytes.subarray(0, half).toString("base64")}, new AbortController().signal);
+    expect(first).toEqual({offset: half, complete: false});
+    // A stale offset is answered with the resumable offset, not an error.
+    const stale = await receiveProjectVideoAsset(workspace, checkpoint,
+      {...base, phase: "chunk", offset: 0, base64: bytes.subarray(0, half).toString("base64")}, new AbortController().signal);
+    expect(stale).toEqual({offset: half, complete: false});
+    const second = await receiveProjectVideoAsset(workspace, checkpoint,
+      {...base, phase: "chunk", offset: half, base64: bytes.subarray(half).toString("base64")}, new AbortController().signal);
+    expect(second.offset).toBe(bytes.length);
+    // The checkpoint survives chunking; only the verified finish invalidates it.
+    await expect(access(checkpoint)).resolves.toBeUndefined();
+    const receipt = await receiveProjectVideoAsset(workspace, checkpoint,
+      {...base, phase: "finish"}, new AbortController().signal);
+    expect(receipt).toEqual({offset: bytes.length, complete: true, path: `assets/orba-video-${digest}.mp4`, sha256: digest});
+    await expect(readFile(join(workspace, "assets", `orba-video-${digest}.mp4`))).resolves.toEqual(bytes);
+    await expect(access(checkpoint)).rejects.toThrow();
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+it("rejects a video whose bytes are not an MP4", async () => {
+  const { root, workspace, checkpoint, bytes, digest } = await fixture();
+  try {
+    const base = {digest, total: bytes.length, transfer, dispatchId: "dispatch-1", kind: "video"};
+    await receiveProjectVideoAsset(workspace, checkpoint,
+      {...base, phase: "chunk", offset: 0, base64: bytes.toString("base64")}, new AbortController().signal);
+    await expect(receiveProjectVideoAsset(workspace, checkpoint,
+      {...base, phase: "finish"}, new AbortController().signal)).rejects.toThrow();
   } finally {
     await rm(root, { force: true, recursive: true });
   }
