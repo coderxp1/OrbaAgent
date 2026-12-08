@@ -201,6 +201,23 @@ export function createLangdockAgentApiClient(deps: {
           return { text };
         }
         let text = "";
+        // Agents cite their tool calls with 【toolu_…】 markers in the
+        // text stream. Those are provider-internal references, not
+        // prose: strip them (including markers split across deltas)
+        // so they never reach a user surface or a journal.
+        let markerHoldback = "";
+        const emitText = (delta: string, flush = false): void => {
+          markerHoldback += delta;
+          let out = markerHoldback.replace(/【toolu_[^】]*】/g, "");
+          const partial = out.match(/【toolu_[^】]*$/);
+          if (partial && !flush) {
+            markerHoldback = partial[0];
+            out = out.slice(0, out.length - partial[0].length);
+          } else {
+            markerHoldback = "";
+          }
+          if (out) { text += out; call.onText?.(out); }
+        };
         let inputTokens: number | undefined;
         let outputTokens: number | undefined;
         let usageChunkKeys: string[] | undefined;
@@ -215,7 +232,7 @@ export function createLangdockAgentApiClient(deps: {
             if (chunk.type === "text-delta") {
               const delta = typeof chunk.delta === "string" ? chunk.delta
                 : typeof chunk.textDelta === "string" ? chunk.textDelta : "";
-              if (delta) { text += delta; call.onText?.(delta); }
+              if (delta) emitText(delta);
             }
             const acc: { input?: number; output?: number } = {};
             scanUsage(chunk, 3, acc);
@@ -226,6 +243,7 @@ export function createLangdockAgentApiClient(deps: {
           },
           call.signal,
         );
+        emitText("", true);
         if (!sawChunk || !text.trim()) throw new HubError("LANGDOCK_AGENT_EMPTY_RESULT");
         return { text, inputTokens, outputTokens, usageChunkKeys };
       } catch (error) {
