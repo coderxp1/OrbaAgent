@@ -151,6 +151,14 @@ export interface LangdockAgentInspection {
   workflowIds: string[];
   knowledgeFolderIds: string[];
   instructionChars: number | null;
+  reasoningEffort: string | number | null;
+  extendedThinking: boolean | null;
+  temperature: number | null;
+  agentSpendLimit: number | null;
+  agentSpendLimitType: string | null;
+  agentBudgetMode: string | null;
+  agentOnLimitBehavior: string | null;
+  actionShape: string[];
   keys: string[];
 }
 
@@ -197,13 +205,18 @@ export function inspectLangdockAgent(raw: unknown): LangdockAgentInspection {
     const record = asRecord(entry);
     if (!record) return typeof entry === "string" ? { name: entry.slice(0, 160) } : {};
     const summary: { id?: string; name?: string; type?: string } = {};
-    if (typeof record.id === "string") summary.id = record.id.slice(0, 128);
-    if (typeof record.name === "string") summary.name = record.name.slice(0, 160);
-    if (typeof record.type === "string") summary.type = record.type.slice(0, 80);
+    const nested = asRecord(record.action) ?? asRecord(record.integrationAction) ?? record;
+    if (typeof nested.id === "string") summary.id = nested.id.slice(0, 128);
+    else if (typeof record.actionId === "string") summary.id = record.actionId.slice(0, 128);
+    else if (typeof record.integrationActionId === "string") summary.id = record.integrationActionId.slice(0, 128);
+    if (typeof nested.name === "string") summary.name = nested.name.slice(0, 160);
+    if (typeof nested.type === "string") summary.type = nested.type.slice(0, 80);
+    else if (typeof record.integrationId === "string") summary.type = "integration:" + record.integrationId.slice(0, 60);
     return summary;
   });
-  const rawInstructions = ["instructions", "systemPrompt", "prompt"]
+  const rawInstructions = ["instruction", "instructions", "systemPrompt", "prompt"]
     .map((field) => agent[field]).find((value) => typeof value === "string") as string | undefined;
+  const firstAction = actionsRaw.length ? asRecord(actionsRaw[0]) : null;
   return {
     id: stringField(agent, ["id", "agentId"]),
     name: stringField(agent, ["name", "title"]),
@@ -218,6 +231,15 @@ export function inspectLangdockAgent(raw: unknown): LangdockAgentInspection {
     workflowIds: stringArray(agent, "workflowIds"),
     knowledgeFolderIds: stringArray(agent, "knowledgeFolderIds"),
     instructionChars: rawInstructions ? rawInstructions.length : null,
+    reasoningEffort: typeof agent.reasoningEffort === "string" || typeof agent.reasoningEffort === "number"
+      ? agent.reasoningEffort as string | number : null,
+    extendedThinking: boolField(agent, "extendedThinking"),
+    temperature: typeof agent.temperature === "number" ? agent.temperature : null,
+    agentSpendLimit: typeof agent.agentSpendLimit === "number" ? agent.agentSpendLimit : null,
+    agentSpendLimitType: typeof agent.agentSpendLimitType === "string" ? agent.agentSpendLimitType : null,
+    agentBudgetMode: typeof agent.agentBudgetMode === "string" ? agent.agentBudgetMode : null,
+    agentOnLimitBehavior: typeof agent.agentOnLimitBehavior === "string" ? agent.agentOnLimitBehavior : null,
+    actionShape: firstAction ? Object.keys(firstAction).sort().slice(0, 40) : [],
     keys: Object.keys(agent).sort().slice(0, 80),
   };
 }
