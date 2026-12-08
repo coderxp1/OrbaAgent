@@ -224,6 +224,14 @@ export class AgentOrchestrator {
     // at the tool-result handling below): consecutive-failure count and
     // per-failure-signature repeat counts, kept for the whole run.
     let consecutiveFailedWrites = 0;
+    // Turns in a row where the model produced no tool call. Every
+    // continuation branch below re-prompts in this situation; without
+    // a cap, a run whose next useful tool is unavailable (e.g. a
+    // failed specialist delivery in a managed project) re-prompts
+    // until the whole step budget is gone — staging, 2026-12-07:
+    // 40 model calls, 5 tool executions. Two re-prompts, then the
+    // run ends and the closing summary reports what actually stands.
+    let consecutiveNoToolTurns = 0;
     const failedWriteSignatures = new Map<string, number>();
     // Signatures already counted in the current tool-call batch. Calls in
     // one batch were issued together, before any of their results existed,
@@ -320,10 +328,11 @@ For project work, save source through authorized workspace tools. Summarize actu
 2. Search and activate relevant tools using 'tools_search' (e.g. read_file, write_file, edit_file, execute_shell, test_runner).
 3. Execute real changes in the workspace. EFFICIENCY IS PART OF THE JOB — your run has a finite step budget and every response counts:
    - Batch independent tool calls into ONE response whenever they do not depend on each other's results (several file writes, reads, or a work call plus its step update). Never spend a whole response on a single bookkeeping call.
-   - Track progression with 'task_step' in the SAME response as the execution it reports. The evidence for completing a step is the exact tool call ID of the successful execution call from this run — copy it from that call's result; never invent one, and never mark a step complete before its work has actually run.
+   - Track progression with 'task_step' in the SAME response as the execution it reports. The runtime records execution evidence automatically; never mark a step complete before its work has actually run.
    - Prefer fewer, larger operations: write a complete file in one call, and combine related shell steps into one command, instead of many small calls.
 4. Before concluding, verify the work by running tests or checks ('test_runner', 'lint_typecheck', or 'execute_shell').
-5. If verification fails, diagnose the error, modify the files to fix the issue, and rerun verification.
+5. If verification fails, diagnose the error and fix the IMPLEMENTATION under test, then rerun verification. Never rewrite tests to match broken behavior. Only change a test when it contradicts the task specification — then align it with the specification and say so in your summary.
+5b. When a completion call (task_step / task_complete) is rejected, its error names exactly what is missing. Fix precisely that and retry once — do not restart the task or repeat finished work.
 6. Call 'task_complete' only after all steps are completed and verification has confirmed the work.
 `;
 
@@ -600,6 +609,8 @@ This is an executable project task. Treat the latest reply as part of the projec
       if (pendingToolCalls.length === 0) {
         if (managedProject) {
           if (iteration === this.maxIterations) break;
+          consecutiveNoToolTurns += 1;
+          if (consecutiveNoToolTurns > 2) break;
           currentMessages.push({role:"user",content:"Continue the active project using the available project tools. Save real files, validate them, then publish the verified version."});
           continue;
         }
@@ -613,6 +624,8 @@ This is an executable project task. Treat the latest reply as part of the projec
         // recorded results; if iterations are exhausted, the closing
         // summary below still guarantees the user a final message.
         if (!stepText.trim() && hasExecutedAnyTools && iteration < this.maxIterations) {
+          consecutiveNoToolTurns += 1;
+          if (consecutiveNoToolTurns > 2) break;
           currentMessages.push({role:"user",content:"Your last response was empty, but the task is not finished. Continue from the recorded tool results: state the next step and execute it with your tools now. If you created a task plan, work its next incomplete step and update it with task_step, using a successful tool call ID from this run as the evidence."});
           continue;
         }
@@ -697,6 +710,7 @@ This is an executable project task. Treat the latest reply as part of the projec
 
       // Execute each tool call autonomously with permission and secret isolation
       batchCountedSignatures = new Set<string>();
+      consecutiveNoToolTurns = 0;
       for (const call of pendingToolCalls) {
         if (aborted()) {
           // Cancelled between dispatches: nothing further is executed.

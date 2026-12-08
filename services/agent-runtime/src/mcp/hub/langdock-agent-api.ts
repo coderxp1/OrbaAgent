@@ -124,7 +124,7 @@ export function createLangdockAgentApiClient(deps: {
         if (error instanceof HubError) {
           if (error.code === "AUTH_REQUIRED" || error.code === "HTTP_401" || error.code === "HTTP_403")
             throw new HubError("LANGDOCK_AGENT_API_UNAUTHORIZED");
-          if (error.code.startsWith("HTTP_")) throw new HubError("LANGDOCK_AGENT_API_UNAVAILABLE");
+          if (error.code.startsWith("HTTP_")) throw new HubError(`LANGDOCK_AGENT_API_UNAVAILABLE_${error.code}`);
         }
         throw error;
       }

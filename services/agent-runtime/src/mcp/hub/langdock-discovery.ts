@@ -79,7 +79,7 @@ async function readAgentApi(url: URL, authorization: string) {
     await response.body?.cancel();
     if (response.status === 401 || response.status === 403 || response.status === 404)
       throw new HubError("LANGDOCK_CONFIGURED_AGENT_UNVERIFIED");
-    throw new HubError("LANGDOCK_AGENT_API_UNAVAILABLE");
+    throw new HubError(`LANGDOCK_AGENT_API_UNAVAILABLE_HTTP_${response.status}`);
   }
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
