@@ -16,7 +16,7 @@ it("keeps the original project domain after a short clarification and marks unav
 });
 
 it("selects motion when requested and never grants a capability", () => {
-  expect(new Set(projectSkillRegistry.map(skill=>skill.id)).size).toBe(13);
+  expect(new Set(projectSkillRegistry.map(skill=>skill.id)).size).toBe(14); // 14 with the hallmark skill (2026-12-07)
   // project_import_font belongs in this fixture: unlike the conditional
   // image/review tools it is unconditionally part of the managed-project
   // toolset (managedProjectTools), so an authorized list that models the
