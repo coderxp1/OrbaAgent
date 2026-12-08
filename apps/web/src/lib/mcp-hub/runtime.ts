@@ -20,6 +20,7 @@ import {
   createLangdockSpecialist,
   createLangdockSpecialistExecution,
   httpAgentDiscovery,
+  inspectLangdockAgent,
   readLangdockAgent,
   readLangdockApiKeyFile,
   listLangdockAgents,
@@ -38,6 +39,8 @@ import {
   createPublicHttpsPost,
 } from "@orbaagent/agent-runtime";
 import { langdockSpecialistAgents } from "./specialist-config";
+import { langdockVideoSubmissionAgentId } from "../media-jobs/langdock-video-status";
+import { langdockVideoStatusAgentPinnedId } from "../media-jobs/langdock-video-preflight";
 
 interface ProvisionedKey {
   tenantId: string;
@@ -64,6 +67,10 @@ export interface WebHubRuntime {
   hub: McpHub;
   langdockSpecialist?: ReturnType<typeof createLangdockSpecialist>;
   specialistExecution?: ReturnType<typeof createLangdockSpecialistExecution>;
+  langdockInspect?: () => Promise<{
+    agents: Awaited<ReturnType<typeof listLangdockAgents>>;
+    details: Record<string, unknown>;
+  }>;
   benchmarkSpecialist?: {
     owner: LangdockSpecialistConfig["owner"];
     agentId: string;
@@ -393,11 +400,33 @@ export function getWebHubRuntime(): WebHubRuntime {
       }, store, client);
     })();
     hub.recoverInterrupted();
+    const langdockInspect: WebHubRuntime["langdockInspect"] = specialistConfig ? (async () => {
+      const secret = privateFile(specialistConfig.keyFile);
+      let credential: string;
+      try {
+        credential = secret.toString("utf8").trim();
+        if (!/^[!-~]{1,4096}$/.test(credential)) throw new HubError("INVALID_LANGDOCK_SPECIALIST_KEY");
+      } finally { secret.fill(0); }
+      const auth = "Bearer " + credential;
+      const agents = await listLangdockAgents(auth);
+      const known: Record<string, string> = {
+        ...Object.fromEntries(Object.entries(langdockSpecialistAgents()).map(([role, agent]) => [role, agent.agentId])),
+        videoStudio: langdockVideoSubmissionAgentId,
+        videoStatus: langdockVideoStatusAgentPinnedId,
+      };
+      const details: Record<string, unknown> = {};
+      for (const [key, agentId] of Object.entries(known)) {
+        try { details[key] = inspectLangdockAgent(await readLangdockAgent(agentId, auth)); }
+        catch (error) { details[key] = { error: error instanceof HubError ? error.code : "INSPECT_FAILED" }; }
+      }
+      return { agents, details };
+    }) : undefined;
     const value: WebHubRuntime = {
       hub,
       langdockSpecialist,
       specialistExecution,
       benchmarkSpecialist,
+      langdockInspect,
       oauth,
       oauthConfigIds: config.oauth.map((c) => c.id),
       principal: (tenantId, userId) => ({

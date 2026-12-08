@@ -136,3 +136,88 @@ export async function listLangdockAgents(authorization: string): Promise<Langdoc
   }
   throw new HubError("LANGDOCK_AGENT_LIST_TOO_LARGE");
 }
+
+export interface LangdockAgentInspection {
+  id: string | null;
+  name: string | null;
+  model: string | null;
+  disabled: boolean | null;
+  webSearchEnabled: boolean | null;
+  imageGenerationEnabled: boolean | null;
+  canvasEnabled: boolean | null;
+  actions: Array<{ id?: string; name?: string; type?: string }>;
+  skillIds: string[];
+  subAgents: string[];
+  workflowIds: string[];
+  knowledgeFolderIds: string[];
+  instructionChars: number | null;
+  keys: string[];
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown> : null;
+}
+
+function stringField(record: Record<string, unknown>, fields: string[]): string | null {
+  for (const field of fields) {
+    const value = record[field];
+    if (typeof value === "string" && value.trim()) return value.slice(0, 300);
+    const nested = asRecord(value);
+    if (nested) {
+      const inner = stringField(nested, ["id", "name", "model", "slug"]);
+      if (inner) return inner;
+    }
+  }
+  return null;
+}
+
+function boolField(record: Record<string, unknown>, field: string): boolean | null {
+  return typeof record[field] === "boolean" ? record[field] as boolean : null;
+}
+
+function stringArray(record: Record<string, unknown>, field: string): string[] {
+  const value = record[field];
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string").slice(0, 100);
+}
+
+/**
+ * Sanitized structural summary of a Langdock agent record (the
+ * /agent/v1/get payload). Names, identifiers and capability flags
+ * only — never instruction text or credential material. Used to
+ * verify what a configured agent actually is (model, skills,
+ * integrations, web search) before it is entrusted with traffic.
+ */
+export function inspectLangdockAgent(raw: unknown): LangdockAgentInspection {
+  const root = asRecord(raw);
+  const agent = asRecord(root?.agent) ?? root ?? {};
+  const actionsRaw = Array.isArray(agent.actions) ? agent.actions : [];
+  const actions = actionsRaw.slice(0, 50).map((entry) => {
+    const record = asRecord(entry);
+    if (!record) return typeof entry === "string" ? { name: entry.slice(0, 160) } : {};
+    const summary: { id?: string; name?: string; type?: string } = {};
+    if (typeof record.id === "string") summary.id = record.id.slice(0, 128);
+    if (typeof record.name === "string") summary.name = record.name.slice(0, 160);
+    if (typeof record.type === "string") summary.type = record.type.slice(0, 80);
+    return summary;
+  });
+  const rawInstructions = ["instructions", "systemPrompt", "prompt"]
+    .map((field) => agent[field]).find((value) => typeof value === "string") as string | undefined;
+  return {
+    id: stringField(agent, ["id", "agentId"]),
+    name: stringField(agent, ["name", "title"]),
+    model: stringField(agent, ["model", "modelId", "modelName"]),
+    disabled: boolField(agent, "disabled"),
+    webSearchEnabled: boolField(agent, "webSearchEnabled"),
+    imageGenerationEnabled: boolField(agent, "imageGenerationEnabled"),
+    canvasEnabled: boolField(agent, "canvasEnabled"),
+    actions,
+    skillIds: stringArray(agent, "skillIds"),
+    subAgents: stringArray(agent, "subAgents"),
+    workflowIds: stringArray(agent, "workflowIds"),
+    knowledgeFolderIds: stringArray(agent, "knowledgeFolderIds"),
+    instructionChars: rawInstructions ? rawInstructions.length : null,
+    keys: Object.keys(agent).sort().slice(0, 80),
+  };
+}

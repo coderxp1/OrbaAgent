@@ -59,4 +59,4 @@ export * from "./mcp/hub/langdock.js";
 export * from "./mcp/hub/langdock-delivery.js";
 export * from "./mcp/hub/langdock-agent-api.js";
 export * from "./mcp/hub/langdock-execution.js";
-export { httpAgentDiscovery, listLangdockAgents, mcpAgentDiscovery, readLangdockAgent } from "./mcp/hub/langdock-discovery.js";
+export { httpAgentDiscovery, inspectLangdockAgent, listLangdockAgents, mcpAgentDiscovery, readLangdockAgent, type LangdockAgentInspection } from "./mcp/hub/langdock-discovery.js";
