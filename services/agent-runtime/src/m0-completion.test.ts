@@ -207,8 +207,14 @@ describe("M0 completion integrity across runs (staging fabrication, 2026-12-08)"
     expect(manager.hasCurrentVerification(run2, "pub1")).toBe(false);
     // A generated project video verifies only when it actually installed.
     manager.recordExecution(run1, "vid1", "project_generate_video", { prompt: "waves" },
-      { toolCallId: "vid1", name: "project_generate_video", success: true, output: "ok", metadata: {} }, "TIER_2_EXEC");
+      { toolCallId: "vid1", name: "project_generate_video", success: true, output: "ok",
+        metadata: { verification: { verified: true } } }, "TIER_2_EXEC");
     expect(manager.hasCurrentVerification(run1, "vid1")).toBe(true);
+    // A Video Studio submission alone (no installed asset) never verifies.
+    manager.recordExecution(run1, "vid0", "project_generate_video", { prompt: "waves" },
+      { toolCallId: "vid0", name: "project_generate_video", success: true, output: "ok",
+        metadata: { submitted: true } }, "TIER_2_EXEC");
+    expect(manager.hasCurrentVerification(run1, "vid0")).toBe(false);
     manager.recordExecution(run1, "vid2", "project_generate_video", { prompt: "waves" },
       { toolCallId: "vid2", name: "project_generate_video", success: false, output: "", metadata: {} }, "TIER_2_EXEC");
     expect(manager.hasCurrentVerification(run1, "vid2")).toBe(false);

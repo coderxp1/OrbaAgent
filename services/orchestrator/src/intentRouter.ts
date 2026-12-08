@@ -185,20 +185,20 @@ export function findPendingMediaProposal(messages: ChatMessage[]): {
     // and contains NO media references, the prior media context has been superseded. Stop looking further back.
     if (
       msg.role === "user" &&
-      !/\b(?:video|image|photo|flux|wan2|prompt|option|go|yes|ok|sure|proceed)\b/i.test(text)
+      !/\b(?:video|image|photo|flux|prompt|option|go|yes|ok|sure|proceed)\b/i.test(text)
     ) {
       break;
     }
     if (
       msg.role === "assistant" &&
       /\b(?:workspace|terminal|git|qubits?|superposition|algorithm)\b/i.test(text) &&
-      !/\b(?:video|image|photo|t2v|t2i|flux|wan2)\b/i.test(text)
+      !/\b(?:video|image|photo|t2v|t2i|flux)\b/i.test(text)
     ) {
       break;
     }
 
     if (
-      /\b(?:video|wan2\.1|t2v|fps|seconds?|animation|clip|motion|tracking shot|camera movement|cinematic scene|cinematic prompt|soaring|flying car|hovercar|chase)\b/i.test(
+      /\b(?:video|t2v|fps|seconds?|animation|clip|motion|tracking shot|camera movement|cinematic scene|cinematic prompt|soaring|flying car|hovercar|chase)\b/i.test(
         text,
       )
     ) {
@@ -702,7 +702,7 @@ Do NOT execute any tools or task plans for this capability inquiry.`,
         ...(attachedImageUrl ? { image_url: attachedImageUrl } : {}),
       },
       systemGuidance: `[Intent Router: Detected ${isCommercial ? "Commercial Video" : "Video"} Generation Request]
-The user wants to generate ${isCommercial ? "a commercial video" : "an AI video"} ("${content}"). Tool 'media_video_generate' has been activated.
+The user wants to generate ${isCommercial ? "a commercial video" : "an AI video"} ("${content}"). Video generation in Orba is provided by the HeyGen Video Studio (Langdock) integration: in ordinary chat the request is submitted to Video Studio, tracked in the media-job journal and delivered back into the conversation. Tool 'media_video_generate' no longer dispatches to any GPU worker (Wan / LTX / Skyreels routing was removed) — calling it only reports this architecture and submits nothing.
 ACTION-ORIENTED EXECUTION POLICY (ZERO QUESTIONNAIRES):
 - DO NOT interrogate the user with questionnaires about orientation, duration, style, location, camera movement, or audio.
 - DO NOT present a multi-turn survey or ask "¿Lo genero con el preset por defecto?" or "Dime tus preferencias".
@@ -719,12 +719,12 @@ CONTENT & PROMPT PRESERVATION POLICY:
 - You MUST preserve ALL requested subjects, people, products, brands, actions, dialogue, and orientation exactly as requested by the user.
 - NEVER replace the user's specific subjects or products with generic boilerplate text.
 - If dialogue or speech is requested ("saying ...", quotes), include the spoken phrase explicitly so the audio engine synthesizes dialogue.
-- EXECUTE 'media_video_generate' IMMEDIATELY on this first turn.
-- Briefly acknowledge in the user's language (Spanish, English, German, etc.) and run the tool now.
-${attachedImageUrl ? `- Photo Conditioning: The user provided an attached image/photo. Pass image_url: "${attachedImageUrl}" directly to 'media_video_generate'. Describe the person/subject, appearance, lighting, and realistic movement matching the photo faithfully.\n` : ""}Call 'media_video_generate' directly with:
+- Do NOT promise GPU rendering parameters (fps, resolution, model presets): Video Studio decides production parameters.
+- Briefly acknowledge in the user's language (Spanish, English, German, etc.) that the video is being submitted to Video Studio.
+${attachedImageUrl ? `- Photo Conditioning: The user provided an attached image/photo. Pass image_url: "${attachedImageUrl}" directly to 'media_video_generate'. Describe the person/subject, appearance, lighting, and realistic movement matching the photo faithfully.\n` : ""}The brief that reaches Video Studio must preserve the user's request:
 - prompt: Detailed description preserving all user-requested subjects, brands, and dialogue: "${content.replace(/"/g, '\\"')}"
 - orientation: "${orientation || (dims.height > dims.width ? "vertical" : "horizontal")}"
-- negative_prompt: ${
+- avoid: ${
         isExplicitCartoon
           ? "photorealistic, hyperrealistic, deformed, blurry"
           : "cartoon, anime, 3d render, cgi, blurry, distorted, doodle, sketch, low quality, deformed, artificial"

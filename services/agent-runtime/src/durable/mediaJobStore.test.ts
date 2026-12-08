@@ -20,7 +20,7 @@ const base = {
   requestId: "req_1",
   toolCallId: "call_1",
   toolName: "media_video_generate",
-  arguments: { prompt: "a cat on a bike", image_data: "AAAA", model: "wan2.2-i2v" },
+  arguments: { prompt: "a cat on a bike", image_data: "AAAA", model: "some-model" },
 };
 
 describe("MediaJobStore", () => {
@@ -30,8 +30,8 @@ describe("MediaJobStore", () => {
     expect(job.status).toBe("running");
     expect(job.kind).toBe("video");
     expect(job.prompt).toBe("a cat on a bike");
-    expect(job.model).toBe("wan2.2-i2v");
-    expect(job.arguments).toEqual({ prompt: "a cat on a bike", model: "wan2.2-i2v" });
+    expect(job.model).toBe("some-model");
+    expect(job.arguments).toEqual({ prompt: "a cat on a bike", model: "some-model" });
     expect(job.recoveryState).toBe("client_connected");
     expect(job.serverInstance).toBe("web-1");
     store.close();

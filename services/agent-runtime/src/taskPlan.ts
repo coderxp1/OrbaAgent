@@ -185,7 +185,12 @@ export class TaskPlanManager {
       // tasks to publication, media and specialist operations).
       name === "project_publish" ||
       name === "project_generate_image" ||
-      name === "project_generate_video" ||
+      // project_generate_video verifies ONLY when an already-completed
+      // HeyGen/Langdock video was installed into the project (the
+      // wrapper marks that outcome with verification metadata); a mere
+      // submission to Video Studio is not a delivered asset.
+      (name === "project_generate_video" &&
+        (meta.verification as { verified?: boolean } | undefined)?.verified === true) ||
       name === "project_specialist_build" ||
       name === "project_specialist_photography" ||
       // The project worker reports success only for exit code 0 with

@@ -60,7 +60,7 @@ describe("router: Local Ollama & Capability-Based Routing", () => {
 
     // Constrain admission controller: media worker occupies 24 GB and budget is low
     const tightAdmission = new GpuAdmissionController(32768, 8192);
-    tightAdmission.setMediaActive(true, "image");
+    tightAdmission.setMediaActive(true);
 
     const router = new IntelligenceRouter(undefined, tightAdmission);
     const req = makeRequest("Complex reasoning request", "orba-reasoning-engine");

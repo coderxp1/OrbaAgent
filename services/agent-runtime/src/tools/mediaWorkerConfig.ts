@@ -156,8 +156,10 @@ export function unavailableMediaResult(
 }
 
 /**
- * Extended timeout for the first generation request, which must also load
- * model weights into GPU memory. FLUX schnell loads in ~20-30s on a 3090;
- * LTX-Video takes ~40-60s. 300s provides ample margin.
+ * Extended timeout for the first image generation request, which must
+ * also load model weights into GPU memory. FLUX schnell loads in
+ * ~20-30s on a 3090; 600s provides ample margin. (Image generation
+ * only: video generation no longer uses this worker at all — it is
+ * provided by the HeyGen Video Studio / Langdock integration.)
  */
 export const FIRST_REQUEST_TIMEOUT_MS = 600_000;

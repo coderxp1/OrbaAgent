@@ -328,7 +328,7 @@ describe("durable media jobs: connection-independent processing and authenticate
     // The GPU worker is unaffected and pushes the finished clip through ingest.
     const delivered = await deliver("a", "vid_worker42", clipBytes, "clip.mp4", {
       kind: "video",
-      model: "wan2.2-i2v",
+      model: "legacy-model",
       parameters: { prompt: "a cat riding a bicycle, cinematic" },
       sha256: hash(clipBytes),
     });
@@ -337,7 +337,7 @@ describe("durable media jobs: connection-independent processing and authenticate
       status: "delivered",
       workerJobId: "vid_worker42",
       recoveryState: "recovered_from_ingest",
-      model: "wan2.2-i2v",
+      model: "legacy-model",
     });
 
     // Recovery read runs the full finalization pipeline, retains in Projects and reports the clip.
@@ -350,7 +350,7 @@ describe("durable media jobs: connection-independent processing and authenticate
       terminal: true,
       workerJobId: "vid_worker42",
       provider: "orba-media-worker",
-      model: "wan2.2-i2v",
+      model: "legacy-model",
       artifact: {
         mediaType: "video/mp4",
         verified: true,
@@ -365,7 +365,7 @@ describe("durable media jobs: connection-independent processing and authenticate
       toolCallId: "video-call-1",
       name: "media_video_generate",
       success: true,
-      metadata: { audiovisualFinalized: true, provider: "orba-media-worker", model: "wan2.2-i2v" },
+      metadata: { audiovisualFinalized: true, provider: "orba-media-worker", model: "legacy-model" },
     });
     expect(JSON.parse(recovered.toolResult.output)).toMatchObject({
       artifactUrl: recovered.artifact.url,
@@ -465,7 +465,7 @@ describe("durable media jobs: connection-independent processing and authenticate
     first.markClientDisconnected("trace_eq_disconnect");
     await deliver("a", "vid_eq_disc", clipBytes, "clip.mp4", {
       kind: "video",
-      model: "wan2.2-t2v-14b",
+      model: "legacy-model",
       sha256: hash(clipBytes),
     });
     expect(first.get(disconnected.jobId)?.status).toBe("delivered");
@@ -487,7 +487,7 @@ describe("durable media jobs: connection-independent processing and authenticate
     expect(getMediaJobStore()!.get(restarted.jobId)?.status).toBe("interrupted");
     await deliver("a", "vid_eq_restart", clipBytes, "clip.mp4", {
       kind: "video",
-      model: "wan2.2-t2v-14b",
+      model: "legacy-model",
       sha256: hash(clipBytes),
     });
     const restartRecovered = (await (await jobs("traceId=trace_eq_restart", "caller-a")).json())
@@ -497,7 +497,7 @@ describe("durable media jobs: connection-independent processing and authenticate
       expect(recovered).toMatchObject({
         status: "completed",
         provider: "orba-media-worker",
-        model: "wan2.2-t2v-14b",
+        model: "legacy-model",
         artifact: { verified: true, retained: true, finalized: true },
       });
       expect(recovered.toolResult.metadata).toMatchObject({

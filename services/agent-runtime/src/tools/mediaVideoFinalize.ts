@@ -23,8 +23,10 @@ import {
 
 export { probeVideoFile };
 
-export const DEFAULT_VIDEO_MODEL = "wan2.2-t2v-14b";
-export const MEDIA_PROVIDER = "orba-media-worker";
+// DEFAULT_VIDEO_MODEL / MEDIA_PROVIDER removed (paul, 2026-12-08): the
+// GPU worker's Wan 2.2 preset and provider label are gone from Orba.
+// This module now only finalizes DELIVERED videos (verification,
+// retention) for the approved HeyGen/Langdock pipeline.
 
 export interface VideoRenderPlan {
   isVertical: boolean;
@@ -48,8 +50,8 @@ export function planVideoRender(prompt: string, args: Record<string, unknown>): 
   const requestedDuration = Math.min(30, Math.max(1, Number(args.duration_seconds) || 5));
 
   // For vertical 9:16 requests, target output is 720x1280.
-  // LTX-Video spatial constraint requires both dimensions to be divisible by 32:
-  // 704 = 22 * 32, 1280 = 40 * 32.
+  // Worker-side spatial constraints require both dimensions to be
+  // divisible by 32: 704 = 22 * 32, 1280 = 40 * 32.
   let targetWidth: number;
   let targetHeight: number;
   let width: number;
@@ -195,7 +197,7 @@ export interface FinalizeDeliveredVideoInput {
   /** Optional brand logo to overlay. */
   logoArtifactUrl?: string | null;
   /**
-   * Whether the raw clip already carries a model-generated soundtrack (LTX preset).
+   * Whether the raw clip already carries a model-generated soundtrack.
    * When undefined the clip is probed with ffprobe.
    */
   rawHasAudio?: boolean;
@@ -255,7 +257,7 @@ export async function finalizeDeliveredVideo(
     if (rawHasAudio === undefined) {
       rawHasAudio = (await probeVideoFile(resolvedVid)).hasAudioStream;
     }
-    // Clips that already carry a generated soundtrack (LTX-2.3 preset) are delivered as rendered; the
+    // Clips that already carry a generated soundtrack are delivered as rendered; the
     // synthetic ambience pipeline would otherwise replace the model's own audio.
     const keepGeneratedAudio = rawHasAudio === true && !input.logoArtifactUrl;
     if (keepGeneratedAudio) {
@@ -338,7 +340,7 @@ export async function finalizeDeliveredVideo(
   const hasDialogueRequest = detectDialogueRequest(input.prompt);
   // Post-delivery verification: the artifact exists, is 9:16 if vertical, and has audio if expected.
   // Only expect an audio stream when the caller asked for speech or the delivered file actually
-  // carries one (finalized ambience). Silent-by-design models (Wan 2.2) and a raw-clip fallback
+  // carries one (finalized ambience). Silent-by-design source models and a raw-clip fallback
   // must not be reported as unverified for lacking audio nobody produced.
   const verification = await verifyDeliveredVideoArtifact(artifactUrl, {
     expectedSha256: sha256,

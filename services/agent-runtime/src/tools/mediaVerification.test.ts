@@ -149,167 +149,31 @@ describe("Media Post-Generation Verification & Bounded Self-Repair", () => {
     });
   });
 
-  describe("Bounded Self-Repair in Media Tools", () => {
+  describe("Video tool after GPU removal (paul, 2026-12-08)", () => {
     const originalFetch = globalThis.fetch;
 
     afterEach(() => {
       globalThis.fetch = originalFetch;
     });
 
-    it("recovers from temporary 503 BUSY permit contention with bounded retry", async () => {
+    it("performs no dispatch and no retries: video belongs to Video Studio", async () => {
       process.env.MEDIA_WORKER_ENABLED = "true";
       process.env.MEDIA_WORKER_URL = "http://127.0.0.1:8190";
       process.env.MEDIA_WORKER_TOKEN = "test-token";
 
-      let attempts = 0;
-      globalThis.fetch = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url.endsWith("/health")) {
-          return new Response(
-            JSON.stringify({
-              worker: "healthy",
-              status: "ok",
-              capabilities: { video_generation: true },
-              generation_backend: "diffusers",
-            }),
-            { status: 200, headers: { "Content-Type": "application/json" } },
-          );
-        }
-
-        if (url.endsWith("/api/generate/video")) {
-          attempts++;
-          if (attempts === 1) {
-            // First attempt: GPU is busy with permit
-            return new Response(
-              JSON.stringify({ detail: { status: "BUSY", message: "GPU is busy" } }),
-              {
-                status: 503,
-                headers: { "Content-Type": "application/json" },
-              },
-            );
-          }
-          // Second attempt: succeeds
-          return new Response(
-            JSON.stringify({
-              jobId: "job_recovered",
-              status: "COMPLETED",
-              artifact_url: "/api/artifacts/default-tenant/job_recovered/video.mp4",
-              delivered: true,
-              model: "wan2.1-t2v-1.3b",
-            }),
-            { status: 200, headers: { "Content-Type": "application/json" } },
-          );
-        }
-
+      let calls = 0;
+      globalThis.fetch = vi.fn().mockImplementation(async () => {
+        calls++;
         return new Response("{}", { status: 200 });
       });
 
       const tool = new MediaVideoGenerateTool();
       const res = await tool.execute({ prompt: "ocean waves" }, { workspaceDir: "/tmp" } as any);
 
-      expect(attempts).toBe(2);
-      expect(res.success).toBe(true);
-      const parsed = JSON.parse(res.output);
-      expect(parsed.status).toBe("COMPLETED");
-      expect(parsed.jobId).toBe("job_recovered");
-    });
-
-    it("recovers from 400 validation error by auto-normalizing invalid parameters", async () => {
-      process.env.MEDIA_WORKER_ENABLED = "true";
-      process.env.MEDIA_WORKER_URL = "http://127.0.0.1:8190";
-      process.env.MEDIA_WORKER_TOKEN = "test-token";
-
-      let attempts = 0;
-      let secondAttemptBody: any = null;
-
-      globalThis.fetch = vi
-        .fn()
-        .mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
-          const url = String(input);
-          if (url.endsWith("/health")) {
-            return new Response(
-              JSON.stringify({
-                worker: "healthy",
-                status: "ok",
-                capabilities: { video_generation: true },
-                generation_backend: "diffusers",
-              }),
-              { status: 200, headers: { "Content-Type": "application/json" } },
-            );
-          }
-
-          if (url.endsWith("/api/generate/video")) {
-            attempts++;
-            if (attempts === 1) {
-              // Invalid parameters rejected by backend
-              return new Response("Width and height must be divisible by 16", { status: 400 });
-            }
-            if (init?.body) {
-              secondAttemptBody = JSON.parse(String(init.body));
-            }
-            return new Response(
-              JSON.stringify({
-                jobId: "job_normalized",
-                status: "COMPLETED",
-                artifact_url: "/api/artifacts/default-tenant/job_normalized/video.mp4",
-                delivered: true,
-                model: "wan2.1-t2v-1.3b",
-              }),
-              { status: 200, headers: { "Content-Type": "application/json" } },
-            );
-          }
-
-          return new Response("{}", { status: 200 });
-        });
-
-      const tool = new MediaVideoGenerateTool();
-      const res = await tool.execute(
-        { prompt: "ocean waves", width: 555, height: 777, duration_seconds: 50 },
-        { workspaceDir: "/tmp" } as any,
-      );
-
-      expect(attempts).toBe(2);
-      expect(res.success).toBe(true);
-      expect(secondAttemptBody.width).toBe(480);
-      expect(secondAttemptBody.height).toBe(480);
-      expect(secondAttemptBody.duration_seconds).toBe(5);
-    });
-
-    it("stops after 2 attempts when error is non-recoverable without infinite loop", async () => {
-      process.env.MEDIA_WORKER_ENABLED = "true";
-      process.env.MEDIA_WORKER_URL = "http://127.0.0.1:8190";
-      process.env.MEDIA_WORKER_TOKEN = "test-token";
-
-      let attempts = 0;
-      globalThis.fetch = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url.endsWith("/health")) {
-          return new Response(
-            JSON.stringify({
-              worker: "healthy",
-              status: "ok",
-              capabilities: { video_generation: true },
-              generation_backend: "diffusers",
-            }),
-            { status: 200, headers: { "Content-Type": "application/json" } },
-          );
-        }
-
-        if (url.endsWith("/api/generate/video")) {
-          attempts++;
-          return new Response("Persistent GPU worker internal error", { status: 500 });
-        }
-
-        return new Response("{}", { status: 200 });
-      });
-
-      const tool = new MediaVideoGenerateTool();
-      const res = await tool.execute({ prompt: "ocean waves" }, { workspaceDir: "/tmp" } as any);
-
-      // Max attempts strictly capped at 2
-      expect(attempts).toBeLessThanOrEqual(2);
+      expect(calls).toBe(0);
       expect(res.success).toBe(false);
-      expect(res.error).toMatch(/temporarily unavailable/i);
+      expect(res.metadata?.code).toBe("VIDEO_GPU_PROVIDER_REMOVED");
+      expect(res.error).toContain("Video Studio");
     });
   });
 });
