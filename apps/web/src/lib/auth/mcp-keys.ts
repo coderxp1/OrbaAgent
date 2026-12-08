@@ -84,3 +84,59 @@ export function mcpKeyOwner(token: string): Owner | null {
   );
   return matches ? owner : null;
 }
+
+/**
+ * The platform connection key (paul, 2026-12-08): a single MCP key
+ * owned by the platform itself, used by the Langdock workspace's
+ * Orba Execution connection. It belongs to no user and grants no
+ * execution by itself — execution calls through it additionally
+ * require a per-run token (see run-token.ts) that binds the call
+ * to the requesting user and conversation.
+ */
+export const MCP_PLATFORM_OWNER: Owner = { tenantId: "platform", userId: "platform" };
+
+export function createPlatformMcpKey() {
+  if (!process.env.ORBA_MCP_KEYS_DB_FILE) return null;
+  const token = mcpKeyPrefix + randomBytes(32).toString("base64url");
+  const changes = withKeyStore(
+    (db) =>
+      db
+        .prepare(
+          "INSERT INTO mcp_keys VALUES (?, ?, ?) ON CONFLICT (tenant_id, user_id) DO NOTHING",
+        )
+        .run(MCP_PLATFORM_OWNER.tenantId, MCP_PLATFORM_OWNER.userId, digest(token)).changes,
+  );
+  return changes ? { token, expiresAt: null } : null;
+}
+
+export function hasPlatformMcpKey(): boolean {
+  if (!process.env.ORBA_MCP_KEYS_DB_FILE) return false;
+  return withKeyStore((db) =>
+    Boolean(
+      db
+        .prepare("SELECT 1 FROM mcp_keys WHERE tenant_id = ? AND user_id = ?")
+        .get(MCP_PLATFORM_OWNER.tenantId, MCP_PLATFORM_OWNER.userId),
+    ),
+  );
+}
+
+export function revokePlatformMcpKey() {
+  if (!process.env.ORBA_MCP_KEYS_DB_FILE) return;
+  withKeyStore((db) =>
+    db
+      .prepare("DELETE FROM mcp_keys WHERE tenant_id = ? AND user_id = ?")
+      .run(MCP_PLATFORM_OWNER.tenantId, MCP_PLATFORM_OWNER.userId),
+  );
+}
+
+export function mcpPlatformKeyMatches(token: string): boolean {
+  if (!process.env.ORBA_MCP_KEYS_DB_FILE) return false;
+  if (!/^orba_mcp_key_[A-Za-z0-9_-]{43}$/.test(token)) return false;
+  return withKeyStore((db) =>
+    Boolean(
+      db
+        .prepare("SELECT 1 FROM mcp_keys WHERE tenant_id = ? AND user_id = ? AND digest = ?")
+        .get(MCP_PLATFORM_OWNER.tenantId, MCP_PLATFORM_OWNER.userId, digest(token)),
+    ),
+  );
+}

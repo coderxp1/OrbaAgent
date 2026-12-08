@@ -1,6 +1,6 @@
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
 import { issuerAccessPrefix, stagingIssuer, stagingIssuerOwner } from "@/lib/auth/mcp-issuer";
-import { mcpKeyOwner, mcpKeyPrefix } from "@/lib/auth/mcp-keys";
+import { MCP_PLATFORM_OWNER, mcpKeyOwner, mcpKeyPrefix, mcpPlatformKeyMatches } from "@/lib/auth/mcp-keys";
 import { mcpOAuthConfig, mcpProjectScope, verifyMcpOAuthToken } from "@/lib/auth/mcp-oauth";
 import { mcpChatEnabled, verifyMcpToken } from "@/lib/auth/mcp-token";
 import { isTrustedOrigin } from "@/lib/auth/session-cookie";
@@ -69,6 +69,8 @@ async function authenticate(request: Request) {
   }
   if (bearer?.startsWith(mcpKeyPrefix)) {
     try {
+      if (mcpPlatformKeyMatches(bearer))
+        return { ...MCP_PLATFORM_OWNER, chat: false, platform: true };
       const scope = mcpKeyOwner(bearer);
       return scope ? { ...scope, chat: true } : authenticationError("rejected");
     } catch {
@@ -123,7 +125,11 @@ export async function POST(request: Request) {
   if (credential instanceof Response) return credential;
 
   const { tenantId, userId } = credential;
-  const scope = { tenantId, userId };
+  const scope = {
+    tenantId,
+    userId,
+    platform: (credential as { platform?: boolean }).platform === true,
+  };
   const chat = credential.chat && mcpChatEnabled();
   const body = await request.json().catch(() => null);
   const id = body?.id ?? null;

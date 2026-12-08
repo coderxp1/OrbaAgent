@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { verifyRunToken } from "./auth/run-token";
 import { projectPatchTool, projectWorkerTool } from "./project-worker-tool";
 
 /**
@@ -25,7 +26,23 @@ const OUTPUT_CAP = 24_000;
 export interface McpScope {
   tenantId: string;
   userId: string;
+  /**
+   * True when the caller authenticated with the platform
+   * connection key (the Langdock workspace connection). Platform
+   * calls carry no user identity of their own: every execution
+   * call must present a run_token, and execution runs as the
+   * token's user in the token's conversation.
+   */
+  platform?: boolean;
 }
+
+const RUN_TOKEN_PROPERTY = {
+  run_token: {
+    type: "string",
+    description:
+      "Required on the platform connection: the run token given in the assignment. It authorizes this call for one user and one conversation. Direct user-key connections omit it.",
+  },
+} as const;
 
 const EXECUTION_TOOLS = [
   {
@@ -36,6 +53,7 @@ const EXECUTION_TOOLS = [
       type: "object",
       properties: {
         conversation_id: { type: "string", description: "The Orba conversation id, format session_<13 digits>." },
+        ...RUN_TOKEN_PROPERTY,
         argv: {
           type: "array", minItems: 1, maxItems: 64,
           items: { type: "string", maxLength: 4096 },
@@ -55,6 +73,7 @@ const EXECUTION_TOOLS = [
       type: "object",
       properties: {
         conversation_id: { type: "string" },
+        ...RUN_TOKEN_PROPERTY,
         path: { type: "string", maxLength: 512, description: "Path relative to the workspace root." },
         replacements: {
           type: "array", minItems: 1, maxItems: 50,
@@ -78,6 +97,7 @@ const EXECUTION_TOOLS = [
       type: "object",
       properties: {
         conversation_id: { type: "string" },
+        ...RUN_TOKEN_PROPERTY,
         path: { type: "string", maxLength: 512, description: "Relative directory path; omit for the workspace root." },
       },
       required: ["conversation_id"],
@@ -92,6 +112,7 @@ const EXECUTION_TOOLS = [
       type: "object",
       properties: {
         conversation_id: { type: "string" },
+        ...RUN_TOKEN_PROPERTY,
         path: { type: "string", maxLength: 512, description: "Path relative to the workspace root." },
       },
       required: ["conversation_id", "path"],
@@ -118,6 +139,9 @@ function executionAvailable(scope: McpScope): boolean {
 }
 
 export function mcpExecutionTools(scope: McpScope): readonly object[] {
+  // The platform connection always sees the tools; authorization
+  // is enforced per call by the run token, not by visibility.
+  if (scope.platform) return EXECUTION_TOOLS;
   return executionAvailable(scope) ? EXECUTION_TOOLS : [];
 }
 
@@ -176,6 +200,16 @@ export async function callMcpExecutionTool(
   const conversationId = args.conversation_id;
   if (typeof conversationId !== "string" || !CONVERSATION_PATTERN.test(conversationId))
     return textResult("Invalid conversation_id: expected the Orba conversation id in the form session_<13 digits>, exactly as given in the assignment.", true);
+  // Platform connections execute as the run token's user, in the
+  // token's conversation — never as the connection itself.
+  if (scope.platform) {
+    const verified = verifyRunToken(args.run_token);
+    if (!verified)
+      return textResult("A valid run_token is required on the platform connection: pass the run_token given in the assignment, exactly as provided.", true);
+    if (verified.conversationId !== conversationId)
+      return textResult("The run_token is bound to a different conversation than conversation_id.", true);
+    scope = { tenantId: verified.tenantId, userId: verified.userId };
+  }
   try {
     if (name === "project_run_command") {
       const argv = args.argv;

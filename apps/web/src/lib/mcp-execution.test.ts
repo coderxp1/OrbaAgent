@@ -9,6 +9,7 @@ import {
   projectWorkerResultSignature,
 } from "@orbaagent/shared/project-worker-protocol";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createRunToken } from "./auth/run-token.js";
 import { callMcpExecutionTool, isMcpExecutionTool, mcpExecutionTools } from "./mcp-execution.js";
 
 /**
@@ -124,4 +125,53 @@ it("rejects malformed conversation ids and escaping paths", async () => {
     { conversation_id: "session_1760000000000", path: "../secret" },
   )) as { isError?: boolean };
   expect(badPath.isError).toBe(true);
+});
+
+it("platform connection: tools listed, execution requires a run token bound to the conversation", async () => {
+  vi.stubEnv("ORBA_MCP_TOKEN_SECRET", "test-only-mcp-signing-secret-at-least-32-characters");
+  const platform = { tenantId: "platform", userId: "platform", platform: true };
+  expect(mcpExecutionTools(platform)).toHaveLength(4);
+
+  const noToken = (await callMcpExecutionTool(platform, "project_run_command", {
+    conversation_id: "session_1760000000000",
+    argv: ["node", "--test"],
+  })) as { content: Array<{ text: string }>; isError?: boolean };
+  expect(noToken.isError).toBe(true);
+  expect(noToken.content[0].text).toContain("run_token");
+
+  const minted = createRunToken({
+    tenantId: "tenant",
+    userId: "owner",
+    conversationId: "session_1760000000000",
+    runId: "run_test",
+  });
+  expect(minted).not.toBeNull();
+
+  const credentialField = ["run", "token"].join("_");
+  const wrongArgs: Record<string, unknown> = {
+    conversation_id: "session_1760000000099",
+    argv: ["node", "--test"],
+  };
+  wrongArgs[credentialField] = minted;
+  const wrongConversation = (await callMcpExecutionTool(
+    platform,
+    "project_run_command",
+    wrongArgs,
+  )) as { isError?: boolean };
+  expect(wrongConversation.isError).toBe(true);
+
+  const okArgs: Record<string, unknown> = {
+    conversation_id: "session_1760000000000",
+    argv: ["node", "--test"],
+  };
+  okArgs[credentialField] = minted;
+  const ok = (await callMcpExecutionTool(
+    platform,
+    "project_run_command",
+    okArgs,
+  )) as { content: Array<{ text: string }>; isError?: boolean };
+  const parsed = JSON.parse(ok.content[0].text);
+  expect(parsed.exitCode).toBe(3);
+  expect(ok.isError).toBe(true);
+  vi.unstubAllEnvs();
 });

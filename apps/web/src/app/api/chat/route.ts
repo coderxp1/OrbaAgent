@@ -282,6 +282,9 @@ export async function POST(request: Request) {
               const { agent, result } = await runLangdockPrimaryChat({
                 profile: routeProfile,
                 history,
+                identity: { tenantId: identity.tenantId, userId: identity.userId },
+                conversationId: followUpConversationId ?? traceId,
+                runId: agentRunId,
                 signal: runAbort.signal,
                 onText: (delta) => {
                   try { chatRunStore?.appendText(agentRunId, delta); } catch {}

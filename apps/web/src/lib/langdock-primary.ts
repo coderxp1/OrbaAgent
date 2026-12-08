@@ -6,6 +6,7 @@ import {
   type LangdockAgentApiClient,
   type LangdockAgentTextResult,
 } from "@orbaagent/agent-runtime";
+import { createRunToken } from "./auth/run-token";
 import { langdockSpecialistAgents } from "./mcp-hub/specialist-config";
 
 /**
@@ -59,18 +60,56 @@ let client: LangdockAgentApiClient | undefined;
 export async function runLangdockPrimaryChat(input: {
   profile: string;
   history: Array<{ role: "user" | "assistant"; text: string }>;
+  identity?: { tenantId: string; userId: string };
+  conversationId?: string;
+  runId?: string;
   signal?: AbortSignal;
   onText?: (delta: string) => void;
 }): Promise<{ agent: NonNullable<ReturnType<typeof langdockProfileAgent>>; result: LangdockAgentTextResult }> {
   const agent = langdockProfileAgent(input.profile);
   if (!agent) throw new Error("LANGDOCK_PROFILE_UNMAPPED");
+  // Execution bridge context (paul, 2026-12-08): when the agent has
+  // Orba's project tools attached in Langdock, it can execute in
+  // THIS user's workspace for THIS conversation. The run token is
+  // minted per run, bound to the user and conversation, and is
+  // appended only to the API-bound copy of the final user message —
+  // the stored transcript keeps the user's own words.
+  let history = input.history;
+  if (
+    input.identity && input.conversationId && input.runId &&
+    /^session_[0-9]{13}$/.test(input.conversationId)
+  ) {
+    const runToken = createRunToken({
+      tenantId: input.identity.tenantId,
+      userId: input.identity.userId,
+      conversationId: input.conversationId,
+      runId: input.runId,
+    });
+    if (runToken) {
+      const bridge =
+        "\n\n[Orba execution bridge — system context for this run]\n" +
+        "You have Orba project tools attached (project_run_command, project_patch_file, " +
+        "project_list_files, project_read_file). They execute inside this user's Orba " +
+        "workspace, which persists across calls. When the assignment requires creating, " +
+        "changing, building or inspecting anything real, use them instead of describing " +
+        "the work. Always pass conversation_id=\"" + input.conversationId + "\" and " +
+        "run_token=\"" + runToken + "\" exactly as given. Verify results with the tools " +
+        "(list files, run tests or builds) before reporting completion, and only claim " +
+        "deliverables the tools confirm.";
+      history = history.map((entry, index) =>
+        index === history.length - 1 && entry.role === "user"
+          ? { ...entry, text: entry.text + bridge }
+          : entry,
+      );
+    }
+  }
   client ??= createLangdockAgentApiClient({
     authorization: async () => "Bearer " + (await readLangdockApiKeyFile()),
     streamPost: createStreamingHttpsPost([LANGDOCK_AGENT_API_ENDPOINT], 150_000, 33_554_432),
   });
   const result = await client.runText({
     agentId: agent.agentId,
-    messages: input.history,
+    messages: history,
     maxSteps: agent.maxSteps,
     signal: input.signal,
     onText: input.onText,
