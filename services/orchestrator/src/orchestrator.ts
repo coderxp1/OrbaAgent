@@ -334,7 +334,7 @@ For project work, save source through authorized workspace tools. Summarize actu
 5. If verification fails, diagnose the error and fix the IMPLEMENTATION under test, then rerun verification. Never rewrite tests to match broken behavior. Only change a test when it contradicts the task specification — then align it with the specification and say so in your summary.
 5b. When a completion call (task_step / task_complete) is rejected, its error names exactly what is missing. Fix precisely that and retry once — do not restart the task or repeat finished work.
 6. Call 'task_complete' only after all steps are completed and verification has confirmed the work.
-7. Environment facts: the project worker is a standard Linux environment (bash, git, node, npm/pnpm, python3, curl). There is NO 'apply_patch' command on it — never use it; create or rewrite whole files with the file tools, or with one cat > path <<'EOF' heredoc command.
+7. Environment facts: the project worker is a standard Linux environment (bash, git, node, npm/pnpm, python3, curl). There is NO 'apply_patch' command on it — never use it. Edit existing files with 'project_patch_file' (validated exact-match replacements); create or rewrite whole files with the file tools, or with one cat > path <<'EOF' heredoc command. Before relying on an unfamiliar command, check the worker's capabilities (capabilities_inspect); if a needed tool is missing, install it inside the execution VM (apt-get / npm) rather than abandoning the task.
 `;
 
     let systemContext = memoryPrompt ? `${capabilityPrompt}\n\n${memoryPrompt}` : capabilityPrompt;
@@ -993,6 +993,25 @@ This is an executable project task. Treat the latest reply as part of the projec
           // It now applies to every run, with the validator's own
           // complaint quoted so the model can fix the exact problem.
           currentMessages.push({role:"user",content:`The tool call was rejected before anything ran: ${result.error} Retry the current operation using exactly the tool's declared arguments — no additional properties. If you were writing a long file, write it shorter and split styles or scripts into separate calls.`});
+          continue;
+        }
+        // A command that never ran changed nothing: exit 127 (the shell
+        // could not find the executable inside the command line, e.g. a
+        // helper from another coding environment) or the worker's
+        // capability gate reporting the executable as unavailable. Like a
+        // schema rejection this is always safe to recover from — feed the
+        // model the fact and the alternative methods instead of counting
+        // it toward the state-changing failure bounds. (Staging,
+        // 2026-12-08: a run died after two 'apply_patch: command not
+        // found' failures plus one genuine test failure accumulated to
+        // the consecutive-failure stop, although the first two never
+        // executed anything.)
+        const missingExit = (result.metadata as { exitCode?: unknown } | undefined)?.exitCode;
+        if (!result.success &&
+            (missingExit === 127 ||
+             /command not found/.test(result.output ?? "") ||
+             /is not available on the project worker/.test(result.error ?? ""))) {
+          currentMessages.push({role:"user",content:`That command did not run — an executable it needs is not available on the project worker, so nothing was changed. Do not retry the same command. Choose a method that exists: check the worker's capabilities (capabilities_inspect) before relying on an unfamiliar command; edit existing files with project_patch_file; create files with the file tools or a cat > path <<'EOF' heredoc; or install the missing tool inside the execution VM (apt-get / npm) when the task genuinely needs it.`});
           continue;
         }
         // Recovery rule (reconciles 1faca49 with the repair loop): a failed

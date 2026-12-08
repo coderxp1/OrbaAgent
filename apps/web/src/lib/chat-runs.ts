@@ -36,6 +36,28 @@ export interface ChatRunRecord {
   createdAt: number;
   updatedAt: number;
   finishedAt: number | null;
+  trace?: RunTrace;
+}
+
+/**
+ * Durable structured execution trace for one run (paul, 2026-12-08):
+ * the container log rotates and is capped, so post-hoc diagnosis of a
+ * failed run must not depend on it. A trace records the intelligence
+ * configuration and every tool outcome — names, success and exit codes
+ * only. Tool arguments, tool outputs and message text are never
+ * recorded here, so no credential or user content can leak into it.
+ */
+export interface RunTraceTool {
+  name: string;
+  success: boolean;
+  exitCode?: number | null;
+}
+
+export interface RunTrace {
+  profile?: string;
+  model?: string;
+  reasoning?: string;
+  tools: RunTraceTool[];
 }
 
 export function chatRunsDbFile(): string | undefined {
@@ -66,6 +88,11 @@ export class ChatRunStore {
       );
       CREATE INDEX IF NOT EXISTS chat_runs_conversation ON chat_runs (conversation_id, created_at);
       CREATE INDEX IF NOT EXISTS chat_runs_trace ON chat_runs (trace_id);
+      CREATE TABLE IF NOT EXISTS run_traces (
+        run_id TEXT PRIMARY KEY,
+        trace TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
     `);
     // A previous process died with runs in flight: those runs are not
     // recoverable (their orchestrator is gone), so record them honestly
@@ -100,6 +127,25 @@ export class ChatRunStore {
       .run(status, now, now, runId);
   }
 
+  recordTrace(runId: string, trace: RunTrace): void {
+    const bounded: RunTrace = {
+      profile: trace.profile,
+      model: trace.model,
+      reasoning: trace.reasoning,
+      tools: trace.tools.slice(0, 500).map((tool) => ({
+        name: String(tool.name).slice(0, 120),
+        success: tool.success === true,
+        ...(tool.exitCode === undefined ? {} : { exitCode: tool.exitCode }),
+      })),
+    };
+    this.db
+      .prepare(
+        `INSERT INTO run_traces (run_id, trace, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(run_id) DO UPDATE SET trace = excluded.trace, updated_at = excluded.updated_at`,
+      )
+      .run(runId, JSON.stringify(bounded), Date.now());
+  }
+
   getByTrace(traceId: string, tenantId: string, userId: string): ChatRunRecord | undefined {
     const row = this.db
       .prepare("SELECT * FROM chat_runs WHERE trace_id = ? AND tenant_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 1")
@@ -109,7 +155,11 @@ export class ChatRunStore {
 
   listForConversation(conversationId: string, tenantId: string, userId: string): ChatRunRecord[] {
     const rows = this.db
-      .prepare("SELECT * FROM chat_runs WHERE conversation_id = ? AND tenant_id = ? AND user_id = ? ORDER BY created_at ASC")
+      .prepare(
+        `SELECT chat_runs.*, run_traces.trace AS trace_json FROM chat_runs
+         LEFT JOIN run_traces ON run_traces.run_id = chat_runs.run_id
+         WHERE chat_runs.conversation_id = ? AND chat_runs.tenant_id = ? AND chat_runs.user_id = ? ORDER BY chat_runs.created_at ASC`,
+      )
       .all(conversationId, tenantId, userId) as unknown as Record<string, unknown>[];
     return rows.map(toRecord);
   }
@@ -127,7 +177,18 @@ function toRecord(row: Record<string, unknown>): ChatRunRecord {
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
     finishedAt: row.finished_at == null ? null : Number(row.finished_at),
+    ...(typeof row.trace_json === "string" ? { trace: parseTrace(row.trace_json) } : {}),
   };
+}
+
+function parseTrace(json: string): RunTrace | undefined {
+  try {
+    const parsed = JSON.parse(json) as RunTrace;
+    if (!parsed || !Array.isArray(parsed.tools)) return undefined;
+    return parsed;
+  } catch {
+    return undefined;
+  }
 }
 
 type StoreCache = Map<string, ChatRunStore>;

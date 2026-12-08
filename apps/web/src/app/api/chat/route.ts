@@ -11,7 +11,7 @@ import { specialistExecutionTools } from "@/lib/mcp-hub/specialist-execution";
 import { acceptanceGitHubTools } from "@/lib/github-acceptance-tools";
 import {projectUsesReviewGuest} from "@/lib/project-worker-state";
 import { managedProjectTools, projectConversationExists } from "@/lib/managed-project-task";
-import { projectWorkerTool } from "@/lib/project-worker-tool";
+import { projectPatchTool, projectWorkerTool } from "@/lib/project-worker-tool";
 import { getChatRunStore, registerRunController, unregisterRunController } from "@/lib/chat-runs";
 import { getWorkerCapabilities, summarizeWorkerCapabilities } from "@/lib/project-worker-capabilities";
 import { loadChatSkills } from "@/lib/load-chat-skills";
@@ -270,6 +270,7 @@ export async function POST(request: Request) {
       : undefined;
     const connectionTools = [...hubTools, ...privateWorkspaceTools(identity), ...acceptanceGitHubTools(identity)];
     const baseCommand = projectWorkerTool(identity, agentRunId, body.trace?.conversationId, runAbort.signal);
+    const basePatch = projectPatchTool(identity, agentRunId, body.trace?.conversationId, runAbort.signal);
     const conversation = body.trace?.conversationId;
     const existingProject = projectConversationExists(identity, conversation);
     const projectIntent = projectTaskIntent(body.messages, existingProject);
@@ -311,7 +312,10 @@ export async function POST(request: Request) {
       }
     }
     if (projectTools.length) connectionTools.push(...projectTools);
-    else if (isolatedCommand && !projectTask) connectionTools.push(isolatedCommand);
+    else if (isolatedCommand && !projectTask) {
+      connectionTools.push(isolatedCommand);
+      if (basePatch) connectionTools.push(basePatch);
+    }
     if (appTool) connectionTools.push(appTool);
     if (backgroundMcpTool) connectionTools.push(backgroundMcpTool);
     const registry = new ToolRegistry({
@@ -554,7 +558,7 @@ export async function POST(request: Request) {
       }
     };
     const jobIdsByToolCall = new Map<string, string>();
-    const toolTrace: string[] = [];
+    const toolTrace: { name: string; success: boolean; exitCode?: number | null }[] = [];
 
     const drain = async () => {
       // Keepalive comment lines every 3 seconds so proxies/browsers keep the stream open.
@@ -563,7 +567,12 @@ export async function POST(request: Request) {
         for await (const event of orchestrator.executeAgentLoop(fullRequest)) {
           if (event.type === "thinking_delta") continue;
           if (event.type === "tool_call_result" && event.toolResult?.name) {
-            toolTrace.push(`${event.toolResult.name}:${event.toolResult.success ? "ok" : "FAIL"}`);
+            const exitCode = (event.toolResult.metadata as { exitCode?: unknown } | undefined)?.exitCode;
+            toolTrace.push({
+              name: event.toolResult.name,
+              success: event.toolResult.success === true,
+              ...(typeof exitCode === "number" || exitCode === null ? { exitCode } : {}),
+            });
           }
           let published: NormalizedEvent = event;
           if (
@@ -692,14 +701,30 @@ export async function POST(request: Request) {
         }
         try {
           chatRunStore?.finish(agentRunId, runAbort.signal.aborted ? "cancelled" : "completed");
+          try {
+            chatRunStore?.recordTrace(agentRunId, {
+              profile: intelligenceRoute.profile,
+              model: intelligenceRoute.modelId,
+              reasoning: intelligenceRoute.reasoning,
+              tools: toolTrace,
+            });
+          } catch {}
           const record = chatRunStore?.listForConversation(followUpConversationId ?? traceId, verifiedTenantId, verifiedUserId).find((r) => r.runId === agentRunId);
-          console.info(`[CHAT] run ${agentRunId} finished status=${record?.status ?? "unjournaled"} textChars=${record?.text.length ?? 0} tools=[${toolTrace.join(" ")}]`);
+          console.info(`[CHAT] run ${agentRunId} finished status=${record?.status ?? "unjournaled"} textChars=${record?.text.length ?? 0} tools=[${toolTrace.map((t) => `${t.name}:${t.success ? "ok" : "FAIL"}`).join(" ")}]`);
         } catch {}
         publish("data: [DONE]\n\n");
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
         try {
           chatRunStore?.finish(agentRunId, runAbort.signal.aborted ? "cancelled" : "failed");
+          try {
+            chatRunStore?.recordTrace(agentRunId, {
+              profile: intelligenceRoute.profile,
+              model: intelligenceRoute.modelId,
+              reasoning: intelligenceRoute.reasoning,
+              tools: toolTrace,
+            });
+          } catch {}
         } catch {}
         publish(
           `data: ${JSON.stringify({
