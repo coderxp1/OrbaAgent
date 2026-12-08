@@ -178,6 +178,71 @@ export default function WorkspacePage() {
     } catch {}
   }, []);
 
+  async function pushConversationToServer(session: ChatSession) {
+    try {
+      await fetch("/api/chat/conversations", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          conversation: {
+            id: session.id,
+            title: session.title,
+            messages: session.messages,
+            updatedAt: Date.parse(session.updatedAt) || Date.now(),
+          },
+        }),
+      });
+    } catch {}
+  }
+
+  // Account-scoped conversation sync (paul, 2026-12-08): conversations
+  // belong to the account, not to this browser. On mount, merge the
+  // server's conversations with the local cache (newest updatedAt wins
+  // per conversation) and upload any local-only conversations, so the
+  // same account sees the same history in every browser.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/chat/conversations");
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          conversations?: Array<{ id: string; title: string; messages: ChatMessage[]; updatedAt: number }>;
+        };
+        const remote = (data.conversations ?? []).map((c) => ({
+          id: c.id,
+          title: c.title,
+          updatedAt: new Date(c.updatedAt).toISOString(),
+          messages: c.messages,
+        })) as ChatSession[];
+        if (cancelled) return;
+        setSessions((prev) => {
+          const byId = new Map<string, ChatSession>();
+          for (const session of [...prev, ...remote]) {
+            const existing = byId.get(session.id);
+            if (!existing || session.updatedAt > existing.updatedAt) byId.set(session.id, session);
+          }
+          const merged = [...byId.values()]
+            .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
+            .slice(0, 30);
+          try {
+            localStorage.setItem("orba_recent_sessions", JSON.stringify(merged));
+          } catch {}
+          // Upload local-only conversations so they become account state.
+          const remoteIds = new Set(remote.map((c) => c.id));
+          for (const session of prev) {
+            if (!remoteIds.has(session.id)) void pushConversationToServer(session);
+          }
+          return merged;
+        });
+      } catch {}
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Sync active conversation to sessions history
   useEffect(() => {
     if (messages.length === 0) return;
@@ -213,6 +278,10 @@ export default function WorkspacePage() {
       try {
         localStorage.setItem("orba_recent_sessions", JSON.stringify(next));
       } catch {}
+      // Mirror the active conversation to the account store (debounced
+      // per conversation by the updatedAt monotonic guard server-side).
+      const active = next.find((session) => session.id === currentSessionId);
+      if (active) void pushConversationToServer(active);
       return next;
     });
   }, [messages, currentSessionId]);
@@ -225,6 +294,9 @@ export default function WorkspacePage() {
 
   const handleDeleteSession = (sessionId: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    void fetch(`/api/chat/conversations?id=${encodeURIComponent(sessionId)}`, {
+      method: "DELETE",
+    }).catch(() => {});
     setSessions((prev) => {
       const next = prev.filter((s) => s.id !== sessionId);
       try {
