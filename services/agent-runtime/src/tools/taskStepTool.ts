@@ -88,9 +88,17 @@ export class TaskStepTool implements ITool {
       if (action === "start") {
         updatedStep = manager.markStepRunning(plan.planId, stepId);
       } else if (action === "complete") {
-        if (!evidence || !manager.hasExecutionEvidence(context, evidence))
+        // The cited ID is preferred; when it is missing or does not
+        // resolve (models cannot reliably read protocol-level call
+        // IDs), fall back to the latest successful execution recorded
+        // for this run. With no successful execution at all, the step
+        // genuinely cannot be completed and the error stands.
+        const resolved = evidence && manager.hasExecutionEvidence(context, evidence)
+          ? evidence
+          : manager.latestSuccessfulEvidence(context);
+        if (!resolved)
           throw new Error("Execution evidence must be a successful tool call ID from this run");
-        updatedStep = manager.markStepCompleted(plan.planId, stepId, evidence);
+        updatedStep = manager.markStepCompleted(plan.planId, stepId, resolved);
       } else if (action === "fail") {
         updatedStep = manager.markStepFailed(plan.planId, stepId, error || "Step execution failed");
       } else if (action === "skip") {

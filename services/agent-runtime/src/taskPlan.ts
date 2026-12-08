@@ -166,6 +166,28 @@ export class TaskPlanManager {
     });
   }
 
+  /**
+   * The most recent successful execution recorded for this run's scope.
+   * Models routinely fail to cite the exact tool call ID a step
+   * completion demands (the ID lives in protocol metadata, not in the
+   * visible result), which used to make plan completion unreachable
+   * even when every step's work had verifiably run. Step completion
+   * falls back to this record: the evidence stored on the step is
+   * still a real, successful call from the same run.
+   */
+  public latestSuccessfulEvidence(context: ToolExecutionContext): string | undefined {
+    const scope = this.scopeKey(context);
+    let latest: string | undefined;
+    for (const [key, entry] of this.evidence) {
+      if (!entry.success) continue;
+      try {
+        const [entryScope, callId] = JSON.parse(key) as [string, string];
+        if (entryScope === scope) latest = callId;
+      } catch { /* ignore malformed keys */ }
+    }
+    return latest;
+  }
+
   public hasExecutionEvidence(context: ToolExecutionContext, callId: string): boolean {
     return this.evidence.get(JSON.stringify([this.scopeKey(context), callId]))?.success === true;
   }

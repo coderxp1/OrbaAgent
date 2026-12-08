@@ -52,6 +52,16 @@ export function vmCommandEnvironment(
     GIT_CONFIG_COUNT: "1",
     GIT_CONFIG_KEY_0: "safe.directory",
     GIT_CONFIG_VALUE_0: "*",
+    // A working default identity: without one, the first commit in a
+    // fresh workspace fails with "Author identity unknown" and the
+    // run burns steps configuring git instead of doing the task
+    // (staging, 2026-12-07). Request env (allowlisted above) and any
+    // repository config the user sets still take precedence — these
+    // are only the fallback when nothing else provides an identity.
+    GIT_AUTHOR_NAME: "Orba Agent",
+    GIT_AUTHOR_EMAIL: "orba@orbaagent.dev",
+    GIT_COMMITTER_NAME: "Orba Agent",
+    GIT_COMMITTER_EMAIL: "orba@orbaagent.dev",
   };
   if (requestEnv) {
     for (const [name, value] of Object.entries(requestEnv)) {

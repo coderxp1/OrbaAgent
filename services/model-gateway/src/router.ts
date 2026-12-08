@@ -351,7 +351,15 @@ export class IntelligenceRouter {
           .filter((def) => !needsVision || def.capabilities.vision)
           .filter((def) => !needsReasoning || def.capabilities.reasoning)
           .filter((def) => !needsTools || def.capabilities.toolCalling)
-          .filter((def) => !isLocalQuotaExhausted(def.id, tenantId))
+          // The local usage counter is a soft cost guard for AUTO
+          // routing. It must never veto the model an intelligence
+          // profile explicitly pinned: on 2026-12-07 a heavy test day
+          // crossed the in-memory 250k-token default mid-assignment
+          // and every subsequent Pro run died with
+          // ALL_PROVIDERS_UNAVAILABLE although the provider was
+          // healthy. Pinned models skip the quota filter; financial
+          // safeguards live in per-tenant budgets and usage metering.
+          .filter((def) => (requestedDef?.provider === "ionos" && def.id === requestedDef.id) || !isLocalQuotaExhausted(def.id, tenantId))
           .filter((def) => this.healthTracker.isModelEligible(def.id))
       : [];
 
