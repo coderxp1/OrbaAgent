@@ -13,7 +13,7 @@
  * model actually routed to — never from advertised figures.
  */
 
-export type OrbaProfileId = "light" | "pro" | "max";
+export type OrbaProfileId = "light" | "pro" | "max" | "image" | "video";
 export type ReasoningLevel = "minimal" | "low" | "medium" | "high" | "maximum";
 export type ContextMode = "automatic" | "standard" | "extended" | "maximum";
 export type DelegationPolicy = "limited" | "full" | "advanced";
@@ -85,9 +85,36 @@ export const PROFILE_DEFINITIONS: Record<OrbaProfileId, ProfileDefinition> = {
     multiAgent: true,
     budgets: { maxSteps: 120, maxSpecialistCalls: 12, maxToolCalls: 400 },
   },
+  // Media profiles (paul, 2026-12-08): Orba Image and Orba Video are
+  // the Langdock Visual Image Creator and Orba Video Studio agents.
+  // Their modelContextWindow is an internal history-budget cap only —
+  // the agents' real windows are provider-side and are never
+  // advertised to customers.
+  image: {
+    id: "image",
+    label: "Orba Image",
+    description: "Original images and visual design",
+    primaryModelId: "langdock/visual-image-creator",
+    modelContextWindow: 32768,
+    defaultReasoning: "medium",
+    delegation: "limited",
+    multiAgent: false,
+    budgets: { maxSteps: 16, maxSpecialistCalls: 1, maxToolCalls: 32 },
+  },
+  video: {
+    id: "video",
+    label: "Orba Video",
+    description: "Cinematic video creation",
+    primaryModelId: "langdock/orba-video-studio",
+    modelContextWindow: 32768,
+    defaultReasoning: "medium",
+    delegation: "full",
+    multiAgent: false,
+    budgets: { maxSteps: 24, maxSpecialistCalls: 2, maxToolCalls: 48 },
+  },
 };
 
-export const PROFILE_ORDER: OrbaProfileId[] = ["light", "pro", "max"];
+export const PROFILE_ORDER: OrbaProfileId[] = ["light", "pro", "max", "image", "video"];
 
 export const REASONING_LEVELS: { id: ReasoningLevel; label: string; effort: number }[] = [
   { id: "minimal", label: "Minimal", effort: 0 },
@@ -130,7 +157,7 @@ export interface IntelligenceRoute {
 }
 
 function isProfileId(v: unknown): v is OrbaProfileId {
-  return v === "light" || v === "pro" || v === "max";
+  return v === "light" || v === "pro" || v === "max" || v === "image" || v === "video";
 }
 function isReasoningLevel(v: unknown): v is ReasoningLevel {
   return REASONING_LEVELS.some((r) => r.id === v);

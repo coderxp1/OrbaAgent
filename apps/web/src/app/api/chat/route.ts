@@ -147,7 +147,11 @@ export async function POST(request: Request) {
     // to an existing project stay on the project path; plain video
     // requests still reach the pilot unchanged.
     const projectBound = projectTaskIntent(body.messages, true) === "execute";
-    if (routeUserIntent(body.messages).intent === "media_video" && !projectBound) {
+    // A turn on the Orba Video profile belongs to the Video Studio
+    // agent on the Langdock-primary path below; the media pilot gate
+    // must not intercept it with a provider error.
+    const selectedProfile = resolveIntelligenceRoute(body.intelligence).selection.profile;
+    if (routeUserIntent(body.messages).intent === "media_video" && !projectBound && selectedProfile !== "video") {
       if (process.env.ORBA_LANGDOCK_VIDEO_PILOT === "single-render" && identity.authenticated &&
           verifiedTenantId === process.env.ORBA_PRIVATE_WORKSPACE_TENANT &&
           verifiedUserId === process.env.ORBA_PRIVATE_WORKSPACE_USER) {

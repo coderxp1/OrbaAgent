@@ -254,7 +254,7 @@ export const TraceMetadataSchema = z.object({
    * policy). Engineering diagnostics; never accepted from the client. */
   intelligence: z
     .object({
-      profile: z.enum(["light", "pro", "max"]),
+      profile: z.enum(["light", "pro", "max", "image", "video"]),
       reasoning: z.enum(["minimal", "low", "medium", "high", "maximum"]),
       context: z.enum(["automatic", "standard", "extended", "maximum"]),
       modelId: z.string(),

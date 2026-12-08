@@ -23,6 +23,7 @@ const ROLE_DEFAULTS: ReadonlyArray<{
   { role: "principal", name: "Principal Engineer: AI Platform Builder", env: "ORBA_LANGDOCK_PRINCIPAL_AGENT_ID", agentId: "2e292496-a974-45ff-8809-15ef31aeefa9", assetsOnly: false },
   { role: "fullstack", name: "Full-Stack Developer", env: "ORBA_LANGDOCK_FULLSTACK_AGENT_ID", agentId: "e1460e64-9782-410c-b827-4f655018f680", assetsOnly: false },
   { role: "visual", name: "Visual Image Creator", env: "ORBA_LANGDOCK_VISUAL_AGENT_ID", agentId: "c1cf2b9e-cad7-4092-aef8-7dfd9110e719", assetsOnly: true },
+  { role: "video", name: "Orba Video Studio", env: "ORBA_LANGDOCK_VIDEO_STUDIO_AGENT_ID", agentId: "d0c7c080-ca1e-4dbe-b51e-752431462aaa", assetsOnly: false },
 ];
 
 export function langdockSpecialistAgents(): Record<string, LangdockSpecialistRole> {

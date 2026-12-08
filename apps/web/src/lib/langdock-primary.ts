@@ -17,6 +17,8 @@ import { langdockSpecialistAgents } from "./mcp-hub/specialist-config";
  *   Light → Full-Stack Developer (gpt-6-astra, 10 skills)
  *   Pro   → Principal Engineer (claude-opus-5-5, 20 skills)
  *   Max   → Elite Execution Agent (claude-opus-5-5, 29 skills)
+ *   Image → Visual Image Creator (model auto, image generation)
+ *   Video → Orba Video Studio (claude-fable-5-1, HeyGen via Langdock)
  * The agents answer with their own models, skills, web search and
  * configured actions. IONOS is never silently substituted: when an
  * agent call fails, the failure is reported as itself.
@@ -25,6 +27,8 @@ export const LANGDOCK_PROFILE_AGENTS = {
   light: { role: "fullstack", model: "gpt-6-astra", maxSteps: 8 },
   pro: { role: "principal", model: "claude-opus-5-5@default", maxSteps: 12 },
   max: { role: "elite", model: "claude-opus-5-5@default", maxSteps: 20 },
+  image: { role: "visual", model: "auto", maxSteps: 8 },
+  video: { role: "video", model: "claude-fable-5-1", maxSteps: 12 },
 } as const;
 
 export type LangdockProfile = keyof typeof LANGDOCK_PROFILE_AGENTS;
