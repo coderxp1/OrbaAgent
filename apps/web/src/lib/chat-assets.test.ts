@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { chatAssetName, persistChatImage, readChatAsset } from "./chat-assets";
+import { chatAssetName, persistChatImage, persistChatMedia, readChatAsset } from "./chat-assets";
 
 const roots: string[] = [];
 function env() {
@@ -32,6 +32,29 @@ describe("chatAssetName", () => {
     expect(chatAssetName("hero", "image/jpeg")).toBe("hero.jpg");
     expect(chatAssetName("a/b/c.webp")).toBe("c.webp");
     expect(chatAssetName(undefined)).toBe("generated.png");
+  });
+});
+
+describe("persistChatMedia (video)", () => {
+  it("stores a finished video under its URL-derived .mp4 name and serves it as video/mp4", async () => {
+    const testEnv = env();
+    const mp4Bytes = Buffer.from([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 1, 2, 3]);
+    const stored = await persistChatMedia({
+      identity,
+      conversationId: "session_1796828825006",
+      url: "https://cdn.example/renders/5e847faa-clip.mp4?sig=y",
+      fetchImpl: fetchOf(mp4Bytes, "video/mp4"),
+      env: testEnv,
+    });
+    expect(stored).toBe("5e847faa-clip.mp4");
+    const read = await readChatAsset({
+      identity,
+      conversationId: "session_1796828825006",
+      name: "5e847faa-clip.mp4",
+      env: testEnv,
+    });
+    expect(read?.contentType).toBe("video/mp4");
+    expect(read?.bytes.equals(mp4Bytes)).toBe(true);
   });
 });
 

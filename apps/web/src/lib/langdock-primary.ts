@@ -29,7 +29,7 @@ export const LANGDOCK_PROFILE_AGENTS = {
   pro: { role: "principal", model: "claude-opus-5-5@default", maxSteps: 12 },
   max: { role: "elite", model: "claude-opus-5-5@default", maxSteps: 20 },
   image: { role: "visual", model: "auto", maxSteps: 8 },
-  video: { role: "video", model: "claude-fable-5-1", maxSteps: 12 },
+  video: { role: "video", model: "claude-fable-5-1", maxSteps: 20 },
 } as const;
 
 export type LangdockProfile = keyof typeof LANGDOCK_PROFILE_AGENTS;
@@ -160,7 +160,13 @@ export async function runLangdockPrimaryChat(input: {
             "video, a commercial) is a HeyGen render. Never substitute a locally " +
             "rendered video, a slideshow or a motion loop built from stills. If the " +
             "HeyGen action is unavailable or refused, report exactly that and stop; " +
-            "do not improvise an alternative renderer."
+            "do not improvise an alternative renderer. Start the render first, then " +
+            "keep checking its status with the HeyGen get-video actions until the " +
+            "render completes — never end your turn while a render is still in " +
+            "progress, and never promise that a player will appear or update later: " +
+            "Orba delivers finished files inside this conversation, and an " +
+            "unfinished render delivers nothing. When the render completes, include " +
+            "the finished video's playback or download URL in your reply."
           : "");
       const designStandard =
         "\n\n[Orba website design standard — system context for website work]\n" +

@@ -16,7 +16,8 @@ import {projectUsesReviewGuest} from "@/lib/project-worker-state";
 import { managedProjectTools, projectConversationExists } from "@/lib/managed-project-task";
 import { projectPatchTool, projectWorkerTool } from "@/lib/project-worker-tool";
 import { getChatRunStore, registerRunController, unregisterRunController } from "@/lib/chat-runs";
-import { chatAssetUrl, persistChatImage } from "@/lib/chat-assets";
+import { chatAssetUrl, persistChatImage, persistChatMedia } from "@/lib/chat-assets";
+import { videoUrlsInRunOutput } from "@/lib/delegation";
 import { getWorkerCapabilities, summarizeWorkerCapabilities } from "@/lib/project-worker-capabilities";
 import { loadChatSkills } from "@/lib/load-chat-skills";
 import { recordSkillActivation, skillsDatabasePath } from "@/lib/personal-skills";
@@ -617,6 +618,37 @@ export async function POST(request: Request) {
               if (result.images?.length) {
                 for (const image of result.images) {
                   await ingestGeneratedImage(image);
+                }
+              }
+              // Direct video delivery (paul, 2026-12-09): a
+              // finished HeyGen render must land IN the
+              // conversation as a playable player. The first
+              // direct Orba Video test ended with "the player
+              // above will update automatically" and no video
+              // ever appeared, because the agent finished before
+              // the render did and nothing on the primary path
+              // delivered it. The agent now polls to completion;
+              // here the platform scans the run's own words and
+              // tool results for finished-video URLs, persists
+              // each into durable chat storage, and appends the
+              // player markdown (the chat renderer turns an .mp4
+              // link into an inline player). URLs the reply
+              // already carries are left alone.
+              if (/^session_[0-9]{13}$/.test(bridgeConversationId)) {
+                const videoUrls = videoUrlsInRunOutput([
+                  result.text,
+                  ...(result.toolResults ?? []).map((entry) => entry.text),
+                ]).filter((url) => !result.text.includes(url));
+                for (const url of videoUrls.slice(0, 2)) {
+                  const stored = await persistChatMedia({
+                    identity: { tenantId: identity.tenantId, userId: identity.userId },
+                    conversationId: bridgeConversationId,
+                    url,
+                  });
+                  if (!stored) continue;
+                  const markdown = `\n\n[Your video](${chatAssetUrl(bridgeConversationId, stored)})`;
+                  try { chatRunStore?.appendText(agentRunId, markdown); } catch {}
+                  send({ type: "text_delta", traceId, textDelta: markdown } satisfies NormalizedEvent);
                 }
               }
               // Technical review of agent-built website versions

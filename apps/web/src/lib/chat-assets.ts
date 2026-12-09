@@ -17,6 +17,7 @@ import { dirname, join } from "node:path";
  */
 
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
 
 const MIME_BY_EXTENSION: Record<string, string> = {
   png: "image/png",
@@ -25,6 +26,9 @@ const MIME_BY_EXTENSION: Record<string, string> = {
   webp: "image/webp",
   gif: "image/gif",
   avif: "image/avif",
+  mp4: "video/mp4",
+  webm: "video/webm",
+  mov: "video/quicktime",
 };
 
 const EXTENSION_BY_MIME: Record<string, string> = {
@@ -78,13 +82,13 @@ export function chatAssetUrl(conversationId: string, name: string): string {
 }
 
 /**
- * Download a freshly generated image into durable chat storage.
- * Returns the stored name, or undefined when storage is not
- * configured or the download fails — callers fall back to the
- * provider URL, so a storage failure never loses the image from
- * the answer. Never throws.
+ * Download a freshly generated media file (image or video) into
+ * durable chat storage. Returns the stored name, or undefined
+ * when storage is not configured or the download fails —
+ * callers fall back to the provider URL, so a storage failure
+ * never loses the file from the answer. Never throws.
  */
-export async function persistChatImage(input: {
+export async function persistChatMedia(input: {
   identity: { tenantId: string; userId: string };
   conversationId: string;
   name?: string;
@@ -95,17 +99,35 @@ export async function persistChatImage(input: {
 }): Promise<string | undefined> {
   const directory = chatAssetDirectory(input.identity, input.conversationId, input.env);
   if (!directory) return undefined;
-  const name = chatAssetName(input.name, input.mimeType);
+  // Callers that found a bare URL in a tool result have no file
+  // name; take it from the URL itself so a video keeps its .mp4
+  // name (and therefore its type) in storage.
+  let rawName = input.name;
+  if (!rawName) {
+    try {
+      rawName = new URL(input.url).pathname.split("/").pop() ?? undefined;
+    } catch {
+      rawName = undefined;
+    }
+  }
+  const name = chatAssetName(rawName, input.mimeType);
+  const isVideo = /\.(mp4|webm|mov)$/i.test(name) || (input.mimeType?.startsWith("video/") ?? false);
   try {
     const response = await (input.fetchImpl ?? fetch)(input.url, {
-      signal: AbortSignal.timeout(60_000),
+      signal: AbortSignal.timeout(isVideo ? 240_000 : 60_000),
       redirect: "follow",
     });
     if (!response.ok) return undefined;
     const contentType = response.headers.get("content-type") ?? "";
-    if (contentType && !contentType.startsWith("image/") && !contentType.includes("octet-stream")) return undefined;
+    if (
+      contentType &&
+      !contentType.startsWith("image/") &&
+      !contentType.startsWith("video/") &&
+      !contentType.includes("octet-stream")
+    )
+      return undefined;
     const bytes = Buffer.from(await response.arrayBuffer());
-    if (!bytes.length || bytes.length > MAX_IMAGE_BYTES) return undefined;
+    if (!bytes.length || bytes.length > (isVideo ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES)) return undefined;
     await mkdir(directory, { recursive: true });
     const target = join(directory, name);
     // Same conversation, same stored name, different image: keep
@@ -127,6 +149,19 @@ export async function persistChatImage(input: {
   } catch {
     return undefined;
   }
+}
+
+/** Image-typed convenience wrapper over persistChatMedia. */
+export async function persistChatImage(input: {
+  identity: { tenantId: string; userId: string };
+  conversationId: string;
+  name?: string;
+  mimeType?: string;
+  url: string;
+  fetchImpl?: typeof fetch;
+  env?: NodeJS.ProcessEnv;
+}): Promise<string | undefined> {
+  return persistChatMedia(input);
 }
 
 /** Read one of the caller's own stored chat images. The name is
