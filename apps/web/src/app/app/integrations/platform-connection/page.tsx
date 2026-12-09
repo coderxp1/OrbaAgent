@@ -1,6 +1,6 @@
 "use client";
 
-import { PlatformConnectionView } from "@/components/SettingsViews";
+import { PlatformConnectionView, VisualDuplicationView } from "@/components/SettingsViews";
 import { ArrowLeft } from "lucide-react";
 
 /**
@@ -36,6 +36,7 @@ export default function PlatformConnectionPage() {
           </p>
         </header>
         <PlatformConnectionView />
+        <VisualDuplicationView />
       </div>
     </main>
   );

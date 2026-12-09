@@ -748,6 +748,112 @@ export function PlatformConnectionView() {
   );
 }
 
+interface DuplicationComparison {
+  model: { source: string | null; copy: string | null; match: boolean };
+  temperature: { source: number | null; copy: number | null; match: boolean };
+  webSearchEnabled: { match: boolean };
+  imageGenerationEnabled: { match: boolean };
+  instruction: { source: { length: number } | null; copy: { length: number } | null; match: boolean };
+  skillIds: { sourceCount: number; copyCount: number; match: boolean };
+  actions: { sourceCount: number; copyCount: number };
+}
+
+interface DuplicationResultView {
+  status: "created" | "already_exists";
+  copyAgentId: string;
+  copyName: string;
+  copyOwner: { name?: string | null; email?: string } | null;
+  actionsCarried: boolean;
+  createNote?: string;
+  comparison: DuplicationComparison;
+}
+
+/**
+ * Owner tooling (paul, 2026-12-09): duplicate the Visual Image
+ * Creator through the Langdock Agents API. The agent behind Orba
+ * Image is not editable from the owner's Langdock account (created
+ * under another workspace identity); the copy is faithful —
+ * instructions, model, capabilities and all skills — and the
+ * original is never modified. The result panel shows the
+ * field-by-field comparison returned by the server.
+ */
+export function VisualDuplicationView() {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<DuplicationResultView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function duplicate() {
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch("/api/admin/langdock-duplicate-visual", { method: "POST" });
+      const info = (await response.json().catch(() => null)) as
+        | (DuplicationResultView & { error?: string; detail?: string })
+        | null;
+      if (response.ok && info && "copyAgentId" in info) setResult(info);
+      else setError(info?.detail ?? info?.error ?? `Request failed (${response.status})`);
+    } catch {
+      setError("The duplication request could not be completed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const row = (label: string, value: string, match?: boolean) => (
+    <div className="flex items-baseline justify-between gap-4">
+      <dt className="text-zinc-400">{label}</dt>
+      <dd className={match === undefined ? "text-zinc-200" : match ? "text-emerald-400" : "text-red-400"}>
+        {value}
+      </dd>
+    </div>
+  );
+
+  return (
+    <div className="space-y-6 max-w-2xl">
+      <div>
+        <h3 className="text-xl font-bold text-white mb-1">Orba Image agent ownership</h3>
+        <p className="text-xs text-zinc-400">
+          The Visual Image Creator behind Orba Image was created under another workspace
+          identity, so it cannot be edited from the owner&apos;s Langdock account. This
+          creates a faithful copy through the Langdock Agents API — same instructions,
+          model, capabilities and skills — owned by the platform key with the workspace
+          owner granted editor access. The original agent is never modified, and Orba
+          Image keeps routing to it until the copy is verified and routing is switched.
+        </p>
+      </div>
+      <section className="rounded-xl border border-zinc-800 bg-[#18181b] p-4 space-y-3">
+        <h4 className="text-xs font-semibold text-white">Duplicate Visual Image Creator</h4>
+        {!result && (
+          <button
+            type="button"
+            onClick={duplicate}
+            disabled={busy}
+            className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+          >
+            {busy ? "Duplicating..." : "Create the copy"}
+          </button>
+        )}
+        {error && <p className="text-xs text-red-400">{error}</p>}
+        {result && (
+          <dl className="space-y-1.5 text-xs">
+            {row("Status", result.status === "created" ? "Copy created" : "Copy already existed")}
+            {row("Copy agent id", result.copyAgentId)}
+            {row("Copy owner", result.copyOwner?.email ?? result.copyOwner?.name ?? "—")}
+            {row("Model", `${result.comparison.model.source ?? "—"} → ${result.comparison.model.copy ?? "—"}`, result.comparison.model.match)}
+            {row("Creativity", `${result.comparison.temperature.source ?? "—"} → ${result.comparison.temperature.copy ?? "—"}`, result.comparison.temperature.match)}
+            {row("Instructions", `${result.comparison.instruction.source?.length ?? 0} chars, hash ${result.comparison.instruction.match ? "identical" : "DIFFERS"}`, result.comparison.instruction.match)}
+            {row("Skills", `${result.comparison.skillIds.sourceCount} → ${result.comparison.skillIds.copyCount}`, result.comparison.skillIds.match)}
+            {row("Web search", result.comparison.webSearchEnabled.match ? "matches" : "DIFFERS", result.comparison.webSearchEnabled.match)}
+            {row("Image generation", result.comparison.imageGenerationEnabled.match ? "matches" : "DIFFERS", result.comparison.imageGenerationEnabled.match)}
+            {row("Actions carried", result.actionsCarried ? `${result.comparison.actions.copyCount} attached` : "none (attach in the copy's editor)")}
+            {result.createNote && <p className="pt-1 text-amber-400">{result.createNote}</p>}
+          </dl>
+        )}
+      </section>
+    </div>
+  );
+}
+
 export function McpSettingsView({ showHeading = true }: { showHeading?: boolean }) {
   const [status, setStatus] = useState("");
   const [checking, setChecking] = useState(false);
