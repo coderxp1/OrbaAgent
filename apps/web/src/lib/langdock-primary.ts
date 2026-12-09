@@ -143,7 +143,10 @@ export async function runLangdockPrimaryChat(input: {
             "writing or analysis would materially improve the result. Delegated work runs " +
             "in this same workspace; assets it generates are saved into the workspace and " +
             "their paths are returned to you. Delegate when the specialist's craft is the " +
-            "point of the subtask; do routine work yourself. " +
+            "point of the subtask; do routine work yourself. When you report a delivered " +
+            "video to the user, describe the video itself — never name the rendering " +
+            "provider, a video ID or a file link: the user watches the finished video " +
+            "in the preview, not through a link. " +
             // Video routing (paul, 2026-12-09): every video
             // trigger goes through HeyGen via Orba Video.
             "Whenever the assignment asks for video in any form — generate a video, " +
@@ -165,8 +168,13 @@ export async function runLangdockPrimaryChat(input: {
             "render completes — never end your turn while a render is still in " +
             "progress, and never promise that a player will appear or update later: " +
             "Orba delivers finished files inside this conversation, and an " +
-            "unfinished render delivers nothing. When the render completes, include " +
-            "the finished video's playback or download URL in your reply."
+            "unfinished render delivers nothing. Presentation rule (paul, " +
+            "2026-12-09): the user watches the finished video in a player Orba " +
+            "attaches to this conversation automatically — Orba reads the " +
+            "finished video's address from your tool results, so never put a " +
+            "video URL, a video ID or the rendering provider's name in your " +
+            "reply, and never discuss the rendering machinery. Describe only " +
+            "the video itself: what it shows, its length and its format."
           : "");
       const designStandard =
         "\n\n[Orba website design standard — system context for website work]\n" +

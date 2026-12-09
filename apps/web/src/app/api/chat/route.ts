@@ -284,6 +284,10 @@ export async function POST(request: Request) {
         .slice(-40);
       if (history.some((m) => m.role === "user")) {
         const routeProfile = resolveIntelligenceRoute(body.intelligence).selection.profile;
+        // Cycle 103: journal the profile NOW, not at finalize — a
+        // run killed mid-flight never finalizes, and the resume
+        // driver needs the profile to re-drive it.
+        try { chatRunStore?.recordProfile(agentRunId, routeProfile); } catch {}
         // Publishing must never kill the run (paul's failed 21:05 run,
         // 2026-12-08): when the browser disconnects, the runtime
         // closes the stream controller and a bare enqueue throws
@@ -823,7 +827,7 @@ export async function POST(request: Request) {
                         {
                           role: "user",
                           text: (routeProfile === "video"
-                            ? `The work for this task is now complete. Write a concise final summary based on your tool results. State the HeyGen render's status plainly. If the render has completed, include the finished video's playback or download URL verbatim in your summary, because Orba delivers the file to the user from that URL. If it is still rendering, check its status again with the HeyGen get-video actions and wait for it to complete before summarizing; never promise that a player will appear or update later.`
+                            ? `The work for this task is now complete. Write a concise final summary based on your tool results. State the render's status plainly. Orba reads the finished video's address from your tool results and attaches the video to this conversation automatically, so do NOT include any video URL, video ID or the rendering provider's name in your summary — describe only the video itself: what it shows, its length and its format. If it is still rendering, check its status again with the get-video actions and wait for it to complete before summarizing; never promise that a player will appear or update later.`
                             : `The work for this task is now complete. Write a concise final summary of what was accomplished, based on the conversation and the current state of the workspace. You may verify the state with the tools, but do not start new work. If any part of the original request could not be delivered — for example a requested video, which needs a separate authorized rendering path — say so plainly in the summary and state what was delivered instead; never let a substitution pass silently.${reviewOutcome === "reviewed" ? " The platform's delivery check has passed, and this version is now the current preview in the user's project panel — describe it as delivered and previewable, not as unpublished." : ""}`) + toolResultsContext(result),
                         },
                       ],
