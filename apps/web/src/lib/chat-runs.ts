@@ -25,6 +25,15 @@ import { DatabaseSync } from "node:sqlite";
 
 export type ChatRunStatus = "running" | "completed" | "cancelled" | "failed" | "interrupted";
 
+/** The finalize payload a live client would have received, journaled
+ *  so a reconnected or returning client rebuilds the identical
+ *  message (answer/narration split, measured duration, attribution). */
+export interface ChatRunResult {
+  durationMs?: number;
+  narration?: string;
+  agentLabel?: string;
+}
+
 export interface ChatRunRecord {
   runId: string;
   traceId: string;
@@ -37,6 +46,7 @@ export interface ChatRunRecord {
   updatedAt: number;
   finishedAt: number | null;
   trace?: RunTrace;
+  result?: ChatRunResult;
 }
 
 /**
@@ -94,6 +104,8 @@ export class ChatRunStore {
         updated_at INTEGER NOT NULL
       );
     `);
+    // Older journals predate the finalize-payload column.
+    try { this.db.exec("ALTER TABLE chat_runs ADD COLUMN result_json TEXT"); } catch {}
     // A previous process died with runs in flight: those runs are not
     // recoverable (their orchestrator is gone), so record them honestly
     // as interrupted instead of leaving them "running" forever.
@@ -118,6 +130,17 @@ export class ChatRunStore {
     this.db
       .prepare("UPDATE chat_runs SET text = text || ?, updated_at = ? WHERE run_id = ? AND status = 'running'")
       .run(delta, Date.now(), runId);
+  }
+
+  recordResult(runId: string, result: ChatRunResult): void {
+    const bounded: ChatRunResult = {
+      ...(typeof result.durationMs === "number" ? { durationMs: result.durationMs } : {}),
+      ...(result.narration ? { narration: result.narration.slice(0, 20_000) } : {}),
+      ...(result.agentLabel ? { agentLabel: result.agentLabel.slice(0, 200) } : {}),
+    };
+    this.db
+      .prepare("UPDATE chat_runs SET result_json = ? WHERE run_id = ?")
+      .run(JSON.stringify(bounded), runId);
   }
 
   finish(runId: string, status: Exclude<ChatRunStatus, "running">): void {
@@ -178,7 +201,18 @@ function toRecord(row: Record<string, unknown>): ChatRunRecord {
     updatedAt: Number(row.updated_at),
     finishedAt: row.finished_at == null ? null : Number(row.finished_at),
     ...(typeof row.trace_json === "string" ? { trace: parseTrace(row.trace_json) } : {}),
+    ...(typeof row.result_json === "string" ? { result: parseResult(row.result_json) } : {}),
   };
+}
+
+function parseResult(json: string): ChatRunResult | undefined {
+  try {
+    const parsed = JSON.parse(json) as ChatRunResult;
+    if (!parsed || typeof parsed !== "object") return undefined;
+    return parsed;
+  } catch {
+    return undefined;
+  }
 }
 
 function parseTrace(json: string): RunTrace | undefined {

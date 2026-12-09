@@ -27,6 +27,8 @@ export async function GET(request: Request) {
       text: run.text,
       createdAt: run.createdAt,
       finishedAt: run.finishedAt,
+      ...(run.trace ? { trace: run.trace } : {}),
+      ...(run.result ? { result: run.result } : {}),
     })),
   });
 }

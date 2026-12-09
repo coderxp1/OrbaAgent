@@ -282,13 +282,33 @@ export async function POST(request: Request) {
         .slice(-40);
       if (history.some((m) => m.role === "user")) {
         const routeProfile = resolveIntelligenceRoute(body.intelligence).selection.profile;
+        // Publishing must never kill the run (paul's failed 21:05 run,
+        // 2026-12-08): when the browser disconnects, the runtime
+        // closes the stream controller and a bare enqueue throws
+        // "Invalid state: Controller is already closed" — which
+        // propagated through the agent callbacks and failed the
+        // whole assignment. send() is therefore fail-safe: once the
+        // client is gone, publishing silently stops and the detached
+        // run completes into the journal for recovery.
+        let streamClosed = false;
         const stream = new ReadableStream<Uint8Array>({
+          cancel() {
+            streamClosed = true;
+            console.info(`[CHAT] run ${agentRunId} client disconnected; run continues in background`);
+          },
           async start(controller) {
             const encoder = new TextEncoder();
-            const send = (value: unknown) =>
-              controller.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`));
+            const send = (value: unknown) => {
+              if (streamClosed) return;
+              try {
+                controller.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`));
+              } catch {
+                streamClosed = true;
+              }
+            };
             const primaryStartedAt = Date.now();
             const toolNamesById = new Map<string, string>();
+            const toolSuccessById = new Map<string, boolean>();
             // The agent's reasoning phase is a real runtime phase,
             // shown as one "Considering options" step (paul,
             // 2026-12-08): it opens when the stream's first
@@ -342,6 +362,7 @@ export async function POST(request: Request) {
                   send({ type: "tool_call_start", traceId, toolCall } satisfies NormalizedEvent);
                 },
                 onToolResult: ({ toolCallId, success }: { toolCallId: string; success: boolean }) => {
+                  toolSuccessById.set(toolCallId, success);
                   send({
                     type: "tool_call_result", traceId,
                     toolResult: {
@@ -573,12 +594,25 @@ export async function POST(request: Request) {
                 agentLabel: `${PROFILE_DEFINITIONS[routeProfile].label} · ${agent.agentName}`,
               } satisfies NormalizedEvent);
               try {
+                // Journal the full finalize payload + the real tool
+                // trace, so a client that lost the stream (or returns
+                // later) rebuilds the identical message: answer split
+                // from narration, measured duration, attribution and
+                // the activity record.
+                chatRunStore?.recordResult(agentRunId, {
+                  durationMs: Date.now() - primaryStartedAt,
+                  ...(result.narration ? { narration: result.narration } : {}),
+                  agentLabel: `${PROFILE_DEFINITIONS[routeProfile].label} · ${agent.agentName}`,
+                });
                 chatRunStore?.finish(agentRunId, runAbort.signal.aborted ? "cancelled" : "completed");
                 chatRunStore?.recordTrace(agentRunId, {
                   profile: routeProfile,
                   model: agent.model,
                   reasoning: resolveIntelligenceRoute(body.intelligence).selection.reasoning,
-                  tools: [],
+                  tools: (result.toolCalls ?? []).map((call) => ({
+                    name: call.name,
+                    success: toolSuccessById.get(call.id) ?? true,
+                  })),
                 });
               } catch {}
               console.info(`[CHAT] run ${agentRunId} engine=langdock agent=${agent.agentId} (${agent.agentName}) model=${agent.model} textChars=${result.text.length} images=${result.images?.length ?? 0} inputTokens=${result.inputTokens ?? "?"} outputTokens=${result.outputTokens ?? "?"}${result.inputTokens === undefined && result.usageChunkKeys ? ` usageChunkKeys=[${result.usageChunkKeys.join(",")}]` : ""}${result.chunkTypes ? ` chunkTypes=[${result.chunkTypes.join(",")}]` : ""}${result.toolOutputShapes?.length ? ` toolOutputShapes=[${result.toolOutputShapes.join(",")}]` : ""}${result.toolCalls?.length ? ` tools=[${result.toolCalls.map((entry) => entry.name).join(",")}]` : ""}${result.skippedStreamLines ? ` skippedSse=${result.skippedStreamLines}` : ""} finishReason=${result.finishReason ?? "?"}`);
@@ -592,8 +626,10 @@ export async function POST(request: Request) {
                   textDelta: `The ${routeProfile === "light" ? "Orba Light" : routeProfile === "max" ? "Orba Max" : routeProfile === "image" ? "Orba Image" : routeProfile === "video" ? "Orba Video" : "Orba Pro"} agent could not be reached (${code}). No fallback model was used. Please try again.`,
                 } satisfies NormalizedEvent);
             }
-            controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-            controller.close();
+            if (!streamClosed) {
+              try { controller.enqueue(encoder.encode("data: [DONE]\n\n")); } catch {}
+              try { controller.close(); } catch {}
+            }
           },
         });
         return new Response(stream, { headers: chatStreamHeaders });

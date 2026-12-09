@@ -15,7 +15,7 @@ import {
   pendingRecovery,
   runMediaRecovery,
 } from "./mediaRecovery";
-import { fetchChatRuns, foldHistoryRuns } from "./runRecovery";
+import { fetchChatRuns, foldHistoryRuns, messageFromRun, pollRunUntilDone } from "./runRecovery";
 
 export interface MediaRecoveryState {
   status: "recovering" | "recovered" | "failed" | "exhausted";
@@ -41,6 +41,78 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const recoveryAbortRef = useRef<AbortController | null>(null);
+  const runRecoveryAbortRef = useRef<AbortController | null>(null);
+
+  /**
+   * Live reconnection (paul, 2026-12-08): when a turn's stream
+   * breaks, the run itself is detached and keeps working
+   * server-side. Poll its journal and fold the real outcome into
+   * the placeholder message — never ask for a regeneration, never
+   * duplicate the work.
+   */
+  const startRunRecovery = useCallback(
+    (messageId: string, traceId: string | undefined) => {
+      if (!traceId) {
+        setError({
+          code: "CONNECTION_LOST",
+          message: "The connection dropped before the answer finished. You can retry — work already done in your workspace is kept.",
+        });
+        return;
+      }
+      runRecoveryAbortRef.current?.abort();
+      const controller = new AbortController();
+      runRecoveryAbortRef.current = controller;
+      setError(null);
+      void (async () => {
+        const run = await pollRunUntilDone({
+          conversationId,
+          traceId,
+          signal: controller.signal,
+          onProgress: (current) => {
+            setIsGenerating(true);
+            if (current.text) {
+              setMessages((prev) =>
+                prev.map((msg) => (msg.id === messageId ? { ...msg, content: current.text } : msg)),
+              );
+            }
+          },
+        });
+        if (controller.signal.aborted) return;
+        runRecoveryAbortRef.current = null;
+        setIsGenerating(false);
+        if (!run) {
+          setError({
+            code: "CONNECTION_LOST",
+            message: "The connection dropped before the answer finished. You can retry — work already done in your workspace is kept.",
+          });
+          return;
+        }
+        if (run.status === "completed") {
+          setMessages((prev) =>
+            prev.map((msg) => (msg.id === messageId ? messageFromRun(run, messageId) : msg)),
+          );
+          return;
+        }
+        if (run.status === "running") {
+          setError({
+            code: "RUN_BACKGROUND",
+            message: "Still working in the background — the finished answer will appear in this conversation when you return.",
+          });
+          return;
+        }
+        if (run.text) {
+          setMessages((prev) =>
+            prev.map((msg) => (msg.id === messageId ? { ...msg, content: run.text } : msg)),
+          );
+        }
+        setError({
+          code: "RUN_FAILED",
+          message: "The agent's run did not finish. Work already done in your workspace is kept, and you can ask it to continue.",
+        });
+      })();
+    },
+    [conversationId],
+  );
 
   const stopRecovery = useCallback(() => {
     if (recoveryAbortRef.current) {
@@ -482,10 +554,11 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
           recovering = true;
           startRecovery(assistantMsgId, { requestId: traceId, traceId: serverTraceId });
         } else if (streamOpened && !controller.signal.aborted) {
-          setError({
-            code: "CONNECTION_LOST",
-            message: "The connection dropped before the answer finished. You can retry — work already done in your workspace is kept.",
-          });
+          // The stream broke, but the run is detached and continues
+          // server-side: reconnect to its journal instead of
+          // declaring the turn lost.
+          recovering = true;
+          startRunRecovery(assistantMsgId, serverTraceId);
         } else {
           const msg = err instanceof Error ? err.message : String(err);
           // Normalize common fetch/network failures for clearer UX
@@ -534,7 +607,7 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
         abortControllerRef.current = null;
       }
     },
-    [approvalMode, conversationId, isGenerating, messages, startRecovery],
+    [approvalMode, conversationId, isGenerating, messages, startRecovery, startRunRecovery],
   );
 
   const reviewFileChange = useCallback(
