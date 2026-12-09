@@ -25,6 +25,7 @@ import {
   RotateCcw,
   Search,
   Settings,
+  ShieldCheck,
   Users,
   Square,
   Table,
@@ -57,6 +58,7 @@ import { VideoReviewDialog } from "@/components/VideoReview";
 import {ProjectImportDialog} from "../../components/ProjectImportDialog";
 import {ProjectWorkspace} from "../../components/ProjectWorkspace";
 import {ContextPanel} from "../../components/ContextPanel";
+import {PermissionCard} from "../../components/PermissionCard";
 import { type AttachedFile, AttachmentMenu } from "../../components/AttachmentMenu";
 import { ConnectionsModal } from "../../components/ConnectionsModal";
 import ConnectorDirectory from "../../components/ConnectorDirectory";
@@ -797,6 +799,11 @@ export default function WorkspacePage() {
             <span>Settings</span>
           </a>
 
+          <a href="/app/settings/permissions" className="mx-1 mb-2 flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-zinc-400 hover:bg-white/5 hover:text-white">
+            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+            <span>Permissions</span>
+          </a>
+
           <AccountUsageCard isGenerating={isGenerating} accountPlan={accountPlan} />
 
           {/* New Chat Primary Button */}
@@ -1353,6 +1360,12 @@ export default function WorkspacePage() {
           />
         ) : (
           error && <ErrorBanner error={error} onRetry={retryLastMessage} />
+        )}
+
+        {/* Permission cards: an agent's sensitive step pauses here
+            until the user decides (paul, 2026-12-08). */}
+        {messages.length > 0 && (
+          <PermissionCard key={`perm-${currentSessionId}`} conversationId={currentSessionId} />
         )}
 
         {/* Fixed Bottom Input when Conversation is Active */}

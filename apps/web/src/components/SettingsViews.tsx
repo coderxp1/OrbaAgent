@@ -22,7 +22,7 @@ import {
   Users,
 } from "lucide-react";
 import type React from "react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 // --- 1. Account Profile View ---
 export function AccountProfileView({
@@ -1154,6 +1154,159 @@ export function McpSettingsView({ showHeading = true }: { showHeading?: boolean 
           {vscodeConfig(endpoint)}
         </pre>
       </section>
+    </div>
+  );
+}
+
+// --- Permissions View (paul, 2026-12-08: decisions from the
+// in-conversation cards land here — standing policies, revocable,
+// with the full request history as the audit trail) ---
+
+type PermissionToolEntry = {
+  tool: string;
+  label: string;
+  note: string;
+  modes: string[] | null;
+  mode: string;
+  isStored: boolean;
+  updatedAt: number | null;
+};
+
+type PermissionHistoryEntry = {
+  id: string;
+  tool: string;
+  summary: string;
+  status: string;
+  decision: string | null;
+  createdAt: number;
+  decidedAt: number | null;
+};
+
+const POLICY_MODE_LABELS: Record<string, string> = {
+  allow: "Always allow",
+  ask_destructive: "Ask when destructive",
+  ask: "Always ask",
+  deny: "Blocked",
+};
+
+export function PermissionsView() {
+  const [tools, setTools] = useState<PermissionToolEntry[]>([]);
+  const [history, setHistory] = useState<PermissionHistoryEntry[]>([]);
+  const [status, setStatus] = useState("Loading your permission settings…");
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const response = await fetch("/api/settings/permissions", { cache: "no-store" });
+      if (!response.ok) throw new Error("failed");
+      const data = (await response.json()) as {
+        tools: PermissionToolEntry[];
+        history: PermissionHistoryEntry[];
+      };
+      setTools(data.tools ?? []);
+      setHistory(data.history ?? []);
+      setStatus("");
+    } catch {
+      setStatus("Permission settings could not be loaded.");
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function setMode(tool: string, mode: string) {
+    setBusy(true);
+    try {
+      const response = await fetch("/api/settings/permissions", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tool, mode }),
+      });
+      if (!response.ok) throw new Error("failed");
+      await load();
+    } catch {
+      setStatus("That change could not be saved.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6 max-w-2xl">
+      <div>
+        <h3 className="text-xl font-bold text-white mb-1">Permissions</h3>
+        <p className="text-xs text-zinc-400">
+          What Orba agents may do in your workspace, and the record of what you approved.
+          Decisions you make on the permission cards in a conversation are saved here and
+          can be revoked at any time.
+        </p>
+      </div>
+      {status && <p role="status" className="text-xs text-zinc-400">{status}</p>}
+
+      <div className="space-y-4">
+        {tools.map((entry) => (
+          <div
+            key={entry.tool}
+            className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex items-center justify-between gap-4"
+          >
+            <div>
+              <div className="text-xs font-semibold text-white">{entry.label}</div>
+              <div className="text-[11px] text-zinc-400">{entry.note}</div>
+              {entry.isStored && (
+                <div className="text-[11px] text-zinc-500 mt-1">
+                  Set by you{entry.updatedAt ? ` · ${new Date(entry.updatedAt).toLocaleString()}` : ""}
+                </div>
+              )}
+            </div>
+            {entry.modes ? (
+              <select
+                value={entry.mode}
+                disabled={busy}
+                onChange={(e) => void setMode(entry.tool, e.target.value)}
+                className="bg-zinc-900 border border-zinc-700 rounded-lg px-2.5 py-1 text-xs text-zinc-200 shrink-0"
+                aria-label={`Permission for ${entry.label}`}
+              >
+                {entry.modes.map((mode) => (
+                  <option key={mode} value={mode}>
+                    {POLICY_MODE_LABELS[mode] ?? mode}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="text-[11px] text-zinc-500 shrink-0">Not gated</span>
+            )}
+          </div>
+        ))}
+      </div>
+
+      <div>
+        <h4 className="text-sm font-semibold text-white mb-2">Recent requests</h4>
+        {history.length === 0 ? (
+          <p className="text-xs text-zinc-500">No permission requests yet.</p>
+        ) : (
+          <ul className="space-y-2">
+            {history.map((entry) => (
+              <li key={entry.id} className="p-3 rounded-xl bg-[#18181b] border border-zinc-800">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-xs font-semibold text-white">
+                    {entry.tool === "project_run_command" ? "Run a command" : entry.tool === "project_patch_file" ? "Edit a file" : entry.tool}
+                  </span>
+                  <span className="text-[11px] text-zinc-500">
+                    {new Date(entry.createdAt).toLocaleString()}
+                  </span>
+                </div>
+                <p className="mt-1 break-words font-mono text-[11px] text-zinc-400">{entry.summary}</p>
+                <p className="mt-1 text-[11px] text-zinc-500">
+                  {entry.status === "pending"
+                    ? "Waiting for your decision in the conversation"
+                    : `${entry.status === "allowed" ? "Allowed" : "Denied"}${entry.decision ? ` (${entry.decision.replace(/_/g, " ")})` : ""}${entry.decidedAt ? ` · ${new Date(entry.decidedAt).toLocaleString()}` : ""}`}
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </div>
   );
 }

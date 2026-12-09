@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { verifyRunToken, type RunTokenScope } from "./auth/run-token";
 import { executeDelegation } from "./delegation";
+import { authorizeBridgeTool } from "./permissions";
 import { projectPatchTool, projectWorkerTool } from "./project-worker-tool";
 
 /**
@@ -262,6 +263,20 @@ export async function callMcpExecutionTool(
       const argv = args.argv;
       if (!Array.isArray(argv) || !argv.length || argv.some((a) => typeof a !== "string"))
         return textResult("Invalid argv: a non-empty array of strings is required.", true);
+      // Permission enforcement (paul, 2026-12-08): destructive
+      // commands ask the user in the conversation before anything
+      // runs; the user's stored policy decides the rest.
+      const authorization = await authorizeBridgeTool({
+        tenantId: scope.tenantId,
+        userId: scope.userId,
+        conversationId,
+        tool: name,
+        summary: (argv as string[]).join(" "),
+      });
+      if (authorization.decision === "deny")
+        return textResult(`Permission denied: this command was not run. Reason: ${authorization.reason} Do not retry it or work around the refusal; tell the user what was blocked and continue with the rest of the assignment if you can.`, true);
+      if (authorization.decision === "pending")
+        return textResult("This command needs the user's permission first. A permission card is now showing in the user's conversation; the command has NOT run. Do not retry it in this run — tell the user the card is waiting for their decision, and continue with any work that does not need this command. If the user allows it, the same command will go through on a later attempt.", true);
       const run = await runWorker(scope, conversationId, argv as string[]);
       console.info(`[MCP] tool=project_run_command owner=${scope.userId} conversation=${conversationId} exit=${run.exitCode} ok=${run.success}`);
       return textResult(JSON.stringify(run, null, 1), !run.success);
@@ -273,6 +288,19 @@ export async function callMcpExecutionTool(
       if (!Array.isArray(replacements) || !replacements.length ||
           replacements.some((r) => !r || typeof r !== "object" || typeof (r as { find?: unknown }).find !== "string" || typeof (r as { replace?: unknown }).replace !== "string"))
         return textResult("Invalid replacements: a non-empty array of {find, replace} string pairs is required.", true);
+      // Same permission enforcement as commands; the default
+      // policy allows workspace edits, a tightened policy asks.
+      const authorization = await authorizeBridgeTool({
+        tenantId: scope.tenantId,
+        userId: scope.userId,
+        conversationId,
+        tool: name,
+        summary: `Edit ${path} (${replacements.length} replacement${replacements.length === 1 ? "" : "s"})`,
+      });
+      if (authorization.decision === "deny")
+        return textResult(`Permission denied: this edit was not applied. Reason: ${authorization.reason} Do not retry it or work around the refusal; tell the user what was blocked and continue with the rest of the assignment if you can.`, true);
+      if (authorization.decision === "pending")
+        return textResult("This edit needs the user's permission first. A permission card is now showing in the user's conversation; the edit has NOT been applied. Do not retry it in this run — tell the user the card is waiting for their decision, and continue with any work that does not need this edit.", true);
       const runId = `mcp_${randomUUID()}`;
       const signal = AbortSignal.timeout(560_000);
       const identity = { tenantId: scope.tenantId, userId: scope.userId, authenticated: true };
