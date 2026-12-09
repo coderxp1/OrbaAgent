@@ -47,7 +47,7 @@ test('Electron UI signs in, streams authenticated chat, opens Projects and signs
     }
     if (req.url === '/api/auth/me') return res.end('{"authenticated":true}');
     if (req.url === '/api/chat/conversations' && req.method === 'GET')
-      return res.end(JSON.stringify({ conversations: [{ id: fixtureId, title: 'Server fixture chat', pinned: false, archived: false, titleOverride: null, updatedAt: 1700000000000, messages: [{ role: 'user', content: 'server question' }, { role: 'assistant', content: 'server answer' }] }] }));
+      return res.end(JSON.stringify({ conversations: [{ id: fixtureId, title: 'Server fixture chat', pinned: false, archived: false, titleOverride: null, updatedAt: 1700000000000, messages: [{ role: 'user', content: 'server question' }, { role: 'assistant', content: 'server answer' }, { role: 'assistant', content: 'Here is your report: [report.pdf](/api/artifacts/test/bundle/report.pdf)' }] }] }));
     if (req.url === '/api/chat/conversations' && (req.method === 'PUT' || req.method === 'PATCH')) {
       let body = '';
       for await (const chunk of req) body += chunk;
@@ -68,8 +68,14 @@ test('Electron UI signs in, streams authenticated chat, opens Projects and signs
     }
     if (req.url.startsWith('/api/chat/runs')) {
       const runs = new URL(req.url, 'http://x').searchParams.get('conversationId') === fixtureId
-        ? [{ runId: 'run-fixture', traceId: 'trace-fixture', status: 'completed', text: 'recovered run text', createdAt: 1700000000000, finishedAt: 1700000002000 }] : [];
+        ? [{ runId: 'run-fixture', traceId: 'trace-fixture', status: 'completed', text: 'recovered run text', createdAt: 1700000000000, finishedAt: 1700000002000,
+             result: { durationMs: 2000, agentLabel: 'Orba Pro' },
+             trace: { tools: [{ name: 'mcp_orba_execution_engine_project_run_command', success: true }, { name: 'mcp_github_list_issues', success: true }] } }] : [];
       return res.end(JSON.stringify({ runs }));
+    }
+    if (req.url.startsWith('/api/worker-projects/delivery')) {
+      if (new URL(req.url, 'http://x').searchParams.get('conversation') !== fixtureId) { res.writeHead(404); return res.end(); }
+      return res.end(JSON.stringify({ project: 'fixture-project', currentPreview: 'version-1', versions: [{ id: 'version-1', created: 1700000000000, reviewStatus: 'reviewed', reviewSource: 'technical', current: true }] }));
     }
     if (req.url.startsWith('/api/chat/assets'))
       return res.end(JSON.stringify({ media: new URL(req.url, 'http://x').searchParams.get('c') === fixtureId
@@ -79,6 +85,15 @@ test('Electron UI signs in, streams authenticated chat, opens Projects and signs
       return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0z8AAAAASUVORK5CYII=', 'base64'));
     }
     if (req.url === '/app/projects') return res.end('Projects fixture');
+    if (req.url === '/app/settings/skills') return res.end('Skills fixture');
+    if (req.url === '/app/settings/agents') return res.end('Agents fixture');
+    if (req.url === '/app/settings/permissions') return res.end('Permissions fixture');
+    if (req.url === '/app/integrations/mcp') return res.end('MCP connections fixture');
+    if (req.url === '/app/integrations/platform-connection') return res.end('Platform connection fixture');
+    if (req.url === '/api/artifacts/test/bundle/report.pdf') {
+      res.setHeader('content-type', 'application/pdf');
+      return res.end('%PDF-1.4 fixture document');
+    }
     if (req.url === '/app/integrations/marketplace')
       return res.end('<h1>Connector marketplace</h1><a href="https://connect.composio.dev/link/fixture">Authorize provider</a>');
     if (req.url === '/api/auth/logout') {
@@ -98,6 +113,8 @@ test('Electron UI signs in, streams authenticated chat, opens Projects and signs
       res.write(': keepalive\n\ndata: {"type":"text_delta","textDel');
       const result = { type: 'tool_call_result', toolResult: { name: 'media_image_generate', success: true, output: { artifactUrl: '/api/artifacts/test/bundle/pixel.png' } } };
       const steps = [
+        { type: 'agent_activity', activity: { step: 'Activated installed skills', details: 'Web research' } },
+        { type: 'file_changes_detected', changes: [{ path: 'src/report.md', status: 'created' }] },
         { type: 'tool_call_start', toolCall: { id: 'list-1', name: 'artifact_list', arguments: { secret: 'private fixture value' } } },
         { type: 'tool_call_result', toolResult: { toolCallId: 'list-1', name: 'artifact_list', success: true, output: 'private fixture result' } },
         { type: 'tool_call_result', toolResult: { toolCallId: 'inspect-2', name: 'capabilities_inspect', success: false } },
@@ -152,6 +169,30 @@ test('Electron UI signs in, streams authenticated chat, opens Projects and signs
     for (let attempt = 0; attempt < 50 && permissionDecision !== 'allow_once'; attempt++)
       await new Promise(resolve => setTimeout(resolve, 100));
     assert.equal(permissionDecision, 'allow_once');
+    // Contextual panel: derived only from this conversation's real
+    // records — the run journal's agent attribution and trace tools,
+    // the project delivery versions, the delivered image and the
+    // document linked from an answer.
+    await page.locator('#context-toggle').waitFor({timeout:8000});
+    await page.locator('#context-toggle').click();
+    const panel = page.locator('#context-pane');
+    await panel.getByText('Orba Pro', {exact:true}).waitFor({timeout:8000});
+    await panel.getByText('Orba Execution Engine', {exact:true}).waitFor();
+    await panel.getByText('GitHub', {exact:true}).waitFor();
+    await panel.getByText(/Website version/).waitFor();
+    await panel.getByText(/Technical review passed/).waitFor();
+    await panel.getByText('pixel.png', {exact:true}).waitFor();
+    await panel.getByText('report.pdf', {exact:true}).waitFor();
+    const docDestination = path.join(profile, 'report.pdf');
+    await app.evaluate(({dialog}, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, docDestination);
+    await panel.getByText('report.pdf', {exact:true}).click();
+    let docBytes;
+    for (let attempt = 0; attempt < 50 && !docBytes; attempt++) {
+      try { docBytes = await readFile(docDestination); }
+      catch { await new Promise(resolve => setTimeout(resolve, 100)); }
+    }
+    assert.equal(docBytes?.subarray(0, 4).toString(), '%PDF');
+    await page.locator('#context-toggle').click();
     await page.locator('[title="New Chat"]').click();
     await page.locator('#profile-select').selectOption('max');
     await page.locator('#reasoning-select').selectOption('high');
@@ -177,6 +218,30 @@ test('Electron UI signs in, streams authenticated chat, opens Projects and signs
       catch { await new Promise(resolve => setTimeout(resolve, 100)); }
     }
     assert.equal(downloaded?.readUInt32BE(0), 0x89504e47);
+    // The live turn's own panel records: the skills activation and
+    // the file change the stream reported appear in the panel.
+    await page.locator('#context-toggle').waitFor({timeout:8000});
+    await page.locator('#context-toggle').click();
+    const livePanel = page.locator('#context-pane');
+    await livePanel.getByText('Web research', {exact:true}).waitFor({timeout:8000});
+    await livePanel.getByText('src/report.md', {exact:true}).waitFor();
+    await page.locator('#context-toggle').click();
+    // Workspace windows for the settings and integrations areas open
+    // the real Web routes in the app's cookie partition.
+    for (const [area, text, pathname] of [
+      ['settings', 'Skills fixture', '/app/settings/skills'],
+      ['agents', 'Agents fixture', '/app/settings/agents'],
+      ['permissions', 'Permissions fixture', '/app/settings/permissions'],
+      ['integrations', 'MCP connections fixture', '/app/integrations/mcp'],
+      ['platform', 'Platform connection fixture', '/app/integrations/platform-connection'],
+    ]) {
+      const opened = app.waitForEvent('window');
+      await page.evaluate(a => window.orba.workspace(a), area);
+      const win = await opened;
+      await win.getByText(text).waitFor({timeout:8000});
+      assert.match(win.url(), new RegExp(pathname.replace(/\//g, '\\/') + '$'));
+      await win.close();
+    }
     const next = app.waitForEvent('window');
     await page.locator('[title=History]').click();
     const projects = await next;

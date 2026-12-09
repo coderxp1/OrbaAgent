@@ -15,6 +15,16 @@ const recoveredRunIds = new Set();
 const shownAssetNames = new Set();
 let previewClosedFor = null;
 let pollTimer;
+// Contextual panel state (mirrors Web's ContextPanel): records are
+// kept per open conversation and the panel is derived only from what
+// its runs actually produced or used — see deriveContext().
+let panelMessages = [];
+let panelRuns = [];
+let panelAssets = [];
+let panelVersions = [];
+let panelDocuments = new Map();
+let liveTurn = null;
+let contextOpen = false;
 
 function newSessionId() { return 'session_' + Date.now(); }
 
@@ -98,6 +108,7 @@ function newChat() {
   recoveredRunIds.clear();
   shownAssetNames.clear();
   previewClosedFor = null;
+  resetPanel();
   element('messages').replaceChildren();
   element('permissions').replaceChildren();
   closePreview();
@@ -170,6 +181,8 @@ async function openConversation(id) {
   recoveredRunIds.clear();
   shownAssetNames.clear();
   previewClosedFor = null;
+  resetPanel();
+  panelMessages = convo.messages.filter(m => m.role === 'assistant');
   element('messages').replaceChildren();
   element('permissions').replaceChildren();
   closePreview();
@@ -182,6 +195,8 @@ async function openConversation(id) {
   await recoverRuns();
   await refreshPermissions();
   await refreshAssets();
+  await refreshDelivery();
+  await refreshDocuments();
 }
 async function saveConversation() {
   const firstUser = turns.find(t => t.role === 'user');
@@ -200,6 +215,8 @@ async function recoverRuns() {
   if (!signedIn) return;
   let runs;
   try { runs = await window.orba.runs(conversationId); } catch { return; }
+  panelRuns = runs;
+  renderContextPanel();
   const existing = new Set(turns.filter(t => t.role === 'assistant').map(t => t.content.trim()));
   for (const run of runs) {
     if (run.status !== 'completed' || recoveredRunIds.has(run.runId)) continue;
@@ -314,6 +331,8 @@ async function refreshAssets() {
   if (!signedIn) return;
   let assets;
   try { assets = await window.orba.assets(conversationId); } catch { return; }
+  panelAssets = assets;
+  renderContextPanel();
   if (!assets.length) return;
   // Images are also shown inline once; videos never appear in the chat
   // flow — they live only in the preview pane.
@@ -331,6 +350,190 @@ async function refreshAssets() {
   if (previewClosedFor !== newest.name && previewClosedFor !== '__closed__') openPreview(newest, assets);
 }
 
+// ---- Contextual panel ----
+// A faithful port of Web's deriveConversationContext +
+// contextHasContent, fed from the desktop-available sources of the
+// same records: the stored conversation's messages (agent labels,
+// activated skills, file changes, per-message integration counts
+// derived in the main process from tool names), the run journal
+// (agent labels + trace-derived integration counts) for turns whose
+// stored messages carry no tool records, the delivered-assets list,
+// the project delivery versions, and document artifacts linked from
+// answers. Attribution alone never summons the panel.
+function resetPanel() {
+  panelMessages = [];
+  panelRuns = [];
+  panelAssets = [];
+  panelVersions = [];
+  panelDocuments = new Map();
+  liveTurn = null;
+  contextOpen = false;
+  renderContextPanel();
+}
+function deriveContext() {
+  const agents = new Map();
+  const skills = [];
+  const integrations = new Map();
+  const files = new Map();
+  const addIntegrations = list => {
+    for (const entry of list || []) integrations.set(entry.name, (integrations.get(entry.name) ?? 0) + entry.calls);
+  };
+  const messagesHaveToolRecords = panelMessages.some(m => m.agentLabel || m.activatedSkills || m.fileChanges || m.integrations);
+  if (messagesHaveToolRecords) {
+    for (const message of panelMessages) {
+      if (message.agentLabel) agents.set(message.agentLabel, (agents.get(message.agentLabel) ?? 0) + 1);
+      if (message.activatedSkills && !skills.includes(message.activatedSkills)) skills.push(message.activatedSkills);
+      for (const change of message.fileChanges ?? []) if (!files.has(change.path)) files.set(change.path, change.status);
+      addIntegrations(message.integrations);
+    }
+  } else {
+    for (const run of panelRuns) {
+      if (run.status !== 'completed') continue;
+      if (run.agentLabel) agents.set(run.agentLabel, (agents.get(run.agentLabel) ?? 0) + 1);
+      addIntegrations(run.integrations);
+    }
+  }
+  if (liveTurn) {
+    if (liveTurn.agentLabel && !messagesHaveToolRecords) agents.set(liveTurn.agentLabel, (agents.get(liveTurn.agentLabel) ?? 0) + 1);
+    if (liveTurn.activatedSkills && !skills.includes(liveTurn.activatedSkills)) skills.push(liveTurn.activatedSkills);
+    for (const change of liveTurn.fileChanges) if (!files.has(change.path)) files.set(change.path, change.status);
+    if (!messagesHaveToolRecords) addIntegrations([...liveTurn.integrations.entries()].map(([name, calls]) => ({ name, calls })));
+  }
+  return {
+    agents: [...agents.entries()].map(([label, turns]) => ({ label, turns })),
+    skills,
+    integrations: [...integrations.entries()].map(([name, calls]) => ({ name, calls })),
+    files: [...files.entries()].map(([path, status]) => ({ path, status })),
+  };
+}
+function contextHasContent(context) {
+  return context.skills.length > 0 || context.integrations.length > 0 || context.files.length > 0 ||
+    panelAssets.length > 0 || panelVersions.length > 0 || panelDocuments.size > 0;
+}
+function versionBadge(version) {
+  return version.reviewStatus === 'reviewed'
+    ? version.reviewSource === 'technical' ? 'Technical review passed' : 'Automated visual review passed'
+    : version.reviewStatus === 'incomplete' ? 'Review incomplete' : version.current ? 'Current preview' : '';
+}
+function contextSection(name, count, rows) {
+  const section = document.createElement('section');
+  section.className = 'context-section';
+  const header = document.createElement('button');
+  header.type = 'button';
+  header.className = 'context-section-header';
+  header.setAttribute('aria-expanded', 'true');
+  const title = document.createElement('span');
+  title.textContent = name;
+  const badge = document.createElement('span');
+  badge.className = 'context-count';
+  badge.textContent = String(count);
+  header.append(title, badge);
+  const body = document.createElement('div');
+  body.className = 'context-rows';
+  for (const row of rows) body.appendChild(row);
+  header.onclick = () => {
+    const collapsed = body.style.display === 'none';
+    body.style.display = collapsed ? '' : 'none';
+    header.setAttribute('aria-expanded', String(collapsed));
+  };
+  section.append(header, body);
+  return section;
+}
+function contextRow(main, sub) {
+  const row = document.createElement('p');
+  row.className = 'context-row';
+  const label = document.createElement('span');
+  label.className = 'context-row-main';
+  label.textContent = main;
+  row.appendChild(label);
+  if (sub) {
+    const detail = document.createElement('span');
+    detail.className = 'context-row-sub';
+    detail.textContent = sub;
+    row.appendChild(detail);
+  }
+  return row;
+}
+function renderContextPanel() {
+  const toggle = element('context-toggle');
+  const pane = element('context-pane');
+  if (!toggle || !pane) return;
+  const context = deriveContext();
+  const has = contextHasContent(context);
+  toggle.hidden = !has;
+  if (!has) { pane.hidden = true; contextOpen = false; return; }
+  pane.hidden = !contextOpen;
+  if (!contextOpen) return;
+  const body = element('context-body');
+  body.replaceChildren();
+  const artifactRows = [];
+  for (const version of panelVersions.slice(0, 5)) {
+    const row = contextRow('Website version' + (version.current ? ' · current preview' : ''),
+      [new Date(version.created).toLocaleString(), versionBadge(version)].filter(Boolean).join(' · '));
+    row.classList.add('context-action');
+    row.title = 'Open projects';
+    row.onclick = () => openWorkspace('projects');
+    artifactRows.push(row);
+  }
+  for (const item of panelAssets) {
+    const row = contextRow(item.name, item.video ? 'Video' : 'Image');
+    row.classList.add('context-action');
+    row.onclick = () => openPreview(item, panelAssets);
+    artifactRows.push(row);
+  }
+  for (const doc of panelDocuments.values()) {
+    const row = contextRow(doc.name, 'Document · click to download');
+    row.classList.add('context-action');
+    row.onclick = () => window.orba.save(doc.id).catch(err => alert(err.message));
+    artifactRows.push(row);
+  }
+  for (const file of context.files.slice(0, 8)) artifactRows.push(contextRow(file.path, file.status));
+  if (artifactRows.length) body.appendChild(contextSection('Artifacts',
+    panelVersions.length + panelAssets.length + panelDocuments.size + context.files.length, artifactRows));
+  if (context.agents.length) body.appendChild(contextSection('Agents', context.agents.length,
+    context.agents.map(agent => contextRow(agent.label, agent.turns + (agent.turns === 1 ? ' turn' : ' turns')))));
+  if (context.skills.length) body.appendChild(contextSection('Skills', context.skills.length,
+    context.skills.map(skill => contextRow(skill))));
+  if (context.integrations.length) body.appendChild(contextSection('Integrations', context.integrations.length,
+    context.integrations.map(integration => contextRow(integration.name, integration.calls + (integration.calls === 1 ? ' call' : ' calls')))));
+}
+function toggleContextPanel(force) {
+  contextOpen = typeof force === 'boolean' ? force : !contextOpen;
+  renderContextPanel();
+}
+async function refreshDelivery() {
+  if (!signedIn) return;
+  try {
+    const delivery = await window.orba.delivery(conversationId);
+    panelVersions = delivery?.versions ?? [];
+  } catch { panelVersions = []; }
+  renderContextPanel();
+}
+// Documents an agent produced into the workspace are delivered on
+// Web as links in the answer text; on Desktop the same links are
+// registered with the main process (which validates origin, path
+// and document type) and offered as downloads in the panel.
+const ARTIFACT_LINK = /\]\((\/api\/artifacts\/[^)\s]+)\)|(\/api\/artifacts\/[^\s)\]]+)/g;
+async function refreshDocuments() {
+  ARTIFACT_LINK.lastIndex = 0;
+  const found = new Map();
+  for (const turn of turns) {
+    if (typeof turn.content !== 'string') continue;
+    for (const match of turn.content.matchAll(ARTIFACT_LINK)) {
+      const url = match[1] || match[2];
+      if (url && !found.has(url)) found.set(url, null);
+    }
+  }
+  for (const url of found.keys()) {
+    if (panelDocuments.has(url)) continue;
+    try {
+      const registered = await window.orba.registerArtifact(url);
+      if (registered) panelDocuments.set(url, registered);
+    } catch { /* not a downloadable document; the panel stays honest */ }
+  }
+  renderContextPanel();
+}
+
 // ---- Polling for the open conversation ----
 function startPolling() {
   if (pollTimer) return;
@@ -339,6 +542,7 @@ function startPolling() {
     refreshPermissions().catch(() => {});
     recoverRuns().catch(() => {});
     refreshAssets().catch(() => {});
+    refreshDelivery().catch(() => {});
   }, 4000);
 }
 function stopPolling() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
@@ -352,8 +556,12 @@ function formatElapsed(totalSeconds) {
   if (minutes < 60) return minutes + 'm ' + (seconds % 60) + 's';
   return Math.floor(minutes / 60) + 'h ' + (minutes % 60) + 'm';
 }
-window.orba.onActivity(({ id, label, status }) => {
+window.orba.onActivity(({ id, label, status, integration }) => {
   if (!activeReply) return;
+  if (status === 'Running' && integration && liveTurn) {
+    liveTurn.integrations.set(integration, (liveTurn.integrations.get(integration) ?? 0) + 1);
+    renderContextPanel();
+  }
   let row = activityRows.get(id);
   if (!row) {
     row = document.createElement('p');
@@ -366,7 +574,16 @@ window.orba.onActivity(({ id, label, status }) => {
   row.textContent = label + ' \u00b7 ' + status;
   row.scrollIntoView();
 });
-window.orba.onSummary(summary => { serverSummary = summary; });
+window.orba.onSummary(summary => {
+  serverSummary = summary;
+  if (liveTurn && summary?.agentLabel) { liveTurn.agentLabel = summary.agentLabel; renderContextPanel(); }
+});
+window.orba.onSkills(skills => {
+  if (liveTurn) { liveTurn.activatedSkills = skills; renderContextPanel(); }
+});
+window.orba.onFileChanges(changes => {
+  if (liveTurn) { liveTurn.fileChanges = changes; renderContextPanel(); }
+});
 function startWorking() {
   replyStartedAt = Date.now();
   serverSummary = undefined;
@@ -426,6 +643,7 @@ async function sendMessage() {
   element('chat-input').value = '';
   bubble('user', text);
   activeReply = bubble('bot', '');
+  liveTurn = { integrations: new Map(), fileChanges: [] };
   startWorking();
   const turn = { role: 'user', content: text };
   try {
@@ -440,8 +658,23 @@ async function sendMessage() {
     await saveConversation();
     await refreshAssets();
     await refreshPermissions();
+    await refreshDelivery();
+    await refreshDocuments();
   } catch (err) { bubble('bot', err.message); }
-  finally { finishActivities(); activeReply = null; }
+  finally {
+    finishActivities();
+    activeReply = null;
+    if (liveTurn) {
+      panelMessages = [...panelMessages, {
+        agentLabel: liveTurn.agentLabel,
+        activatedSkills: liveTurn.activatedSkills,
+        fileChanges: liveTurn.fileChanges,
+        integrations: [...liveTurn.integrations.entries()].map(([name, calls]) => ({ name, calls })),
+      }];
+      liveTurn = null;
+      renderContextPanel();
+    }
+  }
 }
 async function openWorkspace(area) {
   try { await window.orba.workspace(area); } catch (err) { alert(err.message); }
