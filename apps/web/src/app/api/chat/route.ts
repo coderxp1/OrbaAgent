@@ -632,8 +632,11 @@ export async function POST(request: Request) {
               // tool results for finished-video URLs, persists
               // each into durable chat storage, and appends the
               // player markdown (the chat renderer turns an .mp4
-              // link into an inline player). URLs the reply
-              // already carries are left alone. The helper runs
+              // link into an inline player). A URL the reply
+              // already carries AS a markdown link is left
+              // alone; a bare URL in the text is not (it never
+              // renders as a player — recovery attempt 2,
+              // 2026-12-09, proved that). The helper runs
               // for the primary call and again for the wrap-up
               // call: the recovery run of 2026-12-09 showed the
               // agent can end its first call with tool results
@@ -644,7 +647,7 @@ export async function POST(request: Request) {
                 const videoUrls = videoUrlsInRunOutput([
                   callResult.text,
                   ...(callResult.toolResults ?? []).map((entry) => entry.text),
-                ]).filter((url) => !callResult.text.includes(url));
+                ]).filter((url) => !callResult.text.includes(`](${url})`));
                 let storedCount = 0;
                 for (const url of videoUrls.slice(0, 2)) {
                   const stored = await persistChatMedia({
