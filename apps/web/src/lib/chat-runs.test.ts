@@ -76,3 +76,60 @@ describe("ChatRunStore interruption + resume (cycle 103)", () => {
     expect(record.trace?.tools).toHaveLength(1);
   });
 });
+
+describe("ChatRunStore usageSummary (Settings → Analytics)", () => {
+  function seed(store: ChatRunStore): void {
+    // Two completed runs with measured durations and profiles.
+    startRun(store, "run_a");
+    store.recordTrace("run_a", { profile: "max", tools: [] });
+    store.recordResult("run_a", { durationMs: 60_000 });
+    store.finish("run_a", "completed");
+    startRun(store, "run_b");
+    store.recordTrace("run_b", { profile: "image", tools: [] });
+    store.recordResult("run_b", { durationMs: 120_000 });
+    store.finish("run_b", "completed");
+    // One failed run, one still running.
+    startRun(store, "run_c");
+    store.finish("run_c", "failed");
+    startRun(store, "run_d");
+    // Another owner's run in the same journal: never counted.
+    store.start({ runId: "run_other", traceId: "trace-9", conversationId, tenantId: "tenant-2", userId: "user-2" });
+    store.recordResult("run_other", { durationMs: 999_000 });
+    store.finish("run_other", "completed");
+  }
+
+  it("counts only the owner's runs, with real measured averages and profile split", () => {
+    const store = new ChatRunStore(journalFile());
+    seed(store);
+    const summary = store.usageSummary(owner.tenantId, owner.userId);
+    expect(summary.totalRuns).toBe(4);
+    expect(summary.completedRuns).toBe(2);
+    expect(summary.unsuccessfulRuns).toBe(1);
+    expect(summary.finishedRuns).toBe(3);
+    expect(summary.runningRuns).toBe(1);
+    expect(summary.averageDurationMs).toBe(90_000);
+    expect(summary.measuredRuns).toBe(2);
+    expect(summary.runsByProfile).toEqual({ max: 1, image: 1 });
+    expect(summary.runsLast30Days).toBe(4);
+    expect(summary.lastRunAt).not.toBeNull();
+  });
+
+  it("slides the 30-day window with the supplied clock", () => {
+    const store = new ChatRunStore(journalFile());
+    seed(store);
+    const later = Date.now() + 31 * 24 * 60 * 60_000;
+    const summary = store.usageSummary(owner.tenantId, owner.userId, later);
+    expect(summary.totalRuns).toBe(4);
+    expect(summary.runsLast30Days).toBe(0);
+  });
+
+  it("reports an honest empty summary for an owner with no runs", () => {
+    const store = new ChatRunStore(journalFile());
+    const summary = store.usageSummary("nobody", "no-one");
+    expect(summary.totalRuns).toBe(0);
+    expect(summary.averageDurationMs).toBeNull();
+    expect(summary.measuredRuns).toBe(0);
+    expect(summary.lastRunAt).toBeNull();
+    expect(summary.runsByProfile).toEqual({});
+  });
+});

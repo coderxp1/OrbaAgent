@@ -76,6 +76,29 @@ export interface RunTrace {
   tools: RunTraceTool[];
 }
 
+/**
+ * Aggregate usage over one owner's journaled runs (Settings →
+ * Analytics). Every number is counted from the journal itself —
+ * durations are the measured finalize durations, never estimates.
+ * `averageDurationMs` covers at most the newest MEASURED_SAMPLE runs
+ * so the aggregate stays bounded on a large journal.
+ */
+export interface ChatRunUsageSummary {
+  totalRuns: number;
+  runningRuns: number;
+  completedRuns: number;
+  /** failed + cancelled + interrupted. */
+  unsuccessfulRuns: number;
+  /** completed + unsuccessful: runs that reached a terminal state. */
+  finishedRuns: number;
+  runsLast30Days: number;
+  averageDurationMs: number | null;
+  /** How many completed runs carried a measured duration. */
+  measuredRuns: number;
+  lastRunAt: number | null;
+  runsByProfile: Record<string, number>;
+}
+
 export function chatRunsDbFile(): string | undefined {
   const explicit = process.env.ORBA_CHAT_RUNS_DB_FILE?.trim();
   if (explicit) return explicit;
@@ -239,6 +262,78 @@ export class ChatRunStore {
       )
       .all(conversationId, tenantId, userId) as unknown as Record<string, unknown>[];
     return rows.map(toRecord);
+  }
+
+  /**
+   * Count this owner's journaled runs for Settings → Analytics.
+   * Status counts and the 30-day window are exact SQL aggregates;
+   * durations and profiles are parsed from a bounded newest-first
+   * sample of the finalize payloads / traces (see MEASURED_SAMPLE).
+   */
+  usageSummary(tenantId: string, userId: string, now: number = Date.now()): ChatRunUsageSummary {
+    const MEASURED_SAMPLE = 1000;
+    const statusRows = this.db
+      .prepare(
+        "SELECT status, COUNT(*) AS n FROM chat_runs WHERE tenant_id = ? AND user_id = ? GROUP BY status",
+      )
+      .all(tenantId, userId) as unknown as Array<{ status: string; n: number }>;
+    const byStatus = new Map(statusRows.map((row) => [row.status, Number(row.n)]));
+    const completedRuns = byStatus.get("completed") ?? 0;
+    const unsuccessfulRuns =
+      (byStatus.get("failed") ?? 0) + (byStatus.get("cancelled") ?? 0) + (byStatus.get("interrupted") ?? 0);
+    const totalRuns = statusRows.reduce((sum, row) => sum + Number(row.n), 0);
+
+    const windowRow = this.db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM chat_runs WHERE tenant_id = ? AND user_id = ? AND created_at >= ?",
+      )
+      .get(tenantId, userId, now - 30 * 24 * 60 * 60_000) as { n: number };
+    const lastRow = this.db
+      .prepare("SELECT MAX(created_at) AS last FROM chat_runs WHERE tenant_id = ? AND user_id = ?")
+      .get(tenantId, userId) as { last: number | null };
+
+    const durationRows = this.db
+      .prepare(
+        `SELECT result_json FROM chat_runs WHERE tenant_id = ? AND user_id = ? AND status = 'completed'
+         AND result_json IS NOT NULL ORDER BY created_at DESC LIMIT ?`,
+      )
+      .all(tenantId, userId, MEASURED_SAMPLE) as unknown as Array<{ result_json: string }>;
+    let durationTotal = 0;
+    let measuredRuns = 0;
+    for (const row of durationRows) {
+      const result = parseResult(row.result_json);
+      if (result && typeof result.durationMs === "number" && result.durationMs >= 0) {
+        durationTotal += result.durationMs;
+        measuredRuns += 1;
+      }
+    }
+
+    const traceRows = this.db
+      .prepare(
+        `SELECT run_traces.trace AS trace_json FROM run_traces
+         JOIN chat_runs ON chat_runs.run_id = run_traces.run_id
+         WHERE chat_runs.tenant_id = ? AND chat_runs.user_id = ?
+         ORDER BY chat_runs.created_at DESC LIMIT ?`,
+      )
+      .all(tenantId, userId, MEASURED_SAMPLE) as unknown as Array<{ trace_json: string }>;
+    const runsByProfile: Record<string, number> = {};
+    for (const row of traceRows) {
+      const trace = parseTrace(row.trace_json);
+      if (trace?.profile) runsByProfile[trace.profile] = (runsByProfile[trace.profile] ?? 0) + 1;
+    }
+
+    return {
+      totalRuns,
+      runningRuns: byStatus.get("running") ?? 0,
+      completedRuns,
+      unsuccessfulRuns,
+      finishedRuns: completedRuns + unsuccessfulRuns,
+      runsLast30Days: Number(windowRow.n),
+      averageDurationMs: measuredRuns > 0 ? Math.round(durationTotal / measuredRuns) : null,
+      measuredRuns,
+      lastRunAt: lastRow.last == null ? null : Number(lastRow.last),
+      runsByProfile,
+    };
   }
 }
 

@@ -220,3 +220,31 @@ export function findDelegation(input: {
     db.close();
   }
 }
+
+/**
+ * Count one owner's journaled delegations for Settings → Analytics.
+ * Returns null when the delegation journal is not configured in
+ * this deployment, so the UI can say "not recorded" instead of
+ * presenting an invented zero.
+ */
+export function countDelegations(input: {
+  tenantId: string;
+  userId: string;
+}): { total: number; completed: number } | null {
+  const db = open();
+  if (!db) return null;
+  try {
+    const row = db
+      .prepare(
+        `SELECT COUNT(*) AS total,
+                COALESCE(SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END), 0) AS completed
+         FROM delegations WHERE tenant_id = ? AND user_id = ?`,
+      )
+      .get(input.tenantId, input.userId) as { total: number; completed: number };
+    return { total: Number(row.total), completed: Number(row.completed) };
+  } catch {
+    return null;
+  } finally {
+    db.close();
+  }
+}

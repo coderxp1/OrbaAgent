@@ -23,6 +23,8 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
+import { completionRatePercent, formatDurationMs } from "@/lib/workspace-format";
+import type { WorkspaceOverview } from "@/lib/workspace-overview";
 
 // --- 1. Account Profile View ---
 export function AccountProfileView({
@@ -310,125 +312,308 @@ export function MailCalendarView({
   );
 }
 
+// --- 5–7. Workspace views (General / People / Analytics) ---
+// All three read /api/settings/workspace, which serves only real,
+// owner-scoped data (see lib/workspace-overview.ts). Nothing on
+// these surfaces is hardcoded: a value the platform does not
+// record is shown as unavailable, never invented.
+
+interface WorkspaceOverviewState {
+  data: WorkspaceOverview | null;
+  error: string;
+  loaded: boolean;
+}
+
+function useWorkspaceOverview(): WorkspaceOverviewState {
+  const [data, setData] = useState<WorkspaceOverview | null>(null);
+  const [error, setError] = useState("");
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/settings/workspace")
+      .then((r) => {
+        if (!r.ok) throw new Error("Could not load workspace data. Sign in again and retry.");
+        return r.json();
+      })
+      .then((json) => {
+        setData(json as WorkspaceOverview);
+        setLoaded(true);
+      })
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : "Could not load workspace data.");
+        setLoaded(true);
+      });
+  }, []);
+
+  return { data, error, loaded };
+}
+
+function roleLabel(role: string): string {
+  switch (role) {
+    case "owner":
+      return "Owner";
+    case "administrator":
+      return "Administrator";
+    case "user":
+    case "member":
+      return "Member";
+    default:
+      return role.charAt(0).toUpperCase() + role.slice(1);
+  }
+}
+
+function signInLabel(source: string): string {
+  switch (source) {
+    case "supabase":
+      return "Account sign-in (email or Google)";
+    case "session":
+      return "Orba session";
+    case "api-key":
+      return "API key";
+    case "deployment":
+      return "Deployment identity";
+    default:
+      return source;
+  }
+}
+
+const PROFILE_LABELS: Record<string, string> = {
+  light: "Orba Light",
+  pro: "Orba Pro",
+  max: "Orba Max",
+  image: "Orba Image",
+  video: "Orba Video",
+};
+
 // --- 5. General Workspace View ---
 export function GeneralWorkspaceView() {
+  const { data, error, loaded } = useWorkspaceOverview();
+
   return (
     <div className="space-y-6 max-w-2xl">
       <div>
         <h3 className="text-xl font-bold text-white mb-1">General Workspace Settings</h3>
         <p className="text-xs text-zinc-400">
-          Manage workspace domains, data tenancy, and storage limits.
+          Your workspace identity and plan, as recorded for your account.
         </p>
       </div>
 
-      <div className="space-y-4">
-        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 space-y-2">
-          <div className="text-xs font-semibold text-white">Workspace Identifier</div>
-          <div className="text-xs font-mono text-zinc-400 bg-zinc-900 p-2 rounded-lg border border-zinc-800">
-            default-tenant / orba-prod
-          </div>
-        </div>
+      {!loaded && <p className="text-xs text-zinc-500">Loading workspace…</p>}
+      {error && <output className="block text-xs text-red-300">{error}</output>}
 
-        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 space-y-2">
-          <div className="text-xs font-semibold text-white">Media Processing Pipeline</div>
-          <div className="flex items-center justify-between text-xs text-zinc-300">
-            <span>Service Status:</span>
-            <span className="font-mono text-emerald-400">
-              Secure High-Performance Pipeline (Active)
-            </span>
+      {data && (
+        <div className="space-y-4">
+          <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 space-y-3">
+            <div className="flex items-center justify-between text-xs text-zinc-300">
+              <span>Workspace Name</span>
+              <span className="font-semibold text-white">{data.workspace.name}</span>
+            </div>
+            <div className="space-y-1.5">
+              <div className="text-xs text-zinc-300">Workspace Identifier</div>
+              <div className="text-xs font-mono text-zinc-400 bg-zinc-900 p-2 rounded-lg border border-zinc-800 break-all">
+                {data.workspace.tenantId}
+              </div>
+            </div>
+            <div className="flex items-center justify-between text-xs text-zinc-300">
+              <span>Workspace Type</span>
+              <span className="text-zinc-100">
+                {data.workspace.personal ? "Personal workspace" : "Shared workspace"}
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-xs text-zinc-300">
+              <span>Plan</span>
+              <span className="text-zinc-100">
+                {data.workspace.plan
+                  ? `${roleLabel(data.workspace.plan)}${data.workspace.planSource ? ` (${data.workspace.planSource})` : ""}`
+                  : "Not recorded for this sign-in"}
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-xs text-zinc-300">
+              <span>Signed In Via</span>
+              <span className="text-zinc-100">{signInLabel(data.account.source)}</span>
+            </div>
           </div>
-          <div className="flex items-center justify-between text-xs text-zinc-300">
-            <span>Enterprise Security:</span>
-            <span className="font-mono text-blue-400">Enforced Hardware Isolation Boundary</span>
+
+          <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 space-y-2">
+            <div className="text-xs font-semibold text-white">Data &amp; Tenancy</div>
+            <p className="text-[11px] text-zinc-400 leading-relaxed">
+              Conversations, agent runs and generated files are stored against this workspace
+              identifier and are only visible to your account.
+              {data.workspace.personal &&
+                " This workspace belongs to a single account; there are no other members."}{" "}
+              You can rename the workspace under Account &amp; Identity.
+            </p>
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
 
 // --- 6. People View ---
 export function PeopleView() {
+  const { data, error, loaded } = useWorkspaceOverview();
+
   return (
     <div className="space-y-6 max-w-2xl">
-      <div className="flex items-center justify-between">
-        <div>
-          <h3 className="text-xl font-bold text-white mb-1">People &amp; Permissions</h3>
-          <p className="text-xs text-zinc-400">Manage team members and role entitlements.</p>
-        </div>
-        <button className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white transition-colors">
-          + Invite Member
-        </button>
+      <div>
+        <h3 className="text-xl font-bold text-white mb-1">People &amp; Permissions</h3>
+        <p className="text-xs text-zinc-400">Who has access to this workspace.</p>
       </div>
 
-      <div className="rounded-xl border border-zinc-800 bg-[#18181b] divide-y divide-zinc-800/80">
-        <div className="p-3.5 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-full bg-blue-600 text-white font-bold text-xs flex items-center justify-center">
-              H
-            </div>
-            <div>
-              <div className="text-xs font-semibold text-white">Hartmann</div>
-              <div className="text-[11px] text-zinc-500">hartmann@orbaagent.dev</div>
-            </div>
-          </div>
-          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-950 text-blue-300 border border-blue-800/50">
-            Owner
-          </span>
-        </div>
+      {!loaded && <p className="text-xs text-zinc-500">Loading members…</p>}
+      {error && <output className="block text-xs text-red-300">{error}</output>}
 
-        <div className="p-3.5 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-full bg-violet-600 text-white font-bold text-xs flex items-center justify-center">
-              A
-            </div>
-            <div>
-              <div className="text-xs font-semibold text-white">Orba Autonomous Worker</div>
-              <div className="text-[11px] text-zinc-500">system@orbaagent.dev</div>
-            </div>
+      {data && (
+        <div className="space-y-4">
+          <div className="rounded-xl border border-zinc-800 bg-[#18181b] divide-y divide-zinc-800/80">
+            {data.members.map((member) => (
+              <div key={member.email || member.displayName} className="p-3.5 flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="w-8 h-8 rounded-full bg-blue-600 text-white font-bold text-xs flex items-center justify-center">
+                    {(member.displayName || member.email || "A").slice(0, 1).toUpperCase()}
+                  </div>
+                  <div>
+                    <div className="text-xs font-semibold text-white">{member.displayName}</div>
+                    {member.email && (
+                      <div className="text-[11px] text-zinc-500">{member.email}</div>
+                    )}
+                  </div>
+                </div>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-950 text-blue-300 border border-blue-800/50">
+                  {roleLabel(member.role)}
+                </span>
+              </div>
+            ))}
           </div>
-          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-zinc-800 text-zinc-300">
-            Agent Runtime
-          </span>
+
+          <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 space-y-2">
+            <div className="text-xs font-semibold text-white">Team Members</div>
+            <p className="text-[11px] text-zinc-400 leading-relaxed">
+              Orba workspaces are single-account today, so the list above shows the one account
+              that owns this workspace. Team invites are not available yet — when they are,
+              invited members will appear here.
+            </p>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
 
 // --- 7. Analytics View ---
 export function AnalyticsView() {
+  const { data, error, loaded } = useWorkspaceOverview();
+  const usage = data?.usage;
+  const nothingRecorded =
+    usage != null && !usage.conversations && !usage.runs && !usage.delegations;
+  const rate = usage?.runs ? completionRatePercent(usage.runs) : null;
+  const profileEntries = usage?.runs
+    ? Object.entries(usage.runs.runsByProfile).sort((a, b) => b[1] - a[1])
+    : [];
+
   return (
     <div className="space-y-6 max-w-2xl">
       <div>
         <h3 className="text-xl font-bold text-white mb-1">Workspace Analytics</h3>
         <p className="text-xs text-zinc-400">
-          Real-time usage telemetry, media throughput, and service health.
+          Usage counted from this workspace&apos;s own records — no estimates.
         </p>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="p-3.5 rounded-xl bg-[#18181b] border border-zinc-800">
-          <div className="text-[11px] text-zinc-400 mb-1">Total Generations</div>
-          <div className="text-xl font-bold text-white">52</div>
-          <div className="text-[10px] text-emerald-400 mt-1">100% completed</div>
+      {!loaded && <p className="text-xs text-zinc-500">Loading analytics…</p>}
+      {error && <output className="block text-xs text-red-300">{error}</output>}
+
+      {data && nothingRecorded && (
+        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800">
+          <p className="text-[11px] text-zinc-400 leading-relaxed">
+            Usage is not recorded for this workspace in this deployment yet. Once agent runs are
+            journaled here, the real counts will appear on this page.
+          </p>
         </div>
-        <div className="p-3.5 rounded-xl bg-[#18181b] border border-zinc-800">
-          <div className="text-[11px] text-zinc-400 mb-1">Image Latency</div>
-          <div className="text-xl font-bold text-white">3.4s</div>
-          <div className="text-[10px] text-zinc-500 mt-1">Ultra-fast Native Render</div>
+      )}
+
+      {data && usage && !nothingRecorded && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {usage.conversations && (
+              <div className="p-3.5 rounded-xl bg-[#18181b] border border-zinc-800">
+                <div className="text-[11px] text-zinc-400 mb-1">Conversations</div>
+                <div className="text-xl font-bold text-white">{usage.conversations.total}</div>
+                <div className="text-[10px] text-zinc-500 mt-1">
+                  {usage.conversations.archived > 0
+                    ? `${usage.conversations.archived} archived`
+                    : "Stored conversations"}
+                </div>
+              </div>
+            )}
+            {usage.runs && (
+              <div className="p-3.5 rounded-xl bg-[#18181b] border border-zinc-800">
+                <div className="text-[11px] text-zinc-400 mb-1">Agent Runs</div>
+                <div className="text-xl font-bold text-white">{usage.runs.totalRuns}</div>
+                <div className="text-[10px] text-zinc-500 mt-1">
+                  {usage.runs.runsLast30Days} in the last 30 days
+                </div>
+              </div>
+            )}
+            {usage.runs && (
+              <div className="p-3.5 rounded-xl bg-[#18181b] border border-zinc-800">
+                <div className="text-[11px] text-zinc-400 mb-1">Completion Rate</div>
+                <div className="text-xl font-bold text-white">{rate != null ? `${rate}%` : "—"}</div>
+                <div className="text-[10px] text-zinc-500 mt-1">
+                  {usage.runs.finishedRuns > 0
+                    ? `${usage.runs.completedRuns} of ${usage.runs.finishedRuns} finished runs`
+                    : "No finished runs yet"}
+                </div>
+              </div>
+            )}
+            {usage.runs && (
+              <div className="p-3.5 rounded-xl bg-[#18181b] border border-zinc-800">
+                <div className="text-[11px] text-zinc-400 mb-1">Average Run Time</div>
+                <div className="text-xl font-bold text-white">
+                  {usage.runs.averageDurationMs != null
+                    ? formatDurationMs(usage.runs.averageDurationMs)
+                    : "—"}
+                </div>
+                <div className="text-[10px] text-zinc-500 mt-1">
+                  {usage.runs.measuredRuns > 0
+                    ? `Measured over ${usage.runs.measuredRuns} completed runs`
+                    : "No measured runs yet"}
+                </div>
+              </div>
+            )}
+            {usage.delegations && (
+              <div className="p-3.5 rounded-xl bg-[#18181b] border border-zinc-800">
+                <div className="text-[11px] text-zinc-400 mb-1">Delegated Tasks</div>
+                <div className="text-xl font-bold text-white">{usage.delegations.total}</div>
+                <div className="text-[10px] text-zinc-500 mt-1">
+                  {usage.delegations.completed} completed
+                </div>
+              </div>
+            )}
+          </div>
+
+          {profileEntries.length > 0 && (
+            <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 space-y-2">
+              <div className="text-xs font-semibold text-white">Runs by Agent</div>
+              {profileEntries.map(([profile, count]) => (
+                <div
+                  key={profile}
+                  className="flex items-center justify-between text-xs text-zinc-300"
+                >
+                  <span>{PROFILE_LABELS[profile] ?? profile}</span>
+                  <span className="font-mono text-zinc-100">{count}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <p className="text-[10px] text-zinc-500">
+            Counts come from your workspace&apos;s run journal, delegation journal and stored
+            conversations.
+          </p>
         </div>
-        <div className="p-3.5 rounded-xl bg-[#18181b] border border-zinc-800">
-          <div className="text-[11px] text-zinc-400 mb-1">Compute Isolation</div>
-          <div className="text-xl font-bold text-emerald-400">Dedicated</div>
-          <div className="text-[10px] text-zinc-500 mt-1">Protected Environment</div>
-        </div>
-        <div className="p-3.5 rounded-xl bg-[#18181b] border border-zinc-800">
-          <div className="text-[11px] text-zinc-400 mb-1">Inference Capacity</div>
-          <div className="text-xl font-bold text-white">Optimal</div>
-          <div className="text-[10px] text-zinc-500 mt-1">High-Throughput</div>
-        </div>
-      </div>
+      )}
     </div>
   );
 }

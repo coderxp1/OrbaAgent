@@ -129,6 +129,19 @@ export class ConversationStore {
     return this.list(owner).find((c) => c.id === id);
   }
 
+  /** Exact stored-conversation counts for Settings → Analytics
+   *  (the list() path caps at MAX_CONVERSATIONS and parses every
+   *  transcript; a settings page only needs the counts). */
+  count(owner: ConversationOwner): { total: number; archived: number } {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS total, COALESCE(SUM(archived), 0) AS archived FROM conversations
+         WHERE tenant_id = ? AND user_id = ?`,
+      )
+      .get(owner.tenantId, owner.userId) as { total: number; archived: number };
+    return { total: Number(row.total), archived: Number(row.archived) };
+  }
+
   /**
    * Insert or update one conversation. A stale copy never overwrites
    * a newer one: the incoming updatedAt must be at least the stored
