@@ -198,7 +198,7 @@ export type StreamingHttpPost = (
   body: string,
   onChunk: StreamingChunkHandler,
   signal?: AbortSignal,
-) => Promise<{ status: number }>;
+) => Promise<{ status: number; skippedLines?: number }>;
 
 /**
  * Streaming sibling of createPublicHttpsPost with the same allowlist,
@@ -236,10 +236,11 @@ export function createStreamingHttpsPost(
     if (!addresses.length || addresses.some((a) => !publicIPv4(a) || deniedAddresses.includes(a)))
       throw new HubError("PRIVATE_DESTINATION_BLOCKED");
     if (Buffer.byteLength(body) > maxBytes) throw new HubError("REQUEST_TOO_LARGE");
-    return new Promise<{ status: number }>((resolve, reject) => {
+    return new Promise<{ status: number; skippedLines?: number }>((resolve, reject) => {
       let settled = false;
       let total = 0;
       let buffer = "";
+      let skippedLines = 0;
       let timer: ReturnType<typeof setTimeout>;
       const finish = (err?: HubError, status?: number) => {
         if (settled) return;
@@ -247,7 +248,7 @@ export function createStreamingHttpsPost(
         clearTimeout(timer);
         signal?.removeEventListener("abort", onAbort);
         if (err) reject(err);
-        else resolve({ status: status ?? 0 });
+        else resolve({ status: status ?? 0, skippedLines });
         req.destroy();
       };
       const armIdle = () => {
@@ -294,8 +295,11 @@ export function createStreamingHttpsPost(
               try {
                 onChunk(JSON.parse(data));
               } catch {
-                finish(new HubError("INVALID_SSE"));
-                return;
+                // One malformed line must not kill a long agent run
+                // (a full portfolio build died this way on
+                // 2026-12-08): skip the line, count it, and let the
+                // caller see the count in the run's log line.
+                skippedLines += 1;
               }
             }
           });

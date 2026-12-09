@@ -60,6 +60,7 @@ export function executionActivity(call: ToolCall, metadata?: ToolMetadata, exist
   if (known) return {category:known};
   if (name === "project_run_command" || name === "execute_shell") return {category:commandCategory(call.arguments.argv)};
   if (/^(?:web_search|web_fetch|research_|search_web)/.test(name)) return {category:"research"};
+  if (name.includes("open_url") || name.includes("fetch_url") || name.includes("read_url")) return {category:"research"};
   if (/image/.test(name)) return {category:"image"};
   if (/video/.test(name)) return {category:"video"};
   if (/^(?:document_|slides_|pdf_)/.test(name)) return {category:"document"};

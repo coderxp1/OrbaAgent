@@ -251,6 +251,11 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
       let streamOpened = false;
       let streamCompleted = false;
       let recovering = false;
+      // Media-job recovery only makes sense when this turn actually
+      // started media work; a dropped stream on a text/build run is a
+      // plain connection loss (paul's trio, 2026-12-08: a failed
+      // portfolio build was misreported as an unrecoverable media job).
+      let mediaInFlight = false;
 
       try {
         const MAX_IMAGE_SIZE = 15 * 1024 * 1024;
@@ -403,6 +408,7 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
                   );
                 } else if (event.type === "tool_call_start" && event.toolCall) {
                   const tc = event.toolCall;
+                  if (/media_(image|video)/.test(tc.name)) mediaInFlight = true;
                   setMessages((prev) =>
                     prev.map((msg) => {
                       if (msg.id !== assistantMsgId) return msg;
@@ -469,11 +475,16 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
       } catch (err: unknown) {
         if (err instanceof Error && err.name === "AbortError") {
           // User explicitly cancelled generation
-        } else if (streamOpened && !controller.signal.aborted) {
+        } else if (streamOpened && !controller.signal.aborted && mediaInFlight) {
           // The request was accepted and processing continues server-side.
           // Recover the durable media job instead of asking for a regeneration.
           recovering = true;
           startRecovery(assistantMsgId, { requestId: traceId, traceId: serverTraceId });
+        } else if (streamOpened && !controller.signal.aborted) {
+          setError({
+            code: "CONNECTION_LOST",
+            message: "The connection dropped before the answer finished. You can retry — work already done in your workspace is kept.",
+          });
         } else {
           const msg = err instanceof Error ? err.message : String(err);
           // Normalize common fetch/network failures for clearer UX

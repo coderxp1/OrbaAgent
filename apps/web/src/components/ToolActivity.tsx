@@ -71,12 +71,17 @@ function basename(path: unknown): string | undefined {
 /** Recognizable intent inside a shell invocation, read from the
  *  actual command text: a test run, a build, a file creation or
  *  read performed through the shell. Conservative patterns only;
- *  anything unrecognized stays a plain command. */
-function shellIntent(argv: unknown): string | undefined {
-  if (!Array.isArray(argv)) return undefined;
-  const parts = argv.filter((entry): entry is string => typeof entry === "string");
-  const exe = parts[0] ? basename(parts[0]) : undefined;
-  const script = parts.join(" ");
+ *  anything unrecognized stays a plain command. Accepts either an
+ *  argv array (Orba bridge) or a raw command string (the agent's
+ *  own shell tool). */
+function shellIntent(argv: unknown, command?: unknown): string | undefined {
+  const raw = typeof command === "string" ? command : undefined;
+  if (!Array.isArray(argv) && !raw) return undefined;
+  const parts = Array.isArray(argv)
+    ? argv.filter((entry): entry is string => typeof entry === "string")
+    : [];
+  const exe = !raw && parts[0] ? basename(parts[0]) : undefined;
+  const script = raw ?? parts.join(" ");
   if (exe && ["npm", "pnpm", "yarn", "bun"].includes(exe)) {
     const action = parts[1] === "run" ? parts[2] : parts[1];
     if (action === "test") return "Running tests";
@@ -99,6 +104,10 @@ function shellIntent(argv: unknown): string | undefined {
   if (python?.[1]) return `Running ${basename(python[1]) ?? python[1]}`;
   const node = /node\s+([^\s;|&]+\.m?js)/.exec(script);
   if (node?.[1]) return `Running ${basename(node[1]) ?? node[1]}`;
+  const fetch = /\b(?:curl|wget)\b[^|;&]*?(https?:\/\/[^\s"']+)/.exec(script);
+  if (fetch?.[1]) {
+    try { return `Reading ${new URL(fetch[1]).hostname}`; } catch { /* fall through */ }
+  }
   if (/\bgit\s+(status|log|diff)\b/.test(script)) return "Checking the repository";
   if (/\bgit\s+(commit|push|add)\b/.test(script)) return "Updating the repository";
   return undefined;
@@ -119,11 +128,13 @@ export function stepLabel(call: ToolCall): string {
     case "project_list_files": return "Inspecting files";
     case "project_patch_file": return file ? `Editing ${file}` : "Editing files";
     case "project_write_file": return file ? `Creating ${file}` : "Creating files";
-    case "project_run_command": return shellIntent(args.argv) ?? "Running a command";
+    case "project_run_command": return shellIntent(args.argv, args.command) ?? "Running a command";
     case "project_visual_review": return "Checking the preview";
     case "project_publish": return "Publishing the project";
     case "project_validate": return "Validating the project";
   }
+  if (name === "bash" || name === "shell" || name === "run_command")
+    return shellIntent(args.argv, args.command) ?? "Running a command";
   const { category } = call.activity ?? executionActivity(call);
   switch (category) {
     case "planning": return "Considering options";

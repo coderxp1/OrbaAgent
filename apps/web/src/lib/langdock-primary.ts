@@ -115,7 +115,10 @@ export async function runLangdockPrimaryChat(input: {
         "project_list_files, project_read_file). They execute inside this user's Orba " +
         "workspace, which persists across calls. When the assignment requires creating, " +
         "changing, building or inspecting anything real, use them instead of describing " +
-        "the work. Always pass conversation_id=\"" + input.conversationId + "\" and " +
+        "the work. Questions about the environment, privileges, files or installed " +
+        "software mean the user's Orba workspace: check them with these Orba tools, " +
+        "not with any built-in shell of your own, which is a different sandbox. " +
+        "Always pass conversation_id=\"" + input.conversationId + "\" and " +
         "run_token=\"" + runToken + "\" exactly as given. Verify results with the tools " +
         "(list files, run tests or builds) before reporting completion, and only claim " +
         "deliverables the tools confirm." +

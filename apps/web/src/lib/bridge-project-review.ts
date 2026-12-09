@@ -151,7 +151,11 @@ export async function reviewBridgeProjectAfterRun(args: {
       target,
       `bridge-${args.runId}`,
     );
-  } catch {
-    return "error";
+  } catch (error) {
+    // The outcome lands in the run's log line; keep the cause with it
+    // (an unexplained "error" cost a full diagnosis cycle on
+    // 2026-12-08).
+    const message = error instanceof Error ? error.message : String(error);
+    return `error:${message.replace(/\s+/g, " ").slice(0, 160)}`;
   }
 }

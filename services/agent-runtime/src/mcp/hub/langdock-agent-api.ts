@@ -98,6 +98,9 @@ export interface LangdockAgentTextResult {
    *  order, with sanitized inputs. Absent when the run used no
    *  tools. Powers the persisted execution-activity record. */
   toolCalls?: LangdockToolCallRecord[];
+  /** Stream lines the transport skipped as unparseable instead of
+   *  failing the run. Diagnostic only. */
+  skippedStreamLines?: number;
 }
 
 const USAGE_INPUT_KEYS = ["inputTokens", "promptTokens", "input_tokens", "prompt_tokens"];
@@ -357,7 +360,7 @@ export function createLangdockAgentApiClient(deps: {
           record.emitted = true;
           call.onToolCall?.({ id: record.id, name: record.name, arguments: record.arguments });
         };
-        await streamPost(
+        const streamOutcome = await streamPost(
           LANGDOCK_AGENT_API_ENDPOINT,
           { Authorization: authorization },
           JSON.stringify({ ...baseBody, stream: true }),
@@ -439,7 +442,7 @@ export function createLangdockAgentApiClient(deps: {
         const toolCalls = [...toolCallRecords.values()]
           .slice(0, 80)
           .map(({ id, name, arguments: args }) => ({ id, name, arguments: args }));
-        return { text, inputTokens, outputTokens, usageChunkKeys, chunkTypes: [...chunkTypeSet].slice(0, 24), toolOutputShapes: [...toolOutputShapeSet].slice(0, 40), ...(images.length ? { images } : {}), ...(narration.trim() ? { narration } : {}), ...(toolCalls.length ? { toolCalls } : {}) };
+        return { text, inputTokens, outputTokens, usageChunkKeys, chunkTypes: [...chunkTypeSet].slice(0, 24), toolOutputShapes: [...toolOutputShapeSet].slice(0, 40), ...(images.length ? { images } : {}), ...(narration.trim() ? { narration } : {}), ...(toolCalls.length ? { toolCalls } : {}), ...(streamOutcome.skippedLines ? { skippedStreamLines: streamOutcome.skippedLines } : {}) };
       } catch (error) {
         if (error instanceof HubError) {
           if (error.code === "AUTH_REQUIRED" || error.code === "HTTP_401" || error.code === "HTTP_403")
