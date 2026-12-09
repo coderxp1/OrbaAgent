@@ -8,7 +8,7 @@ import {
 import { getConversationStore } from "./conversations";
 import { runLangdockPrimaryChat } from "./langdock-primary";
 import { PROFILE_DEFINITIONS, type OrbaProfileId } from "./intelligence/profiles";
-import { chatAssetUrl, persistChatMedia } from "./chat-assets";
+import { persistChatMedia } from "./chat-assets";
 import { videoUrlsInRunOutput } from "./delegation";
 
 /**
@@ -226,9 +226,8 @@ async function resumeRun(store: ChatRunStore, interrupted: ChatRunRecord, profil
         });
         if (!stored) continue;
         storedCount += 1;
-        try {
-          store.appendText(runId, `\n\n[Your video](${chatAssetUrl(interrupted.conversationId, stored)})`);
-        } catch {}
+        // Cycle 107: no player/link is appended to the chat text —
+        // the preview panel's media view is the delivery surface.
       }
       console.info(`[CHAT] run ${runId} video delivery urls=${urls.length} stored=${storedCount}`);
     }

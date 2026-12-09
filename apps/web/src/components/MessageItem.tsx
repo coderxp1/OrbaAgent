@@ -880,87 +880,19 @@ function renderInlineMarkdown(
         );
       }
 
-      // Inline playable video player for video artifacts
-      const isVideoArtifact =
-        (href.startsWith("/api/artifacts/") ||
-          href.startsWith("http://") ||
-          href.startsWith("https://")) &&
-        (href.endsWith(".mp4") ||
-          href.endsWith(".webm") ||
+      // Videos are never presented in chat (paul, 2026-12-09):
+      // no player, no link, no download chip. The preview panel's
+      // media view is the only place a delivered video is shown.
+      // A markdown link to a video file renders as its plain label
+      // text (or nothing, when the label is itself a URL), so the
+      // sentence around it still reads naturally.
+      const isVideoLink =
+        /\.(mp4|webm|mov)(\?.*)?$/i.test(href) ||
+        ((href.startsWith("/api/artifacts/") || href.startsWith("http")) &&
           linkText.toLowerCase().includes("video"));
-
-      if (isVideoArtifact) {
-        if (hasMediaVideoTool) {
-          return (
-            <span key={i} className="my-1.5 inline-flex items-center gap-2">
-              <a
-                href={href}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-violet-400 hover:text-violet-300 underline font-medium inline-flex items-center gap-1.5 text-xs"
-              >
-                <Film className="h-3.5 w-3.5 text-violet-400 inline" />
-                <span>{linkText || "View Generated Video"}</span>
-                <ExternalLink className="h-3 w-3 inline" />
-              </a>
-              <a
-                href={href}
-                download
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-zinc-300 hover:text-white inline-flex items-center gap-1 text-[11px] bg-zinc-800 hover:bg-zinc-700 px-2 py-0.5 rounded border border-zinc-700 transition-colors"
-              >
-                Download <Download className="h-2.5 w-2.5" />
-              </a>
-            </span>
-          );
-        }
-        const filename = href.split("/").pop() || "video.mp4";
-        return (
-          <span key={i} className="my-3 block max-w-xl">
-            <span className="block overflow-hidden rounded-2xl border border-zinc-800/90 bg-[#121214] shadow-2xl">
-              <span className="px-4 py-2 bg-zinc-900/95 border-b border-zinc-800/80 flex items-center justify-between text-xs text-zinc-400 select-none">
-                <span className="flex items-center gap-2 font-medium text-zinc-200">
-                  <Film className="h-3.5 w-3.5 text-violet-400" />
-                  <span className="truncate max-w-[280px]">{linkText || "Cinematic Video"}</span>
-                </span>
-                <span className="inline-flex items-center gap-1 rounded bg-zinc-800/90 px-2 py-0.5 text-[10px] font-mono text-zinc-300 border border-zinc-700">
-                  MP4
-                </span>
-              </span>
-              <video
-                src={href}
-                controls
-                className="max-h-80 w-full object-contain bg-black"
-                preload="metadata"
-              >
-                <track kind="captions" />
-              </video>
-              <span className="p-3 flex items-center justify-between border-t border-zinc-800/80 bg-zinc-900/90 text-[11px] text-zinc-400">
-                <span className="font-mono truncate max-w-[200px] text-zinc-300">{filename}</span>
-                <span className="flex items-center gap-3">
-                  <a
-                    href={href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-violet-400 hover:text-violet-300 inline-flex items-center gap-1 font-sans"
-                  >
-                    Open artifact <ExternalLink className="h-3 w-3" />
-                  </a>
-                  <a
-                    href={href}
-                    download
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-zinc-200 hover:text-white inline-flex items-center gap-1 font-sans bg-zinc-800/80 hover:bg-zinc-700/80 px-2.5 py-1 rounded-md border border-zinc-700/60 transition-colors"
-                  >
-                    Download <Download className="h-3 w-3" />
-                  </a>
-                </span>
-              </span>
-            </span>
-          </span>
-        );
+      if (isVideoLink) {
+        const label = /^https?:\/\//i.test(linkText.trim()) ? "" : linkText;
+        return label ? <span key={i}>{label}</span> : <React.Fragment key={i} />;
       }
 
       return (

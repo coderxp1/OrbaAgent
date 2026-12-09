@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { chatAssetName, listChatAssets, persistChatImage, persistChatMedia, readChatAsset } from "./chat-assets";
+import { chatAssetName, listChatAssets, orbaVideoFileName, persistChatImage, persistChatMedia, readChatAsset } from "./chat-assets";
 
 const roots: string[] = [];
 function env() {
@@ -36,21 +36,33 @@ describe("chatAssetName", () => {
 });
 
 describe("persistChatMedia (video)", () => {
-  it("stores a finished video under its URL-derived .mp4 name and serves it as video/mp4", async () => {
+  it("stores a finished video under an Orba name and serves it as video/mp4", async () => {
     const testEnv = env();
     const mp4Bytes = Buffer.from([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 1, 2, 3]);
+    const url = "https://cdn.example/renders/5e847faa-clip.mp4?sig=y";
     const stored = await persistChatMedia({
       identity,
       conversationId: "session_1796828825006",
-      url: "https://cdn.example/renders/5e847faa-clip.mp4?sig=y",
+      url,
       fetchImpl: fetchOf(mp4Bytes, "video/mp4"),
       env: testEnv,
     });
-    expect(stored).toBe("5e847faa-clip.mp4");
+    expect(stored).toMatch(/^orba_[A-Za-z0-9]{6}\.mp4$/);
+    expect(stored).toBe(orbaVideoFileName(url, "mp4"));
+    // Persisting the same render again lands on the same name (the
+    // delivery pass runs more than once per run) — no duplicate file.
+    const again = await persistChatMedia({
+      identity,
+      conversationId: "session_1796828825006",
+      url,
+      fetchImpl: fetchOf(mp4Bytes, "video/mp4"),
+      env: testEnv,
+    });
+    expect(again).toBe(stored);
     const read = await readChatAsset({
       identity,
       conversationId: "session_1796828825006",
-      name: "5e847faa-clip.mp4",
+      name: stored!,
       env: testEnv,
     });
     expect(read?.contentType).toBe("video/mp4");
@@ -135,9 +147,9 @@ describe("listChatAssets (cycle 105)", () => {
     expect(media).toHaveLength(2);
     expect(media.map((m) => m.kind).sort()).toEqual(["image", "video"]);
     const video = media.find((m) => m.kind === "video")!;
-    expect(video.name).toBe("clip.mp4");
+    expect(video.name).toMatch(/^orba_[A-Za-z0-9]{6}\.mp4$/);
     expect(video.url).toContain("/api/chat/asset?");
-    expect(video.url).toContain("n=clip.mp4");
+    expect(video.url).toContain(`n=${video.name}`);
     // Another owner sees nothing of this conversation.
     expect(await listChatAssets({ identity: { tenantId: "t2", userId: "u2" }, conversationId: "session_1796828825006", env: e })).toEqual([]);
   });

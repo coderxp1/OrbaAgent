@@ -39,6 +39,23 @@ const EXTENSION_BY_MIME: Record<string, string> = {
   "image/avif": "avif",
 };
 
+/**
+ * The stored name for a delivered video (paul, 2026-12-09): videos
+ * are Orba's deliverable, so they carry an Orba name —
+ * `orba_<6 chars>.<ext>` — not the renderer's UUID file name. The
+ * suffix is derived from the source URL, so persisting the same
+ * render twice (the delivery pass runs more than once per run)
+ * lands on the same name instead of duplicating the file.
+ */
+export function orbaVideoFileName(url: string, extension: string): string {
+  const suffix = createHash("sha256")
+    .update(url)
+    .digest("base64url")
+    .replace(/[^A-Za-z0-9]/g, "")
+    .slice(0, 6);
+  return `orba_${suffix}.${extension}`;
+}
+
 /** The stored file name for a generated image: same sanitization
  *  as the workspace ingest, with an extension guaranteed so the
  *  serving route can type the response. Distinct source names that
@@ -110,8 +127,13 @@ export async function persistChatMedia(input: {
       rawName = undefined;
     }
   }
-  const name = chatAssetName(rawName, input.mimeType);
-  const isVideo = /\.(mp4|webm|mov)$/i.test(name) || (input.mimeType?.startsWith("video/") ?? false);
+  const sourceName = chatAssetName(rawName, input.mimeType);
+  const isVideo = /\.(mp4|webm|mov)$/i.test(sourceName) || (input.mimeType?.startsWith("video/") ?? false);
+  // Delivered videos are stored under an Orba name (see
+  // orbaVideoFileName); images keep their descriptive names.
+  const name = isVideo
+    ? orbaVideoFileName(input.url, sourceName.split(".").pop()?.toLowerCase() ?? "mp4")
+    : sourceName;
   try {
     const response = await (input.fetchImpl ?? fetch)(input.url, {
       signal: AbortSignal.timeout(isVideo ? 240_000 : 60_000),

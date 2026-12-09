@@ -633,19 +633,18 @@ export async function POST(request: Request) {
               // the render did and nothing on the primary path
               // delivered it. The agent now polls to completion;
               // here the platform scans a call's own words and
-              // tool results for finished-video URLs, persists
-              // each into durable chat storage, and appends the
-              // player markdown (the chat renderer turns an .mp4
-              // link into an inline player). A URL the reply
-              // already carries AS a markdown link is left
-              // alone; a bare URL in the text is not (it never
-              // renders as a player — recovery attempt 2,
-              // 2026-12-09, proved that). The helper runs
-              // for the primary call and again for the wrap-up
-              // call: the recovery run of 2026-12-09 showed the
-              // agent can end its first call with tool results
-              // but no closing text at all, so the URL may only
-              // surface in the wrap-up.
+              // tool results for finished-video URLs and persists
+              // each into durable chat storage. Since cycle 107
+              // (paul, 2026-12-09) NOTHING is appended to the chat
+              // text: no player, no link. The preview panel's media
+              // view is the only place a delivered video is shown —
+              // it lists the conversation's stored media and opens
+              // on the new delivery by itself. The helper runs for
+              // the primary call and again for the wrap-up call:
+              // the recovery run of 2026-12-09 showed the agent
+              // can end its first call with tool results but no
+              // closing text at all, so the URL may only surface
+              // in the wrap-up.
               const deliverVideosFromRun = async (callResult: typeof result) => {
                 if (!/^session_[0-9]{13}$/.test(bridgeConversationId)) return;
                 const videoUrls = videoUrlsInRunOutput([
@@ -661,9 +660,6 @@ export async function POST(request: Request) {
                   });
                   if (!stored) continue;
                   storedCount += 1;
-                  const markdown = `\n\n[Your video](${chatAssetUrl(bridgeConversationId, stored)})`;
-                  try { chatRunStore?.appendText(agentRunId, markdown); } catch {}
-                  send({ type: "text_delta", traceId, textDelta: markdown } satisfies NormalizedEvent);
                 }
                 console.info(
                   `[CHAT] run ${agentRunId} video delivery urls=${videoUrls.length} stored=${storedCount}`,
