@@ -4,6 +4,7 @@ import type { ChatPlugin } from "@/lib/chat-plugins";
 
 import type { AgentActivity, ChatMessage, NormalizedEvent, UsageStats } from "@orbaagent/shared";
 import { loadSelection } from "../lib/intelligence/profiles";
+import { notifyRunFinished } from "../lib/notifications";
 import { useCallback, useRef, useState } from "react";
 import {
   type RecoveredMediaJob,
@@ -99,6 +100,9 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
           setMessages((prev) =>
             prev.map((msg) => (msg.id === messageId ? messageFromRun(run, messageId) : msg)),
           );
+          // The run finished while its stream was broken — exactly
+          // the away-from-tab case the completion alert exists for.
+          notifyRunFinished();
           return;
         }
         if (run.status === "running") {
@@ -238,7 +242,10 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
                 }
               : current,
           );
-          if (finalStatus === "recovered")
+          if (finalStatus === "recovered") {
+            // A media generation completed on the server while the
+            // connection was down: same completion-alert moment.
+            notifyRunFinished();
             setTimeout(
               () =>
                 setRecovery((c) =>
@@ -246,6 +253,7 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
                 ),
               8000,
             );
+          }
         },
       );
     },
@@ -525,6 +533,11 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
                       return { ...msg, content: stripped, runSummary: { durationMs, ...(narration ? { narration } : {}) }, ...(agentLabel ? { agentLabel } : {}) };
                     }),
                   );
+                  // Run finalization: if the user has completion
+                  // alerts on and is looking elsewhere, this is the
+                  // moment the system notification fires (the helper
+                  // checks preference, permission and tab visibility).
+                  notifyRunFinished();
                 } else if (event.type === "agent_activity" && event.activity) {
                   setActiveActivity(event.activity);
                   if (event.activity.step === "Activated installed skills" && event.activity.details) {

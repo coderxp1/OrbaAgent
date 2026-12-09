@@ -38,6 +38,16 @@ import {
   type UserPreferences,
   writeLocalPreferences,
 } from "../lib/preferences";
+import {
+  completionNotificationPermission,
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  type NotificationActivityItem,
+  type NotificationPreferences,
+  normalizeNotificationPreferences,
+  requestCompletionNotificationPermission,
+  saveAccountNotificationPreferences,
+  writeLocalNotificationPreferences,
+} from "../lib/notifications";
 import { completionRatePercent, formatDurationMs } from "@/lib/workspace-format";
 import type { WorkspaceOverview } from "@/lib/workspace-overview";
 
@@ -341,48 +351,182 @@ export function PreferencesView() {
 }
 
 // --- 3. Notifications View ---
+// Backed by the account profile (/api/user/profile, see
+// lib/notifications) and the run journal (/api/settings/notifications).
+// The one alert Orba can actually deliver is a system notification
+// from the app when a run finishes while the tab is in the
+// background — the toggle persists that preference and useAgentChat
+// applies it. Orba sends no email, so the old "weekly usage digest"
+// toggle (wired to nothing) is gone; the card below says so plainly.
+const ACTIVITY_STATUS_LABELS: Record<string, { label: string; className: string }> = {
+  completed: { label: "Completed", className: "bg-emerald-950 text-emerald-300 border-emerald-800" },
+  failed: { label: "Failed", className: "bg-red-950 text-red-300 border-red-800" },
+  cancelled: { label: "Cancelled", className: "bg-zinc-800 text-zinc-300 border-zinc-700" },
+  interrupted: { label: "Interrupted", className: "bg-amber-950 text-amber-300 border-amber-800" },
+};
+
 export function NotificationsView() {
-  const [emailAlerts, setEmailAlerts] = useState(false);
-  const [genFinished, setGenFinished] = useState(true);
+  const [preferences, setPreferences] = useState<NotificationPreferences>(
+    DEFAULT_NOTIFICATION_PREFERENCES,
+  );
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [permission, setPermission] = useState<NotificationPermission | "unsupported">(
+    "unsupported",
+  );
+  const [activity, setActivity] = useState<NotificationActivityItem[] | null>(null);
+  const [activityLoaded, setActivityLoaded] = useState(false);
+
+  useEffect(() => {
+    setPermission(completionNotificationPermission());
+    fetch("/api/user/profile", { cache: "no-store" })
+      .then((r) => {
+        if (!r.ok) throw new Error("Could not load your notification settings.");
+        return r.json();
+      })
+      .then((data) => {
+        const prefs = normalizeNotificationPreferences(data.notifications);
+        setPreferences(prefs);
+        writeLocalNotificationPreferences(prefs);
+        setLoaded(true);
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : "Could not load settings."));
+    fetch("/api/settings/notifications", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : { activity: null }))
+      .then((data) => {
+        setActivity(Array.isArray(data.activity) ? data.activity : null);
+        setActivityLoaded(true);
+      })
+      .catch(() => setActivityLoaded(true));
+  }, []);
+
+  const handleToggle = async (enabled: boolean) => {
+    const previous = preferences;
+    const next = { completionAlerts: enabled };
+    setPreferences(next);
+    setError("");
+    if (enabled) {
+      // Ask from the click gesture; the resulting device state is
+      // shown under the toggle either way.
+      setPermission(await requestCompletionNotificationPermission());
+    }
+    setSaving(true);
+    try {
+      const persisted = await saveAccountNotificationPreferences(next);
+      setPreferences(persisted);
+    } catch {
+      setPreferences(previous);
+      writeLocalNotificationPreferences(previous);
+      setError("Could not save your notification settings.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const permissionNote =
+    permission === "unsupported"
+      ? "This browser doesn't support system notifications, so alerts can't be delivered on this device. The preference is still saved to your account for devices that do."
+      : permission === "granted"
+        ? "This device allows Orba to show system notifications."
+        : permission === "denied"
+          ? "This device has blocked notifications for Orba. Allow them in the browser's site settings to receive alerts here — the preference stays saved to your account."
+          : "This device hasn't decided yet. Turning the alert on asks for its permission.";
 
   return (
     <div className="space-y-6 max-w-2xl">
       <div>
         <h3 className="text-xl font-bold text-white mb-1">Notifications</h3>
-        <p className="text-xs text-zinc-400">Configure desktop and in-app alert preferences.</p>
+        <p className="text-xs text-zinc-400">
+          Alerts for this account. Orba notifies through this app and this device&apos;s
+          system notifications — it does not send email.
+        </p>
       </div>
 
       <div className="space-y-3">
-        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex items-center justify-between">
-          <div>
-            <div className="text-xs font-semibold text-white">Generation Completion Alerts</div>
-            <div className="text-[11px] text-zinc-400">
-              Notify when long-running video or image render completes
+        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-xs font-semibold text-white">Completion Alerts</div>
+              <div className="text-[11px] text-zinc-400">
+                When a chat run finishes while the Orba tab is in the background, show a
+                system notification on this device. Saved to your account, so it applies
+                on Web and Desktop.
+              </div>
             </div>
+            <input
+              type="checkbox"
+              aria-label="Completion alerts"
+              checked={preferences.completionAlerts}
+              disabled={!loaded || saving}
+              onChange={(e) => void handleToggle(e.target.checked)}
+              className="w-4 h-4 rounded accent-blue-600 shrink-0"
+            />
           </div>
-          <input
-            type="checkbox"
-            checked={genFinished}
-            onChange={(e) => setGenFinished(e.target.checked)}
-            className="w-4 h-4 rounded accent-blue-600"
-          />
+          <div className="text-[11px] text-zinc-500 mt-3">{permissionNote}</div>
         </div>
 
-        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex items-center justify-between">
-          <div>
-            <div className="text-xs font-semibold text-white">Weekly Usage Digest</div>
-            <div className="text-[11px] text-zinc-400">
-              Receive summary of workspace generations and credits
-            </div>
+        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800">
+          <div className="text-xs font-semibold text-white">Weekly Usage Digest</div>
+          <div className="text-[11px] text-zinc-400 mt-1">
+            Not available — Orba has no email delivery, so there is no digest to send.
+            Your real usage is under Settings → Analytics.
           </div>
-          <input
-            type="checkbox"
-            checked={emailAlerts}
-            onChange={(e) => setEmailAlerts(e.target.checked)}
-            className="w-4 h-4 rounded accent-blue-600"
-          />
+        </div>
+
+        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800">
+          <div className="text-xs font-semibold text-white mb-3">Recent Activity</div>
+          {!activityLoaded ? (
+            <div className="text-[11px] text-zinc-500">Loading…</div>
+          ) : activity === null ? (
+            <div className="text-[11px] text-zinc-500">
+              Run history isn&apos;t recorded in this deployment, so there is no activity
+              to show.
+            </div>
+          ) : activity.length === 0 ? (
+            <div className="text-[11px] text-zinc-500">
+              No finished runs yet. When a run completes, fails or is interrupted, it
+              appears here.
+            </div>
+          ) : (
+            <ul className="space-y-2">
+              {activity.map((item) => {
+                const status = ACTIVITY_STATUS_LABELS[item.status] ?? ACTIVITY_STATUS_LABELS.cancelled;
+                return (
+                  <li
+                    key={item.runId}
+                    className="flex items-center justify-between gap-3 text-[11px]"
+                  >
+                    <div className="min-w-0">
+                      <span className="text-zinc-200 font-medium">
+                        {item.agentLabel || item.profile || "Run"}
+                      </span>
+                      <span className="text-zinc-500 font-mono"> · {item.conversationId}</span>
+                      {item.durationMs !== null && (
+                        <span className="text-zinc-500">
+                          {" "}
+                          · Worked for {formatDurationMs(item.durationMs)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-zinc-500">
+                        {new Date(item.finishedAt).toLocaleString()}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${status.className}`}
+                      >
+                        {status.label}
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </div>
       </div>
+      {error && <output className="block text-xs text-red-300">{error}</output>}
     </div>
   );
 }
@@ -947,26 +1091,30 @@ export function AiSettingsView() {
 }
 
 // --- 10. Meeting Notes View ---
+// Honest unavailable state: Orba has no meeting recording,
+// transcription store or notes storage, so there is nothing to
+// list and no create flow to offer — the old "+ New Note" button
+// had no handler and is removed. The composer's Audio / Voice note
+// option dictates speech into a chat message; it does not record
+// meetings or save notes, and this view says so rather than
+// implying a notes product exists.
 export function MeetingNotesView() {
   return (
     <div className="space-y-6 max-w-2xl">
-      <div className="flex items-center justify-between">
-        <div>
-          <h3 className="text-xl font-bold text-white mb-1">Meeting Notes</h3>
-          <p className="text-xs text-zinc-400">
-            Transcribed audio summaries, action items, and decision logs.
-          </p>
-        </div>
-        <button className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white transition-colors">
-          + New Note
-        </button>
+      <div>
+        <h3 className="text-xl font-bold text-white mb-1">Meeting Notes</h3>
+        <p className="text-xs text-zinc-400">Notes from recorded meetings.</p>
       </div>
 
       <div className="p-8 text-center rounded-xl border border-zinc-800 bg-[#18181b]">
         <Calendar className="w-8 h-8 text-zinc-600 mx-auto mb-2" />
-        <div className="text-xs font-semibold text-zinc-300">No meeting notes recorded yet</div>
+        <div className="text-xs font-semibold text-zinc-300">
+          Meeting notes aren&apos;t available yet
+        </div>
         <p className="text-[11px] text-zinc-500 mt-1">
-          Use the Audio / Voice note composer option to dictate or record meetings.
+          Orba doesn&apos;t record meetings or store meeting notes, so there is nothing
+          to show here. The Audio / Voice note option in the composer dictates speech
+          into a chat message instead — it doesn&apos;t create a meeting note.
         </p>
       </div>
     </div>

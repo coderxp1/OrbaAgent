@@ -133,3 +133,57 @@ describe("ChatRunStore usageSummary (Settings → Analytics)", () => {
     expect(summary.runsByProfile).toEqual({});
   });
 });
+
+describe("ChatRunStore recentFinishedRuns (Settings → Notifications)", () => {
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+  it("returns terminal runs newest-first with their finalize payload and trace", async () => {
+    const store = new ChatRunStore(journalFile());
+    startRun(store, "run_old", "trace-old");
+    store.recordResult("run_old", { durationMs: 30_000, agentLabel: "Orba Max" });
+    store.recordTrace("run_old", { profile: "max", tools: [] });
+    store.finish("run_old", "completed");
+    await tick();
+    startRun(store, "run_new", "trace-new");
+    store.finish("run_new", "failed");
+
+    const records = store.recentFinishedRuns(owner.tenantId, owner.userId);
+    expect(records.map((r) => r.runId)).toEqual(["run_new", "run_old"]);
+    expect(records[1].result?.durationMs).toBe(30_000);
+    expect(records[1].result?.agentLabel).toBe("Orba Max");
+    expect(records[1].trace?.profile).toBe("max");
+    expect(records.every((r) => r.finishedAt !== null)).toBe(true);
+  });
+
+  it("excludes runs still in flight and other owners' runs", async () => {
+    const store = new ChatRunStore(journalFile());
+    startRun(store, "run_done");
+    store.finish("run_done", "completed");
+    startRun(store, "run_in_flight", "trace-flight");
+    store.start({
+      runId: "run_other",
+      traceId: "trace-other",
+      conversationId,
+      tenantId: "tenant-2",
+      userId: "user-2",
+    });
+    store.finish("run_other", "completed");
+
+    const records = store.recentFinishedRuns(owner.tenantId, owner.userId);
+    expect(records.map((r) => r.runId)).toEqual(["run_done"]);
+    const other = store.recentFinishedRuns("tenant-2", "user-2");
+    expect(other.map((r) => r.runId)).toEqual(["run_other"]);
+    await tick();
+  });
+
+  it("respects the limit", async () => {
+    const store = new ChatRunStore(journalFile());
+    for (const runId of ["run_1", "run_2", "run_3"]) {
+      startRun(store, runId, `trace-${runId}`);
+      store.finish(runId, "completed");
+      await tick();
+    }
+    const records = store.recentFinishedRuns(owner.tenantId, owner.userId, 2);
+    expect(records.map((r) => r.runId)).toEqual(["run_3", "run_2"]);
+  });
+});

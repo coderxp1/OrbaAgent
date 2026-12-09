@@ -76,6 +76,7 @@ import type { ChatPlugin } from "@/lib/chat-plugins";
 import { MessageItem } from "../../components/MessageItem";
 import { RecoveryBanner } from "../../components/RecoveryBanner";
 import { pendingRecovery } from "../../components/mediaRecovery";
+import { syncAccountNotificationPreferences } from "../../lib/notifications";
 import { syncAccountPreferences } from "../../lib/preferences";
 import { useAgentChat } from "../../components/useAgentChat";
 
@@ -200,6 +201,9 @@ export default function WorkspacePage() {
   // agent for new conversations.
   useEffect(() => {
     void syncAccountPreferences();
+    // Same mirror for Settings → Notifications: the chat hook reads
+    // the completion-alert preference locally when a run finishes.
+    void syncAccountNotificationPreferences();
   }, []);
 
   // Load saved sessions on mount. If the most recent session still owns a

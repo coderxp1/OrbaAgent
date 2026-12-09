@@ -23,6 +23,10 @@ interface UserProfile {
     defaultReasoning: string;
     sendBehavior: string;
   };
+  /** Settings → Notifications fields, applied by the client (see lib/notifications). */
+  notifications: {
+    completionAlerts: boolean;
+  };
   /** Subscription plan (account identities). */
   plan?: string;
   features?: string[];
@@ -49,6 +53,33 @@ const DEFAULT_PREFERENCES: UserProfile["preferences"] = {
   defaultReasoning: "medium",
   sendBehavior: "enter",
 };
+
+const DEFAULT_NOTIFICATIONS: UserProfile["notifications"] = {
+  completionAlerts: false,
+};
+
+/** Keep only the notification fields the product actually applies. */
+function sanitizeNotifications(input: unknown): UserProfile["notifications"] {
+  if (!input || typeof input !== "object") return { ...DEFAULT_NOTIFICATIONS };
+  const raw = input as Record<string, unknown>;
+  return { completionAlerts: raw.completionAlerts === true };
+}
+
+/**
+ * Merge a client-supplied notifications patch over the stored
+ * values. Only a real boolean is writable; anything else leaves the
+ * stored value untouched.
+ */
+function mergeNotifications(
+  current: UserProfile["notifications"],
+  patch: unknown,
+): UserProfile["notifications"] {
+  const next = sanitizeNotifications(current);
+  if (!patch || typeof patch !== "object") return next;
+  const raw = patch as Record<string, unknown>;
+  if (typeof raw.completionAlerts === "boolean") next.completionAlerts = raw.completionAlerts;
+  return next;
+}
 
 const VALID_DEFAULT_PROFILES = ["light", "pro", "max"];
 const VALID_REASONING_LEVELS = ["minimal", "low", "medium", "high", "maximum"];
@@ -97,6 +128,7 @@ async function getStoredProfile(identity: CallerIdentity): Promise<UserProfile> 
       createdAt: "2026-09-01T00:00:00.000Z",
       updatedAt: new Date().toISOString(),
       preferences: { ...DEFAULT_PREFERENCES },
+      notifications: { ...DEFAULT_NOTIFICATIONS },
     };
     return defaultProfile;
   }
@@ -116,6 +148,7 @@ function withAccount(stored: UserProfile | null, identity: CallerIdentity): User
     createdAt: stored?.createdAt || new Date().toISOString(),
     updatedAt: stored?.updatedAt || new Date().toISOString(),
     preferences: { ...DEFAULT_PREFERENCES, ...(stored?.preferences ?? {}) },
+    notifications: sanitizeNotifications(stored?.notifications),
     plan: identity.entitlements?.plan ?? "free",
     features: identity.entitlements ? [...identity.entitlements.features] : [],
   };
@@ -154,6 +187,7 @@ export async function POST(req: NextRequest) {
           ? body.workspaceName.trim()
           : current.workspaceName,
       preferences: mergePreferences(current.preferences, body.preferences),
+      notifications: mergeNotifications(current.notifications, body.notifications),
       updatedAt: new Date().toISOString(),
     };
 

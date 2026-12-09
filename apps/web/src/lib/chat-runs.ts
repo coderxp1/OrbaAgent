@@ -265,6 +265,27 @@ export class ChatRunStore {
   }
 
   /**
+   * This owner's most recently finished runs across all
+   * conversations, newest first — the record behind
+   * Settings → Notifications' recent-activity list. Runs still in
+   * flight are excluded: the list is a history of outcomes, and a
+   * run only enters it once it reaches a terminal state.
+   */
+  recentFinishedRuns(tenantId: string, userId: string, limit = 20): ChatRunRecord[] {
+    const bounded = Math.max(1, Math.min(100, Math.floor(limit) || 20));
+    const rows = this.db
+      .prepare(
+        `SELECT chat_runs.*, run_traces.trace AS trace_json FROM chat_runs
+         LEFT JOIN run_traces ON run_traces.run_id = chat_runs.run_id
+         WHERE chat_runs.tenant_id = ? AND chat_runs.user_id = ?
+           AND chat_runs.status != 'running' AND chat_runs.finished_at IS NOT NULL
+         ORDER BY chat_runs.finished_at DESC LIMIT ?`,
+      )
+      .all(tenantId, userId, bounded) as unknown as Record<string, unknown>[];
+    return rows.map(toRecord);
+  }
+
+  /**
    * Count this owner's journaled runs for Settings → Analytics.
    * Status counts and the 30-day window are exact SQL aggregates;
    * durations and profiles are parsed from a bounded newest-first
