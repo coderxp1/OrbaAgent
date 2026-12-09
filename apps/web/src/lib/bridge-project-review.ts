@@ -1,4 +1,5 @@
 import { unzipSync } from "fflate";
+import * as ts from "typescript";
 import {
   ensureArtifactReviewRow,
   projectDelivery,
@@ -63,6 +64,41 @@ export type BridgeReviewOutcome =
   | "not-a-website"
   | "unavailable";
 
+/** JavaScript syntax gate: a truncated or malformed script passes
+ * the reference check (the file exists) while silently killing
+ * every behavior on the page — benchmark run 5 promoted a site
+ * whose main.js ended mid-function, leaving the hero text hidden
+ * and the auto-scroll dead. Parse every in-scope script with the
+ * TypeScript compiler's parser (diagnostics only; nothing is
+ * executed) and report parse errors as gate problems. */
+export function validateProjectScripts(
+  files: ReadonlyMap<string, Uint8Array>,
+  options: { fromDir?: string } = {},
+): string[] {
+  const problems: string[] = [];
+  const decoder = new TextDecoder();
+  for (const [path, data] of files) {
+    if (options.fromDir && !path.startsWith(options.fromDir)) continue;
+    if (!/\.(?:m?js|cjs)$/i.test(path)) continue;
+    const parsed = ts.createSourceFile(
+      path,
+      decoder.decode(data),
+      ts.ScriptTarget.Latest,
+      true,
+    ) as ts.SourceFile & { parseDiagnostics?: readonly ts.DiagnosticWithLocation[] };
+    for (const diagnostic of parsed.parseDiagnostics ?? []) {
+      const line = diagnostic.file
+        ? ts.getLineAndCharacterOfPosition(diagnostic.file, diagnostic.start ?? 0).line + 1
+        : 0;
+      problems.push(
+        `${path}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, " ")}${line ? ` (line ${line})` : ""}`,
+      );
+      if (problems.length >= 10) return problems;
+    }
+  }
+  return problems;
+}
+
 /** Run the deliverable check over one published artifact's own files
  * and record the verdict. Purely database-local (no worker round
  * trip): the artifact archive is the deliverable of record. */
@@ -71,6 +107,7 @@ export function reviewBridgeArtifact(
   scope: { tenant: string; owner: string; project: string },
   artifact: { id: string; dispatch: string },
   reviewId: string,
+  problemsOut?: string[],
 ): BridgeReviewOutcome {
   const bytes = readProjectArchive(dbPath, scope, artifact.id);
   if (!bytes) return "unavailable";
@@ -95,9 +132,18 @@ export function reviewBridgeArtifact(
   const digest = snapshotDigest(files);
   ensureArtifactReviewRow(dbPath, scope, artifact.id, digest);
   const problems = [
-    ...validateProjectReferences(files, { fromDir: entryDir }),
-    ...validateProjectHtml(files, { fromDir: entryDir }),
+    ...validateProjectReferences(files, { fromDir: entryDir }).map(
+      (problem) =>
+        problem.reference !== undefined
+          ? `${problem.file}: "${problem.reference}" - ${problem.detail}`
+          : `${problem.file}: ${problem.detail}`,
+    ),
+    ...validateProjectHtml(files, { fromDir: entryDir }).map(
+      (problem) => `${problem.file}: ${problem.detail}`,
+    ),
+    ...validateProjectScripts(files, { fromDir: entryDir }),
   ];
+  if (problemsOut) problemsOut.push(...problems);
   if (problems.length) {
     recordArtifactReview(dbPath, scope, artifact.dispatch, "incomplete");
     return "incomplete";
@@ -112,8 +158,10 @@ export function reviewBridgeArtifact(
 
 /** After a Langdock-primary run: if the run left a new website version
  * behind (a fresh artifact, or a completed dispatch the delivery route
- * would publish on demand), publish and review it. Returns a short
- * outcome token for logging; never throws. */
+ * would publish on demand), publish and review it. Returns the outcome
+ * token for logging plus the gate's concrete problems (which the
+ * caller's repair continuation quotes back to the agent); never
+ * throws. */
 export async function reviewBridgeProjectAfterRun(args: {
   tenantId: string;
   userId: string;
@@ -126,9 +174,9 @@ export async function reviewBridgeProjectAfterRun(args: {
    *  the newest one. Snapshotting THAT dispatch reviews the agent's
    *  deliverable, not the platform's housekeeping. */
   preferredDispatch?: string | null;
-}): Promise<string> {
+}): Promise<{ outcome: string; problems: string[] }> {
   const dbPath = process.env.ORBA_PROJECT_WORKER_STATE_DB;
-  if (!dbPath) return "skipped";
+  if (!dbPath) return { outcome: "skipped", problems: [] };
   try {
     let delivery = projectDelivery(
       dbPath,
@@ -136,7 +184,7 @@ export async function reviewBridgeProjectAfterRun(args: {
       args.userId,
       args.conversationId,
     );
-    if (!delivery) return "skipped";
+    if (!delivery) return { outcome: "skipped", problems: [] };
     const snapshotDispatch = args.preferredDispatch ?? delivery.publishable;
     if (snapshotDispatch && snapshotDispatch !== args.before?.publishable) {
       const scope = {
@@ -157,9 +205,11 @@ export async function reviewBridgeProjectAfterRun(args: {
         delivery;
     }
     const target = delivery.versions[0];
-    if (!target || target.id === args.before?.newestVersionId) return "unchanged";
-    if (target.reviewStatus === "reviewed") return "already-reviewed";
-    return reviewBridgeArtifact(
+    if (!target || target.id === args.before?.newestVersionId)
+      return { outcome: "unchanged", problems: [] };
+    if (target.reviewStatus === "reviewed") return { outcome: "already-reviewed", problems: [] };
+    const problems: string[] = [];
+    const outcome = reviewBridgeArtifact(
       dbPath,
       {
         tenant: args.tenantId,
@@ -168,12 +218,14 @@ export async function reviewBridgeProjectAfterRun(args: {
       },
       target,
       `bridge-${args.runId}`,
+      problems,
     );
+    return { outcome, problems };
   } catch (error) {
     // The outcome lands in the run's log line; keep the cause with it
     // (an unexplained "error" cost a full diagnosis cycle on
     // 2026-12-08).
     const message = error instanceof Error ? error.message : String(error);
-    return `error:${message.replace(/\s+/g, " ").slice(0, 160)}`;
+    return { outcome: `error:${message.replace(/\s+/g, " ").slice(0, 160)}`, problems: [] };
   }
 }

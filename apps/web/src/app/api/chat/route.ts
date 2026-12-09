@@ -555,12 +555,13 @@ export async function POST(request: Request) {
               // while a failing one stays closed with the failure on
               // its record. Review failures never fail the answer.
               let reviewOutcome: string | null = null;
+              let reviewProblems: string[] = [];
               if (
                 bridgeDbPath &&
                 /^session_[0-9]{13}$/.test(bridgeConversationId) &&
                 !runAbort.signal.aborted
               ) {
-                reviewOutcome = await reviewBridgeProjectAfterRun({
+                const review = await reviewBridgeProjectAfterRun({
                   tenantId: identity.tenantId,
                   userId: identity.userId,
                   conversationId: bridgeConversationId,
@@ -569,6 +570,8 @@ export async function POST(request: Request) {
                   preferredDispatch: stateAfterRun?.publishable ?? null,
                   signal: AbortSignal.timeout(120_000),
                 });
+                reviewOutcome = review.outcome;
+                reviewProblems = review.problems;
                 if (reviewOutcome !== "unchanged" && reviewOutcome !== "skipped")
                   console.info(
                     `[CHAT] run ${agentRunId} bridge project review outcome=${reviewOutcome}`,
@@ -611,7 +614,7 @@ export async function POST(request: Request) {
                       ...(result.text ? [{ role: "assistant" as const, text: result.text }] : []),
                       {
                         role: "user",
-                        text: `The delivery check for the website you are building did not pass yet (outcome: ${reviewOutcome}). Inspect the current state of the workspace, finish everything that is incomplete — missing files, unfinished sections, unresolved references — and verify with the tools that every local reference in the page resolves to a real file. Then end with a concise summary of the finished site.`,
+                        text: `The delivery check for the website you are building did not pass yet (outcome: ${reviewOutcome}).${reviewProblems.length ? ` Problems found: ${reviewProblems.slice(0, 5).join("; ")}.` : ""} Inspect the current state of the workspace, finish everything that is incomplete — missing files, unfinished sections, unresolved references, scripts that do not parse — and verify with the tools that every local reference in the page resolves to a real file and every script parses. Then end with a concise summary of the finished site.`,
                       },
                     ],
                     identity: { tenantId: identity.tenantId, userId: identity.userId },
@@ -645,7 +648,7 @@ export async function POST(request: Request) {
                     identity.userId,
                     bridgeConversationId,
                   );
-                  reviewOutcome = await reviewBridgeProjectAfterRun({
+                  const reviewAfterRepair = await reviewBridgeProjectAfterRun({
                     tenantId: identity.tenantId,
                     userId: identity.userId,
                     conversationId: bridgeConversationId,
@@ -654,6 +657,8 @@ export async function POST(request: Request) {
                     preferredDispatch: stateAfterRepair?.publishable ?? null,
                     signal: AbortSignal.timeout(120_000),
                   });
+                  reviewOutcome = reviewAfterRepair.outcome;
+                  reviewProblems = reviewAfterRepair.problems;
                   console.info(
                     `[CHAT] run ${agentRunId} bridge project review after repair outcome=${reviewOutcome}`,
                   );
