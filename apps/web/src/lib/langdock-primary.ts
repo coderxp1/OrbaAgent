@@ -138,9 +138,14 @@ export async function runLangdockPrimaryChat(input: {
         "collections, story, services, FAQ, call-to-action, complete footer); motion " +
         "with intent (reveal on scroll, hover states, smooth scrolling) and navigation " +
         "and controls that all work — no dead buttons. If the user asks for a hero " +
-        "video, say plainly that video rendering runs through Orba Video and may not " +
-        "be authorized in this workspace, and deliver a cinematic photographic hero " +
-        "with motion instead of faking a video. Build the page in pieces with the " +
+        "video: rendered video is produced ONLY through Orba Video, and it may not " +
+        "be authorized in this workspace. When no Orba Video render happens in your " +
+        "run, your final summary must state that plainly — that video rendering " +
+        "through Orba Video was not available in this workspace — and name exactly " +
+        "what you delivered instead (a cinematic photographic hero with motion, or " +
+        "a locally rendered motion video built from a still). Never present a " +
+        "locally made substitute as if it were the requested rendered video, and " +
+        "never let the substitution pass without that sentence. Build the page in pieces with the " +
         "patch tool, then verify: every local reference resolves to a real file and " +
         "the layout holds at desktop, tablet and mobile widths.";
       history = history.map((entry, index) =>
