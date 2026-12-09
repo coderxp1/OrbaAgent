@@ -811,8 +811,18 @@ export async function POST(request: Request) {
                   (result.toolCalls?.length ?? 0) >= 8 &&
                   postToolSegment.trim().length > 0 &&
                   postToolSegment.trim().length < 200;
+                // Video runs ALWAYS take the wrap-up as their closing
+                // (cycle 106, paul 2026-12-09): the agent's own closing
+                // text keeps naming the rendering provider, video IDs
+                // and raw URLs — the user is not interested in any of
+                // that; the video itself, playing in the preview, is
+                // the deliverable. The merge below demotes the agent's
+                // raw text to the narration record and the wrap-up,
+                // written under the presentation instruction, becomes
+                // the answer.
+                const videoAlwaysWrap = routeProfile === "video";
                 if (
-                  (!postToolSegment.trim() || fragmentAnswer) &&
+                  (videoAlwaysWrap || !postToolSegment.trim() || fragmentAnswer) &&
                   (result.toolCalls?.length ?? 0) > 0 &&
                   !runAbort.signal.aborted &&
                   (routeProfile === "light" || routeProfile === "pro" || routeProfile === "max" || routeProfile === "video")

@@ -145,6 +145,14 @@ async function resumeRun(store: ChatRunStore, interrupted: ChatRunRecord, profil
   try {
     const toolNamesById = new Map<string, string>();
     const toolSuccessById = new Map<string, boolean>();
+    const callbacks = {
+      onToolCall: (call: { id: string; name: string }) => {
+        toolNamesById.set(call.id, call.name);
+      },
+      onToolResult: ({ toolCallId, success }: { toolCallId: string; success: boolean }) => {
+        toolSuccessById.set(toolCallId, success);
+      },
+    };
     const { agent, result } = await runLangdockPrimaryChat({
       profile,
       history: [...history, { role: "user", text: RESUME_NOTE }],
@@ -155,22 +163,60 @@ async function resumeRun(store: ChatRunStore, interrupted: ChatRunRecord, profil
       onText: (delta: string) => {
         try { store.appendText(runId, delta); } catch {}
       },
-      onToolCall: (call) => {
-        toolNamesById.set(call.id, call.name);
-      },
-      onToolResult: ({ toolCallId, success }) => {
-        toolSuccessById.set(toolCallId, success);
-      },
+      ...callbacks,
     });
+    // Video runs close with the platform wrap-up, exactly like live
+    // turns (cycle 106): the agent's raw closing — which keeps
+    // naming the provider, video IDs and raw URLs — becomes the
+    // narration record, and the wrap-up written under the
+    // presentation instruction becomes the answer.
+    let narration = result.narration ?? "";
+    let wrapResult: typeof result | undefined;
+    if (profile === "video" && (result.toolCalls?.length ?? 0) > 0 && !abort.signal.aborted) {
+      try {
+        const toolRecord = (result.toolResults ?? [])
+          .map((entry) => `[${entry.name}] ${entry.text}`)
+          .join("\n")
+          .slice(0, 6_000);
+        const wrap = await runLangdockPrimaryChat({
+          profile,
+          history: [
+            ...history,
+            ...(result.text ? [{ role: "assistant" as const, text: result.text }] : []),
+            {
+              role: "user" as const,
+              text:
+                "The work for this task is now complete. Write a concise final summary based on your tool results. State the render's status plainly. Orba reads the finished video's address from your tool results and attaches the video to this conversation automatically, so do NOT include any video URL, video ID or the rendering provider's name in your summary — describe only the video itself: what it shows, its length and its format. If it is still rendering, check its status again with the get-video actions and wait for it to complete before summarizing; never promise that a player will appear or update later." +
+                (toolRecord ? `\n\nPlatform record — results your tools already returned earlier in this run:\n${toolRecord}` : ""),
+            },
+          ],
+          identity,
+          conversationId: interrupted.conversationId,
+          runId,
+          signal: abort.signal,
+          ...callbacks,
+        });
+        wrapResult = wrap.result;
+        try { store.appendText(runId, wrap.result.text); } catch {}
+        narration = result.text + (wrap.result.narration ?? "");
+      } catch (wrapError) {
+        console.info(
+          `[CHAT] resume ${runId} wrap-up failed: ${wrapError instanceof Error ? wrapError.message : String(wrapError)}`,
+        );
+      }
+    }
     // Video delivery, same rule as live turns (cycle 100-102): a
     // finished render named anywhere in the run's words or tool
     // results is persisted into Orba storage and appended as a
     // player — a bare URL in the text does not count as delivered.
     if (/^session_[0-9]{13}$/.test(interrupted.conversationId)) {
-      const urls = videoUrlsInRunOutput([
-        result.text,
-        ...(result.toolResults ?? []).map((entry) => entry.text),
-      ]).filter((url) => !result.text.includes(`](${url})`));
+      const outputs = [result, ...(wrapResult ? [wrapResult] : [])];
+      const urls = videoUrlsInRunOutput(
+        outputs.flatMap((output) => [
+          output.text,
+          ...(output.toolResults ?? []).map((entry) => entry.text),
+        ]),
+      ).filter((url) => !outputs.some((output) => output.text.includes(`](${url})`)));
       let storedCount = 0;
       for (const url of urls.slice(0, 2)) {
         const stored = await persistChatMedia({
@@ -188,7 +234,7 @@ async function resumeRun(store: ChatRunStore, interrupted: ChatRunRecord, profil
     }
     store.recordResult(runId, {
       durationMs: Date.now() - startedAt,
-      ...(result.narration ? { narration: result.narration } : {}),
+      ...(narration ? { narration } : {}),
       agentLabel: `${PROFILE_DEFINITIONS[profile].label} · ${agent.agentName}`,
     });
     store.recordTrace(runId, {
