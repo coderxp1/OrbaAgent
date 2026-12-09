@@ -121,6 +121,29 @@ export function readProjectArchive(databasePath: string, scope: ProjectOwner, id
   }
 }
 
+/**
+ * Manual publish: promote a version the owner picked in the panel to
+ * be the project's current preview. Only a version whose recorded
+ * review passed may be published — the same gate automatic
+ * promotion uses — so Publish can never surface an unverified
+ * revision. Returns true when the marker moved.
+ */
+export function promoteProjectVersion(path: string, tenant: string, owner: string, conversation: string, artifactId: string): boolean {
+  const db = artifactDatabase(path);
+  try {
+    const row = db.prepare(`
+      SELECT a.id FROM worker_artifacts a
+      JOIN worker_projects p ON p.id = a.project
+      JOIN worker_artifact_reviews r ON r.artifact = a.id
+      WHERE a.id = ? AND p.tenant = ? AND p.owner = ? AND p.conversation = ? AND r.status = 'reviewed'
+    `).get(artifactId, tenant, owner, conversation) as { id: string } | undefined;
+    if (!row) return false;
+    const project = db.prepare("SELECT project FROM worker_artifacts WHERE id = ?").get(artifactId) as { project: string };
+    db.prepare("INSERT OR REPLACE INTO worker_project_previews VALUES (?,?,?)").run(project.project, artifactId, Date.now());
+    return true;
+  } finally { db.close(); }
+}
+
 export function projectDelivery(path: string, tenant: string, owner: string, conversation: string) {
   const db = artifactDatabase(path);
   try {

@@ -1,7 +1,7 @@
 "use client";
 import {useEffect, useRef, useState} from "react";
 import {unzipSync, strFromU8} from "fflate";
-import {Code2, Eye, Monitor, PanelRightClose, Settings} from "lucide-react";
+import {Check, CloudUpload, Code2, ExternalLink, Eye, Monitor, PanelRightClose, Settings} from "lucide-react";
 import {selectSiteEntry} from "@/lib/project-reference-validation";
 
 type Version = {id:string; sha256:string; created:number; preview:string|null; reviewStatus?: "pending"|"incomplete"|"reviewed"|null; reviewSource?: "technical"|"visual"; current?:boolean};
@@ -152,6 +152,7 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
   const [file,setFile] = useState("");
   const [tab,setTab] = useState<"Preview"|"Live"|"Code">("Preview");
   const [settingsOpen,setSettingsOpen] = useState(false);
+  const [publishing,setPublishing] = useState(false);
   // Panel preference (paul, 2026-12-08): whether a newly promoted
   // preview opens the panel on its own. Persisted per browser,
   // controlled from the panel's settings (gear) menu.
@@ -317,6 +318,28 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
         </select>
         <button type="button" className="text-xs hover:text-white" onClick={()=>reload(v=>v+1)}>Refresh</button>
         <button type="button" className="text-xs hover:text-white" onClick={()=>{const action=document.fullscreenElement?document.exitFullscreen():panel.current?.requestFullscreen();action?.catch(()=>setError("Fullscreen is unavailable."));}}>Fullscreen</button>
+        <button type="button" aria-label="Open preview in a new tab" title="Open preview in a new tab" disabled={!blobPreview}
+          className="rounded-md p-1 hover:text-white disabled:opacity-40"
+          onClick={()=>{if (blobPreview) window.open(blobPreview, "_blank", "noopener");}}>
+          <ExternalLink className="size-4" aria-hidden />
+        </button>
+        {version && (version.current
+          ? <span className="flex items-center gap-1 rounded-full bg-emerald-400/10 px-2.5 py-1 text-xs text-emerald-300"><Check className="size-3.5" aria-hidden /> Published</span>
+          : <button type="button" disabled={version.reviewStatus!=="reviewed" || publishing}
+              title={version.reviewStatus==="reviewed" ? "Make this version the published preview" : "This version must pass review before it can be published"}
+              className="flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-xs font-medium text-zinc-900 hover:bg-zinc-200 disabled:cursor-not-allowed disabled:bg-white/20 disabled:text-zinc-400"
+              onClick={async ()=>{
+                setPublishing(true);
+                try {
+                  const res = await fetch("/api/worker-projects/delivery?conversation="+encodeURIComponent(conversation),
+                    {method:"PUT", headers:{"content-type":"application/json"}, body: JSON.stringify({artifactId: version.id})});
+                  if (!res.ok) throw Error();
+                  setDelivery(await res.json());
+                } catch { setError("Publishing failed. Only a version that passed review can be published."); }
+                finally { setPublishing(false); }
+              }}>
+              <CloudUpload className="size-3.5" aria-hidden /> {publishing ? "Publishing…" : "Publish"}
+            </button>)}
       </div>
     </header>
     {version && <select aria-label="Project version" value={selected} onChange={e=>select(e.target.value)}>
