@@ -29,8 +29,7 @@ import {
 
 const DESTRUCTIVE_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
   { pattern: /(^|\s)sudo(\s|$)/, label: "elevates privileges with sudo" },
-  { pattern: /\brm\s+-[a-z]*r/i, label: "deletes files recursively" },
-  { pattern: /\brm\s+-[a-z]*f/i, label: "force-deletes files" },
+  { pattern: /\brm\s+[^|;&]*-[a-z]*r/i, label: "deletes files recursively" },
   { pattern: /\bmkfs(\.|\s)/i, label: "formats a filesystem" },
   { pattern: /\bdd\s+[^|]*\bof=\/dev\//i, label: "writes directly to a device" },
   { pattern: /\b(shutdown|poweroff|reboot)\b/i, label: "changes the machine's power state" },
@@ -43,11 +42,36 @@ const DESTRUCTIVE_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
   { pattern: />\s*\/dev\/(sd|nvme|hd)/i, label: "overwrites a raw device" },
 ];
 
+/**
+ * Force-deleting is destructive when it aims at a glob or an
+ * absolute path outside the scratch area; a single relative or
+ * /tmp file is routine agent housekeeping (a QA script's
+ * "rm -f t.txt" once stalled a benchmark run on a permission
+ * card, 2026-12-09). Judged on the rm invocation's own operands,
+ * not on slashes appearing later in the command line.
+ */
+function forceDeleteLabel(command: string): string | null {
+  const match = /\brm\s+([^|;&]*)/i.exec(command);
+  if (!match || !/-[a-z]*f/i.test(match[1])) return null;
+  const operands = match[1]
+    .replace(/-[a-z]+\b/gi, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+  const risky = operands.some(
+    (operand) =>
+      operand.includes("*") ||
+      (operand.startsWith("/") && !operand.startsWith("/tmp/")),
+  );
+  return risky ? "force-deletes files" : null;
+}
+
 export function destructiveCommandLabel(argv: string[]): string | null {
   const command = argv.join(" ");
   for (const { pattern, label } of DESTRUCTIVE_PATTERNS) {
     if (pattern.test(command)) return label;
   }
+  const force = forceDeleteLabel(command);
+  if (force) return force;
   return null;
 }
 
