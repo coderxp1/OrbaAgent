@@ -7,7 +7,11 @@ import {
   publishProjectSnapshot,
 } from "./project-worker-artifacts";
 import { startProjectDispatch } from "./project-worker-state";
-import { bridgeProjectState, reviewBridgeArtifact } from "./bridge-project-review";
+import {
+  bridgeProjectState,
+  reviewBridgeArtifact,
+  reviewBridgeProjectAfterRun,
+} from "./bridge-project-review";
 
 const owner = {
   tenant: "tenant-a",
@@ -40,6 +44,145 @@ const page = (body: string) =>
   Buffer.from(
     `<!doctype html>\n<html><head><title>t</title><link rel="stylesheet" href="styles.css"></head><body>${body}</body></html>`,
   );
+
+describe("reviewBridgeProjectAfterRun snapshot fallbacks", () => {
+  const siteFiles = () =>
+    new Map<string, Uint8Array>([
+      ["index.html", page("<h1>Hello</h1>")],
+      ["styles.css", Buffer.from("body { margin: 0; }")],
+    ]);
+
+  /** A published version for dispatch-1 (as the delivery route
+   *  produces mid-run), then a later completed dispatch-2 with no
+   *  artifact — the Form & Fold shape of 2026-12-09. */
+  function publishThenAdvance(file: string, files = siteFiles()) {
+    const { artifact } = publishSite(file, files);
+    const second = startProjectDispatch(file, { ...owner, request: "dispatch-2" });
+    second.running();
+    second.finish("completed", 0);
+    return { artifact };
+  }
+
+  async function withDbAsync(run: (file: string) => Promise<void>) {
+    const root = mkdtempSync(join(tmpdir(), "orba-bridge-review-"));
+    try {
+      await run(join(root, "state.sqlite"));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  async function runReview(
+    file: string,
+    collectSnapshot: (db: string, scope: unknown, dispatch: string) => Promise<unknown>,
+    before: { newestVersionId: string | null; publishable: string | null } | null = null,
+    preferredDispatch: string | null = "dispatch-2",
+  ) {
+    process.env.ORBA_PROJECT_WORKER_STATE_DB = file;
+    try {
+      return await reviewBridgeProjectAfterRun({
+        tenantId: owner.tenant,
+        userId: owner.owner,
+        conversationId: owner.conversation,
+        runId: "run-1",
+        before,
+        preferredDispatch,
+        signal: new AbortController().signal,
+        deps: { collectSnapshot: collectSnapshot as never },
+      });
+    } finally {
+      delete process.env.ORBA_PROJECT_WORKER_STATE_DB;
+    }
+  }
+
+  const unavailable = async () => {
+    throw new Error("Snapshot unavailable for this dispatch");
+  };
+
+  it(
+    "reviews the published version from the store when every snapshot anchor is refused",
+    { timeout: 30_000 },
+    async () => {
+      await withDbAsync(async (file) => {
+        const { artifact } = publishThenAdvance(file);
+        const { outcome } = await runReview(file, unavailable);
+        expect(outcome).toBe("reviewed");
+        const after = projectDelivery(file, owner.tenant, owner.owner, owner.conversation);
+        expect(after?.versions[0]?.id).toBe(artifact.id);
+        expect(after?.versions[0]?.reviewStatus).toBe("reviewed");
+        expect(after?.currentPreview).toBe(artifact.id);
+      });
+    },
+  );
+
+  it(
+    "still applies the full gate to the store-reviewed version",
+    { timeout: 30_000 },
+    async () => {
+      await withDbAsync(async (file) => {
+        const broken = new Map<string, Uint8Array>([
+          [
+            "index.html",
+            Buffer.from(
+              `<!doctype html>\n<html><head><title>t</title></head><body><h1>Hello</h1><script src="main.js"></script></body></html>`,
+            ),
+          ],
+          ["main.js", Buffer.from("/*END*/\n")],
+        ]);
+        publishThenAdvance(file, broken);
+        const { outcome, problems } = await runReview(file, unavailable);
+        expect(outcome).toBe("incomplete");
+        expect(problems).toContain("main.js: contains no executable code");
+        const after = projectDelivery(file, owner.tenant, owner.owner, owner.conversation);
+        expect(after?.currentPreview).toBeNull();
+      });
+    },
+  );
+
+  it(
+    "tries the newest completed dispatch when the preferred anchor is refused",
+    { timeout: 30_000 },
+    async () => {
+      await withDbAsync(async (file) => {
+        publishThenAdvance(file);
+        const attempted: string[] = [];
+        const { outcome } = await runReview(
+          file,
+          async (_db, _scope, dispatch) => {
+            attempted.push(dispatch);
+            if (dispatch !== "dispatch-2")
+              throw new Error("Snapshot unavailable for this dispatch");
+            return { id: "unused", sha256: "unused", size: 0 };
+          },
+          null,
+          "dispatch-stale",
+        );
+        // The stale anchor is attempted (with its one retry), then
+        // the newest completed dispatch is attempted and succeeds.
+        expect(attempted).toEqual(["dispatch-stale", "dispatch-stale", "dispatch-2"]);
+        expect(outcome).toBe("reviewed");
+      });
+    },
+  );
+
+  it(
+    "keeps the error outcome when no new version exists to fall back to",
+    { timeout: 30_000 },
+    async () => {
+      await withDbAsync(async (file) => {
+        const { artifact } = publishThenAdvance(file);
+        const { outcome } = await runReview(file, unavailable, {
+          newestVersionId: artifact.id,
+          publishable: null,
+        });
+        expect(outcome).toBe("error:Snapshot unavailable for this dispatch");
+        const after = projectDelivery(file, owner.tenant, owner.owner, owner.conversation);
+        expect(after?.versions[0]?.reviewStatus).toBeNull();
+        expect(after?.currentPreview).toBeNull();
+      });
+    },
+  );
+});
 
 describe("reviewBridgeArtifact", () => {
   it("reviews and promotes a complete agent-built website version", () => {
