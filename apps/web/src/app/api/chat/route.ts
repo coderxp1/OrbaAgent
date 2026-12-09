@@ -288,6 +288,7 @@ export async function POST(request: Request) {
             const send = (value: unknown) =>
               controller.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`));
             const primaryStartedAt = Date.now();
+            const toolNamesById = new Map<string, string>();
             // Snapshot the conversation's project state so the
             // post-run technical review (below) can tell whether this
             // run produced a new version.
@@ -313,6 +314,26 @@ export async function POST(request: Request) {
                 onText: (delta) => {
                   try { chatRunStore?.appendText(agentRunId, delta); } catch {}
                   send({ type: "text_delta", traceId, textDelta: delta } satisfies NormalizedEvent);
+                },
+                // Live execution activity (paul, 2026-12-08): the
+                // agent's real tool steps stream to the chat UI as
+                // they happen, so the "Working" timeline shows what
+                // the agent is actually doing, and the completed
+                // record persists on the message.
+                onToolCall: (toolCall) => {
+                  toolNamesById.set(toolCall.id, toolCall.name);
+                  send({ type: "tool_call_start", traceId, toolCall } satisfies NormalizedEvent);
+                },
+                onToolResult: ({ toolCallId, success }) => {
+                  send({
+                    type: "tool_call_result", traceId,
+                    toolResult: {
+                      toolCallId,
+                      name: toolNamesById.get(toolCallId) ?? "tool",
+                      success,
+                      output: "",
+                    },
+                  } satisfies NormalizedEvent);
                 },
               });
               // Agent-generated images ride the same text channel as

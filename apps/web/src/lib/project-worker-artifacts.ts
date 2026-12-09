@@ -123,10 +123,10 @@ export function projectDelivery(path: string, tenant: string, owner: string, con
     `).get(tenant, owner, conversation);
     if (typeof row?.project !== "string") return;
     const versions = db.prepare(`
-      SELECT a.id, a.dispatch, a.sha256, a.created, r.status AS reviewStatus FROM worker_artifacts a
+      SELECT a.id, a.dispatch, a.sha256, a.created, r.status AS reviewStatus, r.review_id AS reviewId FROM worker_artifacts a
       JOIN worker_dispatches d ON d.id = a.dispatch LEFT JOIN worker_artifact_reviews r ON r.artifact=a.id WHERE a.project = ?
       ORDER BY d.created DESC, d.rowid DESC
-    `).all(row.project) as Array<{id: string; dispatch: string; sha256: string; created: number; reviewStatus: string | null}>;
+    `).all(row.project) as Array<{id: string; dispatch: string; sha256: string; created: number; reviewStatus: string | null; reviewId: string | null}>;
     // The default customer-facing preview is the promoted revision: the
     // newest artifact whose browser review was recorded as reviewed (its
     // technical findings were empty). A newer revision that fails review
@@ -139,7 +139,15 @@ export function projectDelivery(path: string, tenant: string, owner: string, con
       versions.some(v => v.id === marker.artifact) ? marker.artifact : undefined;
     currentPreview ??= versions.find(v => v.reviewStatus === "reviewed")?.id;
     return {project: row.project,
-      versions: versions.map(v => ({...v, current: v.id === currentPreview})),
+      versions: versions.map(v => ({...v, current: v.id === currentPreview,
+        // Which review actually verified this version: the bridge
+        // path's deterministic technical check (review ids minted as
+        // bridge-<run>) or the managed path's visual review. The UI
+        // labels them differently so a badge never claims a visual
+        // review that did not happen.
+        reviewSource: v.reviewStatus === "reviewed"
+          ? (typeof v.reviewId === "string" && v.reviewId.startsWith("bridge-") ? "technical" : "visual")
+          : undefined})),
       currentPreview: currentPreview ?? null, publishable:
       !row.managed && row.state === "completed" && row.exit_code === 0 && typeof row.dispatch === "string" &&
       !versions.some(v => v.dispatch === row.dispatch) ? row.dispatch : null};

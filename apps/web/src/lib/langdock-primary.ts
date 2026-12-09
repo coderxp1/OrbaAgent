@@ -69,6 +69,8 @@ export async function runLangdockPrimaryChat(input: {
   runId?: string;
   signal?: AbortSignal;
   onText?: (delta: string) => void;
+  onToolCall?: (call: { id: string; name: string; arguments: Record<string, unknown> }) => void;
+  onToolResult?: (result: { toolCallId: string; success: boolean }) => void;
 }): Promise<{ agent: NonNullable<ReturnType<typeof langdockProfileAgent>>; result: LangdockAgentTextResult }> {
   const agent = langdockProfileAgent(input.profile);
   if (!agent) throw new Error("LANGDOCK_PROFILE_UNMAPPED");
@@ -137,6 +139,8 @@ export async function runLangdockPrimaryChat(input: {
     maxSteps: agent.maxSteps,
     signal: input.signal,
     onText: input.onText,
+    onToolCall: input.onToolCall,
+    onToolResult: input.onToolResult,
   });
   return { agent, result };
 }

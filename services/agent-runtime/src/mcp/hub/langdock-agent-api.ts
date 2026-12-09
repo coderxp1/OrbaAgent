@@ -42,12 +42,25 @@ export interface LangdockAgentApiCall {
   signal?: AbortSignal;
 }
 
+export interface LangdockToolCallRecord {
+  id: string;
+  name: string;
+  /** Sanitized tool input (secrets stripped, values capped) — safe
+   *  for display in an activity timeline and for the journal. */
+  arguments: Record<string, unknown>;
+}
+
 export interface LangdockAgentTextCall {
   agentId: string;
   messages: Array<{ role: "user" | "assistant"; text: string }>;
   maxSteps?: number;
   signal?: AbortSignal;
   onText?: (delta: string) => void;
+  /** Live activity callbacks (paul, 2026-12-08): fired as the
+   *  agent's tool steps actually happen in the stream, so the chat
+   *  UI can show a truthful "Working" timeline. */
+  onToolCall?: (call: LangdockToolCallRecord) => void;
+  onToolResult?: (result: { toolCallId: string; success: boolean }) => void;
 }
 
 export interface LangdockAgentTextResult {
@@ -77,6 +90,10 @@ export interface LangdockAgentTextResult {
    *  (paul, 2026-12-08) and shows the answer clean. Absent when the
    *  run used no tools or produced no narration. */
   narration?: string;
+  /** Tool calls the agent actually made during the run, in stream
+   *  order, with sanitized inputs. Absent when the run used no
+   *  tools. Powers the persisted execution-activity record. */
+  toolCalls?: LangdockToolCallRecord[];
 }
 
 const USAGE_INPUT_KEYS = ["inputTokens", "promptTokens", "input_tokens", "prompt_tokens"];
@@ -105,6 +122,42 @@ export interface LangdockAgentApiClient {
    * structured-output contract is imposed.
    */
   runText(call: LangdockAgentTextCall): Promise<LangdockAgentTextResult>;
+}
+
+const SENSITIVE_ARG_KEY = /token|secret|password|api[-_]?key|authorization|credential/i;
+
+function sanitizeArgValue(value: unknown, depth: number): unknown {
+  if (typeof value === "string")
+    return value.length > 400 ? value.slice(0, 400) + "…" : value;
+  if (Array.isArray(value))
+    return depth > 2 ? [] : value.slice(0, 12).map((entry) => sanitizeArgValue(entry, depth + 1));
+  if (isRecord(value)) {
+    if (depth > 2) return {};
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value))
+      if (!SENSITIVE_ARG_KEY.test(key)) out[key] = sanitizeArgValue(entry, depth + 1);
+    return out;
+  }
+  return value;
+}
+
+/** Tool inputs reach display surfaces (activity timeline, journal):
+ *  strip anything credential-shaped (bridge tools carry a run token)
+ *  and cap the total size so a heredoc file write cannot bloat the
+ *  conversation record. */
+function sanitizeToolArguments(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) return {};
+  const out: Record<string, unknown> = {};
+  let budget = 2000;
+  for (const [key, entry] of Object.entries(value)) {
+    if (SENSITIVE_ARG_KEY.test(key)) continue;
+    const clean = sanitizeArgValue(entry, 0);
+    const size = JSON.stringify(clean)?.length ?? 0;
+    if (size > budget) { out[key] = "…"; continue; }
+    budget -= size;
+    out[key] = clean;
+  }
+  return out;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -289,6 +342,16 @@ export function createLangdockAgentApiClient(deps: {
         // everything emitted before the LAST tool step is the agent's
         // working narration (see the narration field docs).
         let answerStart = 0;
+        // Live activity tracking: one record per tool call the agent
+        // actually makes, keyed by the stream's toolCallId. Calls are
+        // reported to the caller when their input is complete (or in
+        // a final sweep), results when the output lands.
+        const toolCallRecords = new Map<string, LangdockToolCallRecord & { emitted: boolean }>();
+        const emitToolCall = (record: LangdockToolCallRecord & { emitted: boolean }): void => {
+          if (record.emitted) return;
+          record.emitted = true;
+          call.onToolCall?.({ id: record.id, name: record.name, arguments: record.arguments });
+        };
         await streamPost(
           LANGDOCK_AGENT_API_ENDPOINT,
           { Authorization: authorization },
@@ -302,6 +365,31 @@ export function createLangdockAgentApiClient(deps: {
             }
             if (chunk.type === "tool-input-start" || chunk.type === "tool-output-available")
               answerStart = text.length;
+            if (
+              (chunk.type === "tool-input-start" || chunk.type === "tool-input-available") &&
+              typeof chunk.toolCallId === "string" && chunk.toolCallId
+            ) {
+              let record = toolCallRecords.get(chunk.toolCallId);
+              if (!record && typeof chunk.toolName === "string" && chunk.toolName) {
+                record = { id: chunk.toolCallId, name: chunk.toolName, arguments: {}, emitted: false };
+                toolCallRecords.set(chunk.toolCallId, record);
+              }
+              if (record && chunk.type === "tool-input-available") {
+                record.arguments = sanitizeToolArguments(chunk.input);
+                emitToolCall(record);
+              }
+            }
+            if (
+              (chunk.type === "tool-output-available" || chunk.type === "tool-output-error") &&
+              typeof chunk.toolCallId === "string" && chunk.toolCallId
+            ) {
+              const record = toolCallRecords.get(chunk.toolCallId);
+              if (record) emitToolCall(record);
+              call.onToolResult?.({
+                toolCallId: chunk.toolCallId,
+                success: chunk.type === "tool-output-available",
+              });
+            }
             if (chunk.type === "tool-output-available" && "output" in chunk) {
               describeShape(chunk.output, "output", 0);
               const toolOutput = chunk.output;
@@ -333,12 +421,16 @@ export function createLangdockAgentApiClient(deps: {
           call.signal,
         );
         emitText("", true);
+        for (const record of toolCallRecords.values()) emitToolCall(record);
         if (!sawChunk || !text.trim()) throw new HubError("LANGDOCK_AGENT_EMPTY_RESULT");
         // Split only when a real answer follows the last tool step;
         // otherwise the whole text is the answer (e.g. an agent that
         // announces its generated image before the tool output lands).
         const narration = answerStart > 0 && text.slice(answerStart).trim() ? text.slice(0, answerStart) : "";
-        return { text, inputTokens, outputTokens, usageChunkKeys, chunkTypes: [...chunkTypeSet].slice(0, 24), toolOutputShapes: [...toolOutputShapeSet].slice(0, 40), ...(images.length ? { images } : {}), ...(narration.trim() ? { narration } : {}) };
+        const toolCalls = [...toolCallRecords.values()]
+          .slice(0, 80)
+          .map(({ id, name, arguments: args }) => ({ id, name, arguments: args }));
+        return { text, inputTokens, outputTokens, usageChunkKeys, chunkTypes: [...chunkTypeSet].slice(0, 24), toolOutputShapes: [...toolOutputShapeSet].slice(0, 40), ...(images.length ? { images } : {}), ...(narration.trim() ? { narration } : {}), ...(toolCalls.length ? { toolCalls } : {}) };
       } catch (error) {
         if (error instanceof HubError) {
           if (error.code === "AUTH_REQUIRED" || error.code === "HTTP_401" || error.code === "HTTP_403")

@@ -2,7 +2,7 @@
 import {useEffect, useRef, useState} from "react";
 import {unzipSync, strFromU8} from "fflate";
 
-type Version = {id:string; sha256:string; created:number; preview:string|null; reviewStatus?: "pending"|"incomplete"|"reviewed"|null; current?:boolean};
+type Version = {id:string; sha256:string; created:number; preview:string|null; reviewStatus?: "pending"|"incomplete"|"reviewed"|null; reviewSource?: "technical"|"visual"; current?:boolean};
 type Delivery = {project:string; versions:Version[]; publishable:string|null; currentPreview?:string|null};
 
 
@@ -254,8 +254,9 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
       {delivery.versions.map(v=><option key={v.id} value={v.id}>{new Date(v.created).toLocaleString()} · {v.sha256.slice(0,8)}{v.current ? " · current preview" : ""}</option>)}
     </select>}
     {version?.reviewStatus && <p role="status" className="text-xs text-zinc-400">
-      {version.reviewStatus==="reviewed"?"Automated visual review passed":
-        version.reviewStatus==="pending" && busy?"Visual review in progress":"Visual review incomplete"}
+      {version.reviewStatus==="reviewed"
+        ? version.reviewSource==="technical" ? "Technical review passed" : "Automated visual review passed"
+        : version.reviewStatus==="pending" && busy ? "Review in progress" : "Review incomplete"}
     </p>}
     {error && <p role="status">{error}</p>}
     {tab==="Code" && source && <><select aria-label="Project file" value={file} onChange={e=>setFile(e.target.value)}>{Object.keys(source).map(p=><option key={p}>{p}</option>)}</select>

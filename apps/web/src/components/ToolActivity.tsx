@@ -51,11 +51,14 @@ function StatusMark({status}:{status:Status}) {
   </span>;
 }
 
-export function ToolActivity({ calls, results = [], pending, timestamp }: {
+export function ToolActivity({ calls, results = [], pending, timestamp, bare = false }: {
   calls: ToolCall[];
   results?: ToolExecutionResult[];
   pending: boolean;
   timestamp?: number | string;
+  /** Render only the grouped step list, without the section chrome
+   *  or header — used inside the folded "Worked for Ns" record. */
+  bare?: boolean;
 }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -77,6 +80,26 @@ export function ToolActivity({ calls, results = [], pending, timestamp }: {
       : categories[category][2], calls:[call] });
   }
   const started = timestamp ? new Date(timestamp).getTime() : NaN;
+  if (bare) {
+    return (
+      <ol className="space-y-0.5">
+        {[...groups].map(([key,group]) => {
+          const [Icon,color] = categories[group.category];
+          const statuses = group.calls.map(call=>operationStatus(byId.get(call.id),pending));
+          const status = (["Failed","Interrupted","Running","Planned","Succeeded"] as const).find(item=>statuses.includes(item))!;
+          return <li key={key}>
+            <div className="flex min-w-0 items-center gap-2 px-1 py-1 text-sm text-zinc-300">
+              <Icon aria-hidden className={`size-4 shrink-0 ${color}`}/>
+              <span className="min-w-0 flex-1">{group.label}
+                {group.calls.length>1&&<span className="ml-2 whitespace-nowrap text-xs text-zinc-400">{group.calls.length} operations</span>}
+              </span>
+              <StatusMark status={status}/>
+            </div>
+          </li>;
+        })}
+      </ol>
+    );
+  }
   return (
     <section aria-label="Execution activity" className="my-3 min-w-0 max-w-full rounded-xl border border-zinc-800 bg-zinc-900/40 px-3 py-2.5">
       {(pending || groups.size > 0) && <p className="mb-1.5 text-sm font-medium text-zinc-300">

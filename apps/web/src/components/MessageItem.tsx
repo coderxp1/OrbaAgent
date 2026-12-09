@@ -58,25 +58,33 @@ function formatWorkedDuration(durationMs: number): string {
 
 /** Collapsible execution-activity record for Langdock-primary runs
  *  (paul, 2026-12-08): a compact "Worked for Ns" heading with the
- *  measured duration; the agent's working narration is available on
- *  expansion, and the message body below is the final answer only. */
-function RunSummary({ summary }: { summary: { durationMs: number; narration?: string } }) {
+ *  measured duration. On expansion it shows the run's actual tool
+ *  activity timeline (the same steps that streamed live under
+ *  "Working"); when a run produced no tool steps, the agent's working
+ *  narration is shown instead. The message body below is the final
+ *  answer only. */
+function RunSummary({ summary, activity }: {
+  summary: { durationMs: number; narration?: string };
+  activity?: React.ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const narration = summary.narration?.trim();
+  const expandable = Boolean(activity) || Boolean(narration);
   return (
     <div className="my-2 text-sm text-zinc-400">
       <button
         type="button"
-        onClick={() => { if (narration) setOpen((value) => !value); }}
-        aria-expanded={narration ? open : undefined}
+        onClick={() => { if (expandable) setOpen((value) => !value); }}
+        aria-expanded={expandable ? open : undefined}
         className="inline-flex items-center gap-1 hover:text-zinc-200"
       >
-        {narration ? (
+        {expandable ? (
           <ChevronRight aria-hidden className={`size-4 transition-transform ${open ? "rotate-90" : ""}`} />
         ) : null}
         <span>Worked for {formatWorkedDuration(summary.durationMs)}</span>
       </button>
-      {open && narration && (
+      {open && activity}
+      {open && !activity && narration && (
         <div className="mt-2 whitespace-pre-wrap border-l border-zinc-700 pl-3 text-[13px] leading-relaxed text-zinc-500">
           {narration}
         </div>
@@ -298,9 +306,19 @@ export function MessageItem({
           );
         })}
 
-        {message.runSummary && <RunSummary summary={message.runSummary} />}
+        {message.runSummary && (
+          <RunSummary
+            summary={message.runSummary}
+            activity={activityCalls.length > 0 ? (
+              <div className="mt-1.5 border-l border-zinc-700 pl-2">
+                <ToolActivity bare calls={activityCalls} results={message.toolResults}
+                  pending={false} timestamp={message.timestamp} />
+              </div>
+            ) : undefined}
+          />
+        )}
 
-        {(pending || activityCalls.length > 0) && (
+        {!message.runSummary && (pending || activityCalls.length > 0) && (
           <ToolActivity calls={activityCalls} results={message.toolResults}
             pending={Boolean(pending)} timestamp={message.timestamp} />
         )}

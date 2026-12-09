@@ -7,6 +7,7 @@ const names: Record<string, Category> = {
   task_plan: "planning", task_step: "planning",
   artifact_list: "inspect", capabilities_inspect: "inspect", list_directory: "inspect", list_files: "inspect",
   artifact_read: "read", private_workspace_read_text: "read", project_read_file: "read", read_file: "read",
+  project_list_files: "inspect", project_patch_file: "edit",
   private_workspace_create_text: "create", write_file: "create", edit_file: "edit",
   project_validate: "test", lint_typecheck: "test", test_runner: "test",
   project_visual_review: "preview", project_import_font: "design",
@@ -41,6 +42,8 @@ export function executionActivity(call: ToolCall, metadata?: ToolMetadata, exist
   if (known) return {category:known};
   if (call.name === "project_run_command" || call.name === "execute_shell") return {category:commandCategory(call.arguments.argv)};
   if (/^(?:web_search|web_fetch|research_|search_web)/.test(call.name)) return {category:"research"};
+  if (/image/.test(call.name)) return {category:"image"};
+  if (/video/.test(call.name)) return {category:"video"};
   if (/^(?:document_|slides_|pdf_)/.test(call.name)) return {category:"document"};
   if (/^(?:spreadsheet_|data_|chart_)/.test(call.name)) return {category:"data"};
   if (metadata?.provider === "connector" || metadata?.provider === "mcp") return {category:"connected"};
