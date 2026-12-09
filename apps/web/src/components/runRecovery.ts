@@ -101,11 +101,29 @@ export async function pollRunUntilDone(args: {
   const started = Date.now();
   let lastSeen: ChatRunSummary | null = null;
   let misses = 0;
+  let interruptedSince: number | null = null;
   while (!args.signal.aborted && Date.now() - started < maxMs) {
     const runs = await fetchChatRuns(args.conversationId, args.fetchImpl);
-    const run = runs?.find((entry) => entry.traceId === args.traceId) ?? null;
+    // The latest run carrying this trace wins: since cycle 103 an
+    // interrupted run is re-driven server-side as a NEW run under
+    // the SAME trace id, and the poll must follow the resume, not
+    // the corpse.
+    const matches = (runs ?? []).filter((entry) => entry.traceId === args.traceId);
+    const run = matches.length > 0 ? matches[matches.length - 1] : null;
     if (run) {
       lastSeen = run;
+      if (run.status === "interrupted") {
+        // The journal read that produced this list also triggers
+        // the resume; give it a grace window to appear before the
+        // caller surfaces RUN_FAILED.
+        if (interruptedSince === null) interruptedSince = Date.now();
+        if (Date.now() - interruptedSince < 60_000) {
+          await new Promise((resolve) => setTimeout(resolve, intervalMs));
+          if (args.signal.aborted) return null;
+          continue;
+        }
+        return run;
+      }
       if (run.status !== "running") return run;
       args.onProgress?.(run);
     } else if (lastSeen === null && ++misses >= 3) {

@@ -19,8 +19,13 @@ import { DatabaseSync } from "node:sqlite";
  * AbortController per run so cancellation is an explicit, authorized
  * action (POST /api/chat/runs) instead of a side effect of a socket
  * closing. Runs that were still marked running when the process
- * started are failed as interrupted — the process that owned them is
- * gone, and claiming otherwise would be a false recovery.
+ * started are recorded as interrupted — the process that owned them
+ * is gone. Since cycle 103 they are not terminal: the resume driver
+ * (lib/run-resume) re-drives an interrupted run once, from the
+ * journaled conversation, with an instruction to check what already
+ * happened and continue without duplicating completed work — a
+ * platform restart must never be the reason a customer's long
+ * assignment (a video render above all) dies with RUN_FAILED.
  */
 
 export type ChatRunStatus = "running" | "completed" | "cancelled" | "failed" | "interrupted";
@@ -45,6 +50,7 @@ export interface ChatRunRecord {
   createdAt: number;
   updatedAt: number;
   finishedAt: number | null;
+  resumeCount: number;
   trace?: RunTrace;
   result?: ChatRunResult;
 }
@@ -106,6 +112,8 @@ export class ChatRunStore {
     `);
     // Older journals predate the finalize-payload column.
     try { this.db.exec("ALTER TABLE chat_runs ADD COLUMN result_json TEXT"); } catch {}
+    // Cycle 103: how many times an interrupted run has been resumed.
+    try { this.db.exec("ALTER TABLE chat_runs ADD COLUMN resume_count INTEGER NOT NULL DEFAULT 0"); } catch {}
     // A previous process died with runs in flight: those runs are not
     // recoverable (their orchestrator is gone), so record them honestly
     // as interrupted instead of leaving them "running" forever.
@@ -130,6 +138,52 @@ export class ChatRunStore {
     this.db
       .prepare("UPDATE chat_runs SET text = text || ?, updated_at = ? WHERE run_id = ? AND status = 'running'")
       .run(delta, Date.now(), runId);
+  }
+
+  /**
+   * Record the run's profile at start (cycle 103): a run killed
+   * mid-flight never reaches finalize, so without this early write
+   * the resume driver cannot know which agent to re-drive it with.
+   * Insert-only: a full trace recorded later must not be clobbered,
+   * and this early write must not clobber an existing trace either.
+   */
+  recordProfile(runId: string, profile: string): void {
+    const trace: RunTrace = { profile, tools: [] };
+    this.db
+      .prepare(
+        `INSERT INTO run_traces (run_id, trace, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(run_id) DO NOTHING`,
+      )
+      .run(runId, JSON.stringify(trace), Date.now());
+  }
+
+  /**
+   * Interrupted runs eligible for exactly one automatic resume:
+   * interrupted by a process death, never resumed, and recent
+   * (a day-old interruption is history, not work in flight).
+   */
+  listInterruptedResumable(tenantId: string, userId: string, conversationId: string): ChatRunRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT chat_runs.*, run_traces.trace AS trace_json FROM chat_runs
+         LEFT JOIN run_traces ON run_traces.run_id = chat_runs.run_id
+         WHERE chat_runs.conversation_id = ? AND chat_runs.tenant_id = ? AND chat_runs.user_id = ?
+           AND chat_runs.status = 'interrupted' AND chat_runs.resume_count = 0
+           AND chat_runs.finished_at IS NOT NULL AND chat_runs.finished_at > ?
+         ORDER BY chat_runs.created_at ASC`,
+      )
+      .all(conversationId, tenantId, userId, Date.now() - 24 * 60 * 60_000) as unknown as Record<string, unknown>[];
+    return rows.map(toRecord);
+  }
+
+  /** Atomically claim the single resume of an interrupted run. */
+  claimResume(runId: string): boolean {
+    const outcome = this.db
+      .prepare(
+        "UPDATE chat_runs SET resume_count = resume_count + 1 WHERE run_id = ? AND status = 'interrupted' AND resume_count = 0",
+      )
+      .run(runId) as { changes?: number };
+    return (outcome.changes ?? 0) > 0;
   }
 
   recordResult(runId: string, result: ChatRunResult): void {
@@ -200,6 +254,7 @@ function toRecord(row: Record<string, unknown>): ChatRunRecord {
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
     finishedAt: row.finished_at == null ? null : Number(row.finished_at),
+    resumeCount: Number(row.resume_count ?? 0),
     ...(typeof row.trace_json === "string" ? { trace: parseTrace(row.trace_json) } : {}),
     ...(typeof row.result_json === "string" ? { result: parseResult(row.result_json) } : {}),
   };

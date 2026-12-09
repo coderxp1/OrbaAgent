@@ -1,5 +1,6 @@
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
 import { cancelRegisteredRun, getChatRunStore } from "@/lib/chat-runs";
+import { maybeResumeInterruptedRuns } from "@/lib/run-resume";
 
 /**
  * Background chat runs: list the durable run journal for a conversation
@@ -19,6 +20,13 @@ export async function GET(request: Request) {
   if (!store) return Response.json({ runs: [] });
   const runs = store.listForConversation(conversationId, identity.tenantId, identity.userId);
   console.info(`[CHAT] run journal query conversation=${conversationId} found=${runs.length}`);
+  // Cycle 103: reading a conversation's journal is also the resume
+  // trigger — an interrupted run in this conversation is re-driven
+  // (once) in the background, and the client's polling follows the
+  // resumed run under the same trace id instead of failing.
+  try {
+    maybeResumeInterruptedRuns({ tenantId: identity.tenantId, userId: identity.userId, conversationId });
+  } catch {}
   return Response.json({
     runs: runs.map((run) => ({
       runId: run.runId,
