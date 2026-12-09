@@ -276,7 +276,7 @@ export const TraceMetadataSchema = z.object({
   /** Server-resolved entitlement snapshot. Never accepted from the client. */
   entitlements: z
     .object({
-      plan: z.enum(["free", "pro", "enterprise"]),
+      plan: z.enum(["free", "basic", "pro", "enterprise"]),
       features: z.array(z.string()),
       limits: z.object({
         imagesPerDay: z.number().nullable(),
