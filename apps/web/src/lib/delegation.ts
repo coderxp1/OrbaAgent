@@ -121,6 +121,58 @@ async function ingestDelegatedImage(
   return false;
 }
 
+/** Ingest a rendered video file (HeyGen output) into the
+ * workspace. The Video agent's tool results carry the render's
+ * URL; the platform downloads it into assets/generated/ exactly
+ * like delegated images, so the caller's project references a
+ * durable local file, never a provider URL. */
+async function ingestDelegatedVideoUrl(
+  identity: { tenantId: string; userId: string },
+  conversationId: string,
+  childRunId: string,
+  url: string,
+  ingested: Set<string>,
+): Promise<string | null> {
+  const baseName = url.split("?")[0].split("/").pop() ?? "video.mp4";
+  const safeName = baseName.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 100) || "video.mp4";
+  if (ingested.has(safeName)) return `assets/generated/${safeName}`;
+  const script = `mkdir -p assets/generated && curl -fsSL --max-time 280 '${url.replace(/'/g, "'\\''")}' -o 'assets/generated/${safeName}'`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 5_000));
+    try {
+      const signal = AbortSignal.timeout(300_000);
+      const toolIdentity = { tenantId: identity.tenantId, userId: identity.userId, authenticated: true };
+      const tool = projectWorkerTool(toolIdentity, `${childRunId}_vingest`, conversationId, signal);
+      if (!tool) return null;
+      const result = await tool.execute(
+        { argv: ["bash", "-lc", script], _toolCallId: randomUUID() },
+        { ...toolIdentity, agentRunId: `${childRunId}_vingest`, workspaceDir: "/unused" },
+      );
+      if (result.success) {
+        ingested.add(safeName);
+        return `assets/generated/${safeName}`;
+      }
+      console.warn(`[DELEGATION] video ingest ${safeName} failed (attempt ${attempt + 1})`);
+    } catch {
+      console.warn(`[DELEGATION] video ingest ${safeName} failed (attempt ${attempt + 1})`);
+    }
+  }
+  return null;
+}
+
+/** Rendered-video URLs in a delegated run's own words: its final
+ * summary plus the bounded tool-result texts the runtime captured. */
+export function videoUrlsInRunOutput(texts: Array<string | undefined>): string[] {
+  const found = new Set<string>();
+  for (const text of texts) {
+    if (!text) continue;
+    for (const match of text.matchAll(/https?:\/\/[^\s"'<>\\)]+?\.mp4(?:\?[^\s"'<>\\)]*)?/gi)) {
+      found.add(match[0]);
+    }
+  }
+  return [...found].slice(0, 3);
+}
+
 export async function executeDelegation(input: {
   tenantId: string;
   userId: string;
@@ -151,25 +203,29 @@ export async function executeDelegation(input: {
     createdAt: Date.now(),
   };
 
-  // Video gate: rendered video runs only through the existing
-  // authorized media path. Delegation to Orba Video is disabled
-  // until explicitly enabled for the workspace; the refusal is
-  // the result, so the caller reports the limitation plainly
-  // instead of improvising a substitute in silence.
-  if (target === "video" && process.env.ORBA_DELEGATION_VIDEO_ENABLED !== "true") {
+  // Video routing (paul, 2026-12-09): when a user's assignment
+  // asks for video — a generated video, a landing page with a
+  // video, a commercial video — that work goes to Orba Video,
+  // which renders through the HeyGen integration. Delegation to
+  // Orba Video is therefore open by default; the user's own video
+  // request is the authorization for the render. A workspace can
+  // still close it explicitly (ORBA_DELEGATION_VIDEO_DISABLED),
+  // in which case the refusal is the result and the caller states
+  // the limitation plainly instead of improvising a substitute.
+  if (target === "video" && process.env.ORBA_DELEGATION_VIDEO_DISABLED === "true") {
     const id = `deleg_${randomUUID()}`;
     startDelegation({ ...base, id, status: "refused" });
     finishDelegation(id, {
       status: "refused",
-      error: "Video rendering through Orba Video is not authorized in this workspace.",
+      error: "Video rendering through Orba Video is disabled in this workspace.",
       durationMs: 0,
     });
-    console.info(`[DELEGATION] ${id} ${input.callerProfile}->video refused (not authorized) conversation=${input.conversationId}`);
+    console.info(`[DELEGATION] ${id} ${input.callerProfile}->video refused (disabled) conversation=${input.conversationId}`);
     return {
       status: "unavailable",
       profile: target,
       reason:
-        "Video rendering through Orba Video is not available in this workspace: rendered video is not authorized here. " +
+        "Video rendering through Orba Video is disabled in this workspace. " +
         "State this limitation plainly in your summary and name exactly what you deliver instead.",
     };
   }
@@ -224,6 +280,22 @@ export async function executeDelegation(input: {
       },
     });
     await ingestChain;
+    // A delegated video run delivers its render as a provider
+    // URL inside its tool results / summary: pull the file into
+    // the workspace before reporting completion, so the caller's
+    // project gets a durable local asset.
+    if (target === "video") {
+      const urls = videoUrlsInRunOutput([
+        result.text,
+        ...(result.toolResults ?? []).map((entry) => entry.text),
+      ]);
+      for (const url of urls) {
+        const saved = await ingestDelegatedVideoUrl(identity, input.conversationId, id, url, ingested);
+        if (saved && !assets.includes(saved)) assets.push(saved);
+      }
+      if (urls.length > 0)
+        console.info(`[DELEGATION] ${id} video urls=${urls.length} ingested=${assets.length}`);
+    }
     const durationMs = Date.now() - startedAt;
     const summary = (result.text ?? "").slice(0, RESULT_CAP);
     finishDelegation(id, {

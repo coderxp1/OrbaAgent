@@ -177,8 +177,12 @@ it("platform connection: tools listed, execution requires a run token bound to t
   vi.unstubAllEnvs();
 });
 
-it("delegation: delegated tokens cannot delegate, video returns the authorization limitation", async () => {
+it("delegation: delegated tokens cannot delegate, video returns the limitation only when the workspace disables it", async () => {
   vi.stubEnv("ORBA_MCP_TOKEN_SECRET", "test-only-mcp-signing-secret-at-least-32-characters");
+  // Video delegation is open by default (paul, 2026-12-09: every
+  // video trigger routes to Orba Video / HeyGen); the refusal path
+  // remains for a workspace that explicitly disables it.
+  vi.stubEnv("ORBA_DELEGATION_VIDEO_DISABLED", "true");
   const platform = { tenantId: "platform", userId: "platform", platform: true };
   const credentialField = ["run", "token"].join("_");
   const scope = {
@@ -214,6 +218,6 @@ it("delegation: delegated tokens cannot delegate, video returns the authorizatio
   expect(video.isError).toBeUndefined();
   const outcome = JSON.parse(video.content[0].text);
   expect(outcome.status).toBe("unavailable");
-  expect(outcome.reason).toContain("not available in this workspace");
+  expect(outcome.reason).toContain("disabled in this workspace");
   vi.unstubAllEnvs();
 });

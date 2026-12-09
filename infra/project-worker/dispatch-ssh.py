@@ -24,7 +24,13 @@ def main():
         raise ValueError("Invalid relay operation")
     endpoint = "/v1/project-" + (operation or "command")
     max_body = 1450000 if operation == "import" else MAX_BODY
-    limit = 24 * 1024 * 1024 if operation == "snapshot" else MAX_REPLY
+    # A snapshot reply carries the whole workspace as base64 JSON:
+    # the platform's 64 MB file budget encodes to ~86 MB, so the
+    # relay must pass at least that. At 24 MB, any project past
+    # ~18 MB of files failed its delivery review with an opaque
+    # transport error on the web tier (benchmark run 9, 2026-12-09:
+    # 32 MB workspace, review unfixable until this cap moved).
+    limit = 96 * 1024 * 1024 if operation == "snapshot" else MAX_REPLY
     signature = sys.stdin.buffer.readline(80).rstrip(b"\n")
     body = sys.stdin.buffer.read(max_body + 1)
     if not re.fullmatch(rb"[a-f0-9]{64}", signature) or not 0 < len(body) <= max_body:

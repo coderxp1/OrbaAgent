@@ -138,12 +138,29 @@ export async function runLangdockPrimaryChat(input: {
           ? " You can also delegate a self-contained subtask to a sibling Orba profile " +
             "with the delegate_task tool (same conversation_id and run_token): profile " +
             "\"image\" (Orba Image) for original photography and illustration, \"video\" " +
-            "(Orba Video) for rendered video — subject to workspace authorization — and " +
+            "(Orba Video) for rendered video, and " +
             "\"light\", \"pro\" or \"max\" when a second specialist's engineering, research, " +
             "writing or analysis would materially improve the result. Delegated work runs " +
             "in this same workspace; assets it generates are saved into the workspace and " +
             "their paths are returned to you. Delegate when the specialist's craft is the " +
-            "point of the subtask; do routine work yourself."
+            "point of the subtask; do routine work yourself. " +
+            // Video routing (paul, 2026-12-09): every video
+            // trigger goes through HeyGen via Orba Video.
+            "Whenever the assignment asks for video in any form — generate a video, " +
+            "a landing page with a video, a hero video, a commercial or ad video — " +
+            "delegate that part to Orba Video (profile \"video\"): Orba Video renders " +
+            "through the HeyGen integration, and the finished file is saved into this " +
+            "workspace for you to use. Never render a video locally yourself (no ffmpeg " +
+            "slideshows or motion loops built from stills) as a substitute for a " +
+            "requested video."
+          : "") +
+        (input.profile === "video"
+          ? " You are Orba Video. Render every video through your HeyGen integration — " +
+            "it is the only video renderer: a request for any video (a clip, a hero " +
+            "video, a commercial) is a HeyGen render. Never substitute a locally " +
+            "rendered video, a slideshow or a motion loop built from stills. If the " +
+            "HeyGen action is unavailable or refused, report exactly that and stop; " +
+            "do not improvise an alternative renderer."
           : "");
       const designStandard =
         "\n\n[Orba website design standard — system context for website work]\n" +
@@ -156,14 +173,14 @@ export async function runLangdockPrimaryChat(input: {
         "collections, story, services, FAQ, call-to-action, complete footer); motion " +
         "with intent (reveal on scroll, hover states, smooth scrolling) and navigation " +
         "and controls that all work — no dead buttons. If the user asks for a hero " +
-        "video: rendered video is produced ONLY through Orba Video, and it may not " +
-        "be authorized in this workspace. When no Orba Video render happens in your " +
-        "run, your final summary must state that plainly — that video rendering " +
-        "through Orba Video was not available in this workspace — and name exactly " +
-        "what you delivered instead (a cinematic photographic hero with motion, or " +
-        "a locally rendered motion video built from a still). Never present a " +
-        "locally made substitute as if it were the requested rendered video, and " +
-        "never let the substitution pass without that sentence. Build the page in pieces with the " +
+        "video (or any video on the page): delegate it to Orba Video with the " +
+        "delegate_task tool — Orba Video renders through the HeyGen integration, " +
+        "and the finished video file is saved into this workspace for you to embed. " +
+        "Never build a locally rendered motion video, a slideshow or a photo " +
+        "sequence as a substitute for the requested video, and never present one " +
+        "as if it were the rendered video. If the delegation reports that HeyGen " +
+        "was unavailable, state that plainly in your final summary and deliver the " +
+        "strongest photographic hero instead, saying exactly that. Build the page in pieces with the " +
         "patch tool, then verify: every local reference resolves to a real file and " +
         "the layout holds at desktop, tablet and mobile widths.";
       history = history.map((entry, index) =>
@@ -267,7 +284,16 @@ export async function runLangdockDelegatedTask(input: {
     "\n\n[Orba delegated assignment — system context]\n" +
     "You are working as a delegated specialist inside a larger Orba assignment for " +
     "this user. Complete the task above with your own tools and skills, then end " +
-    "with a concise report of exactly what you produced. Do not delegate further.";
+    "with a concise report of exactly what you produced. Do not delegate further." +
+    (input.profile === "video"
+      ? " You are Orba Video: render the video through your HeyGen integration — " +
+        "it is the only video renderer. Never substitute a locally rendered video, " +
+        "a slideshow or a motion loop built from stills. If the HeyGen action is " +
+        "unavailable or refused, report exactly that and stop; do not improvise " +
+        "an alternative renderer. When the render completes, include the video " +
+        "file's download URL in your report so the platform can save it into the " +
+        "workspace."
+      : "");
   const runToken = createRunToken(
     {
       tenantId: input.identity.tenantId,
