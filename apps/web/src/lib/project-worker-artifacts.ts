@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { zipSync, unzipSync } from "fflate";
 import { openProjectWorkerDatabase } from "./project-worker-state";
-import { formatProjectProblems, validateProjectReferences } from "./project-reference-validation";
+import { formatProjectProblems, selectSiteEntry, validateProjectReferences } from "./project-reference-validation";
 
 interface ProjectOwner {
   tenant: string;
@@ -48,10 +48,19 @@ export function publishProjectSnapshot(
   visualManifest?: string,
 ) {
   if (files.size === 0 || files.size > 256) throw new Error("Invalid project snapshot size");
-  // Publication gate: every local reference in the snapshot's HTML and CSS
-  // must resolve to a file in the snapshot. This runs server-side for every
-  // publication path, so it cannot be bypassed by the model.
-  const referenceProblems = validateProjectReferences(files);
+  // Publication gate: every local reference in the deliverable site's
+  // HTML and CSS must resolve to a file in the snapshot. This runs
+  // server-side for every publication path, so it cannot be bypassed
+  // by the model. The gate scopes to the deterministic entry page's
+  // folder (selectSiteEntry — the same entry the preview serves):
+  // a root-level site gates the whole snapshot exactly as before,
+  // while a bridge workspace's research downloads or scratch files
+  // outside the site's folder are working material, not deliverable.
+  const entry = selectSiteEntry([...files.keys()]);
+  const entryDir = entry?.includes("/")
+    ? entry.slice(0, entry.lastIndexOf("/") + 1)
+    : undefined;
+  const referenceProblems = validateProjectReferences(files, { fromDir: entryDir });
   if (referenceProblems.length)
     throw new Error("Project publication refused: unresolved local references:\n" + formatProjectProblems(referenceProblems));
   const input: Record<string, Uint8Array> = Object.create(null);

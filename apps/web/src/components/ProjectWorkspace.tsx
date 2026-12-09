@@ -1,6 +1,7 @@
 "use client";
 import {useEffect, useRef, useState} from "react";
 import {unzipSync, strFromU8} from "fflate";
+import {selectSiteEntry} from "@/lib/project-reference-validation";
 
 type Version = {id:string; sha256:string; created:number; preview:string|null; reviewStatus?: "pending"|"incomplete"|"reviewed"|null; reviewSource?: "technical"|"visual"; current?:boolean};
 type Delivery = {project:string; versions:Version[]; publishable:string|null; currentPreview?:string|null};
@@ -215,13 +216,13 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
       const files = unzipSync(zip);
       if (!controller.signal.aborted) {
         setSource(files);
-        setFile(Object.keys(files).find(p=>/(^|\/)index\.html$/i.test(p)) ?? Object.keys(files)[0] ?? "");
+        setFile(selectSiteEntry(Object.keys(files)) ?? Object.keys(files)[0] ?? "");
       }
     }
     open().catch(()=>{if (!controller.signal.aborted) setError("The project archive could not be verified.");});
     return () => controller.abort();
   },[download,version?.sha256]);
-  const entryPath = Object.keys(source ?? {}).find(p=>/(^|\/)index\.html$/i.test(p));
+  const entryPath = selectSiteEntry(Object.keys(source ?? {}));
   useEffect(() => {
     setBlobPreview(undefined);
     if (!source || !entryPath || version?.preview) return;
@@ -236,7 +237,7 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
   // manual affordance appears once there is a version to open.
   if (userOpen !== true && !delivery.versions.length && !delivery.currentPreview) return null;
   if (userOpen !== true) return <button onClick={()=>setUserOpen(true)} className="self-start p-3 text-sm text-zinc-300 underline">Open project</button>;
-  const entry = Object.keys(source ?? {}).find(p=>/(^|\/)index\.html$/i.test(p));
+  const entry = selectSiteEntry(Object.keys(source ?? {}));
   return <aside ref={panel} aria-label="Project workspace" className="fixed inset-0 z-30 flex flex-col gap-3 border-l border-zinc-700 bg-zinc-950 p-3 text-sm text-zinc-100 md:static md:z-auto md:w-[45%] md:min-w-72 md:max-w-[75%] md:resize-x md:overflow-auto">
     <header className="flex items-center justify-between"><strong>Project workspace</strong>
       <button onClick={()=>{closedFor.current = delivery?.currentPreview ?? null; setUserOpen(false);}}>Collapse</button></header>

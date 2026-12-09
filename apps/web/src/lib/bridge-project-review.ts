@@ -7,6 +7,7 @@ import {
 } from "./project-worker-artifacts";
 import { collectProjectSnapshot, snapshotDigest } from "./project-worker-snapshot";
 import {
+  selectSiteEntry,
   validateProjectHtml,
   validateProjectReferences,
 } from "./project-reference-validation";
@@ -81,13 +82,21 @@ export function reviewBridgeArtifact(
   } catch {
     return "unavailable";
   }
-  if (![...files.keys()].some((name) => /(^|\/)index\.html$/i.test(name)))
-    return "not-a-website";
+  // Gate only the deliverable site's folder (the deterministic
+  // entry's subtree): a bridge workspace legitimately holds the
+  // agent's research downloads and scratch material (a copied
+  // reference site under ref/ failed a sound portfolio on
+  // 2026-12-08 over its missing favicon).
+  const entry = selectSiteEntry([...files.keys()]);
+  if (!entry) return "not-a-website";
+  const entryDir = entry.includes("/")
+    ? entry.slice(0, entry.lastIndexOf("/") + 1)
+    : undefined;
   const digest = snapshotDigest(files);
   ensureArtifactReviewRow(dbPath, scope, artifact.id, digest);
   const problems = [
-    ...validateProjectReferences(files),
-    ...validateProjectHtml(files),
+    ...validateProjectReferences(files, { fromDir: entryDir }),
+    ...validateProjectHtml(files, { fromDir: entryDir }),
   ];
   if (problems.length) {
     recordArtifactReview(dbPath, scope, artifact.dispatch, "incomplete");

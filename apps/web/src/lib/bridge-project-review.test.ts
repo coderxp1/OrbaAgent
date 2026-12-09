@@ -93,6 +93,56 @@ describe("reviewBridgeArtifact", () => {
     });
   });
 
+  it("gates only the deliverable site's folder, not research downloads beside it", () => {
+    withDb((file) => {
+      const sitePage = Buffer.from(
+        `<!doctype html>\n<html><head><title>s</title><link rel="stylesheet" href="style.css"></head><body><h1>Site</h1></body></html>`,
+      );
+      const refPage = Buffer.from(
+        `<!doctype html>\n<html><head><title>r</title><link rel="icon" href="assets/favicon.svg"></head><body>reference copy</body></html>`,
+      );
+      const { scope, artifact } = publishSite(
+        file,
+        new Map<string, Uint8Array>([
+          ["portfolio/index.html", sitePage],
+          ["portfolio/style.css", Buffer.from("body { margin: 0; }")],
+          ["portfolio/shot.png", Buffer.from("png")],
+          ["ref/index.html", refPage],
+          ["ref/style.css", Buffer.from("body { color: #000; }")],
+        ]),
+      );
+      const outcome = reviewBridgeArtifact(
+        file,
+        scope,
+        { id: artifact.id, dispatch: "dispatch-1" },
+        "bridge-run-1",
+      );
+      expect(outcome).toBe("reviewed");
+      const after = projectDelivery(file, owner.tenant, owner.owner, owner.conversation);
+      expect(after?.currentPreview).toBe(artifact.id);
+    });
+  });
+
+  it("publication still refuses a deliverable site whose own references break", () => {
+    withDb((file) => {
+      const brokenPage = Buffer.from(
+        `<!doctype html>\n<html><head><title>s</title><link rel="stylesheet" href="missing.css"></head><body><h1>Site</h1></body></html>`,
+      );
+      expect(() =>
+        publishSite(
+          file,
+          new Map<string, Uint8Array>([
+            ["portfolio/index.html", brokenPage],
+            ["portfolio/style.css", Buffer.from("body { margin: 0; }")],
+            ["portfolio/app.js", Buffer.from("console.log('ok');")],
+            ["ref/index.html", page("<p>clean reference</p>")],
+            ["ref/styles.css", Buffer.from("body { margin: 0; }")],
+          ]),
+        ),
+      ).toThrow(/missing\.css/);
+    });
+  });
+
   it("leaves non-website workspaces unreviewed and unpromoted", () => {
     withDb((file) => {
       const { scope, artifact } = publishSite(

@@ -80,14 +80,42 @@ export function extractCssReferences(css: string): string[] {
 }
 
 /**
+ * Deterministic entry-page selection for a workspace snapshot: a
+ * root index.html wins; otherwise the index.html whose folder
+ * subtree holds the most files (the substantial site, not a small
+ * downloaded reference copy); ties break lexicographically. The
+ * bridge technical review and the preview both use it, so what is
+ * reviewed is exactly what is shown.
+ */
+export function selectSiteEntry(paths: readonly string[]): string | undefined {
+  const candidates = paths.filter((p) => /(^|\/)index\.html$/i.test(p));
+  if (!candidates.length) return undefined;
+  const root = candidates.find((p) => !p.includes("/"));
+  if (root) return root;
+  const subtreeSize = (entry: string) => {
+    const dir = entry.slice(0, entry.lastIndexOf("/") + 1);
+    return paths.filter((p) => p.startsWith(dir)).length;
+  };
+  return [...candidates].sort((a, b) => subtreeSize(b) - subtreeSize(a) || (a < b ? -1 : 1))[0];
+}
+
+/**
  * Every local reference in the snapshot's HTML and CSS must resolve to a file
  * in the snapshot. External (scheme or protocol-relative), fragment-only and
- * data references are exempt.
+ * data references are exempt. `fromDir` limits which files generate
+ * problems (references still resolve against the whole snapshot):
+ * the bridge review gates only the deliverable site's folder, not
+ * an agent's research downloads or scratch material elsewhere in
+ * the workspace.
  */
-export function validateProjectReferences(files: ReadonlyMap<string, Uint8Array>): ProjectProblem[] {
+export function validateProjectReferences(
+  files: ReadonlyMap<string, Uint8Array>,
+  options?: { fromDir?: string },
+): ProjectProblem[] {
   const problems: ProjectProblem[] = [];
   const decoder = new TextDecoder();
   for (const [name, data] of files) {
+    if (options?.fromDir && !name.startsWith(options.fromDir)) continue;
     const lower = name.toLowerCase();
     const isHtml = lower.endsWith(".html") || lower.endsWith(".htm");
     const isCss = lower.endsWith(".css");
@@ -125,10 +153,14 @@ export function localReferenceTarget(fromFile: string, raw: string): string | un
 }
 
 /** Basic document sanity for the managed website path: every HTML page must be a complete document. */
-export function validateProjectHtml(files: ReadonlyMap<string, Uint8Array>): ProjectProblem[] {
+export function validateProjectHtml(
+  files: ReadonlyMap<string, Uint8Array>,
+  options?: { fromDir?: string },
+): ProjectProblem[] {
   const problems: ProjectProblem[] = [];
   const decoder = new TextDecoder();
   for (const [name, data] of files) {
+    if (options?.fromDir && !name.startsWith(options.fromDir)) continue;
     if (!/\.html?$/i.test(name)) continue;
     const text = decoder.decode(data);
     if (!/<!doctype\s+html/i.test(text)) problems.push({ file: name, detail: "Missing <!doctype html> declaration." });
