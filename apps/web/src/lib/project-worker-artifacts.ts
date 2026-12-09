@@ -186,6 +186,29 @@ export function projectDelivery(path: string, tenant: string, owner: string, con
   } finally { db.close(); }
 }
 
+/** The newest COMPLETED dispatch for a conversation's project,
+ * regardless of exit code or of whether an artifact version exists
+ * for it yet. The delivery review uses it as a snapshot anchor when
+ * the newest dispatch overall is not "publishable": a run whose
+ * final housekeeping dispatch failed or was interrupted (a patch
+ * that missed, a test-output write cut off by the step budget)
+ * otherwise vetoes the snapshot of all the work before it —
+ * benchmark run 9 (2026-12-09) built a complete site that was
+ * never reviewed or promoted for exactly this reason. */
+export function projectLatestCompletedDispatch(path: string, tenant: string, owner: string, conversation: string) {
+  const db = artifactDatabase(path);
+  try {
+    const row = db.prepare(`
+      SELECT p.id AS project, d.id AS dispatch
+      FROM worker_projects p JOIN worker_dispatches d ON d.project = p.id
+      WHERE p.tenant = ? AND p.owner = ? AND p.conversation = ? AND d.state = 'completed'
+      ORDER BY d.created DESC, d.rowid DESC LIMIT 1
+    `).get(tenant, owner, conversation) as { project?: unknown; dispatch?: unknown } | undefined;
+    if (typeof row?.project !== "string" || typeof row?.dispatch !== "string") return undefined;
+    return { project: row.project, dispatch: row.dispatch };
+  } finally { db.close(); }
+}
+
 /** Every published website project owned by this tenant/user, newest
  * activity first. The Projects page lists these so a published site
  * stays reachable from the owner's account — until 2026-12-08 the

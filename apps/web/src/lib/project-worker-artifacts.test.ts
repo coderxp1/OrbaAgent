@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { unzipSync } from "fflate";
 import { expect, it } from "vitest";
-import { publishProjectSnapshot, readProjectArchive, recordArtifactReview, projectDelivery } from "./project-worker-artifacts";
+import { publishProjectSnapshot, readProjectArchive, recordArtifactReview, projectDelivery, projectLatestCompletedDispatch } from "./project-worker-artifacts";
 import { startProjectDispatch } from "./project-worker-state";
 
 const digest = "c".repeat(64);
@@ -134,6 +134,36 @@ it("publishes only completed owned snapshots and preserves the previous archive 
     const archive = readProjectArchive(file, scope, artifact.id);
     expect(archive?.length).toBe(artifact.size);
     expect(Buffer.from(unzipSync(archive!)["website/index.html"]).toString()).toBe("<h1>Working version</h1>");
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
+it("projectLatestCompletedDispatch: newest completed dispatch wins over a trailing failed one", () => {
+  const root = mkdtempSync(join(tmpdir(), "orba-artifact-latest-"));
+  const file = join(root, "state.sqlite");
+  const owner = { tenant: "tenant-a", owner: "owner-a", conversation: "session", run: "run" };
+  try {
+    const first = startProjectDispatch(file, { ...owner, request: "work-1" });
+    first.running();
+    first.finish("completed", 0);
+    const failed = startProjectDispatch(file, { ...owner, request: "housekeeping-2" });
+    failed.running();
+    failed.finish("completed", 1);
+    // The newest dispatch completed with exit 1 (not publishable),
+    // and a later dispatch is still running: the newest COMPLETED
+    // one is the failed housekeeping dispatch itself — completion,
+    // not success, is the anchor criterion; the snapshot reads the
+    // workspace as it stands.
+    expect(projectLatestCompletedDispatch(file, owner.tenant, owner.owner, owner.conversation))
+      .toEqual({ project: first.project, dispatch: "housekeeping-2" });
+    const third = startProjectDispatch(file, { ...owner, request: "work-3" });
+    third.running();
+    third.finish("completed", 0);
+    expect(projectLatestCompletedDispatch(file, owner.tenant, owner.owner, owner.conversation)?.dispatch)
+      .toBe("work-3");
+    expect(projectLatestCompletedDispatch(file, owner.tenant, "someone-else", owner.conversation))
+      .toBeUndefined();
   } finally {
     rmSync(root, { force: true, recursive: true });
   }

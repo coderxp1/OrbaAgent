@@ -3,6 +3,7 @@ import * as ts from "typescript";
 import {
   ensureArtifactReviewRow,
   projectDelivery,
+  projectLatestCompletedDispatch,
   readProjectArchive,
   recordArtifactReview,
 } from "./project-worker-artifacts";
@@ -194,7 +195,27 @@ export async function reviewBridgeProjectAfterRun(args: {
       args.conversationId,
     );
     if (!delivery) return { outcome: "skipped", problems: [] };
-    const snapshotDispatch = args.preferredDispatch ?? delivery.publishable;
+    let snapshotDispatch = args.preferredDispatch ?? delivery.publishable;
+    if (!snapshotDispatch || snapshotDispatch === args.before?.publishable) {
+      // Fallback anchor: the newest dispatch overall may not be
+      // publishable (its exit code, or a trailing housekeeping
+      // dispatch that failed/was interrupted) — that must not veto
+      // reviewing the work. Snapshot the newest COMPLETED dispatch
+      // instead, when it is newer than the last snapshotted one.
+      const latest = projectLatestCompletedDispatch(
+        dbPath,
+        args.tenantId,
+        args.userId,
+        args.conversationId,
+      );
+      if (
+        latest &&
+        latest.dispatch !== delivery.versions[0]?.dispatch &&
+        latest.dispatch !== args.before?.publishable
+      ) {
+        snapshotDispatch = latest.dispatch;
+      }
+    }
     if (snapshotDispatch && snapshotDispatch !== args.before?.publishable) {
       const scope = {
         tenant: args.tenantId,
