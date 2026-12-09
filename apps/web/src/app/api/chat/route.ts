@@ -423,13 +423,22 @@ export async function POST(request: Request) {
                 const answerSegment = result.narration
                   ? result.text.slice(result.narration.length)
                   : result.text;
+                // Also fire when a long working run "answers" with
+                // only a short mid-work fragment (2026-12-08: a
+                // 25-step refinement ended with 945 chars of plan
+                // narration and a fragment after the last step —
+                // no summary of the redesign at all).
+                const fragmentAnswer =
+                  (result.toolCalls?.length ?? 0) >= 8 &&
+                  answerSegment.trim().length > 0 &&
+                  answerSegment.trim().length < 200;
                 if (
-                  !answerSegment.trim() &&
+                  (!answerSegment.trim() || fragmentAnswer) &&
                   (result.toolCalls?.length ?? 0) > 0 &&
                   !runAbort.signal.aborted &&
                   (routeProfile === "light" || routeProfile === "pro" || routeProfile === "max")
                 ) {
-                  console.info(`[CHAT] run ${agentRunId} requesting wrap-up summary (work done, no closing answer)`);
+                  console.info(`[CHAT] run ${agentRunId} requesting wrap-up summary (work done, ${fragmentAnswer ? "fragment closing text" : "no closing answer"})`);
                   try {
                     const wrap = await runLangdockPrimaryChat({
                       profile: routeProfile,
