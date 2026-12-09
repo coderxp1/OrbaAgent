@@ -7,6 +7,7 @@ import {
   LANGDOCK_AGENT_API_ENDPOINT,
   createLangdockAgentApiClient,
   readLangdockApiKeyFile,
+  toolResultText,
 } from "./langdock-agent-api.js";
 
 const roots: string[] = [];
@@ -244,4 +245,19 @@ it("streams: an empty stream is an invalid result, not a silent success", async 
   });
   await expect(client.run({ agentId: "agent-1", brief: "Build it", outputSchema: { type: "object" } }))
     .rejects.toThrow("LANGDOCK_SPECIALIST_INVALID_RESULT");
+});
+
+it("toolResultText: extracts bounded text from the provider output shapes", () => {
+  expect(toolResultText("plain result")).toBe("plain result");
+  expect(toolResultText({ content: [{ type: "text", text: '{"status":"completed"}' }] })).toBe('{"status":"completed"}');
+  expect(toolResultText({ stdout: "file.png\n", stderr: "" })).toBe("file.png\n");
+  expect(toolResultText({ stdout: "ok", stderr: "warn" })).toBe("ok\nstderr: warn");
+  expect(toolResultText({ text: "delegated summary" })).toBe("delegated summary");
+  expect(
+    toolResultText({ images: [{ url: "https://signed.example/x?sig=secret", name: "hero.png" }] }),
+  ).toBe("Generated 1 image(s): hero.png");
+  expect(toolResultText({ images: [{ url: "https://signed.example/x?sig=secret", name: "hero.png" }] })).not.toContain("sig=");
+  expect(toolResultText("x".repeat(2000))).toHaveLength(1512);
+  expect(toolResultText(42)).toBe("");
+  expect(toolResultText(null)).toBe("");
 });

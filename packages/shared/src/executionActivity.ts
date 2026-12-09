@@ -14,12 +14,14 @@ const names: Record<string, Category> = {
   project_publish: "artifact", artifact_create: "artifact",
   media_image_generate: "image", project_generate_image: "image", media_video_generate: "video", project_generate_video: "video",
   github_acceptance_read: "inspect", github_acceptance_write: "edit", read_connected_app: "connected",
+  delegate_task: "connected",
 };
 
 const KNOWN_TOOL_NAMES = [
   "project_run_command", "project_read_file", "project_list_files", "project_patch_file",
   "project_write_file", "project_validate", "project_visual_review", "project_publish",
   "project_generate_image", "project_generate_video", "project_import_font",
+  "delegate_task",
 ];
 
 /** Providers may namespace tool names in their streams (an

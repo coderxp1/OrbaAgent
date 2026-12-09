@@ -470,6 +470,24 @@ export async function POST(request: Request) {
                 const segment = segmentOf(callResult);
                 return segment.trim() ? segment : callResult.text;
               };
+              // Follow-up calls (continuation, repair, wrap-up) are
+              // new API calls whose history is rebuilt from message
+              // text; Langdock-side tool outputs do not travel with
+              // it. Carry the results the agent's tools already
+              // returned as an explicit platform record, so the
+              // agent continues from facts instead of disbelieving
+              // its own completed work (2026-12-09: a successful
+              // Orba Image delegation was retracted in the
+              // continuation because the delegate_task result was
+              // no longer in context).
+              const toolResultsContext = (callResult: typeof result): string => {
+                const results = callResult.toolResults ?? [];
+                if (!results.length) return "";
+                const lines = results.slice(-12).map(
+                  (entry) => `- ${entry.name} (${entry.success ? "succeeded" : "failed"}): ${entry.text.replace(/\s+/g, " ").slice(0, 900)}`,
+                );
+                return `\n\nPlatform record — results your tools already returned earlier in this run. These stand as facts: do not re-derive them, do not disbelieve them, and do not claim the tools are unavailable — you have already used them in this run. Verify workspace state only through the Orba project tools (project_list_files, project_read_file, project_run_command), never through a local shell, which is a different environment.\n${lines.join("\n")}`;
+              };
               let finalAnswerSegment = segmentOf(result);
               // Autonomous continuation (paul, 2026-12-08): when the
               // agent's step budget ends mid-task (finishReason
@@ -494,7 +512,7 @@ export async function POST(request: Request) {
                       { role: "assistant", text: result.text },
                       {
                         role: "user",
-                        text: "Continue the task from exactly where you stopped. Do not restart work that is already done; inspect the current state first if you are unsure. Finish all remaining work, verify it with the tools, and end with a concise summary of everything you did.",
+                        text: "Continue the task from exactly where you stopped. Do not restart work that is already done; inspect the current state first if you are unsure. Finish all remaining work, verify it with the tools, and end with a concise summary of everything you did." + toolResultsContext(result),
                       },
                     ],
                     identity: { tenantId: identity.tenantId, userId: identity.userId },
@@ -512,6 +530,7 @@ export async function POST(request: Request) {
                       : first.text,
                     images: [...(first.images ?? []), ...(second.result.images ?? [])],
                     toolCalls: [...(first.toolCalls ?? []), ...(second.result.toolCalls ?? [])],
+                    toolResults: [...(first.toolResults ?? []), ...(second.result.toolResults ?? [])],
                     skippedStreamLines:
                       (first.skippedStreamLines ?? 0) + (second.result.skippedStreamLines ?? 0) || undefined,
                   };
@@ -627,7 +646,7 @@ export async function POST(request: Request) {
                       ...(result.text ? [{ role: "assistant" as const, text: result.text }] : []),
                       {
                         role: "user",
-                        text: `The delivery check for the website you are building did not pass yet (outcome: ${reviewOutcome}).${reviewProblems.length ? ` Problems found: ${reviewProblems.slice(0, 5).join("; ")}.` : ""} Inspect the current state of the workspace, finish everything that is incomplete — missing files, unfinished sections, unresolved references, scripts that do not parse — and verify with the tools that every local reference in the page resolves to a real file and every script parses. Then end with a concise summary of the finished site.`,
+                        text: `The delivery check for the website you are building did not pass yet (outcome: ${reviewOutcome}).${reviewProblems.length ? ` Problems found: ${reviewProblems.slice(0, 5).join("; ")}.` : ""} Inspect the current state of the workspace, finish everything that is incomplete — missing files, unfinished sections, unresolved references, scripts that do not parse — and verify with the tools that every local reference in the page resolves to a real file and every script parses. Then end with a concise summary of the finished site.` + toolResultsContext(result),
                       },
                     ],
                     identity: { tenantId: identity.tenantId, userId: identity.userId },
@@ -645,6 +664,7 @@ export async function POST(request: Request) {
                       : first.text,
                     images: [...(first.images ?? []), ...(repair.result.images ?? [])],
                     toolCalls: [...(first.toolCalls ?? []), ...(repair.result.toolCalls ?? [])],
+                    toolResults: [...(first.toolResults ?? []), ...(repair.result.toolResults ?? [])],
                     skippedStreamLines:
                       (first.skippedStreamLines ?? 0) + (repair.result.skippedStreamLines ?? 0) || undefined,
                   };
@@ -715,7 +735,7 @@ export async function POST(request: Request) {
                         ...(result.text ? [{ role: "assistant" as const, text: result.text }] : []),
                         {
                           role: "user",
-                          text: `The work for this task is now complete. Write a concise final summary of what was accomplished, based on the conversation and the current state of the workspace. You may verify the state with the tools, but do not start new work. If any part of the original request could not be delivered — for example a requested video, which needs a separate authorized rendering path — say so plainly in the summary and state what was delivered instead; never let a substitution pass silently.${reviewOutcome === "reviewed" ? " The platform's delivery check has passed, and this version is now the current preview in the user's project panel — describe it as delivered and previewable, not as unpublished." : ""}`,
+                          text: `The work for this task is now complete. Write a concise final summary of what was accomplished, based on the conversation and the current state of the workspace. You may verify the state with the tools, but do not start new work. If any part of the original request could not be delivered — for example a requested video, which needs a separate authorized rendering path — say so plainly in the summary and state what was delivered instead; never let a substitution pass silently.${reviewOutcome === "reviewed" ? " The platform's delivery check has passed, and this version is now the current preview in the user's project panel — describe it as delivered and previewable, not as unpublished." : ""}` + toolResultsContext(result),
                         },
                       ],
                       identity: { tenantId: identity.tenantId, userId: identity.userId },
@@ -733,6 +753,7 @@ export async function POST(request: Request) {
                         : first.text,
                       images: [...(first.images ?? []), ...(wrap.result.images ?? [])],
                       toolCalls: [...(first.toolCalls ?? []), ...(wrap.result.toolCalls ?? [])],
+                      toolResults: [...(first.toolResults ?? []), ...(wrap.result.toolResults ?? [])],
                       skippedStreamLines:
                         (first.skippedStreamLines ?? 0) + (wrap.result.skippedStreamLines ?? 0) || undefined,
                     };

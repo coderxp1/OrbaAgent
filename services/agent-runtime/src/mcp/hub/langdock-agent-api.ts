@@ -103,6 +103,16 @@ export interface LangdockAgentTextResult {
    *  order, with sanitized inputs. Absent when the run used no
    *  tools. Powers the persisted execution-activity record. */
   toolCalls?: LangdockToolCallRecord[];
+  /** Text of the results the agent's tools returned, extracted from
+   *  the stream's own tool-output chunks (capped per result).
+   *  Continuation, repair and wrap-up calls are NEW API calls whose
+   *  history Orba rebuilds from message text — without these, the
+   *  agent loses the evidence of what its tools already returned
+   *  and can disbelieve its own completed work (observed live
+   *  2026-12-09: a successful delegation was retracted as
+   *  "unbacked" in the continuation). The chat route folds them
+   *  into the follow-up call's context. */
+  toolResults?: Array<{ toolCallId: string; name: string; success: boolean; text: string }>;
   /** Stream lines the transport skipped as unparseable instead of
    *  failing the run. Diagnostic only. */
   skippedStreamLines?: number;
@@ -174,6 +184,43 @@ function sanitizeToolArguments(value: unknown): Record<string, unknown> {
     out[key] = clean;
   }
   return out;
+}
+
+/** Extract a bounded text form of a tool result from its stream
+ *  output, for the follow-up-call context (see toolResults on the
+ *  result type). Handles the shapes the providers actually send:
+ *  plain strings, MCP content arrays, worker {stdout, stderr}
+ *  results, {text} records, and generic JSON. Image payloads are
+ *  summarized by name so signed URLs never enter the history. */
+export function toolResultText(output: unknown): string {
+  const CAP = 1500;
+  const cap = (value: string) => (value.length > CAP ? value.slice(0, CAP) + "…[truncated]" : value);
+  if (typeof output === "string") return cap(output);
+  if (!isRecord(output)) return "";
+  if (Array.isArray(output.images)) {
+    const names = output.images
+      .filter(isRecord)
+      .map((entry) => (typeof entry.name === "string" ? entry.name : "image"))
+      .slice(0, 8);
+    return cap(`Generated ${names.length} image(s): ${names.join(", ")}`);
+  }
+  if (Array.isArray(output.content)) {
+    const parts = output.content
+      .filter(isRecord)
+      .filter((part) => part.type === "text" && typeof part.text === "string")
+      .map((part) => part.text as string);
+    if (parts.length) return cap(parts.join("\n"));
+  }
+  if (typeof output.stdout === "string") {
+    const stderr = typeof output.stderr === "string" && output.stderr.trim() ? `\nstderr: ${output.stderr}` : "";
+    return cap(output.stdout + stderr);
+  }
+  if (typeof output.text === "string") return cap(output.text);
+  try {
+    return cap(JSON.stringify(output));
+  } catch {
+    return "";
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -365,6 +412,7 @@ export function createLangdockAgentApiClient(deps: {
         // a final sweep), results when the output lands.
         let reasoningReported = false;
         const toolCallRecords = new Map<string, LangdockToolCallRecord & { emitted: boolean }>();
+        const toolResultRecords = new Map<string, { toolCallId: string; name: string; success: boolean; text: string }>();
         const emitToolCall = (record: LangdockToolCallRecord & { emitted: boolean }): void => {
           if (record.emitted) return;
           record.emitted = true;
@@ -411,6 +459,18 @@ export function createLangdockAgentApiClient(deps: {
                 toolCallId: chunk.toolCallId,
                 success: chunk.type === "tool-output-available",
               });
+              const resultText =
+                chunk.type === "tool-output-available"
+                  ? toolResultText(chunk.output)
+                  : toolResultText(typeof chunk.errorText === "string" ? chunk.errorText : "Tool call failed.");
+              if (resultText) {
+                toolResultRecords.set(chunk.toolCallId, {
+                  toolCallId: chunk.toolCallId,
+                  name: record?.name ?? "tool",
+                  success: chunk.type === "tool-output-available",
+                  text: resultText,
+                });
+              }
             }
             if (chunk.type === "tool-output-available" && "output" in chunk) {
               describeShape(chunk.output, "output", 0);
@@ -468,7 +528,8 @@ export function createLangdockAgentApiClient(deps: {
         const toolCalls = [...toolCallRecords.values()]
           .slice(0, 80)
           .map(({ id, name, arguments: args }) => ({ id, name, arguments: args }));
-        return { text, inputTokens, outputTokens, usageChunkKeys, chunkTypes: [...chunkTypeSet].slice(0, 24), toolOutputShapes: [...toolOutputShapeSet].slice(0, 40), ...(images.length ? { images } : {}), ...(narration.trim() ? { narration } : {}), ...(toolCalls.length ? { toolCalls } : {}), ...(streamOutcome.skippedLines ? { skippedStreamLines: streamOutcome.skippedLines } : {}), ...(finishReason ? { finishReason } : {}) };
+        const toolResults = [...toolResultRecords.values()].slice(0, 40);
+        return { text, inputTokens, outputTokens, usageChunkKeys, chunkTypes: [...chunkTypeSet].slice(0, 24), toolOutputShapes: [...toolOutputShapeSet].slice(0, 40), ...(images.length ? { images } : {}), ...(narration.trim() ? { narration } : {}), ...(toolCalls.length ? { toolCalls } : {}), ...(toolResults.length ? { toolResults } : {}), ...(streamOutcome.skippedLines ? { skippedStreamLines: streamOutcome.skippedLines } : {}), ...(finishReason ? { finishReason } : {}) };
       } catch (error) {
         if (error instanceof HubError) {
           if (error.code === "AUTH_REQUIRED" || error.code === "HTTP_401" || error.code === "HTTP_403")
