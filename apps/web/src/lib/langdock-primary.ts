@@ -160,11 +160,15 @@ export async function runLangdockPrimaryChat(input: {
     // The streaming post's timeout is an IDLE timeout (re-armed on
     // every chunk). A single long, silent tool execution — a 3.5
     // minute ffmpeg render in the 2026-12-08 benchmark — starved it
-    // at 150s and severed the run mid-task. 620s aligns with the
-    // worker's 560s dispatch cap plus margin.
-    streamPost: createStreamingHttpsPost([LANGDOCK_AGENT_API_ENDPOINT], 620_000, 33_554_432),
+    // at 150s and severed the run mid-task. 620s aligned with the
+    // worker's 560s dispatch cap plus margin, but benchmark run 6
+    // (2026-12-09) still died: Langdock-side tool executions (its
+    // own clip rendering) stream NOTHING while they run, and one
+    // outlasted 620s of silence. 900s covers more of that range;
+    // the retry below covers the rest.
+    streamPost: createStreamingHttpsPost([LANGDOCK_AGENT_API_ENDPOINT], 900_000, 33_554_432),
   });
-  const result = await client.runText({
+  const call = {
     agentId: agent.agentId,
     messages: history,
     maxSteps: agent.maxSteps,
@@ -174,6 +178,26 @@ export async function runLangdockPrimaryChat(input: {
     onToolResult: input.onToolResult,
     onReasoning: input.onReasoning,
     onImage: input.onImage,
-  });
+  };
+  // One retry on a transient transport failure (benchmark run 6:
+  // the first call died on TRANSPORT_TIMEOUT after the agent had
+  // already built most of the site through the bridge, and the
+  // whole turn ended with "Please try again"). The request is
+  // stateless — history travels with it — and the agent re-inspects
+  // the workspace on the fresh attempt, so re-issuing it is safe.
+  // A user abort is never retried.
+  let result: Awaited<ReturnType<typeof client.runText>>;
+  try {
+    result = await client.runText(call);
+  } catch (error) {
+    const code = (error as { code?: unknown })?.code;
+    const transient =
+      code === "TRANSPORT_TIMEOUT" || code === "HTTP_502" || code === "HTTP_503" || code === "HTTP_504";
+    if (!transient || input.signal?.aborted) throw error;
+    console.info(
+      `[LANGDOCK-PRIMARY] run ${input.runId} transport failure (${String(code)}); retrying the call once`,
+    );
+    result = await client.runText(call);
+  }
   return { agent, result };
 }
