@@ -413,6 +413,74 @@ export async function POST(request: Request) {
                   );
                 }
               }
+              // Wrap-up (paul, 2026-12-08): a run that did the work
+              // but left no closing answer (tools-only stream, or a
+              // continuation that ended mid-thought) gets ONE
+              // summary-only call, so the turn ends with the agent's
+              // own account of what it did instead of an error or a
+              // narration fragment.
+              {
+                const answerSegment = result.narration
+                  ? result.text.slice(result.narration.length)
+                  : result.text;
+                if (
+                  !answerSegment.trim() &&
+                  (result.toolCalls?.length ?? 0) > 0 &&
+                  !runAbort.signal.aborted &&
+                  (routeProfile === "light" || routeProfile === "pro" || routeProfile === "max")
+                ) {
+                  console.info(`[CHAT] run ${agentRunId} requesting wrap-up summary (work done, no closing answer)`);
+                  try {
+                    const wrap = await runLangdockPrimaryChat({
+                      profile: routeProfile,
+                      history: [
+                        ...history,
+                        ...(result.text ? [{ role: "assistant" as const, text: result.text }] : []),
+                        {
+                          role: "user",
+                          text: "The work for this task is now complete. Write a concise final summary of what was accomplished, based on the conversation and the current state of the workspace. You may verify the state with the tools, but do not start new work.",
+                        },
+                      ],
+                      identity: { tenantId: identity.tenantId, userId: identity.userId },
+                      conversationId: followUpConversationId ?? traceId,
+                      runId: agentRunId,
+                      signal: runAbort.signal,
+                      ...primaryCallbacks,
+                    });
+                    const first = result;
+                    result = {
+                      ...wrap.result,
+                      text: first.text + wrap.result.text,
+                      narration: wrap.result.narration
+                        ? first.text + wrap.result.narration
+                        : first.text,
+                      images: [...(first.images ?? []), ...(wrap.result.images ?? [])],
+                      toolCalls: [...(first.toolCalls ?? []), ...(wrap.result.toolCalls ?? [])],
+                      skippedStreamLines:
+                        (first.skippedStreamLines ?? 0) + (wrap.result.skippedStreamLines ?? 0) || undefined,
+                    };
+                    agent = wrap.agent;
+                  } catch (wrapError) {
+                    console.info(
+                      `[CHAT] run ${agentRunId} wrap-up failed: ${wrapError instanceof Error ? wrapError.message : String(wrapError)}`,
+                    );
+                  }
+                }
+              }
+              // Last resort: never end a worked turn blank or as an
+              // error. A plain platform sentence, clearly not a
+              // fabricated agent summary.
+              {
+                const finalAnswer = result.narration
+                  ? result.text.slice(result.narration.length)
+                  : result.text;
+                if (!finalAnswer.trim() && (result.toolCalls?.length ?? 0) > 0) {
+                  const note = `${result.text ? "\n\n" : ""}The agent completed the steps shown above but did not leave a written summary.`;
+                  result = { ...result, text: result.text + note };
+                  try { chatRunStore?.appendText(agentRunId, note); } catch {}
+                  send({ type: "text_delta", traceId, textDelta: note } satisfies NormalizedEvent);
+                }
+              }
               // Agent-generated images ride the same text channel as
               // markdown images: the chat UI renders ![alt](url) in
               // assistant text, and the journal keeps the text, so
@@ -500,7 +568,7 @@ export async function POST(request: Request) {
                   tools: [],
                 });
               } catch {}
-              console.info(`[CHAT] run ${agentRunId} engine=langdock agent=${agent.agentId} (${agent.agentName}) model=${agent.model} textChars=${result.text.length} images=${result.images?.length ?? 0} inputTokens=${result.inputTokens ?? "?"} outputTokens=${result.outputTokens ?? "?"}${result.inputTokens === undefined && result.usageChunkKeys ? ` usageChunkKeys=[${result.usageChunkKeys.join(",")}]` : ""}${result.chunkTypes ? ` chunkTypes=[${result.chunkTypes.join(",")}]` : ""}${result.toolOutputShapes?.length ? ` toolOutputShapes=[${result.toolOutputShapes.join(",")}]` : ""}${result.toolCalls?.length ? ` tools=[${result.toolCalls.map((entry) => entry.name).join(",")}]` : ""}${result.skippedStreamLines ? ` skippedSse=${result.skippedStreamLines}` : ""}`);
+              console.info(`[CHAT] run ${agentRunId} engine=langdock agent=${agent.agentId} (${agent.agentName}) model=${agent.model} textChars=${result.text.length} images=${result.images?.length ?? 0} inputTokens=${result.inputTokens ?? "?"} outputTokens=${result.outputTokens ?? "?"}${result.inputTokens === undefined && result.usageChunkKeys ? ` usageChunkKeys=[${result.usageChunkKeys.join(",")}]` : ""}${result.chunkTypes ? ` chunkTypes=[${result.chunkTypes.join(",")}]` : ""}${result.toolOutputShapes?.length ? ` toolOutputShapes=[${result.toolOutputShapes.join(",")}]` : ""}${result.toolCalls?.length ? ` tools=[${result.toolCalls.map((entry) => entry.name).join(",")}]` : ""}${result.skippedStreamLines ? ` skippedSse=${result.skippedStreamLines}` : ""} finishReason=${result.finishReason ?? "?"}`);
             } catch (error) {
               const code = error instanceof Error ? error.message : "LANGDOCK_AGENT_FAILED";
               try { chatRunStore?.finish(agentRunId, runAbort.signal.aborted ? "cancelled" : "failed"); } catch {}

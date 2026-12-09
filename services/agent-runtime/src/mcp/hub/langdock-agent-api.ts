@@ -441,7 +441,13 @@ export function createLangdockAgentApiClient(deps: {
         );
         emitText("", true);
         for (const record of toolCallRecords.values()) emitToolCall(record);
-        if (!sawChunk || !text.trim()) throw new HubError("LANGDOCK_AGENT_EMPTY_RESULT");
+        // A run that did real tool work but wrote no prose is a
+        // valid result, not an empty one (2026-12-08: a 10-minute
+        // refinement run with 24 tool calls and no narration was
+        // reported to the user as "agent could not be reached").
+        // Only a run with no text, no tools and no images is empty.
+        if (!sawChunk || (!text.trim() && toolCallRecords.size === 0 && images.length === 0))
+          throw new HubError("LANGDOCK_AGENT_EMPTY_RESULT");
         // Split only when a real answer follows the last tool step;
         // otherwise the whole text is the answer (e.g. an agent that
         // announces its generated image before the tool output lands).

@@ -152,6 +152,28 @@ it("runText: separates working narration from the final answer at the last tool 
   expect(result.finishReason).toBe("stop");
 });
 
+it("runText: a tools-only run (no prose) is a result, not an empty error", async () => {
+  const streamPost = vi.fn(async (_url: string, _headers: Record<string, string>, _body: string,
+    onChunk: (chunk: unknown) => void) => {
+    onChunk({ type: "tool-input-start", toolCallId: "call-9", toolName: "project_run_command" });
+    onChunk({ type: "tool-input-available", toolCallId: "call-9", input: { argv: ["make"] } });
+    onChunk({ type: "tool-output-available", toolCallId: "call-9", output: { content: [{ type: "text", text: "ok" }] } });
+    onChunk({ type: "finish", finishReason: "tool-calls" });
+    return { status: 200 };
+  });
+  const client = createLangdockAgentApiClient({
+    authorization: async () => "Bearer " + "a".repeat(24),
+    post: vi.fn(async () => ({ status: 200, headers: {}, body: {} })) as never,
+    streamPost: streamPost as never,
+  });
+  const result = await client.runText({
+    agentId: "agent-1", messages: [{ role: "user", text: "build it" }], maxSteps: 4,
+  });
+  expect(result.text).toBe("");
+  expect(result.toolCalls).toHaveLength(1);
+  expect(result.finishReason).toBe("tool-calls");
+});
+
 it("runText: reports live tool activity with sanitized arguments", async () => {
   const streamPost = vi.fn(async (_url: string, _headers: Record<string, string>, _body: string,
     onChunk: (chunk: unknown) => void) => {
