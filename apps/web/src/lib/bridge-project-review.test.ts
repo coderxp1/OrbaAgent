@@ -102,6 +102,33 @@ describe("reviewBridgeArtifact", () => {
     });
   });
 
+  it("records an incomplete verdict when a referenced script is only a stub", () => {
+    withDb((file) => {
+      const html = Buffer.from(
+        `<!doctype html>\n<html><head><title>t</title><link rel="stylesheet" href="styles.css"></head><body><h1>Hello</h1><script src="main.js"></script></body></html>`,
+      );
+      const { scope, artifact } = publishSite(
+        file,
+        new Map<string, Uint8Array>([
+          ["index.html", html],
+          ["styles.css", Buffer.from("body { margin: 0; }")],
+          // The benchmark run 7 failure: parses cleanly, does nothing.
+          ["main.js", Buffer.from("/*END*/\n")],
+        ]),
+      );
+      const problems: string[] = [];
+      const outcome = reviewBridgeArtifact(
+        file,
+        scope,
+        { id: artifact.id, dispatch: "dispatch-1" },
+        "bridge-run-1",
+        problems,
+      );
+      expect(outcome).toBe("incomplete");
+      expect(problems).toContain("main.js: contains no executable code");
+    });
+  });
+
   it("records an incomplete verdict for a page that is not a complete document", () => {
     withDb((file) => {
       const { scope, artifact } = publishSite(

@@ -457,6 +457,19 @@ export async function POST(request: Request) {
                   : (callResult.toolCalls?.length ?? 0) > 0
                     ? ""
                     : callResult.text;
+              // For the platform-requested completion calls (repair,
+              // wrap-up) the call's whole text is meant to close the
+              // turn. Its segment can still compute empty when the
+              // call's text all landed before its last verification
+              // step — benchmark run 7's wrap-up wrote a full report
+              // that segmentOf read as narration, so the last-resort
+              // sentence fired after it ("...but did not leave a
+              // written summary" appended to a complete summary).
+              // Fall back to the whole text in that case.
+              const closingSegmentOf = (callResult: typeof result): string => {
+                const segment = segmentOf(callResult);
+                return segment.trim() ? segment : callResult.text;
+              };
               let finalAnswerSegment = segmentOf(result);
               // Autonomous continuation (paul, 2026-12-08): when the
               // agent's step budget ends mid-task (finishReason
@@ -636,7 +649,7 @@ export async function POST(request: Request) {
                       (first.skippedStreamLines ?? 0) + (repair.result.skippedStreamLines ?? 0) || undefined,
                   };
                   agent = repair.agent;
-                  finalAnswerSegment = segmentOf(repair.result);
+                  finalAnswerSegment = closingSegmentOf(repair.result);
                   if (result.images?.length) {
                     for (const image of result.images) {
                       await ingestGeneratedImage(image);
@@ -724,7 +737,7 @@ export async function POST(request: Request) {
                         (first.skippedStreamLines ?? 0) + (wrap.result.skippedStreamLines ?? 0) || undefined,
                     };
                     agent = wrap.agent;
-                    finalAnswerSegment = segmentOf(wrap.result);
+                    finalAnswerSegment = closingSegmentOf(wrap.result);
                   } catch (wrapError) {
                     console.info(
                       `[CHAT] run ${agentRunId} wrap-up failed: ${wrapError instanceof Error ? wrapError.message : String(wrapError)}`,

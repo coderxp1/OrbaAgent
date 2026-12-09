@@ -86,6 +86,15 @@ export function validateProjectScripts(
       ts.ScriptTarget.Latest,
       true,
     ) as ts.SourceFile & { parseDiagnostics?: readonly ts.DiagnosticWithLocation[] };
+    // A stub parses cleanly too: benchmark run 7 shipped a main.js
+    // containing only a comment (/*END*/), which passed the syntax
+    // gate while every behavior the page depended on was missing.
+    // A script with no executable statements at all is not a
+    // deliverable.
+    if (parsed.statements.length === 0) {
+      problems.push(`${path}: contains no executable code`);
+      continue;
+    }
     for (const diagnostic of parsed.parseDiagnostics ?? []) {
       const line = diagnostic.file
         ? ts.getLineAndCharacterOfPosition(diagnostic.file, diagnostic.start ?? 0).line + 1
