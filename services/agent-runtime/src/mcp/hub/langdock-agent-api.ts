@@ -101,6 +101,10 @@ export interface LangdockAgentTextResult {
   /** Stream lines the transport skipped as unparseable instead of
    *  failing the run. Diagnostic only. */
   skippedStreamLines?: number;
+  /** The stream's finish reason ("stop", "tool-calls", "length", …).
+   *  "tool-calls" means the agent was still working when its step
+   *  budget ended — the signal for autonomous continuation. */
+  finishReason?: string;
 }
 
 const USAGE_INPUT_KEYS = ["inputTokens", "promptTokens", "input_tokens", "prompt_tokens"];
@@ -314,6 +318,7 @@ export function createLangdockAgentApiClient(deps: {
         let inputTokens: number | undefined;
         let outputTokens: number | undefined;
         let usageChunkKeys: string[] | undefined;
+        let finishReason: string | undefined;
         const chunkTypeSet = new Set<string>();
         const toolOutputShapeSet = new Set<string>();
         const images: Array<{ url: string; name?: string; mimeType?: string }> = [];
@@ -429,6 +434,8 @@ export function createLangdockAgentApiClient(deps: {
             if (acc.output !== undefined) outputTokens = acc.output;
             if (chunk.type === "finish" || chunk.type === "usage")
               usageChunkKeys = Object.keys(chunk).sort().slice(0, 40);
+            if (chunk.type === "finish" && typeof chunk.finishReason === "string")
+              finishReason = chunk.finishReason;
           },
           call.signal,
         );
@@ -442,7 +449,7 @@ export function createLangdockAgentApiClient(deps: {
         const toolCalls = [...toolCallRecords.values()]
           .slice(0, 80)
           .map(({ id, name, arguments: args }) => ({ id, name, arguments: args }));
-        return { text, inputTokens, outputTokens, usageChunkKeys, chunkTypes: [...chunkTypeSet].slice(0, 24), toolOutputShapes: [...toolOutputShapeSet].slice(0, 40), ...(images.length ? { images } : {}), ...(narration.trim() ? { narration } : {}), ...(toolCalls.length ? { toolCalls } : {}), ...(streamOutcome.skippedLines ? { skippedStreamLines: streamOutcome.skippedLines } : {}) };
+        return { text, inputTokens, outputTokens, usageChunkKeys, chunkTypes: [...chunkTypeSet].slice(0, 24), toolOutputShapes: [...toolOutputShapeSet].slice(0, 40), ...(images.length ? { images } : {}), ...(narration.trim() ? { narration } : {}), ...(toolCalls.length ? { toolCalls } : {}), ...(streamOutcome.skippedLines ? { skippedStreamLines: streamOutcome.skippedLines } : {}), ...(finishReason ? { finishReason } : {}) };
       } catch (error) {
         if (error instanceof HubError) {
           if (error.code === "AUTH_REQUIRED" || error.code === "HTTP_401" || error.code === "HTTP_403")

@@ -319,14 +319,8 @@ export async function POST(request: Request) {
                   )
                 : null;
             try {
-              const { agent, result } = await runLangdockPrimaryChat({
-                profile: routeProfile,
-                history,
-                identity: { tenantId: identity.tenantId, userId: identity.userId },
-                conversationId: followUpConversationId ?? traceId,
-                runId: agentRunId,
-                signal: runAbort.signal,
-                onText: (delta) => {
+              const primaryCallbacks = {
+                onText: (delta: string) => {
                   try { chatRunStore?.appendText(agentRunId, delta); } catch {}
                   send({ type: "text_delta", traceId, textDelta: delta } satisfies NormalizedEvent);
                 },
@@ -342,12 +336,12 @@ export async function POST(request: Request) {
                     toolCall: { id: reasoningCallId, name: "reasoning", arguments: {}, activity: { category: "planning" } },
                   } satisfies NormalizedEvent);
                 },
-                onToolCall: (toolCall) => {
+                onToolCall: (toolCall: { id: string; name: string; arguments: Record<string, unknown> }) => {
                   closeReasoningStep();
                   toolNamesById.set(toolCall.id, toolCall.name);
                   send({ type: "tool_call_start", traceId, toolCall } satisfies NormalizedEvent);
                 },
-                onToolResult: ({ toolCallId, success }) => {
+                onToolResult: ({ toolCallId, success }: { toolCallId: string; success: boolean }) => {
                   send({
                     type: "tool_call_result", traceId,
                     toolResult: {
@@ -358,7 +352,67 @@ export async function POST(request: Request) {
                     },
                   } satisfies NormalizedEvent);
                 },
+              };
+              let { agent, result } = await runLangdockPrimaryChat({
+                profile: routeProfile,
+                history,
+                identity: { tenantId: identity.tenantId, userId: identity.userId },
+                conversationId: followUpConversationId ?? traceId,
+                runId: agentRunId,
+                signal: runAbort.signal,
+                ...primaryCallbacks,
               });
+              // Autonomous continuation (paul, 2026-12-08): when the
+              // agent's step budget ends mid-task (finishReason
+              // "tool-calls"), resume it once in the same turn so the
+              // assignment finishes with a summary instead of dying
+              // silently — the trio's reference refinement stopped
+              // half-done this way. Work profiles only, one
+              // continuation, and the combined record (text, steps,
+              // images) stays a single assistant turn.
+              if (
+                result.finishReason === "tool-calls" &&
+                (result.toolCalls?.length ?? 0) > 0 &&
+                !runAbort.signal.aborted &&
+                (routeProfile === "light" || routeProfile === "pro" || routeProfile === "max")
+              ) {
+                console.info(`[CHAT] run ${agentRunId} continuing after step budget ended mid-task`);
+                try {
+                  const second = await runLangdockPrimaryChat({
+                    profile: routeProfile,
+                    history: [
+                      ...history,
+                      { role: "assistant", text: result.text },
+                      {
+                        role: "user",
+                        text: "Continue the task from exactly where you stopped. Do not restart work that is already done; inspect the current state first if you are unsure. Finish all remaining work, verify it with the tools, and end with a concise summary of everything you did.",
+                      },
+                    ],
+                    identity: { tenantId: identity.tenantId, userId: identity.userId },
+                    conversationId: followUpConversationId ?? traceId,
+                    runId: agentRunId,
+                    signal: runAbort.signal,
+                    ...primaryCallbacks,
+                  });
+                  const first = result;
+                  result = {
+                    ...second.result,
+                    text: first.text + second.result.text,
+                    narration: second.result.narration
+                      ? first.text + second.result.narration
+                      : first.text,
+                    images: [...(first.images ?? []), ...(second.result.images ?? [])],
+                    toolCalls: [...(first.toolCalls ?? []), ...(second.result.toolCalls ?? [])],
+                    skippedStreamLines:
+                      (first.skippedStreamLines ?? 0) + (second.result.skippedStreamLines ?? 0) || undefined,
+                  };
+                  agent = second.agent;
+                } catch (continuationError) {
+                  console.info(
+                    `[CHAT] run ${agentRunId} continuation failed: ${continuationError instanceof Error ? continuationError.message : String(continuationError)}`,
+                  );
+                }
+              }
               // Agent-generated images ride the same text channel as
               // markdown images: the chat UI renders ![alt](url) in
               // assistant text, and the journal keeps the text, so

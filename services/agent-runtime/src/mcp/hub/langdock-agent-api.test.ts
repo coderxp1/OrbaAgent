@@ -149,6 +149,7 @@ it("runText: separates working narration from the final answer at the last tool 
   const result = await client.runText({ agentId: "agent-1", messages: [{ role: "user", text: "do you have root?" }], maxSteps: 4 });
   expect(result.narration).toBe("Checking the workspace first.");
   expect(result.text.slice((result.narration ?? "").length)).toBe("Yes. The shell runs as root (`uid=0(root)`).");
+  expect(result.finishReason).toBe("stop");
 });
 
 it("runText: reports live tool activity with sanitized arguments", async () => {
