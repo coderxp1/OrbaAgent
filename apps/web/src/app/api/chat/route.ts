@@ -347,27 +347,50 @@ export async function POST(request: Request) {
               // benchmark lost all six photos when ingest waited
               // ~9 minutes for the end of the run.)
               const ingestedImages = new Set<string>();
-              const ingestGeneratedImage = async (image: { url: string; name?: string }): Promise<boolean> => {
+              const ingestAttempt = async (image: { url: string; name?: string }): Promise<boolean> => {
                 const ingestConversation = followUpConversationId ?? traceId;
                 if (!/^session_[0-9]{13}$/.test(ingestConversation)) return false;
                 const rawName = (image.name ?? "generated.png").split("/").pop() ?? "generated.png";
                 const safeName = rawName.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 100) || "generated.png";
                 if (ingestedImages.has(safeName)) return true;
-                try {
-                  const script = `mkdir -p assets/generated && curl -fsSL --max-time 120 '${image.url.replace(/'/g, "'\\\\''")}' -o 'assets/generated/${safeName}'`;
-                  const outcome = await callMcpExecutionTool(
-                    { tenantId: identity.tenantId, userId: identity.userId },
-                    "project_run_command",
-                    { conversation_id: ingestConversation, argv: ["bash", "-lc", script] },
-                  ) as { isError?: boolean; content?: Array<{ text?: string }> };
-                  const ok = !outcome.isError;
-                  if (ok) ingestedImages.add(safeName);
-                  else console.warn(`[CHAT] run ${agentRunId} image ingest ${safeName} failed: ${(outcome.content?.[0]?.text ?? "no detail").slice(0, 160)}`);
-                  return ok;
-                } catch (error) {
-                  console.warn(`[CHAT] run ${agentRunId} image ingest ${safeName} failed: ${error instanceof Error ? error.message.slice(0, 160) : "unknown"}`);
-                  return false;
+                // One retry after a short wait: the observed failure
+                // mode is a transient dispatch clash while the agent
+                // is running its own commands against the same
+                // workspace ("Project command outcome unavailable").
+                for (let attempt = 0; attempt < 2; attempt++) {
+                  if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 5_000));
+                  if (ingestedImages.has(safeName)) return true;
+                  try {
+                    const script = `mkdir -p assets/generated && curl -fsSL --max-time 120 '${image.url.replace(/'/g, "'\\\\''")}' -o 'assets/generated/${safeName}'`;
+                    const outcome = await callMcpExecutionTool(
+                      { tenantId: identity.tenantId, userId: identity.userId },
+                      "project_run_command",
+                      { conversation_id: ingestConversation, argv: ["bash", "-lc", script] },
+                    ) as { isError?: boolean; content?: Array<{ text?: string }> };
+                    const ok = !outcome.isError;
+                    if (ok) {
+                      ingestedImages.add(safeName);
+                      return true;
+                    }
+                    console.warn(`[CHAT] run ${agentRunId} image ingest ${safeName} failed (attempt ${attempt + 1}): ${(outcome.content?.[0]?.text ?? "no detail").slice(0, 160)}`);
+                  } catch (error) {
+                    console.warn(`[CHAT] run ${agentRunId} image ingest ${safeName} failed (attempt ${attempt + 1}): ${error instanceof Error ? error.message.slice(0, 160) : "unknown"}`);
+                  }
                 }
+                return false;
+              };
+              // Ingests are serialized per run: firing them the
+              // moment each image is generated (while the agent is
+              // dispatching its own commands into the same
+              // workspace) produced the transient failures above.
+              let ingestChain: Promise<unknown> = Promise.resolve();
+              const ingestGeneratedImage = (image: { url: string; name?: string }): Promise<boolean> => {
+                const run = ingestChain.then(() => ingestAttempt(image));
+                ingestChain = run.then(
+                  () => undefined,
+                  () => undefined,
+                );
+                return run;
               };
               const primaryCallbacks = {
                 onText: (delta: string) => {
@@ -416,6 +439,25 @@ export async function POST(request: Request) {
                 signal: runAbort.signal,
                 ...primaryCallbacks,
               });
+              // The closing segment of a call: the text after its
+              // last tool step. runText only sets narration when such
+              // a segment exists; a worked call without one closed
+              // with NOTHING (its whole text is working narration).
+              // Tracked explicitly through every merge below — the
+              // narration-prefix arithmetic does not survive merges
+              // (benchmark run 3: the repair merge made the segment
+              // compute as the repair call's entire narration blob,
+              // so the wrap-up never fired and the turn ended on
+              // fragments). The finalize step re-derives the merged
+              // narration from this segment, keeping the client's
+              // answer split identical to the server's judgment.
+              const segmentOf = (callResult: typeof result): string =>
+                callResult.narration !== undefined
+                  ? callResult.text.slice(callResult.narration.length)
+                  : (callResult.toolCalls?.length ?? 0) > 0
+                    ? ""
+                    : callResult.text;
+              let finalAnswerSegment = segmentOf(result);
               // Autonomous continuation (paul, 2026-12-08): when the
               // agent's step budget ends mid-task (finishReason
               // "tool-calls"), resume it once in the same turn so the
@@ -461,6 +503,7 @@ export async function POST(request: Request) {
                       (first.skippedStreamLines ?? 0) + (second.result.skippedStreamLines ?? 0) || undefined,
                   };
                   agent = second.agent;
+                  finalAnswerSegment = segmentOf(second.result);
                 } catch (continuationError) {
                   console.info(
                     `[CHAT] run ${agentRunId} continuation failed: ${continuationError instanceof Error ? continuationError.message : String(continuationError)}`,
@@ -590,6 +633,7 @@ export async function POST(request: Request) {
                       (first.skippedStreamLines ?? 0) + (repair.result.skippedStreamLines ?? 0) || undefined,
                   };
                   agent = repair.agent;
+                  finalAnswerSegment = segmentOf(repair.result);
                   if (result.images?.length) {
                     for (const image of result.images) {
                       await ingestGeneratedImage(image);
@@ -623,19 +667,15 @@ export async function POST(request: Request) {
               // but left no closing answer gets ONE summary-only
               // call, so the turn ends with the agent's own account
               // of what it did instead of an error or a narration
-              // fragment. The decision uses the text AFTER the last
-              // tool step: when a run ends with no post-tool text at
-              // all, runText leaves narration undefined and the whole
-              // narration blob would otherwise pose as the answer
-              // (the 2026-12-09 benchmark run: 613 chars of progress
-              // notes, no summary, and this check never fired).
+              // fragment. The decision uses the tracked closing
+              // segment (the text after the LAST call's last tool
+              // step): when a worked run ends with no post-tool text
+              // at all, that segment is empty and this check fires —
+              // deriving it from the merged narration instead let a
+              // whole narration blob pose as the answer twice
+              // (benchmark runs 2 and 3).
               {
-                const postToolSegment =
-                  result.narration !== undefined
-                    ? result.text.slice(result.narration.length)
-                    : (result.toolCalls?.length ?? 0) > 0
-                      ? ""
-                      : result.text;
+                const postToolSegment = finalAnswerSegment;
                 // Also fire when a long working run "answers" with
                 // only a short mid-work fragment after its last step.
                 const fragmentAnswer =
@@ -657,7 +697,7 @@ export async function POST(request: Request) {
                         ...(result.text ? [{ role: "assistant" as const, text: result.text }] : []),
                         {
                           role: "user",
-                          text: "The work for this task is now complete. Write a concise final summary of what was accomplished, based on the conversation and the current state of the workspace. You may verify the state with the tools, but do not start new work.",
+                          text: "The work for this task is now complete. Write a concise final summary of what was accomplished, based on the conversation and the current state of the workspace. You may verify the state with the tools, but do not start new work. If any part of the original request could not be delivered — for example a requested video, which needs a separate authorized rendering path — say so plainly in the summary and state what was delivered instead; never let a substitution pass silently.",
                         },
                       ],
                       identity: { tenantId: identity.tenantId, userId: identity.userId },
@@ -679,6 +719,7 @@ export async function POST(request: Request) {
                         (first.skippedStreamLines ?? 0) + (wrap.result.skippedStreamLines ?? 0) || undefined,
                     };
                     agent = wrap.agent;
+                    finalAnswerSegment = segmentOf(wrap.result);
                   } catch (wrapError) {
                     console.info(
                       `[CHAT] run ${agentRunId} wrap-up failed: ${wrapError instanceof Error ? wrapError.message : String(wrapError)}`,
@@ -688,21 +729,30 @@ export async function POST(request: Request) {
               }
               // Last resort: never end a worked turn blank or as an
               // error. A plain platform sentence, clearly not a
-              // fabricated agent summary. The closing segment is the
-              // text after the last tool step (see the wrap-up note).
+              // fabricated agent summary.
               {
-                const finalAnswer =
-                  result.narration !== undefined
-                    ? result.text.slice(result.narration.length)
-                    : (result.toolCalls?.length ?? 0) > 0
-                      ? ""
-                      : result.text;
-                if (!finalAnswer.trim() && (result.toolCalls?.length ?? 0) > 0) {
+                if (!finalAnswerSegment.trim() && (result.toolCalls?.length ?? 0) > 0) {
                   const note = `${result.text ? "\n\n" : ""}The agent completed the steps shown above but did not leave a written summary.`;
                   result = { ...result, text: result.text + note };
+                  finalAnswerSegment = note;
                   try { chatRunStore?.appendText(agentRunId, note); } catch {}
                   send({ type: "text_delta", traceId, textDelta: note } satisfies NormalizedEvent);
                 }
+              }
+              // Re-derive the merged narration from the tracked
+              // closing segment, so the client's fold (and the
+              // journaled record) split answer from narration
+              // exactly as the server judged it — the merged
+              // per-call narration prefixes do not compose.
+              if (
+                finalAnswerSegment &&
+                result.text.endsWith(finalAnswerSegment) &&
+                result.text.length > finalAnswerSegment.length
+              ) {
+                result = {
+                  ...result,
+                  narration: result.text.slice(0, result.text.length - finalAnswerSegment.length),
+                };
               }
               // Finalize the run's presentation (paul, 2026-12-08):
               // the client folds the agent's working narration into a
