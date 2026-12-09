@@ -1,0 +1,152 @@
+import { createHash } from "node:crypto";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+
+/**
+ * Durable chat image storage (paul, 2026-12-09): images an agent
+ * generates into a conversation must live in Orba's own storage,
+ * not behind the provider's expiring signed URLs. Files land on
+ * the web tier's persistent state volume next to the project
+ * worker state DB:
+ *
+ *   <stateDir>/chat-assets/<tenant>/<user>/<conversation>/<name>
+ *
+ * and are served only to their owner through /api/chat/asset,
+ * which resolves the directory from the CALLER's identity — a
+ * request can only ever reach the requester's own files.
+ */
+
+const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+
+const MIME_BY_EXTENSION: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+  avif: "image/avif",
+};
+
+const EXTENSION_BY_MIME: Record<string, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+  "image/gif": "gif",
+  "image/avif": "avif",
+};
+
+/** The stored file name for a generated image: same sanitization
+ *  as the workspace ingest, with an extension guaranteed so the
+ *  serving route can type the response. Distinct source names that
+ *  sanitize to the same stored name get a short hash suffix, so a
+ *  later image never silently overwrites an earlier one. */
+export function chatAssetName(rawName: string | undefined, mimeType?: string): string {
+  const base = (rawName ?? "generated").split("/").pop() ?? "generated";
+  const sanitized = base.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 100) || "generated";
+  const dot = sanitized.lastIndexOf(".");
+  const extension = dot > 0 ? sanitized.slice(dot + 1).toLowerCase() : "";
+  if (MIME_BY_EXTENSION[extension]) return sanitized;
+  const mimeExtension = mimeType ? EXTENSION_BY_MIME[mimeType.split(";")[0]!.trim().toLowerCase()] : undefined;
+  return `${sanitized}.${mimeExtension ?? "png"}`;
+}
+
+function segment(value: string): string {
+  return value.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 128) || "unknown";
+}
+
+export function chatAssetsRoot(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (env.ORBA_CHAT_ASSETS_DIR) return env.ORBA_CHAT_ASSETS_DIR;
+  const stateDb = env.ORBA_PROJECT_WORKER_STATE_DB;
+  if (stateDb) return join(dirname(stateDb), "chat-assets");
+  return undefined;
+}
+
+export function chatAssetDirectory(
+  identity: { tenantId: string; userId: string },
+  conversationId: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  const root = chatAssetsRoot(env);
+  if (!root) return undefined;
+  return join(root, segment(identity.tenantId), segment(identity.userId), segment(conversationId));
+}
+
+/** The owner-only URL the chat renders for a stored image. */
+export function chatAssetUrl(conversationId: string, name: string): string {
+  const params = new URLSearchParams({ c: conversationId, n: name });
+  return `/api/chat/asset?${params.toString()}`;
+}
+
+/**
+ * Download a freshly generated image into durable chat storage.
+ * Returns the stored name, or undefined when storage is not
+ * configured or the download fails — callers fall back to the
+ * provider URL, so a storage failure never loses the image from
+ * the answer. Never throws.
+ */
+export async function persistChatImage(input: {
+  identity: { tenantId: string; userId: string };
+  conversationId: string;
+  name?: string;
+  mimeType?: string;
+  url: string;
+  fetchImpl?: typeof fetch;
+  env?: NodeJS.ProcessEnv;
+}): Promise<string | undefined> {
+  const directory = chatAssetDirectory(input.identity, input.conversationId, input.env);
+  if (!directory) return undefined;
+  const name = chatAssetName(input.name, input.mimeType);
+  try {
+    const response = await (input.fetchImpl ?? fetch)(input.url, {
+      signal: AbortSignal.timeout(60_000),
+      redirect: "follow",
+    });
+    if (!response.ok) return undefined;
+    const contentType = response.headers.get("content-type") ?? "";
+    if (contentType && !contentType.startsWith("image/") && !contentType.includes("octet-stream")) return undefined;
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (!bytes.length || bytes.length > MAX_IMAGE_BYTES) return undefined;
+    await mkdir(directory, { recursive: true });
+    const target = join(directory, name);
+    // Same conversation, same stored name, different image: keep
+    // both, suffixing the newcomer with a content hash prefix.
+    let finalName = name;
+    try {
+      const existing = await readFile(target);
+      if (!existing.equals(bytes)) {
+        const suffix = createHash("sha256").update(bytes).digest("hex").slice(0, 8);
+        finalName = name.replace(/(\.[a-z]+)$/i, `-${suffix}$1`);
+      }
+    } catch {
+      // No existing file — the common case.
+    }
+    const temp = join(directory, `.tmp-${process.pid}-${Date.now()}-${finalName}`);
+    await writeFile(temp, bytes);
+    await rename(temp, join(directory, finalName));
+    return finalName;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Read one of the caller's own stored chat images. The name is
+ *  re-sanitized through the same function that produced it, so a
+ *  crafted name cannot escape the caller's directory. */
+export async function readChatAsset(input: {
+  identity: { tenantId: string; userId: string };
+  conversationId: string;
+  name: string;
+  env?: NodeJS.ProcessEnv;
+}): Promise<{ bytes: Buffer; contentType: string } | undefined> {
+  const directory = chatAssetDirectory(input.identity, input.conversationId, input.env);
+  if (!directory) return undefined;
+  const name = chatAssetName(input.name);
+  if (name !== input.name) return undefined;
+  try {
+    const bytes = await readFile(join(directory, name));
+    const extension = name.split(".").pop()?.toLowerCase() ?? "";
+    return { bytes, contentType: MIME_BY_EXTENSION[extension] ?? "application/octet-stream" };
+  } catch {
+    return undefined;
+  }
+}

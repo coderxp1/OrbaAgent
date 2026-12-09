@@ -16,6 +16,7 @@ import {projectUsesReviewGuest} from "@/lib/project-worker-state";
 import { managedProjectTools, projectConversationExists } from "@/lib/managed-project-task";
 import { projectPatchTool, projectWorkerTool } from "@/lib/project-worker-tool";
 import { getChatRunStore, registerRunController, unregisterRunController } from "@/lib/chat-runs";
+import { chatAssetUrl, persistChatImage } from "@/lib/chat-assets";
 import { getWorkerCapabilities, summarizeWorkerCapabilities } from "@/lib/project-worker-capabilities";
 import { loadChatSkills } from "@/lib/load-chat-skills";
 import { recordSkillActivation, skillsDatabasePath } from "@/lib/personal-skills";
@@ -392,6 +393,37 @@ export async function POST(request: Request) {
                 );
                 return run;
               };
+              // Durable chat storage (paul, 2026-12-09): in
+              // parallel with the workspace ingest, download each
+              // generated image into Orba's own chat-assets store
+              // while its signed URL is fresh, so the image shown
+              // in the conversation is served by Orba forever —
+              // never by an expiring provider link. The markdown
+              // appended at the end of the run prefers the stored
+              // URL; a persist failure falls back to the signed
+              // URL, so storage trouble never loses the image.
+              const persistedChatImages = new Map<string, string>();
+              const persistPromises: Array<Promise<void>> = [];
+              const persistChatImageForRun = async (image: { url: string; name?: string; mimeType?: string }): Promise<void> => {
+                const persistConversation = followUpConversationId ?? traceId;
+                if (!/^session_[0-9]{13}$/.test(persistConversation)) return;
+                for (let attempt = 0; attempt < 2; attempt++) {
+                  if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 5_000));
+                  if (persistedChatImages.has(image.url)) return;
+                  const stored = await persistChatImage({
+                    identity: { tenantId: identity.tenantId, userId: identity.userId },
+                    conversationId: persistConversation,
+                    name: image.name,
+                    mimeType: image.mimeType,
+                    url: image.url,
+                  });
+                  if (stored) {
+                    persistedChatImages.set(image.url, chatAssetUrl(persistConversation, stored));
+                    return;
+                  }
+                }
+                console.warn(`[CHAT] run ${agentRunId} durable chat persist failed for ${image.name ?? "image"}; falling back to the provider URL`);
+              };
               const primaryCallbacks = {
                 onText: (delta: string) => {
                   try { chatRunStore?.appendText(agentRunId, delta); } catch {}
@@ -414,8 +446,9 @@ export async function POST(request: Request) {
                   toolNamesById.set(toolCall.id, toolCall.name);
                   send({ type: "tool_call_start", traceId, toolCall } satisfies NormalizedEvent);
                 },
-                onImage: (image: { url: string; name?: string }) => {
+                onImage: (image: { url: string; name?: string; mimeType?: string }) => {
                   void ingestGeneratedImage(image);
+                  persistPromises.push(persistChatImageForRun(image));
                 },
                 onToolResult: ({ toolCallId, success }: { toolCallId: string; success: boolean }) => {
                   toolSuccessById.set(toolCallId, success);
@@ -556,12 +589,19 @@ export async function POST(request: Request) {
               // Agent-generated images ride the same text channel as
               // markdown images: the chat UI renders ![alt](url) in
               // assistant text, and the journal keeps the text, so
-              // the image shows live and after a reload. (Provider
-              // URLs are signed; Orba-side ingest is the durability
-              // follow-up.)
+              // the image shows live and after a reload. The URL is
+              // Orba's own durable asset URL whenever the
+              // generation-time persist landed (paul, 2026-12-09);
+              // the signed provider URL is only the fallback.
               if (result.images?.length) {
+                if (persistPromises.length) {
+                  await Promise.race([
+                    Promise.allSettled(persistPromises),
+                    new Promise((resolve) => setTimeout(resolve, 20_000)),
+                  ]);
+                }
                 const markdown = result.images
-                  .map((image) => `\n\n![${(image.name ?? "Generated image").replace(/[\][\n\r]/g, " ").trim() || "Generated image"}](${image.url})`)
+                  .map((image) => `\n\n![${(image.name ?? "Generated image").replace(/[\][\n\r]/g, " ").trim() || "Generated image"}](${persistedChatImages.get(image.url) ?? image.url})`)
                   .join("");
                 try { chatRunStore?.appendText(agentRunId, markdown); } catch {}
                 send({ type: "text_delta", traceId, textDelta: markdown } satisfies NormalizedEvent);
