@@ -22,7 +22,13 @@ import {
   Users,
 } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  IMPORT_ACCEPT,
+  IMPORT_FORMATS,
+  IMPORT_MAX_FILE_BYTES,
+  IMPORT_MAX_FILES,
+} from "../lib/import-formats";
 
 // --- 1. Account Profile View ---
 export function AccountProfileView({
@@ -434,44 +440,144 @@ export function AnalyticsView() {
 }
 
 // --- 8. Import View ---
-export function ImportView() {
-  const [importStatus, setImportStatus] = useState<string | null>(null);
+interface ImportResultRow {
+  name: string;
+  status: "imported" | "rejected";
+  format?: string;
+  stats?: Record<string, number>;
+  textUrl?: string;
+  error?: string;
+}
 
-  const handleSimulatedImport = () => {
-    setImportStatus("Validating schema...");
-    setTimeout(() => {
-      setImportStatus("Import complete! 14 documents and code files verified.");
-    }, 1500);
-  };
+export function ImportView() {
+  const [results, setResults] = useState<ImportResultRow[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Real import: files are uploaded to POST /api/import, parsed on the
+  // server, and stored under this workspace. The results shown are the
+  // server's per-file verdicts — nothing here is simulated.
+  const runImport = useCallback(async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+    setBusy(true);
+    setError(null);
+    setResults(null);
+    try {
+      const form = new FormData();
+      for (const file of files) form.append("files", file);
+      const res = await fetch("/api/import", { method: "POST", body: form });
+      const data = await res.json().catch(() => null);
+      if (!data || !Array.isArray(data.results)) {
+        setError(data?.error ?? `Import failed (HTTP ${res.status}).`);
+        return;
+      }
+      setResults(data.results as ImportResultRow[]);
+    } catch {
+      setError("Import failed: could not reach the server.");
+    } finally {
+      setBusy(false);
+    }
+  }, []);
 
   return (
     <div className="space-y-6 max-w-2xl">
       <div>
         <h3 className="text-xl font-bold text-white mb-1">Import Workspace Data</h3>
         <p className="text-xs text-zinc-400">
-          Bring codebases, documentation, or historical chat archives.
+          Import documents and data files into this workspace. Files are parsed on the
+          server and stored under your workspace, so authorized agents can read them.
         </p>
       </div>
 
-      <div className="border-2 border-dashed border-zinc-700/80 rounded-2xl p-8 text-center space-y-3 bg-[#18181b]/50">
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          void runImport(e.dataTransfer.files);
+        }}
+        className={`border-2 border-dashed rounded-2xl p-8 text-center space-y-3 bg-[#18181b]/50 ${
+          dragging ? "border-blue-500" : "border-zinc-700/80"
+        }`}
+      >
         <DownloadCloud className="w-8 h-8 text-blue-400 mx-auto" />
         <div className="text-xs font-semibold text-white">
-          Drag &amp; drop archive file, or select
+          Drag &amp; drop files here, or select
         </div>
         <p className="text-[11px] text-zinc-500">
-          Supports .zip, .tar.gz, .json, .csv, and Jupyter .ipynb
+          Supports {IMPORT_FORMATS.map((f) => f.label).join(", ")} — up to{" "}
+          {Math.floor(IMPORT_MAX_FILE_BYTES / (1024 * 1024))} MB per file, {IMPORT_MAX_FILES}{" "}
+          files at a time. Other formats (including PDF) are rejected with an explanation,
+          never silently stored.
         </p>
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept={IMPORT_ACCEPT}
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files) void runImport(e.target.files);
+            e.target.value = "";
+          }}
+        />
         <button
-          onClick={handleSimulatedImport}
-          className="px-4 py-2 rounded-xl text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 text-white transition-colors"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={busy}
+          className="px-4 py-2 rounded-xl text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 text-white transition-colors disabled:opacity-50"
         >
-          Select File to Import
+          {busy ? "Importing..." : "Select Files to Import"}
         </button>
       </div>
 
-      {importStatus && (
-        <div className="p-3 rounded-xl bg-blue-950/40 border border-blue-800/60 text-xs text-blue-300">
-          {importStatus}
+      {error && (
+        <div className="p-3 rounded-xl bg-red-950/40 border border-red-800/60 text-xs text-red-300">
+          {error}
+        </div>
+      )}
+
+      {results && (
+        <div className="space-y-2">
+          {results.map((row, i) => (
+            <div
+              key={`${row.name}-${i}`}
+              className={`p-3 rounded-xl border text-xs ${
+                row.status === "imported"
+                  ? "bg-emerald-950/30 border-emerald-800/60 text-emerald-200"
+                  : "bg-red-950/30 border-red-800/60 text-red-200"
+              }`}
+            >
+              <span className="font-semibold text-white">{row.name}</span>{" "}
+              {row.status === "imported" ? (
+                <>
+                  imported ({row.format}
+                  {row.stats
+                    ? `, ${Object.entries(row.stats)
+                        .map(([k, v]) => `${v} ${k}`)
+                        .join(", ")}`
+                    : ""}
+                  )
+                  {row.textUrl && (
+                    <>
+                      {" — "}
+                      <a href={row.textUrl} className="underline" target="_blank" rel="noreferrer">
+                        view extracted text
+                      </a>
+                    </>
+                  )}
+                </>
+              ) : (
+                <>rejected: {row.error}</>
+              )}
+            </div>
+          ))}
         </div>
       )}
     </div>
