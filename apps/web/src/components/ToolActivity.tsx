@@ -51,13 +51,63 @@ function StatusMark({status}:{status:Status}) {
   </span>;
 }
 
+function formatElapsed(totalSeconds: number): string {
+  const seconds = Math.max(0, Math.floor(totalSeconds));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+function basename(path: unknown): string | undefined {
+  if (typeof path !== "string" || !path) return undefined;
+  const name = path.split("/").filter(Boolean).at(-1);
+  return name ? name.slice(0, 60) : undefined;
+}
+
+/** A specific, factual label for one tool call: what the call
+ *  actually did, derived from its real name and inputs (the file it
+ *  touched, the command it ran, the query it searched). Nothing is
+ *  invented: when no specific detail is known, the category label
+ *  stands on its own. */
+export function stepLabel(call: ToolCall): string {
+  const { category, subject } = call.activity ?? executionActivity(call);
+  const args = call.arguments ?? {};
+  const file = basename(args.path) ?? basename(args.file) ?? basename(args.filename);
+  const argv = Array.isArray(args.argv) ? args.argv : undefined;
+  const exe = argv && typeof argv[0] === "string" ? basename(argv[0]) : undefined;
+  switch (call.name) {
+    case "project_read_file": return file ? `Read ${file}` : "Read project files";
+    case "project_list_files": return "List workspace files";
+    case "project_patch_file": return file ? `Edit ${file}` : "Edit source files";
+    case "project_run_command": {
+      if (exe && ["npm", "pnpm", "yarn", "bun"].includes(exe)) {
+        const action = argv?.[1] === "run" ? argv?.[2] : argv?.[1];
+        if (typeof action === "string" && action) return `Run ${exe} ${action}`;
+      }
+      return exe ? `Run command · ${exe}` : "Run command";
+    }
+  }
+  if (category === "research") {
+    const query = typeof args.query === "string" ? args.query
+      : typeof args.q === "string" ? args.q : undefined;
+    return query ? `Search the web · ${query.slice(0, 60)}` : "Research information";
+  }
+  if (file && (category === "read" || category === "create" || category === "edit" || category === "design"))
+    return `${categories[category][2].split(" ")[0]} ${file}`;
+  if (subject === "website")
+    return category === "create" ? "Create website files" : "Update website source";
+  return categories[category][2];
+}
+
 export function ToolActivity({ calls, results = [], pending, timestamp, bare = false }: {
   calls: ToolCall[];
   results?: ToolExecutionResult[];
   pending: boolean;
   timestamp?: number | string;
-  /** Render only the grouped step list, without the section chrome
-   *  or header — used inside the folded "Worked for Ns" record. */
+  /** Render only the chronological step list, without the section
+   *  chrome, header or technical details — used inside the folded
+   *  "Worked for Ns" record. */
   bare?: boolean;
 }) {
   const [now, setNow] = useState(Date.now);
@@ -69,30 +119,19 @@ export function ToolActivity({ calls, results = [], pending, timestamp, bare = f
 
   if (!pending && calls.length === 0) return null;
   const byId = new Map(results.map(result => [result.toolCallId, result]));
-  const groups = new Map<string,{ label: string; category: Activity["category"]; calls: ToolCall[] }>();
-  for (const call of calls) {
-    const {category,subject} = call.activity ?? executionActivity(call);
-    const key = category + "/" + (subject ?? "");
-    const current = groups.get(key);
-    if (current) current.calls.push(call);
-    else groups.set(key,{ category, label: subject === "website"
-      ? category === "create" ? "Create website files" : "Update website source"
-      : categories[category][2], calls:[call] });
-  }
   const started = timestamp ? new Date(timestamp).getTime() : NaN;
+
   if (bare) {
     return (
       <ol className="space-y-0.5">
-        {[...groups].map(([key,group]) => {
-          const [Icon,color] = categories[group.category];
-          const statuses = group.calls.map(call=>operationStatus(byId.get(call.id),pending));
-          const status = (["Failed","Interrupted","Running","Planned","Succeeded"] as const).find(item=>statuses.includes(item))!;
-          return <li key={key}>
+        {calls.map((call) => {
+          const { category } = call.activity ?? executionActivity(call);
+          const [Icon, color] = categories[category];
+          const status = operationStatus(byId.get(call.id), pending);
+          return <li key={call.id}>
             <div className="flex min-w-0 items-center gap-2 px-1 py-1 text-sm text-zinc-300">
               <Icon aria-hidden className={`size-4 shrink-0 ${color}`}/>
-              <span className="min-w-0 flex-1">{group.label}
-                {group.calls.length>1&&<span className="ml-2 whitespace-nowrap text-xs text-zinc-400">{group.calls.length} operations</span>}
-              </span>
+              <span className="min-w-0 flex-1 truncate">{stepLabel(call)}</span>
               <StatusMark status={status}/>
             </div>
           </li>;
@@ -100,48 +139,45 @@ export function ToolActivity({ calls, results = [], pending, timestamp, bare = f
       </ol>
     );
   }
+
+  const failures = calls.filter(call => {
+    const status = operationStatus(byId.get(call.id), pending);
+    return status === "Failed" || status === "Interrupted";
+  }).length;
   return (
     <section aria-label="Execution activity" className="my-3 min-w-0 max-w-full rounded-xl border border-zinc-800 bg-zinc-900/40 px-3 py-2.5">
-      {(pending || groups.size > 0) && <p className="mb-1.5 text-sm font-medium text-zinc-300">
-        {pending ? Number.isFinite(started) ? `Working · ${Math.max(0, Math.floor((now-started)/1000))}s` : "Working" : "Execution activity"}
+      {(pending || calls.length > 0) && <p className="mb-1.5 text-sm font-medium text-zinc-300">
+        {pending ? Number.isFinite(started) ? `Working · ${formatElapsed((now - started) / 1000)}` : "Working" : "Execution activity"}
       </p>}
       <ol className="space-y-0.5">
-        {[...groups].map(([key,group]) => {
-          const [Icon,color] = categories[group.category];
-          const statuses = group.calls.map(call=>operationStatus(byId.get(call.id),pending));
-          const status = (["Failed","Interrupted","Running","Planned","Succeeded"] as const).find(item=>statuses.includes(item))!;
-          const failures = statuses.filter(item=>item==="Failed"||item==="Interrupted").length;
-          return <li key={key}>
+        {calls.map((call) => {
+          const { category } = call.activity ?? executionActivity(call);
+          const [Icon, color] = categories[category];
+          const result = byId.get(call.id);
+          const status = operationStatus(result, pending);
+          const argv = call.arguments.argv;
+          return <li key={call.id}>
             <details className="group min-w-0">
               <summary className="flex min-w-0 cursor-pointer list-none flex-wrap items-center gap-2 rounded-md px-1 py-1.5 text-sm text-zinc-200 hover:bg-zinc-800/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-zinc-400 [&::-webkit-details-marker]:hidden">
                 <Icon aria-hidden className={`size-4 shrink-0 ${color}`}/>
-                <span className="min-w-0 flex-1">{group.label}
-                  {group.calls.length>1&&<span className="ml-2 whitespace-nowrap text-xs text-zinc-400">{group.calls.length} operations</span>}
-                </span>
+                <span className="min-w-0 flex-1">{stepLabel(call)}</span>
                 <StatusMark status={status}/>
                 <ChevronRight aria-hidden className="size-3.5 shrink-0 text-zinc-500 group-open:rotate-90"/>
               </summary>
               <div className="ml-3 border-l border-zinc-700 pb-2 pl-3 text-xs text-zinc-400">
                 <p className="mb-1 font-medium text-zinc-300">Technical details</p>
-                <ol className="space-y-2">
-                  {group.calls.map((call,index)=>{
-                    const result=byId.get(call.id), argv=call.arguments.argv;
-                    return <li key={call.id}>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="break-all">{call.name}{typeof result?.executionTimeMs==="number"?` · ${result.executionTimeMs} ms`:""}</span>
-                        <StatusMark status={statuses[index]!}/>
-                      </div>
-                      {Array.isArray(argv)&&<pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(argv)}</pre>}
-                      {result&&<pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-zinc-950/60 p-2 text-zinc-300">{[result.error, typeof result.output==="string"?result.output:JSON.stringify(result.output)].filter(Boolean).join("\n")||"No output"}</pre>}
-                    </li>;
-                  })}
-                </ol>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="break-all">{call.name}{typeof result?.executionTimeMs === "number" ? ` · ${result.executionTimeMs} ms` : ""}</span>
+                  <StatusMark status={status}/>
+                </div>
+                {Array.isArray(argv) && <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(argv)}</pre>}
+                {result && <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-zinc-950/60 p-2 text-zinc-300">{[result.error, typeof result.output === "string" ? result.output : JSON.stringify(result.output)].filter(Boolean).join("\n") || "No output"}</pre>}
               </div>
             </details>
-            {failures>0&&<p className="ml-7 text-xs text-zinc-400">{failures===1?"One operation needs attention.":`${failures} operations need attention.`}</p>}
           </li>;
         })}
       </ol>
+      {failures > 0 && <p className="ml-7 mt-1 text-xs text-zinc-400">{failures === 1 ? "One operation needs attention." : `${failures} operations need attention.`}</p>}
     </section>
   );
 }
