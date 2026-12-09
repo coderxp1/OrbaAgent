@@ -10,6 +10,9 @@ const { _electron } = require('../../services/agent-runtime/node_modules/playwri
 test('Electron UI signs in, streams authenticated chat, opens Projects and signs out', async () => {
   const calls = [];
   let billing = 'trial';
+  let permissionDecision = null;
+  let lastChatBody = null;
+  const fixtureId = 'session_1700000000000';
   let challenge;
   const grant = 'A'.repeat(43);
   const server = createServer(async (req, res) => {
@@ -43,6 +46,38 @@ test('Electron UI signs in, streams authenticated chat, opens Projects and signs
       return res.end('{"url":"https://checkout.stripe.com/c/pay/fixture"}');
     }
     if (req.url === '/api/auth/me') return res.end('{"authenticated":true}');
+    if (req.url === '/api/chat/conversations' && req.method === 'GET')
+      return res.end(JSON.stringify({ conversations: [{ id: fixtureId, title: 'Server fixture chat', pinned: false, archived: false, titleOverride: null, updatedAt: 1700000000000, messages: [{ role: 'user', content: 'server question' }, { role: 'assistant', content: 'server answer' }] }] }));
+    if (req.url === '/api/chat/conversations' && (req.method === 'PUT' || req.method === 'PATCH')) {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const parsed = JSON.parse(body);
+      return res.end(JSON.stringify({ conversation: { id: parsed.conversation?.id ?? parsed.id, updatedAt: Date.now() } }));
+    }
+    if (req.url.startsWith('/api/chat/permissions') && req.method === 'GET') {
+      const pending = { id: 'perm-1', tool: 'project_run_command', summary: 'npm test', status: permissionDecision ? 'allowed' : 'pending', decision: permissionDecision, createdAt: 1700000000000, decidedAt: permissionDecision ? 1700000001000 : null };
+      return res.end(JSON.stringify({ requests: new URL(req.url, 'http://x').searchParams.get('c') === fixtureId ? [pending] : [] }));
+    }
+    if (req.url === '/api/chat/permissions' && req.method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const parsed = JSON.parse(body);
+      if (parsed.requestId !== 'perm-1') { res.writeHead(404); return res.end('{}'); }
+      permissionDecision = parsed.decision;
+      return res.end(JSON.stringify({ request: { id: 'perm-1', status: 'allowed', decision: permissionDecision } }));
+    }
+    if (req.url.startsWith('/api/chat/runs')) {
+      const runs = new URL(req.url, 'http://x').searchParams.get('conversationId') === fixtureId
+        ? [{ runId: 'run-fixture', traceId: 'trace-fixture', status: 'completed', text: 'recovered run text', createdAt: 1700000000000, finishedAt: 1700000002000 }] : [];
+      return res.end(JSON.stringify({ runs }));
+    }
+    if (req.url.startsWith('/api/chat/assets'))
+      return res.end(JSON.stringify({ media: new URL(req.url, 'http://x').searchParams.get('c') === fixtureId
+        ? [{ name: 'pixel.png', kind: 'image', url: '/api/chat/asset?c=' + fixtureId + '&n=pixel.png', size: 68, modifiedAt: 1700000000000 }] : [] }));
+    if (req.url.startsWith('/api/chat/asset?')) {
+      res.setHeader('content-type', 'image/png');
+      return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0z8AAAAASUVORK5CYII=', 'base64'));
+    }
     if (req.url === '/app/projects') return res.end('Projects fixture');
     if (req.url === '/app/integrations/marketplace')
       return res.end('<h1>Connector marketplace</h1><a href="https://connect.composio.dev/link/fixture">Authorize provider</a>');
@@ -57,7 +92,8 @@ test('Electron UI signs in, streams authenticated chat, opens Projects and signs
     if (req.url === '/api/chat') {
       let body = '';
       for await (const chunk of req) body += chunk;
-      if (JSON.parse(body).messages.at(-1).content !== 'test prompt') { res.writeHead(400); return res.end(); }
+      lastChatBody = JSON.parse(body);
+      if (lastChatBody.messages.at(-1).content !== 'test prompt') { res.writeHead(400); return res.end(); }
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
       res.write(': keepalive\n\ndata: {"type":"text_delta","textDel');
       const result = { type: 'tool_call_result', toolResult: { name: 'media_image_generate', success: true, output: { artifactUrl: '/api/artifacts/test/bundle/pixel.png' } } };
@@ -103,12 +139,32 @@ test('Electron UI signs in, streams authenticated chat, opens Projects and signs
     await page.locator('#email').fill('tester@example.invalid');
     await page.locator('#password').fill('fixture');
     await page.getByText('Sign in', {exact:true}).click();
+    // Server conversations are the source of truth: the fixture
+    // conversation loads into the sidebar, opening it shows the server
+    // transcript, folds in the run that finished while Desktop was
+    // closed, and surfaces its pending permission card.
+    await page.getByText('Server fixture chat', {exact:true}).waitFor({timeout:8000});
+    await page.getByText('Server fixture chat', {exact:true}).click();
+    await page.getByText('server answer', {exact:true}).waitFor({timeout:8000});
+    await page.getByText('recovered run text', {exact:true}).waitFor({timeout:8000});
+    await page.getByText('npm test', {exact:true}).waitFor({timeout:8000});
+    await page.getByRole('button', {name:'Allow once', exact:true}).click();
+    for (let attempt = 0; attempt < 50 && permissionDecision !== 'allow_once'; attempt++)
+      await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(permissionDecision, 'allow_once');
+    await page.locator('[title="New Chat"]').click();
+    await page.locator('#profile-select').selectOption('max');
+    await page.locator('#reasoning-select').selectOption('high');
     await page.locator('#chat-input').fill('test prompt', { timeout: 8000 });
     await page.getByText('Send', {exact:true}).click();
     await page.getByText('hello', {exact:true}).waitFor({timeout:8000});
-    await page.getByText('Check workspace artifacts · Succeeded', {exact:true}).waitFor({timeout:8000});
-    await page.getByText('Inspect available capabilities · Failed', {exact:true}).waitFor({timeout:8000});
-    await page.getByText('Read from a connected app · No result recorded', {exact:true}).waitFor({timeout:8000});
+    assert.deepEqual(lastChatBody.intelligence, { profile: 'max', reasoning: 'high', context: 'automatic' });
+    assert.equal(lastChatBody.modelId, 'auto');
+    assert.match(lastChatBody.trace.conversationId, /^session_[0-9]{13}$/);
+    assert.notEqual(lastChatBody.trace.conversationId, fixtureId);
+    await page.getByText('Check workspace artifacts Â· Succeeded', {exact:true}).waitFor({timeout:8000});
+    await page.getByText('Inspect available capabilities Â· Failed', {exact:true}).waitFor({timeout:8000});
+    await page.getByText('Read from a connected app Â· No result recorded', {exact:true}).waitFor({timeout:8000});
     assert.equal(await page.getByText(/private fixture/).count(), 0);
     await page.waitForFunction(() => document.querySelector('img[alt="Generated image"]')?.naturalWidth === 1, null, {timeout:8000});
     if (process.env.ORBA_TEST_SCREENSHOT) await page.screenshot({path: process.env.ORBA_TEST_SCREENSHOT});

@@ -1,9 +1,31 @@
 const turns = [];
-let conversationId = crypto.randomUUID();
+let conversationId = newSessionId();
+let conversationCreatedAt = Date.now();
 let activeReply;
+let replyStartedAt = 0;
+let workingTimer;
+let workingEl;
+let summaryEl;
+let serverSummary;
 const element = id => document.getElementById(id);
 let signedIn = false;
 let accessRequest;
+let serverConversations = [];
+const recoveredRunIds = new Set();
+const shownAssetNames = new Set();
+let previewClosedFor = null;
+let pollTimer;
+
+function newSessionId() { return 'session_' + Date.now(); }
+
+function intelligenceSelection() {
+  return {
+    profile: element('profile-select').value,
+    reasoning: element('reasoning-select').value,
+    context: element('context-select').value,
+  };
+}
+
 async function refreshAccess() {
   if (!signedIn) return;
   if (accessRequest) return accessRequest;
@@ -19,17 +41,19 @@ async function refreshAccess() {
     element('billing-status').textContent = state.state === 'expired'
       ? 'Your seven-day trial or paid subscription has ended. Choose a subscription to continue.'
       : 'Orba cannot verify your access right now. Try again.';
-    if (state.state === 'signed-out') signedIn = false;
+    if (state.state === 'signed-out') { signedIn = false; stopPolling(); }
+    else if (state.allowed) startPolling();
   })();
   try { await accessRequest; } finally { accessRequest = null; }
 }
 async function accountSignedIn() {
   signedIn = true;
   await refreshAccess();
+  if (signedIn) await loadConversations();
 }
 window.orba.me().then(state => { if (state) return accountSignedIn(); }).catch(() => {});
 window.addEventListener('focus', () => refreshAccess().catch(() => {}));
-setInterval(() => refreshAccess().catch(() => {}),15000);
+setInterval(() => refreshAccess().catch(() => {}), 15000);
 async function signInWithGoogle() {
   try {
     element('login-error').textContent = 'Finish signing in in your browser.';
@@ -58,6 +82,7 @@ async function logOut() {
   try {
     await window.orba.logout();
     signedIn = false;
+    stopPolling();
     element('billing-view').hidden = true;
     newChat();
     element('email').value = '';
@@ -67,9 +92,16 @@ async function logOut() {
 }
 function newChat() {
   if (activeReply) return;
-  conversationId = crypto.randomUUID();
+  conversationId = newSessionId();
+  conversationCreatedAt = Date.now();
   turns.length = 0;
+  recoveredRunIds.clear();
+  shownAssetNames.clear();
+  previewClosedFor = null;
   element('messages').replaceChildren();
+  element('permissions').replaceChildren();
+  closePreview();
+  renderConversationList();
 }
 function handleKeyPress(e) { if (e.key === 'Enter') sendMessage(); }
 function bubble(role, text) {
@@ -80,8 +112,246 @@ function bubble(role, text) {
   item.scrollIntoView();
   return item;
 }
-const activityRows = new Map();
 
+// ---- Server conversations (source of truth) ----
+async function loadConversations() {
+  try {
+    serverConversations = await window.orba.conversations();
+  } catch { serverConversations = []; }
+  renderConversationList();
+}
+function renderConversationList() {
+  const list = element('conversation-list');
+  if (!list) return;
+  list.replaceChildren();
+  const visible = serverConversations.filter(c => !c.archived);
+  const sorted = [...visible].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt);
+  for (const convo of sorted) {
+    const row = document.createElement('div');
+    row.className = 'conversation-item' + (convo.id === conversationId ? ' active' : '');
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'conversation-open';
+    open.textContent = (convo.pinned ? 'Pinned: ' : '') + (convo.titleOverride || convo.title || 'Conversation');
+    open.title = open.textContent;
+    open.onclick = () => openConversation(convo.id);
+    row.appendChild(open);
+    const pin = document.createElement('button');
+    pin.type = 'button'; pin.className = 'conversation-action'; pin.textContent = convo.pinned ? 'Unpin' : 'Pin';
+    pin.onclick = () => patchConversation(convo.id, { pinned: !convo.pinned });
+    const rename = document.createElement('button');
+    rename.type = 'button'; rename.className = 'conversation-action'; rename.textContent = 'Rename';
+    rename.onclick = () => {
+      const title = prompt('Rename conversation', convo.titleOverride || convo.title || '');
+      if (title !== null) patchConversation(convo.id, { titleOverride: title.trim() || null });
+    };
+    const archive = document.createElement('button');
+    archive.type = 'button'; archive.className = 'conversation-action'; archive.textContent = 'Archive';
+    archive.onclick = () => patchConversation(convo.id, { archived: true });
+    row.append(pin, rename, archive);
+    list.appendChild(row);
+  }
+}
+async function patchConversation(id, patch) {
+  try {
+    await window.orba.conversationPatch(id, patch);
+    const convo = serverConversations.find(c => c.id === id);
+    if (convo) Object.assign(convo, patch);
+    renderConversationList();
+  } catch (err) { alert(err.message); }
+}
+async function openConversation(id) {
+  if (activeReply) return;
+  const convo = serverConversations.find(c => c.id === id);
+  if (!convo) return;
+  conversationId = convo.id;
+  conversationCreatedAt = convo.updatedAt || Date.now();
+  turns.length = 0;
+  recoveredRunIds.clear();
+  shownAssetNames.clear();
+  previewClosedFor = null;
+  element('messages').replaceChildren();
+  element('permissions').replaceChildren();
+  closePreview();
+  for (const message of convo.messages) {
+    if (message.content) { turns.push({ role: message.role, content: message.content }); bubble(message.role === 'user' ? 'user' : 'bot', message.content); }
+  }
+  renderConversationList();
+  // Opening a conversation triggers server-side resume of interrupted
+  // runs; polling folds finished runs into the transcript.
+  await recoverRuns();
+  await refreshPermissions();
+  await refreshAssets();
+}
+async function saveConversation() {
+  const firstUser = turns.find(t => t.role === 'user');
+  const title = firstUser ? firstUser.content.trim().slice(0, 36) || 'Conversation' : 'Conversation';
+  try {
+    await window.orba.conversationSave({
+      id: conversationId, title, messages: [...turns],
+      createdAt: conversationCreatedAt, updatedAt: Date.now(),
+    });
+    await loadConversations();
+  } catch { /* sync is best-effort; the server transcript from the run journal still recovers work */ }
+}
+
+// ---- Run recovery ----
+async function recoverRuns() {
+  if (!signedIn) return;
+  let runs;
+  try { runs = await window.orba.runs(conversationId); } catch { return; }
+  const existing = new Set(turns.filter(t => t.role === 'assistant').map(t => t.content.trim()));
+  for (const run of runs) {
+    if (run.status !== 'completed' || recoveredRunIds.has(run.runId)) continue;
+    let text = (run.text || '').trim();
+    if (run.narration && text.startsWith(run.narration)) text = text.slice(run.narration.length).replace(/^\s+/, '');
+    if (!text || existing.has(text)) { recoveredRunIds.add(run.runId); continue; }
+    recoveredRunIds.add(run.runId);
+    existing.add(text);
+    turns.push({ role: 'assistant', content: text });
+    bubble('bot', text);
+  }
+}
+
+// ---- Permission cards ----
+async function refreshPermissions() {
+  if (!signedIn) return;
+  let requests;
+  try { requests = await window.orba.permissions(conversationId); } catch { return; }
+  const box = element('permissions');
+  box.replaceChildren();
+  for (const request of requests) {
+    if (request.status === 'pending') box.appendChild(permissionCard(request));
+    else if (request.decision) {
+      const note = document.createElement('p');
+      note.className = 'permission-note';
+      note.textContent = 'Permission ' + request.decision.replace(/_/g, ' ') + ': ' + request.summary;
+      box.appendChild(note);
+    }
+  }
+}
+function permissionCard(request) {
+  const card = document.createElement('div');
+  card.className = 'permission-card';
+  card.setAttribute('role', 'alertdialog');
+  card.setAttribute('aria-label', 'Permission request');
+  const title = document.createElement('div');
+  title.className = 'permission-title';
+  title.textContent = request.tool === 'project_run_command' ? 'Run a command in your workspace'
+    : request.tool === 'project_patch_file' ? 'Edit a file in your workspace' : 'Run an operation in your workspace';
+  const summary = document.createElement('p');
+  summary.className = 'permission-summary';
+  summary.textContent = request.summary;
+  const hint = document.createElement('p');
+  hint.className = 'permission-hint';
+  hint.textContent = 'The agent is paused on this step. Nothing runs until you decide.';
+  const actions = document.createElement('div');
+  actions.className = 'permission-actions';
+  const choices = [
+    ['Deny', 'deny_once'], ['Allow once', 'allow_once'], ['Always allow', 'always_allow'], ['Always block', 'always_deny'],
+  ];
+  for (const [label, decision] of choices) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.onclick = async () => {
+      for (const b of actions.querySelectorAll('button')) b.disabled = true;
+      try {
+        await window.orba.permissionDecide(request.id, decision);
+        card.replaceChildren();
+        const done = document.createElement('p');
+        done.className = 'permission-note';
+        done.textContent = label === 'Allow once' ? 'Allowed once' : label === 'Always allow' ? 'Always allowed' : label === 'Always block' ? 'Always blocked' : 'Denied';
+        card.appendChild(done);
+        await refreshPermissions();
+      } catch (err) { alert(err.message); await refreshPermissions(); }
+    };
+    actions.appendChild(button);
+  }
+  card.append(title, summary, hint, actions);
+  return card;
+}
+
+// ---- Delivered media / preview pane ----
+function mediaElement(item, fullSize) {
+  const preview = document.createElement(item.video ? 'video' : 'img');
+  preview.src = 'orba-media://' + item.id + '/preview';
+  if (item.video) { preview.controls = true; preview.style.width = '100%'; }
+  else { preview.alt = item.name || 'Generated image'; preview.style.maxWidth = '100%'; }
+  if (fullSize && !item.video) preview.style.width = '100%';
+  return preview;
+}
+function openPreview(item, assets) {
+  const pane = element('preview-pane');
+  const body = element('preview-body');
+  body.replaceChildren();
+  if (assets && assets.length > 1) {
+    const select = document.createElement('select');
+    select.setAttribute('aria-label', 'Delivered media');
+    for (const entry of assets) {
+      const option = document.createElement('option');
+      option.value = entry.name; option.textContent = entry.name;
+      if (entry.name === item.name) option.selected = true;
+      select.appendChild(option);
+    }
+    select.onchange = () => { const next = assets.find(a => a.name === select.value); if (next) openPreview(next, assets); };
+    body.appendChild(select);
+  }
+  body.appendChild(mediaElement(item, true));
+  const download = document.createElement('button');
+  download.textContent = 'Download';
+  download.onclick = () => window.orba.save(item.id).catch(err => alert(err.message));
+  body.appendChild(download);
+  pane.hidden = false;
+}
+function closePreview() { element('preview-pane').hidden = true; element('preview-body').replaceChildren(); }
+function closePreviewByUser() {
+  const select = element('preview-body').querySelector('select');
+  previewClosedFor = select ? select.value : '__closed__';
+  closePreview();
+}
+async function refreshAssets() {
+  if (!signedIn) return;
+  let assets;
+  try { assets = await window.orba.assets(conversationId); } catch { return; }
+  if (!assets.length) return;
+  // Images are also shown inline once; videos never appear in the chat
+  // flow â€” they live only in the preview pane.
+  for (const item of assets) {
+    if (item.video || shownAssetNames.has(item.name)) continue;
+    shownAssetNames.add(item.name);
+    const card = bubble('bot', '');
+    card.appendChild(mediaElement(item, false));
+    const download = document.createElement('button');
+    download.textContent = 'Download';
+    download.onclick = () => window.orba.save(item.id).catch(err => alert(err.message));
+    card.appendChild(download);
+  }
+  const newest = assets[0];
+  if (previewClosedFor !== newest.name && previewClosedFor !== '__closed__') openPreview(newest, assets);
+}
+
+// ---- Polling for the open conversation ----
+function startPolling() {
+  if (pollTimer) return;
+  pollTimer = setInterval(() => {
+    if (!signedIn || activeReply) return;
+    refreshPermissions().catch(() => {});
+    recoverRuns().catch(() => {});
+    refreshAssets().catch(() => {});
+  }, 4000);
+}
+function stopPolling() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
+
+// ---- Activity timeline ----
+const activityRows = new Map();
+function formatElapsed(totalSeconds) {
+  const seconds = Math.max(0, Math.floor(totalSeconds));
+  if (seconds < 60) return seconds + 's';
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return minutes + 'm ' + (seconds % 60) + 's';
+  return Math.floor(minutes / 60) + 'h ' + (minutes % 60) + 'm';
+}
 window.orba.onActivity(({ id, label, status }) => {
   if (!activeReply) return;
   let row = activityRows.get(id);
@@ -93,28 +363,55 @@ window.orba.onActivity(({ id, label, status }) => {
     activityRows.set(id, row);
   }
   row.dataset.status = status;
-  row.textContent = label + ' · ' + status;
+  row.textContent = label + ' \u00b7 ' + status;
   row.scrollIntoView();
 });
-
+window.orba.onSummary(summary => { serverSummary = summary; });
+function startWorking() {
+  replyStartedAt = Date.now();
+  serverSummary = undefined;
+  workingEl = document.createElement('p');
+  workingEl.className = 'working-indicator';
+  workingEl.setAttribute('role', 'status');
+  workingEl.textContent = 'Working for 0s';
+  activeReply.before(workingEl);
+  workingTimer = setInterval(() => {
+    if (workingEl) workingEl.textContent = 'Working for ' + formatElapsed((Date.now() - replyStartedAt) / 1000);
+  }, 1000);
+}
 function finishActivities() {
+  if (workingTimer) { clearInterval(workingTimer); workingTimer = null; }
   for (const row of activityRows.values()) {
     if (row.dataset.status === 'Running') {
       row.dataset.status = 'Interrupted';
-      row.textContent = row.textContent.replace(/ · Running$/, ' · No result recorded');
+      row.textContent = row.textContent.replace(/ \u00b7 Running$/, ' \u00b7 No result recorded');
     }
   }
   activityRows.clear();
+  const durationMs = typeof serverSummary?.durationMs === 'number' ? serverSummary.durationMs : Date.now() - replyStartedAt;
+  if (workingEl && durationMs > 0) {
+    summaryEl = document.createElement('p');
+    summaryEl.className = 'worked-indicator';
+    summaryEl.textContent = 'Worked for ' + formatElapsed(durationMs / 1000);
+    if (serverSummary?.agentLabel) summaryEl.textContent += ' \u00b7 ' + serverSummary.agentLabel;
+    workingEl.replaceWith(summaryEl);
+  } else if (workingEl) workingEl.remove();
+  workingEl = null;
 }
 
 window.orba.onReset(() => { if (activeReply) activeReply.textContent = ''; });
 window.orba.onArtifact(({ id, video }) => {
+  if (video) {
+    // Videos are the deliverable, never a player or link in chat:
+    // they open in the preview pane instead.
+    openPreview({ id, video: true, name: '' }, null);
+    return;
+  }
   const card = bubble('bot', '');
-  const preview = document.createElement(video ? 'video' : 'img');
+  const preview = document.createElement('img');
   preview.src = 'orba-media://' + id + '/preview';
   preview.style.maxWidth = '100%';
-  if (video) preview.controls = true;
-  else preview.alt = 'Generated image';
+  preview.alt = 'Generated image';
   const download = document.createElement('button');
   download.textContent = 'Download';
   download.onclick = () => window.orba.save(id).catch(err => alert(err.message));
@@ -129,12 +426,20 @@ async function sendMessage() {
   element('chat-input').value = '';
   bubble('user', text);
   activeReply = bubble('bot', '');
+  startWorking();
   const turn = { role: 'user', content: text };
   try {
-    await window.orba.chat([...turns, turn], conversationId);
+    await window.orba.chat([...turns, turn], conversationId, intelligenceSelection());
+    // IPC stream events and the invoke resolution travel on separate
+    // channels: give frames the main process already forwarded a beat
+    // to land before judging whether the reply has text.
+    await new Promise(resolve => setTimeout(resolve, 120));
     turns.push(turn);
     if (activeReply.textContent) turns.push({ role: 'assistant', content: activeReply.textContent });
     else activeReply.textContent = 'Open the workspace to review the result.';
+    await saveConversation();
+    await refreshAssets();
+    await refreshPermissions();
   } catch (err) { bubble('bot', err.message); }
   finally { finishActivities(); activeReply = null; }
 }

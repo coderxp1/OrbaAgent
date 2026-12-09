@@ -444,6 +444,29 @@
     .connected-item button:hover {
       text-decoration: underline;
     }
+
+    .conversation-list { display:none; flex-direction:column; gap:2px; overflow-y:auto; padding:0 10px; }
+    .sidebar.expanded .conversation-list { display:flex; }
+    .conversation-item { display:flex; align-items:center; gap:2px; }
+    .conversation-item.active { background:var(--zinc-800); border-radius:6px; }
+    .conversation-open { flex:1; min-width:0; text-align:left; background:none; border:none; color:var(--zinc-300); font-size:13px; padding:6px; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .conversation-action { background:none; border:none; color:var(--zinc-500); font-size:11px; cursor:pointer; padding:4px 2px; }
+    .conversation-action:hover, .conversation-open:hover { color:var(--zinc-50); }
+    .working-indicator, .worked-indicator { align-self:flex-start; color:var(--zinc-400); font-size:13px; margin:0; padding:4px 8px; }
+    .intelligence-controls { display:flex; gap:6px; margin-left:auto; }
+    .intelligence-controls select { background:var(--zinc-800); color:var(--zinc-50); border:1px solid var(--zinc-700); border-radius:6px; padding:4px 6px; font-size:12px; }
+    .permission-card { align-self:stretch; border:1px solid rgba(245,158,11,.35); background:#1c1917; border-radius:10px; padding:12px; }
+    .permission-title { font-size:13px; font-weight:600; }
+    .permission-summary { font-family:monospace; font-size:12px; color:var(--zinc-300); overflow-wrap:anywhere; }
+    .permission-hint, .permission-note { font-size:11px; color:var(--zinc-500); }
+    .permission-actions { display:flex; flex-wrap:wrap; gap:6px; }
+    .permission-actions button { padding:5px 10px; font-size:12px; border-radius:6px; border:1px solid var(--zinc-700); background:transparent; color:var(--zinc-50); cursor:pointer; }
+    #preview-pane { width:42%; min-width:280px; border-left:1px solid var(--zinc-800); background:var(--zinc-950); display:flex; flex-direction:column; padding:12px; gap:8px; overflow-y:auto; }
+    #preview-pane[hidden] { display:none; }
+    #preview-pane header { display:flex; justify-content:space-between; align-items:center; font-size:13px; }
+    #preview-body { display:flex; flex-direction:column; gap:8px; }
+    #preview-body video, #preview-body img { background:#000; border-radius:6px; }
+    .message { font-size:14px; line-height:1.45; padding:0.7rem 0.9rem; }
   </style>
 </head>
 <body>
@@ -485,7 +508,7 @@
   </section>
   <div id="chat-view">
     <!-- Sidebar -->
-    <div class="sidebar" id="sidebar">
+    <div class="sidebar expanded" id="sidebar">
       <div class="sidebar-top">
         <div class="sidebar-header">
           <button class="sidebar-toggle-btn" onclick="toggleSidebar()" title="Toggle Sidebar">
@@ -509,6 +532,7 @@
           </svg>
           <span class="nav-label">New Chat</span>
         </button>
+        <div class="conversation-list" id="conversation-list" aria-label="Conversations"></div>
         <button class="sidebar-nav-item" onclick="openWorkspace('projects')" title="History" >
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="10"></circle>
@@ -533,6 +557,28 @@
       <div class="chat-header">
         <img src="orba-mascot.svg" alt="Orba Mascot">
         <h2>Orba Chat</h2>
+        <div class="intelligence-controls">
+          <select id="profile-select" aria-label="Orba profile">
+            <option value="light">Orba Light</option>
+            <option value="pro" selected>Orba Pro</option>
+            <option value="max">Orba Max</option>
+            <option value="image">Orba Image</option>
+            <option value="video">Orba Video</option>
+          </select>
+          <select id="reasoning-select" aria-label="Reasoning level">
+            <option value="minimal">Minimal</option>
+            <option value="low">Low</option>
+            <option value="medium" selected>Medium</option>
+            <option value="high">High</option>
+            <option value="maximum">Maximum</option>
+          </select>
+          <select id="context-select" aria-label="Context mode">
+            <option value="automatic" selected>Automatic</option>
+            <option value="standard">Standard</option>
+            <option value="extended">Extended</option>
+            <option value="maximum">Maximum</option>
+          </select>
+        </div>
         <button class="btn" onclick="openWorkspace('chat')">Open workspace</button>
         <button class="btn" id="billing-manage-active" type="button" onclick="manageSubscription()" hidden>Manage subscription</button>
         <button class="btn" onclick="logOut()">Sign out</button>
@@ -544,6 +590,7 @@
         </div>
       </div>
       
+      <div id="permissions" style="display:flex;flex-direction:column;gap:8px;padding:0 1.5rem"></div>
       <div class="chat-input-container">
         <div class="chat-input-wrapper">
           <!-- Plus Menu -->
@@ -578,6 +625,10 @@
         </div>
       </div>
     </div>
+    <aside id="preview-pane" hidden aria-label="Preview">
+      <header><span>Preview</span><button class="icon-btn" type="button" onclick="closePreviewByUser()" aria-label="Close preview">&times;</button></header>
+      <div id="preview-body"></div>
+    </aside>
   </div>
 
   <!-- Settings Modal -->
