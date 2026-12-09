@@ -188,6 +188,10 @@ export async function reviewBridgeProjectAfterRun(args: {
    *  the newest one. Snapshotting THAT dispatch reviews the agent's
    *  deliverable, not the platform's housekeeping. */
   preferredDispatch?: string | null;
+  /** Test seam: the snapshot collection step (worker round trip).
+   *  Production uses the real collector; tests substitute failures
+   *  to exercise the anchor and artifact fallbacks. */
+  deps?: { collectSnapshot?: typeof collectProjectSnapshot };
 }): Promise<{ outcome: string; problems: string[] }> {
   const dbPath = process.env.ORBA_PROJECT_WORKER_STATE_DB;
   if (!dbPath) return { outcome: "skipped", problems: [] };
@@ -199,52 +203,93 @@ export async function reviewBridgeProjectAfterRun(args: {
       args.conversationId,
     );
     if (!delivery) return { outcome: "skipped", problems: [] };
-    let snapshotDispatch = args.preferredDispatch ?? delivery.publishable;
-    if (!snapshotDispatch || snapshotDispatch === args.before?.publishable) {
-      // Fallback anchor: the newest dispatch overall may not be
-      // publishable (its exit code, or a trailing housekeeping
-      // dispatch that failed/was interrupted) — that must not veto
-      // reviewing the work. Snapshot the newest COMPLETED dispatch
-      // instead, when it is newer than the last snapshotted one.
-      const latest = projectLatestCompletedDispatch(
-        dbPath,
-        args.tenantId,
-        args.userId,
-        args.conversationId,
-      );
+    // Snapshot anchors, in the order they are attempted. The worker
+    // can only snapshot the dispatch its checkpoint names (the last
+    // command that exited 0 with nothing executed after it), and
+    // that is not always the anchor the delivery state points at:
+    // the preferred dispatch may predate the final exit-0 command,
+    // and a busy or checkpoint-mismatched worker refuses every
+    // other dispatch. Trying the newest completed dispatch as a
+    // second anchor reaches the checkpoint owner in exactly the
+    // cases where the first anchor misses it.
+    const anchors: string[] = [];
+    const addAnchor = (dispatch: string | null | undefined) => {
       if (
-        latest &&
-        latest.dispatch !== delivery.versions[0]?.dispatch &&
-        latest.dispatch !== args.before?.publishable
-      ) {
-        snapshotDispatch = latest.dispatch;
-      }
-    }
-    if (snapshotDispatch && snapshotDispatch !== args.before?.publishable) {
+        dispatch &&
+        dispatch !== args.before?.publishable &&
+        !anchors.includes(dispatch)
+      )
+        anchors.push(dispatch);
+    };
+    addAnchor(args.preferredDispatch ?? delivery.publishable);
+    // Fallback anchor: the newest dispatch overall may not be
+    // publishable (its exit code, or a trailing housekeeping
+    // dispatch that failed/was interrupted) — that must not veto
+    // reviewing the work. Snapshot the newest COMPLETED dispatch
+    // instead, when it is newer than the last snapshotted one.
+    const latest = projectLatestCompletedDispatch(
+      dbPath,
+      args.tenantId,
+      args.userId,
+      args.conversationId,
+    );
+    if (latest && latest.dispatch !== delivery.versions[0]?.dispatch)
+      addAnchor(latest.dispatch);
+    if (anchors.length) {
       const scope = {
         tenant: args.tenantId,
         owner: args.userId,
         project: delivery.project,
       };
-      try {
-        await collectProjectSnapshot(dbPath, scope, snapshotDispatch, args.signal);
-      } catch (error) {
-        // An empty workspace holds nothing to deliver: a clean
-        // skip, never a failed review (a commands-only
-        // conversation once went through the repair loop for a
-        // website that never existed).
-        if (error instanceof EmptySnapshotError)
-          return { outcome: "not-a-website", problems: [] };
-        // The worker may still be materializing the snapshot when
-        // the run ends; one short retry before giving up on it.
-        await new Promise((resolve) => setTimeout(resolve, 3_000));
+      const collectSnapshot = args.deps?.collectSnapshot ?? collectProjectSnapshot;
+      let snapshotError: unknown = null;
+      let snapshotted = false;
+      for (const anchor of anchors) {
         try {
-          await collectProjectSnapshot(dbPath, scope, snapshotDispatch, args.signal);
-        } catch (retryError) {
-          if (retryError instanceof EmptySnapshotError)
+          await collectSnapshot(dbPath, scope, anchor, args.signal);
+          snapshotted = true;
+          break;
+        } catch (error) {
+          // An empty workspace holds nothing to deliver: a clean
+          // skip, never a failed review (a commands-only
+          // conversation once went through the repair loop for a
+          // website that never existed).
+          if (error instanceof EmptySnapshotError)
             return { outcome: "not-a-website", problems: [] };
-          throw retryError;
+          snapshotError = error;
+          // The worker may still be materializing the snapshot when
+          // the run ends; one short retry before moving on.
+          await new Promise((resolve) => setTimeout(resolve, 3_000));
+          try {
+            await collectSnapshot(dbPath, scope, anchor, args.signal);
+            snapshotted = true;
+            break;
+          } catch (retryError) {
+            if (retryError instanceof EmptySnapshotError)
+              return { outcome: "not-a-website", problems: [] };
+            snapshotError = retryError;
+          }
         }
+      }
+      if (!snapshotted) {
+        // Every snapshot anchor was refused. If this run still
+        // left a NEW published version behind — the delivery route
+        // publishes on demand while a run is in flight, so a
+        // complete version can already sit in the artifact store
+        // (Form & Fold, 2026-12-09: version published mid-run, the
+        // post-run review then died on the snapshot and the site
+        // was never reviewed or promoted) — review THAT artifact
+        // from the store. Its archive already passed the
+        // publication gate when it was published, and the full
+        // deterministic review gate below runs over its files
+        // unchanged, so no check is weakened. With no new version
+        // there is nothing reviewable: surface the original error.
+        const fresh = delivery.versions[0];
+        if (!fresh || fresh.id === args.before?.newestVersionId)
+          throw snapshotError;
+        console.info(
+          `[BRIDGE-REVIEW] run ${args.runId} snapshot unavailable for ${anchors.join(",")}; reviewing published version ${fresh.id} from the artifact store`,
+        );
       }
       delivery =
         projectDelivery(dbPath, args.tenantId, args.userId, args.conversationId) ??
