@@ -85,8 +85,12 @@ export function deriveConversationContext(messages: readonly ChatMessage[]): Con
 }
 
 export function contextHasContent(context: ConversationContext, versionCount: number): boolean {
+  // Agent attribution alone does not summon the panel: a plain
+  // question-and-answer turn is still a turn an agent answered,
+  // and paul's rule is that ordinary conversation stays clean.
+  // The Agents section appears once the panel exists for produced
+  // artifacts, exercised integrations or activated skills.
   return (
-    context.agents.length > 0 ||
     context.skills.length > 0 ||
     context.integrations.length > 0 ||
     context.images.length > 0 ||
