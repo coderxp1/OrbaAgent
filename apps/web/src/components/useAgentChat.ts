@@ -42,6 +42,14 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
   const abortControllerRef = useRef<AbortController | null>(null);
   const recoveryAbortRef = useRef<AbortController | null>(null);
   const runRecoveryAbortRef = useRef<AbortController | null>(null);
+  // Transcript generation: bumped whenever the visible transcript
+  // is replaced or a new turn starts. Async history folds capture
+  // the generation they belong to and refuse to land anywhere else
+  // (2026-12-09: a slow journal fetch for the Bean & Leaf
+  // conversation resolved after the user had started a new chat,
+  // and its recovered runs were folded — and then persisted — into
+  // the new conversation's record).
+  const generationRef = useRef(0);
 
   /**
    * Live reconnection (paul, 2026-12-08): when a turn's stream
@@ -279,6 +287,9 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
     ) => {
       if (!userContent.trim() || isGenerating) return;
 
+      // A new turn supersedes any history fold still in flight for
+      // the previous transcript state.
+      generationRef.current++;
       setError(null);
       const userMsgId = `msg_user_${Date.now()}`;
       const assistantMsgId = `msg_ast_${Date.now()}`;
@@ -688,6 +699,7 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
   }, [messages, sendMessage, startRecovery, stopRecovery]);
 
   const clearChat = useCallback(() => {
+    generationRef.current++;
     cancelGeneration();
     stopRecovery();
     setMessages([]);
@@ -707,6 +719,7 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
       // 2026-12-08: a background run's result never appeared in its
       // reopened conversation).
       const historyConversationId = forConversationId ?? conversationId;
+      const generation = ++generationRef.current;
       cancelGeneration();
       stopRecovery();
       setMessages(newMessages);
@@ -724,6 +737,7 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
       // Web and Desktop show the same finished video.
       void fetchMediaJobHistory(historyConversationId)
         .then((jobs) => {
+          if (generationRef.current !== generation) return;
           if (jobs && jobs.length > 0) setMessages((prev) => foldHistoryJobs(prev, jobs));
         })
         .catch(() => {
@@ -733,7 +747,23 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
       // folded back into the conversation the same way.
       void fetchChatRuns(historyConversationId)
         .then((runs) => {
-          if (runs && runs.length > 0) setMessages((prev) => foldHistoryRuns(prev, runs));
+          if (generationRef.current !== generation) return;
+          if (!runs) return;
+          // Self-heal: a recovered message belongs in this
+          // conversation only when its run is in THIS conversation's
+          // journal. Records written before the generation guard
+          // existed can carry another conversation's recovered runs
+          // (the 2026-12-09 run-9 record held Bean & Leaf's); drop
+          // those, keep this conversation's own.
+          const ownRunIds = new Set(runs.map((run) => run.runId));
+          setMessages((prev) => {
+            const healed = prev.filter(
+              (message) =>
+                !message.id?.startsWith("recovered_") ||
+                ownRunIds.has(message.id.slice("recovered_".length)),
+            );
+            return foldHistoryRuns(healed, runs);
+          });
         })
         .catch(() => {});
     },

@@ -17,10 +17,20 @@ export function dispatchProjectOverSsh(
       "-o", "IdentitiesOnly=yes", "-o", "ClearAllForwardings=yes",
       "-o", "ConnectTimeout=5", "orba-worker-dispatch",
       ...(operation === "command" ? [] : [operation]),
-    ], { signal, timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: (operation === "snapshot" ? 25 : 1) * 1024 * 1024 },
+    ], { signal, timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: (operation === "snapshot" ? 96 : 1) * 1024 * 1024 },
     (error, stdout) => {
       if (error) {
-        reject(new Error("Private worker transport failed"));
+        // A snapshot carries the whole workspace as base64 JSON:
+        // the advertised 64 MB file budget encodes to ~86 MB, so
+        // the relay buffer must cover it — at 25 MB every project
+        // past ~18 MB of files failed its delivery review with an
+        // opaque transport error (benchmark run 9, 2026-12-09).
+        // Name the overflow when that is what killed the child.
+        reject(new Error(
+          (error as NodeJS.ErrnoException).code === "ERR_MAX_BUFFER_SIZE"
+            ? "Snapshot exceeded the transport size limit"
+            : "Private worker transport failed",
+        ));
         return;
       }
       try {
