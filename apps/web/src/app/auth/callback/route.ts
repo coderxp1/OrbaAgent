@@ -1,6 +1,8 @@
+import { digest } from "@/lib/auth/desktop-handoff";
 import { absoluteUrl, requireClient, safeNextPath } from "@/lib/auth/flows";
 import { allowsPrivateStageAccount, emailIsVerified } from "@/lib/supabase/identity";
 import { nextCookieJar } from "@/lib/supabase/server";
+import { cookies } from "next/headers";
 
 /**
  * OAuth / PKCE completion. Exchanges the one-time code for a session (cookies
@@ -33,6 +35,17 @@ export async function GET(request: Request) {
         absoluteUrl(`/verify-email?email=${encodeURIComponent(email)}&reason=provider_unverified`),
         303,
       );
+    }
+    if (next.startsWith("/api/auth/desktop/finish?")) {
+      // Bind this exact desktop-finish URL to the browser that just completed
+      // OAuth; /api/auth/desktop/finish refuses any request without it.
+      (await cookies()).set("orba_desktop_oauth", digest(next), {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "lax",
+        path: "/api/auth/desktop/finish",
+        maxAge: 90,
+      });
     }
     return Response.redirect(absoluteUrl(next), 303);
   } catch {
