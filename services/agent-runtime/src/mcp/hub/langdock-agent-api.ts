@@ -69,7 +69,7 @@ export interface LangdockAgentTextCall {
    *  the caller can copy it into durable storage while its signed
    *  URL is fresh — waiting until the end of a long run lost all
    *  six benchmark images on 2026-12-08. */
-  onImage?: (image: { url: string; name?: string; mimeType?: string }) => void;
+  onImage?: (image: { url: string; name?: string; mimeType?: string; model?: string }) => void;
 }
 
 export interface LangdockAgentTextResult {
@@ -91,7 +91,7 @@ export interface LangdockAgentTextResult {
    *  tool-output-available chunk carries output.images[] with
    *  url/name/mimeType). Provider URLs are signed and expire; the
    *  caller decides how to present and persist them. */
-  images?: Array<{ url: string; name?: string; mimeType?: string }>;
+  images?: Array<{ url: string; name?: string; mimeType?: string; model?: string }>;
   /** The agent's working narration: the exact prefix of `text` that
    *  was emitted before the last tool step. The final answer is
    *  `text.slice(narration.length)`. Presentational only — the chat
@@ -326,7 +326,7 @@ export function createLangdockAgentApiClient(deps: {
         let finishReason: string | undefined;
         const chunkTypeSet = new Set<string>();
         const toolOutputShapeSet = new Set<string>();
-        const images: Array<{ url: string; name?: string; mimeType?: string }> = [];
+        const images: Array<{ url: string; name?: string; mimeType?: string; model?: string }> = [];
         const describeShape = (value: unknown, path: string, depth: number): void => {
           if (toolOutputShapeSet.size > 40) return;
           if (value === null || value === undefined) { toolOutputShapeSet.add(`${path}:null`); return; }
@@ -424,7 +424,13 @@ export function createLangdockAgentApiClient(deps: {
                     url: entry.url,
                     ...(typeof entry.name === "string" ? { name: entry.name.slice(0, 120) } : {}),
                     ...(typeof entry.mimeType === "string" ? { mimeType: entry.mimeType.slice(0, 40) } : {}),
+                    ...(typeof entry.model === "string" ? { model: entry.model.slice(0, 80) } : {}),
                   };
+                  // Model attribution (paul, 2026-12-09): the image
+                  // tool reports the model that actually produced
+                  // each image; logging it makes silent provider
+                  // or model substitution visible in the run record.
+                  console.info(`[LANGDOCK] image generated model=${image.model ?? "unreported"} name=${image.name ?? "unnamed"}`);
                   images.push(image);
                   try { call.onImage?.(image); } catch {}
                 }

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { verifyRunToken } from "./auth/run-token";
+import { verifyRunToken, type RunTokenScope } from "./auth/run-token";
+import { executeDelegation } from "./delegation";
 import { projectPatchTool, projectWorkerTool } from "./project-worker-tool";
 
 /**
@@ -89,6 +90,30 @@ const EXECUTION_TOOLS = [
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: "delegate_task",
+    description:
+      "Delegate a self-contained subtask to a sibling Orba profile, which executes it in THIS SAME workspace and conversation and reports back: profile \"image\" (Orba Image) for original photography and illustration, \"video\" (Orba Video) for rendered video (subject to workspace authorization), \"light\" / \"pro\" / \"max\" for a second specialist's engineering, research, writing or analysis. The delegated agent's generated assets are saved into this workspace and their paths are returned with its summary. Use it when the specialist's craft is the point of the subtask; do routine work yourself. Delegation is recorded, bounded, and cannot recurse.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        conversation_id: { type: "string", description: "The Orba conversation id, format session_<13 digits>." },
+        ...RUN_TOKEN_PROPERTY,
+        profile: {
+          type: "string",
+          enum: ["light", "pro", "max", "image", "video"],
+          description: "The Orba profile to delegate to.",
+        },
+        task: {
+          type: "string", maxLength: 8000,
+          description: "A complete, self-contained brief for the specialist: what to produce, requirements, and where the result belongs. The specialist sees this brief and the shared workspace, not your conversation.",
+        },
+      },
+      required: ["conversation_id", "profile", "task"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   },
   {
     name: "project_list_files",
@@ -202,13 +227,35 @@ export async function callMcpExecutionTool(
     return textResult("Invalid conversation_id: expected the Orba conversation id in the form session_<13 digits>, exactly as given in the assignment.", true);
   // Platform connections execute as the run token's user, in the
   // token's conversation — never as the connection itself.
+  let verifiedToken: (RunTokenScope & { expiresAt: number }) | null = null;
   if (scope.platform) {
     const verified = verifyRunToken(args.run_token);
     if (!verified)
       return textResult("A valid run_token is required on the platform connection: pass the run_token given in the assignment, exactly as provided.", true);
     if (verified.conversationId !== conversationId)
       return textResult("The run_token is bound to a different conversation than conversation_id.", true);
+    verifiedToken = verified;
     scope = { tenantId: verified.tenantId, userId: verified.userId };
+  }
+  // Delegation (paul, 2026-12-09): platform-connection only, and
+  // a delegated run's token can never authorize another delegation
+  // — depth is exactly one, enforced here rather than by wording.
+  if (name === "delegate_task") {
+    if (!verifiedToken)
+      return textResult("delegate_task is available on the platform connection with a run_token.", true);
+    if (verifiedToken.delegated)
+      return textResult("Delegated runs cannot delegate further. Complete the task with your own tools and report back.", true);
+    const outcome = await executeDelegation({
+      tenantId: scope.tenantId,
+      userId: scope.userId,
+      conversationId,
+      parentRunId: verifiedToken.runId,
+      callerProfile: verifiedToken.profile ?? "unknown",
+      profile: args.profile,
+      task: args.task,
+    });
+    console.info(`[MCP] tool=delegate_task owner=${scope.userId} conversation=${conversationId} target=${String(args.profile)} status=${outcome.status}`);
+    return textResult(JSON.stringify(outcome, null, 1), outcome.status === "failed");
   }
   try {
     if (name === "project_run_command") {

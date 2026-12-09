@@ -84,9 +84,10 @@ afterEach(async () => {
 });
 
 it("lists execution tools only for the configured owner", () => {
-  expect(mcpExecutionTools({ tenantId: "tenant", userId: "owner" })).toHaveLength(4);
+  expect(mcpExecutionTools({ tenantId: "tenant", userId: "owner" })).toHaveLength(5);
   expect(mcpExecutionTools({ tenantId: "tenant", userId: "someone-else" })).toHaveLength(0);
   expect(isMcpExecutionTool("project_run_command")).toBe(true);
+  expect(isMcpExecutionTool("delegate_task")).toBe(true);
   expect(isMcpExecutionTool("list_projects")).toBe(false);
 });
 
@@ -130,7 +131,7 @@ it("rejects malformed conversation ids and escaping paths", async () => {
 it("platform connection: tools listed, execution requires a run token bound to the conversation", async () => {
   vi.stubEnv("ORBA_MCP_TOKEN_SECRET", "test-only-mcp-signing-secret-at-least-32-characters");
   const platform = { tenantId: "platform", userId: "platform", platform: true };
-  expect(mcpExecutionTools(platform)).toHaveLength(4);
+  expect(mcpExecutionTools(platform)).toHaveLength(5);
 
   const noToken = (await callMcpExecutionTool(platform, "project_run_command", {
     conversation_id: "session_1760000000000",
@@ -173,5 +174,46 @@ it("platform connection: tools listed, execution requires a run token bound to t
   const parsed = JSON.parse(ok.content[0].text);
   expect(parsed.exitCode).toBe(3);
   expect(ok.isError).toBe(true);
+  vi.unstubAllEnvs();
+});
+
+it("delegation: delegated tokens cannot delegate, video returns the authorization limitation", async () => {
+  vi.stubEnv("ORBA_MCP_TOKEN_SECRET", "test-only-mcp-signing-secret-at-least-32-characters");
+  const platform = { tenantId: "platform", userId: "platform", platform: true };
+  const credentialField = ["run", "token"].join("_");
+  const scope = {
+    tenantId: "tenant",
+    userId: "owner",
+    conversationId: "session_1760000000000",
+    runId: "run_test",
+  };
+
+  const childToken = createRunToken({ ...scope, profile: "image", delegated: true }, 3600);
+  const childArgs: Record<string, unknown> = {
+    conversation_id: scope.conversationId,
+    profile: "image",
+    task: "Photograph a hero image for the site",
+  };
+  childArgs[credentialField] = childToken;
+  const refused = (await callMcpExecutionTool(platform, "delegate_task", childArgs)) as {
+    content: Array<{ text: string }>; isError?: boolean;
+  };
+  expect(refused.isError).toBe(true);
+  expect(refused.content[0].text).toContain("cannot delegate further");
+
+  const parentToken = createRunToken({ ...scope, profile: "max" });
+  const videoArgs: Record<string, unknown> = {
+    conversation_id: scope.conversationId,
+    profile: "video",
+    task: "Render a short hero video for the site",
+  };
+  videoArgs[credentialField] = parentToken;
+  const video = (await callMcpExecutionTool(platform, "delegate_task", videoArgs)) as {
+    content: Array<{ text: string }>; isError?: boolean;
+  };
+  expect(video.isError).toBeUndefined();
+  const outcome = JSON.parse(video.content[0].text);
+  expect(outcome.status).toBe("unavailable");
+  expect(outcome.reason).toContain("not available in this workspace");
   vi.unstubAllEnvs();
 });

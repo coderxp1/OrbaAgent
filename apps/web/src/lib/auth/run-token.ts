@@ -18,6 +18,15 @@ export interface RunTokenScope {
   userId: string;
   conversationId: string;
   runId: string;
+  /** The Orba profile that minted the token (light/pro/max/...). */
+  profile?: string;
+  /**
+   * True for tokens minted for a DELEGATED run (agent-to-agent
+   * orchestration, paul 2026-12-09). A delegated token authorizes
+   * workspace execution like any run token, but it can never
+   * authorize a further delegation: delegation depth is one.
+   */
+  delegated?: boolean;
 }
 
 function signingKey(): string | null {
@@ -35,6 +44,8 @@ export function createRunToken(scope: RunTokenScope, ttlSeconds = 7200): string 
     u: scope.userId,
     c: scope.conversationId,
     r: scope.runId,
+    ...(scope.profile ? { p: scope.profile } : {}),
+    ...(scope.delegated ? { d: 1 } : {}),
     e: Math.floor(Date.now() / 1000) + ttlSeconds,
   };
   const encoded = Buffer.from(JSON.stringify(body)).toString("base64url");
@@ -53,7 +64,7 @@ export function verifyRunToken(token: unknown): (RunTokenScope & { expiresAt: nu
   const presented = Buffer.from(rest.slice(dot + 1), "base64url");
   const expected = createHmac("sha256", key).update(encoded).digest();
   if (expected.length !== presented.length || !timingSafeEqual(expected, presented)) return null;
-  let body: { t?: unknown; u?: unknown; c?: unknown; r?: unknown; e?: unknown };
+  let body: { t?: unknown; u?: unknown; c?: unknown; r?: unknown; p?: unknown; d?: unknown; e?: unknown };
   try {
     body = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as typeof body;
   } catch {
@@ -69,6 +80,8 @@ export function verifyRunToken(token: unknown): (RunTokenScope & { expiresAt: nu
     userId: body.u,
     conversationId: body.c,
     runId: body.r,
+    ...(typeof body.p === "string" ? { profile: body.p } : {}),
+    delegated: body.d === 1,
     expiresAt: body.e,
   };
 }

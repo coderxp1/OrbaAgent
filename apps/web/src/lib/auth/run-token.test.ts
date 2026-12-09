@@ -32,6 +32,19 @@ it("rejects tampered, expired and foreign-secret credentials", () => {
   expect(verifyRunToken(minted)).toBeNull();
 });
 
+it("carries the caller profile and the delegated marker (paul, 2026-12-09)", () => {
+  vi.stubEnv("ORBA_MCP_TOKEN_SECRET", "test-only-mcp-signing-secret-at-least-32-characters");
+  const plain = verifyRunToken(createRunToken(SCOPE));
+  expect(plain?.delegated).toBe(false);
+  expect(plain?.profile).toBeUndefined();
+  const parent = verifyRunToken(createRunToken({ ...SCOPE, profile: "max" }));
+  expect(parent?.profile).toBe("max");
+  expect(parent?.delegated).toBe(false);
+  const child = verifyRunToken(createRunToken({ ...SCOPE, profile: "image", delegated: true }, 3600));
+  expect(child?.profile).toBe("image");
+  expect(child?.delegated).toBe(true);
+});
+
 it("refuses to mint without a configured secret", () => {
   vi.stubEnv("ORBA_MCP_TOKEN_SECRET", "");
   vi.stubEnv("ORBA_SESSION_SECRET", "");

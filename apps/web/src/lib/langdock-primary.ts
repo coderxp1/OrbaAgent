@@ -6,6 +6,7 @@ import {
   type LangdockAgentApiClient,
   type LangdockAgentTextResult,
 } from "@orbaagent/agent-runtime";
+import { randomUUID } from "node:crypto";
 import { createRunToken } from "./auth/run-token";
 import { langdockSpecialistAgents } from "./mcp-hub/specialist-config";
 
@@ -72,7 +73,7 @@ export async function runLangdockPrimaryChat(input: {
   onToolCall?: (call: { id: string; name: string; arguments: Record<string, unknown> }) => void;
   onToolResult?: (result: { toolCallId: string; success: boolean }) => void;
   onReasoning?: () => void;
-  onImage?: (image: { url: string; name?: string; mimeType?: string }) => void;
+  onImage?: (image: { url: string; name?: string; mimeType?: string; model?: string }) => void;
 }): Promise<{ agent: NonNullable<ReturnType<typeof langdockProfileAgent>>; result: LangdockAgentTextResult }> {
   const agent = langdockProfileAgent(input.profile);
   if (!agent) throw new Error("LANGDOCK_PROFILE_UNMAPPED");
@@ -108,6 +109,7 @@ export async function runLangdockPrimaryChat(input: {
       userId: input.identity.userId,
       conversationId: input.conversationId,
       runId: input.runId,
+      profile: input.profile,
     });
     if (runToken) {
       const bridge =
@@ -126,7 +128,23 @@ export async function runLangdockPrimaryChat(input: {
         " Images generated in this conversation are also saved into the workspace " +
         "under assets/generated/ — reference those local files in project work " +
         "instead of the chat image links, and never retype a signed image URL " +
-        "from the conversation: the local copies are the reliable source.";
+        "from the conversation: the local copies are the reliable source." +
+        // Agent-to-agent orchestration (paul, 2026-12-09): the work
+        // profiles can hand a self-contained subtask to a sibling
+        // profile through the bridge's delegate_task tool. This is
+        // a platform capability, not a workflow script: the caller
+        // decides when a specialist's craft is the point.
+        (input.profile === "light" || input.profile === "pro" || input.profile === "max"
+          ? " You can also delegate a self-contained subtask to a sibling Orba profile " +
+            "with the delegate_task tool (same conversation_id and run_token): profile " +
+            "\"image\" (Orba Image) for original photography and illustration, \"video\" " +
+            "(Orba Video) for rendered video — subject to workspace authorization — and " +
+            "\"light\", \"pro\" or \"max\" when a second specialist's engineering, research, " +
+            "writing or analysis would materially improve the result. Delegated work runs " +
+            "in this same workspace; assets it generates are saved into the workspace and " +
+            "their paths are returned to you. Delegate when the specialist's craft is the " +
+            "point of the subtask; do routine work yourself."
+          : "");
       const designStandard =
         "\n\n[Orba website design standard — system context for website work]\n" +
         "When the assignment is a website, hold it to a professional studio standard: " +
@@ -155,6 +173,22 @@ export async function runLangdockPrimaryChat(input: {
       );
     }
   }
+  const call = {
+    agentId: agent.agentId,
+    messages: history,
+    maxSteps: agent.maxSteps,
+    signal: input.signal,
+    onText: input.onText,
+    onToolCall: input.onToolCall,
+    onToolResult: input.onToolResult,
+    onReasoning: input.onReasoning,
+    onImage: input.onImage,
+  };
+  const result = await runCallWithRetry(call, input.runId, input.signal);
+  return { agent, result };
+}
+
+function getClient(): LangdockAgentApiClient {
   client ??= createLangdockAgentApiClient({
     authorization: async () => "Bearer " + (await readLangdockApiKeyFile()),
     // The streaming post's timeout is an IDLE timeout (re-armed on
@@ -168,36 +202,102 @@ export async function runLangdockPrimaryChat(input: {
     // the retry below covers the rest.
     streamPost: createStreamingHttpsPost([LANGDOCK_AGENT_API_ENDPOINT], 900_000, 33_554_432),
   });
-  const call = {
-    agentId: agent.agentId,
-    messages: history,
-    maxSteps: agent.maxSteps,
-    signal: input.signal,
-    onText: input.onText,
-    onToolCall: input.onToolCall,
-    onToolResult: input.onToolResult,
-    onReasoning: input.onReasoning,
-    onImage: input.onImage,
-  };
-  // One retry on a transient transport failure (benchmark run 6:
-  // the first call died on TRANSPORT_TIMEOUT after the agent had
-  // already built most of the site through the bridge, and the
-  // whole turn ended with "Please try again"). The request is
-  // stateless — history travels with it — and the agent re-inspects
-  // the workspace on the fresh attempt, so re-issuing it is safe.
-  // A user abort is never retried.
-  let result: Awaited<ReturnType<typeof client.runText>>;
+  return client;
+}
+
+type AgentCall = Parameters<LangdockAgentApiClient["runText"]>[0];
+
+/**
+ * One retry on a transient transport failure (benchmark run 6:
+ * the first call died on TRANSPORT_TIMEOUT after the agent had
+ * already built most of the site through the bridge, and the
+ * whole turn ended with "Please try again"). The request is
+ * stateless — history travels with it — and the agent re-inspects
+ * the workspace on the fresh attempt, so re-issuing it is safe.
+ * A user abort is never retried.
+ */
+async function runCallWithRetry(
+  call: AgentCall,
+  runId: string | undefined,
+  signal: AbortSignal | undefined,
+): Promise<LangdockAgentTextResult> {
+  const active = getClient();
   try {
-    result = await client.runText(call);
+    return await active.runText(call);
   } catch (error) {
     const code = (error as { code?: unknown })?.code;
     const transient =
       code === "TRANSPORT_TIMEOUT" || code === "HTTP_502" || code === "HTTP_503" || code === "HTTP_504";
-    if (!transient || input.signal?.aborted) throw error;
+    if (!transient || signal?.aborted) throw error;
     console.info(
-      `[LANGDOCK-PRIMARY] run ${input.runId} transport failure (${String(code)}); retrying the call once`,
+      `[LANGDOCK-PRIMARY] run ${runId ?? "unknown"} transport failure (${String(code)}); retrying the call once`,
     );
-    result = await client.runText(call);
+    return await active.runText(call);
   }
-  return { agent, result };
+}
+
+/**
+ * A delegated run (paul, 2026-12-09): one Orba profile executes a
+ * self-contained task handed to it by another profile, inside the
+ * SAME user's workspace for the SAME conversation. The delegated
+ * run's token is marked delegated — it authorizes workspace
+ * execution but never a further delegation, so delegation depth
+ * is exactly one and recursion cannot consume resources. The
+ * delegated agent gets the execution bridge (its own configured
+ * actions, under its own token) but not the design standard: the
+ * caller's task text carries the requirements.
+ */
+export async function runLangdockDelegatedTask(input: {
+  profile: string;
+  task: string;
+  identity: { tenantId: string; userId: string };
+  conversationId: string;
+  signal?: AbortSignal;
+  onImage?: (image: { url: string; name?: string; mimeType?: string; model?: string }) => void;
+  onToolCall?: (call: { id: string; name: string; arguments: Record<string, unknown> }) => void;
+}): Promise<{
+  agent: NonNullable<ReturnType<typeof langdockProfileAgent>>;
+  result: LangdockAgentTextResult;
+  childRunId: string;
+}> {
+  const agent = langdockProfileAgent(input.profile);
+  if (!agent) throw new Error("LANGDOCK_PROFILE_UNMAPPED");
+  const childRunId = `deleg_${randomUUID()}`;
+  let context =
+    "\n\n[Orba delegated assignment — system context]\n" +
+    "You are working as a delegated specialist inside a larger Orba assignment for " +
+    "this user. Complete the task above with your own tools and skills, then end " +
+    "with a concise report of exactly what you produced. Do not delegate further.";
+  const runToken = createRunToken(
+    {
+      tenantId: input.identity.tenantId,
+      userId: input.identity.userId,
+      conversationId: input.conversationId,
+      runId: childRunId,
+      profile: input.profile,
+      delegated: true,
+    },
+    3600,
+  );
+  if (runToken) {
+    context +=
+      " You have Orba project tools attached; they execute in the SAME workspace as " +
+      "the assignment that delegated to you (conversation_id=\"" + input.conversationId + "\", " +
+      "run_token=\"" + runToken + "\"). Images you generate are also saved into that " +
+      "workspace under assets/generated/ — report those local paths in your summary, " +
+      "never a signed image URL.";
+  }
+  const result = await runCallWithRetry(
+    {
+      agentId: agent.agentId,
+      messages: [{ role: "user", text: input.task + context }],
+      maxSteps: agent.maxSteps,
+      signal: input.signal,
+      onImage: input.onImage,
+      onToolCall: input.onToolCall,
+    },
+    childRunId,
+    input.signal,
+  );
+  return { agent, result, childRunId };
 }

@@ -123,6 +123,18 @@ export function stepLabel(call: ToolCall): string {
   const file = basename(args.path) ?? basename(args.file) ?? basename(args.filename);
   if (call.name === "reasoning") return "Considering options";
   if (call.name.includes("tool_search")) return "Looking up tools";
+  if (name === "delegate_task") {
+    // Agent-to-agent orchestration (paul, 2026-12-09): the label
+    // names the real delegation target from the call's arguments.
+    switch (args.profile) {
+      case "image": return "Delegating photography to Orba Image";
+      case "video": return "Delegating video to Orba Video";
+      case "light": return "Delegating to Orba Light";
+      case "pro": return "Delegating to Orba Pro";
+      case "max": return "Delegating to Orba Max";
+      default: return "Delegating to another Orba agent";
+    }
+  }
   switch (name) {
     case "project_read_file": return file ? `Reading ${file}` : "Reading files";
     case "project_list_files": return "Inspecting files";
