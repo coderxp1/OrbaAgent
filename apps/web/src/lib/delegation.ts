@@ -173,7 +173,7 @@ export function videoUrlsInRunOutput(texts: Array<string | undefined>): string[]
   const found = new Set<string>();
   for (const text of texts) {
     if (!text) continue;
-    for (const match of text.matchAll(/https?:\/\/[^\s"'<>\\)]+?\.mp4(?:\?[^\s"'<>\\)]*)?/gi)) {
+    for (const match of text.matchAll(/https?:\/\/[^\s"'<>\\)]+?\.(?:mp4|webm|mov)(?:\?[^\s"'<>\\)]*)?/gi)) {
       found.add(match[0]);
     }
   }

@@ -628,17 +628,24 @@ export async function POST(request: Request) {
               // ever appeared, because the agent finished before
               // the render did and nothing on the primary path
               // delivered it. The agent now polls to completion;
-              // here the platform scans the run's own words and
+              // here the platform scans a call's own words and
               // tool results for finished-video URLs, persists
               // each into durable chat storage, and appends the
               // player markdown (the chat renderer turns an .mp4
               // link into an inline player). URLs the reply
-              // already carries are left alone.
-              if (/^session_[0-9]{13}$/.test(bridgeConversationId)) {
+              // already carries are left alone. The helper runs
+              // for the primary call and again for the wrap-up
+              // call: the recovery run of 2026-12-09 showed the
+              // agent can end its first call with tool results
+              // but no closing text at all, so the URL may only
+              // surface in the wrap-up.
+              const deliverVideosFromRun = async (callResult: typeof result) => {
+                if (!/^session_[0-9]{13}$/.test(bridgeConversationId)) return;
                 const videoUrls = videoUrlsInRunOutput([
-                  result.text,
-                  ...(result.toolResults ?? []).map((entry) => entry.text),
-                ]).filter((url) => !result.text.includes(url));
+                  callResult.text,
+                  ...(callResult.toolResults ?? []).map((entry) => entry.text),
+                ]).filter((url) => !callResult.text.includes(url));
+                let storedCount = 0;
                 for (const url of videoUrls.slice(0, 2)) {
                   const stored = await persistChatMedia({
                     identity: { tenantId: identity.tenantId, userId: identity.userId },
@@ -646,11 +653,16 @@ export async function POST(request: Request) {
                     url,
                   });
                   if (!stored) continue;
+                  storedCount += 1;
                   const markdown = `\n\n[Your video](${chatAssetUrl(bridgeConversationId, stored)})`;
                   try { chatRunStore?.appendText(agentRunId, markdown); } catch {}
                   send({ type: "text_delta", traceId, textDelta: markdown } satisfies NormalizedEvent);
                 }
-              }
+                console.info(
+                  `[CHAT] run ${agentRunId} video delivery urls=${videoUrls.length} stored=${storedCount}`,
+                );
+              };
+              await deliverVideosFromRun(result);
               // Technical review of agent-built website versions
               // (paul, 2026-12-08): if this run produced a new
               // version, run the server-side deliverable check and
@@ -796,7 +808,7 @@ export async function POST(request: Request) {
                   (!postToolSegment.trim() || fragmentAnswer) &&
                   (result.toolCalls?.length ?? 0) > 0 &&
                   !runAbort.signal.aborted &&
-                  (routeProfile === "light" || routeProfile === "pro" || routeProfile === "max")
+                  (routeProfile === "light" || routeProfile === "pro" || routeProfile === "max" || routeProfile === "video")
                 ) {
                   console.info(`[CHAT] run ${agentRunId} requesting wrap-up summary (work done, ${fragmentAnswer ? "fragment closing text" : "no closing answer"})`);
                   try {
@@ -807,7 +819,9 @@ export async function POST(request: Request) {
                         ...(result.text ? [{ role: "assistant" as const, text: result.text }] : []),
                         {
                           role: "user",
-                          text: `The work for this task is now complete. Write a concise final summary of what was accomplished, based on the conversation and the current state of the workspace. You may verify the state with the tools, but do not start new work. If any part of the original request could not be delivered — for example a requested video, which needs a separate authorized rendering path — say so plainly in the summary and state what was delivered instead; never let a substitution pass silently.${reviewOutcome === "reviewed" ? " The platform's delivery check has passed, and this version is now the current preview in the user's project panel — describe it as delivered and previewable, not as unpublished." : ""}` + toolResultsContext(result),
+                          text: (routeProfile === "video"
+                            ? `The work for this task is now complete. Write a concise final summary based on your tool results. State the HeyGen render's status plainly. If the render has completed, include the finished video's playback or download URL verbatim in your summary, because Orba delivers the file to the user from that URL. If it is still rendering, check its status again with the HeyGen get-video actions and wait for it to complete before summarizing; never promise that a player will appear or update later.`
+                            : `The work for this task is now complete. Write a concise final summary of what was accomplished, based on the conversation and the current state of the workspace. You may verify the state with the tools, but do not start new work. If any part of the original request could not be delivered — for example a requested video, which needs a separate authorized rendering path — say so plainly in the summary and state what was delivered instead; never let a substitution pass silently.${reviewOutcome === "reviewed" ? " The platform's delivery check has passed, and this version is now the current preview in the user's project panel — describe it as delivered and previewable, not as unpublished." : ""}`) + toolResultsContext(result),
                         },
                       ],
                       identity: { tenantId: identity.tenantId, userId: identity.userId },
@@ -831,6 +845,7 @@ export async function POST(request: Request) {
                     };
                     agent = wrap.agent;
                     finalAnswerSegment = closingSegmentOf(wrap.result);
+                    await deliverVideosFromRun(wrap.result);
                   } catch (wrapError) {
                     console.info(
                       `[CHAT] run ${agentRunId} wrap-up failed: ${wrapError instanceof Error ? wrapError.message : String(wrapError)}`,

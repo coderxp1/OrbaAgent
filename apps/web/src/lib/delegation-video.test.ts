@@ -14,6 +14,12 @@ describe("videoUrlsInRunOutput", () => {
       "https://cdn.test/b.mp4",
     ]);
   });
+  it("also extracts webm and mov URLs", () => {
+    const urls = videoUrlsInRunOutput([
+      "clip https://cdn.test/a.webm and https://cdn.test/b.mov?x=1",
+    ]);
+    expect(urls).toEqual(["https://cdn.test/a.webm", "https://cdn.test/b.mov?x=1"]);
+  });
   it("returns nothing for empty or videoless output", () => {
     expect(videoUrlsInRunOutput([undefined, "", "text only"])).toEqual([]);
   });
