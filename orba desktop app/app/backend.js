@@ -45,7 +45,19 @@ function request(route, body, onFrame, method) {
       });
       res.on('end', () => {
         if (res.statusCode < 200 || res.statusCode >= 300) {
-          const message = res.statusCode === 402 ? 'Upgrade your subscription to continue.' : 'Orba returned HTTP ' + res.statusCode;
+          // Surface the API's own human-readable error (e.g. the login
+          // route's "E-mail or password is incorrect." or the private
+          // stage's pilot message) instead of a bare status code, so a
+          // refused sign-in in Desktop says why it was refused.
+          let serverMessage = '';
+          try {
+            const parsed = JSON.parse(pending + decoder.decode());
+            if (typeof parsed?.error === 'string' && parsed.error.length > 0 && parsed.error.length <= 300)
+              serverMessage = parsed.error;
+          } catch { /* non-JSON error body: fall through to the status text */ }
+          const message = res.statusCode === 402
+            ? 'Upgrade your subscription to continue.'
+            : serverMessage || 'Orba returned HTTP ' + res.statusCode;
           return reject(Object.assign(new Error(message), { status:res.statusCode }));
         }
         if (res.statusCode === 204) return resolve(true);
