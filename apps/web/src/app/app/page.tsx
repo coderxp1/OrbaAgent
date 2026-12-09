@@ -76,6 +76,7 @@ import type { ChatPlugin } from "@/lib/chat-plugins";
 import { MessageItem } from "../../components/MessageItem";
 import { RecoveryBanner } from "../../components/RecoveryBanner";
 import { pendingRecovery } from "../../components/mediaRecovery";
+import { syncAccountPreferences } from "../../lib/preferences";
 import { useAgentChat } from "../../components/useAgentChat";
 
 const appShortcutClass =
@@ -192,6 +193,14 @@ export default function WorkspacePage() {
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // Refresh the local preferences mirror from the account profile so
+  // Settings → Preferences choices made on another device (or in the
+  // Desktop app) apply here: composer send behavior and the default
+  // agent for new conversations.
+  useEffect(() => {
+    void syncAccountPreferences();
+  }, []);
 
   // Load saved sessions on mount. If the most recent session still owns a
   // pending media job (the page was refreshed or the app was reopened while a

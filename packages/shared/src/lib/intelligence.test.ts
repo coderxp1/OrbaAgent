@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_SELECTION,
+  PREFERENCES_STORAGE_KEY,
   PROFILE_DEFINITIONS,
   normalizeSelection,
   resolveIntelligenceRoute,
+  selectionFromStoredPreferences,
   selectionLabel,
 } from "./intelligence.js";
 
@@ -71,5 +73,45 @@ describe("selection persistence", () => {
     // A different, brand-new conversation inherits the last-used selection.
     expect(loadSelection("conv-b")).toEqual({ profile: "max", reasoning: "high", context: "extended" });
     delete (globalThis as Record<string, unknown>).localStorage;
+  });
+
+  it("falls back to the Settings default agent when nothing was ever chosen in chat", async () => {
+    const store = new Map<string, string>();
+    (globalThis as Record<string, unknown>).localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    };
+    const { loadSelection, saveSelection } = await import("./intelligence.js");
+    store.set(
+      PREFERENCES_STORAGE_KEY,
+      JSON.stringify({ defaultProfile: "light", defaultReasoning: "maximum", sendBehavior: "ctrlEnter" }),
+    );
+    expect(loadSelection("conv-new")).toEqual({ profile: "light", reasoning: "maximum", context: "automatic" });
+    // An explicit in-chat choice still wins over the Settings default.
+    saveSelection("conv-a", { profile: "max", reasoning: "high", context: "extended" });
+    expect(loadSelection("conv-other")).toEqual({ profile: "max", reasoning: "high", context: "extended" });
+    delete (globalThis as Record<string, unknown>).localStorage;
+  });
+});
+
+describe("selectionFromStoredPreferences", () => {
+  it("derives a selection from a valid preferences payload", () => {
+    expect(
+      selectionFromStoredPreferences(JSON.stringify({ defaultProfile: "max", defaultReasoning: "low" })),
+    ).toEqual({ profile: "max", reasoning: "low", context: "automatic" });
+  });
+
+  it("uses the profile's default reasoning when the stored one is invalid", () => {
+    expect(
+      selectionFromStoredPreferences(JSON.stringify({ defaultProfile: "light", defaultReasoning: "bogus" })),
+    ).toEqual({ profile: "light", reasoning: "low", context: "automatic" });
+  });
+
+  it("rejects media profiles, garbage and absence", () => {
+    expect(selectionFromStoredPreferences(JSON.stringify({ defaultProfile: "video" }))).toBeNull();
+    expect(selectionFromStoredPreferences(JSON.stringify({ defaultProfile: "image" }))).toBeNull();
+    expect(selectionFromStoredPreferences("not json")).toBeNull();
+    expect(selectionFromStoredPreferences(null)).toBeNull();
+    expect(selectionFromStoredPreferences(JSON.stringify({}))).toBeNull();
   });
 });

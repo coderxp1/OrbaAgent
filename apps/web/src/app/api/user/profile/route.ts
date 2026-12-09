@@ -18,6 +18,10 @@ interface UserProfile {
     modelTier: string;
     soundEnabled: boolean;
     autoSave: boolean;
+    /** Settings → Preferences fields, applied by the client (see lib/preferences). */
+    defaultProfile: string;
+    defaultReasoning: string;
+    sendBehavior: string;
   };
   /** Subscription plan (account identities). */
   plan?: string;
@@ -36,6 +40,46 @@ function profilePath(identity: CallerIdentity): string {
     : path.join(base, "user_profile.json");
 }
 
+const DEFAULT_PREFERENCES: UserProfile["preferences"] = {
+  theme: "dark",
+  modelTier: "auto",
+  soundEnabled: true,
+  autoSave: true,
+  defaultProfile: "pro",
+  defaultReasoning: "medium",
+  sendBehavior: "enter",
+};
+
+const VALID_DEFAULT_PROFILES = ["light", "pro", "max"];
+const VALID_REASONING_LEVELS = ["minimal", "low", "medium", "high", "maximum"];
+const VALID_SEND_BEHAVIORS = ["enter", "ctrlEnter"];
+
+/**
+ * Merge a client-supplied preferences patch over the stored values.
+ * The Settings fields are validated value by value — an invalid or
+ * unrelated field is ignored rather than persisted. Legacy fields are
+ * preserved from storage but no longer writable through this route:
+ * nothing in the product reads them.
+ */
+function mergePreferences(
+  current: UserProfile["preferences"],
+  patch: unknown,
+): UserProfile["preferences"] {
+  const next = { ...DEFAULT_PREFERENCES, ...current };
+  if (!patch || typeof patch !== "object") return next;
+  const raw = patch as Record<string, unknown>;
+  if (typeof raw.defaultProfile === "string" && VALID_DEFAULT_PROFILES.includes(raw.defaultProfile))
+    next.defaultProfile = raw.defaultProfile;
+  if (
+    typeof raw.defaultReasoning === "string" &&
+    VALID_REASONING_LEVELS.includes(raw.defaultReasoning)
+  )
+    next.defaultReasoning = raw.defaultReasoning;
+  if (typeof raw.sendBehavior === "string" && VALID_SEND_BEHAVIORS.includes(raw.sendBehavior))
+    next.sendBehavior = raw.sendBehavior;
+  return next;
+}
+
 async function getStoredProfile(identity: CallerIdentity): Promise<UserProfile> {
   const userId = identity.userId;
   try {
@@ -52,12 +96,7 @@ async function getStoredProfile(identity: CallerIdentity): Promise<UserProfile> 
       workspaceName: "Workspace",
       createdAt: "2026-09-01T00:00:00.000Z",
       updatedAt: new Date().toISOString(),
-      preferences: {
-        theme: "dark",
-        modelTier: "auto",
-        soundEnabled: true,
-        autoSave: true,
-      },
+      preferences: { ...DEFAULT_PREFERENCES },
     };
     return defaultProfile;
   }
@@ -76,12 +115,7 @@ function withAccount(stored: UserProfile | null, identity: CallerIdentity): User
     workspaceName: stored?.workspaceName || name || "Workspace",
     createdAt: stored?.createdAt || new Date().toISOString(),
     updatedAt: stored?.updatedAt || new Date().toISOString(),
-    preferences: stored?.preferences || {
-      theme: "dark",
-      modelTier: "auto",
-      soundEnabled: true,
-      autoSave: true,
-    },
+    preferences: { ...DEFAULT_PREFERENCES, ...(stored?.preferences ?? {}) },
     plan: identity.entitlements?.plan ?? "free",
     features: identity.entitlements ? [...identity.entitlements.features] : [],
   };
@@ -119,10 +153,7 @@ export async function POST(req: NextRequest) {
         typeof body.workspaceName === "string" && body.workspaceName.trim()
           ? body.workspaceName.trim()
           : current.workspaceName,
-      preferences: {
-        ...current.preferences,
-        ...(body.preferences || {}),
-      },
+      preferences: mergePreferences(current.preferences, body.preferences),
       updatedAt: new Date().toISOString(),
     };
 
