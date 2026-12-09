@@ -55,6 +55,7 @@ export function executionActivity(call: ToolCall, metadata?: ToolMetadata, exist
     if (typeof path === "string" && /\.html?$/i.test(path)) return {category:existingProject?"edit":"create",subject:"website"};
     return {category:existingProject?"edit":"create"};
   }
+  if (name.includes("tool_search")) return {category:"inspect"};
   const known = Object.hasOwn(names,name) ? names[name] : undefined;
   if (known) return {category:known};
   if (name === "project_run_command" || name === "execute_shell") return {category:commandCategory(call.arguments.argv)};

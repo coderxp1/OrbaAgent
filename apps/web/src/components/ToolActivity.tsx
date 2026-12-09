@@ -76,6 +76,7 @@ export function stepLabel(call: ToolCall): string {
   const file = basename(args.path) ?? basename(args.file) ?? basename(args.filename);
   const argv = Array.isArray(args.argv) ? args.argv : undefined;
   const exe = argv && typeof argv[0] === "string" ? basename(argv[0]) : undefined;
+  if (call.name.includes("tool_search")) return "Look up available tools";
   switch (normalizeToolName(call.name)) {
     case "project_read_file": return file ? `Read ${file}` : "Read project files";
     case "project_list_files": return "List workspace files";
