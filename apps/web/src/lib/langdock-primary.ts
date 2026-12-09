@@ -126,9 +126,25 @@ export async function runLangdockPrimaryChat(input: {
         "under assets/generated/ — reference those local files in project work " +
         "instead of the chat image links, and never retype a signed image URL " +
         "from the conversation: the local copies are the reliable source.";
+      const designStandard =
+        "\n\n[Orba website design standard — system context for website work]\n" +
+        "When the assignment is a website, hold it to a professional studio standard: " +
+        "a real brand with a logo or wordmark in the header and a favicon; a deliberate " +
+        "webfont pairing with an editorial type scale and oversized display headlines; " +
+        "original photography generated with your image tool (saved under " +
+        "assets/generated/) used in the hero and throughout — CSS-drawn placeholders " +
+        "and grey boxes are a failure; full editorial composition (hero, work or " +
+        "collections, story, services, FAQ, call-to-action, complete footer); motion " +
+        "with intent (reveal on scroll, hover states, smooth scrolling) and navigation " +
+        "and controls that all work — no dead buttons. If the user asks for a hero " +
+        "video, say plainly that video rendering runs through Orba Video and may not " +
+        "be authorized in this workspace, and deliver a cinematic photographic hero " +
+        "with motion instead of faking a video. Build the page in pieces with the " +
+        "patch tool, then verify: every local reference resolves to a real file and " +
+        "the layout holds at desktop, tablet and mobile widths.";
       history = history.map((entry, index) =>
         index === history.length - 1 && entry.role === "user"
-          ? { ...entry, text: entry.text + bridge }
+          ? { ...entry, text: entry.text + bridge + designStandard }
           : entry,
       );
     }
