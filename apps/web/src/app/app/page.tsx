@@ -75,7 +75,24 @@ const appShortcutClass =
   "relative shrink-0 rounded-sm focus-visible:ring-2 focus-visible:ring-blue-400 hover:bg-white/10 active:bg-blue-400/25 motion-safe:transition-transform motion-safe:hover:scale-110 motion-safe:active:scale-90";
 
 export default function WorkspacePage() {
-  const [currentSessionId, setCurrentSessionId] = useState<string>(() => `session_${Date.now()}`);
+  // Conversation deep links (paul, 2026-12-09): /app?c=<session id>
+  // opens that conversation directly, so a copied link lands on the
+  // exact chat — the basis for the conversation toolbar's copy-link
+  // action and for sharing benchmark results. The id format is
+  // validated; anything else starts a fresh conversation.
+  const [currentSessionId, setCurrentSessionId] = useState<string>(() => {
+    if (typeof window !== "undefined") {
+      const linked = new URLSearchParams(window.location.search).get("c");
+      if (linked && /^session_[0-9]{13}$/.test(linked)) return linked;
+    }
+    return `session_${Date.now()}`;
+  });
+  const deepLinkRef = useRef<string | null>(
+    typeof window !== "undefined" &&
+      /^session_[0-9]{13}$/.test(new URLSearchParams(window.location.search).get("c") ?? "")
+      ? new URLSearchParams(window.location.search).get("c")
+      : null,
+  );
   const [importOpen,setImportOpen] = useState(false);
   const [approvalMode, setApprovalMode] = useState<"standard" | "read-only">("standard");
   const {
@@ -292,6 +309,54 @@ export default function WorkspacePage() {
     loadMessages(session.messages, session.id);
     setIsMobileSidebarOpen(false);
   };
+
+  // Keep the address bar pointing at the open conversation, so the
+  // link is always copyable and lands back here (replaceState: no
+  // history spam while switching chats).
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("c") !== currentSessionId) {
+      url.searchParams.set("c", currentSessionId);
+      window.history.replaceState(null, "", url);
+    }
+  }, [currentSessionId]);
+
+  // Resolve a deep link once the account's conversations are
+  // loaded: open the linked conversation's messages. A linked
+  // conversation older than the recent-30 window is fetched from
+  // the account store directly.
+  useEffect(() => {
+    const linkedId = deepLinkRef.current;
+    if (!linkedId || messages.length > 0) return;
+    const known = sessions.find((session) => session.id === linkedId);
+    if (known) {
+      deepLinkRef.current = null;
+      loadMessages(known.messages, known.id);
+      return;
+    }
+    if (sessions.length === 0) return; // account list not loaded yet
+    deepLinkRef.current = null;
+    void (async () => {
+      try {
+        const res = await fetch("/api/chat/conversations");
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          conversations?: Array<{ id: string; title: string; messages: ChatMessage[]; updatedAt: number }>;
+        };
+        const found = (data.conversations ?? []).find((c) => c.id === linkedId);
+        if (!found) return;
+        const session: ChatSession = {
+          id: found.id,
+          title: found.title,
+          updatedAt: new Date(found.updatedAt).toISOString(),
+          messages: found.messages,
+        };
+        setSessions((prev) => [session, ...prev.filter((s) => s.id !== session.id)]);
+        loadMessages(session.messages, session.id);
+      } catch {}
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessions, messages.length]);
 
   const handleDeleteSession = (sessionId: string, e: React.MouseEvent) => {
     e.stopPropagation();

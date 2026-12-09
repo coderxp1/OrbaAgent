@@ -811,7 +811,16 @@ export async function POST(request: Request) {
               // fabricated agent summary.
               {
                 if (!finalAnswerSegment.trim() && (result.toolCalls?.length ?? 0) > 0) {
-                  const note = `${result.text ? "\n\n" : ""}The agent completed the steps shown above but did not leave a written summary.`;
+                  // A run that delivered images has a concrete,
+                  // factual closing: name the delivery instead of
+                  // the generic no-summary sentence (observed live
+                  // 2026-12-09: a clean Orba Image generation ended
+                  // with "did not leave a written summary" under a
+                  // perfectly delivered photograph).
+                  const deliveredImages = result.images?.length ?? 0;
+                  const note = `${result.text ? "\n\n" : ""}${deliveredImages > 0
+                    ? `${deliveredImages === 1 ? "Your image is ready" : `Your ${deliveredImages} images are ready`} — generated above and saved in your Orba storage.`
+                    : "The agent completed the steps shown above but did not leave a written summary."}`;
                   result = { ...result, text: result.text + note };
                   finalAnswerSegment = note;
                   try { chatRunStore?.appendText(agentRunId, note); } catch {}
