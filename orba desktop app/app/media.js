@@ -7,7 +7,7 @@ const { rename, rm } = require('node:fs/promises');
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'orba-media', privileges: { standard: true, secure: true, stream: true } }]);
 const artifacts = new Map();
-const formats = new Map([['image/png','png'], ['image/jpeg','jpg'], ['image/webp','webp'], ['video/mp4','mp4'], ['video/webm','webm']]);
+const formats = new Map([['image/png','png'], ['image/jpeg','jpg'], ['image/webp','webp'], ['image/gif','gif'], ['image/avif','avif'], ['video/mp4','mp4'], ['video/webm','webm'], ['video/quicktime','mov']]);
 
 function register(result, origin) {
   if (!result?.success || !['media_image_generate','media_video_generate'].includes(result.name)) return;
@@ -19,6 +19,21 @@ function register(result, origin) {
   const id = randomUUID();
   artifacts.set(id, url.href);
   return { id, video: result.name === 'media_video_generate' };
+}
+
+// Delivered chat media (cycle 105 surface): the bytes live behind the
+// owner-scoped /api/chat/asset route; registering the constructed URL
+// here keeps credentials in the main process — the renderer only ever
+// sees the opaque orba-media id.
+function registerChatAsset(conversationId, name, kind, origin) {
+  if (!/^session_[0-9]{13}$/.test(conversationId)) return;
+  if (typeof name !== 'string' || !/^[A-Za-z0-9._-]+$/.test(name) || name.includes('..')) return;
+  const url = new URL('/api/chat/asset', origin);
+  url.searchParams.set('c', conversationId);
+  url.searchParams.set('n', name);
+  const id = randomUUID();
+  artifacts.set(id, url.href);
+  return { id, video: kind === 'video' };
 }
 
 function install(partition) {
@@ -56,4 +71,4 @@ function install(partition) {
     } finally { await rm(partial, {force:true}); }
   };
 }
-module.exports = { register, install, clear: () => artifacts.clear() };
+module.exports = { register, registerChatAsset, install, clear: () => artifacts.clear() };

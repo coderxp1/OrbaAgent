@@ -13,9 +13,9 @@ if (backend.username || backend.password || backend.href !== backend.origin + '/
 }
 const partition = 'persist:orba-' + require('node:crypto').createHash('sha256').update(backend.origin).digest('hex');
 
-function request(route, body, onFrame) {
+function request(route, body, onFrame, method) {
   return new Promise((resolve, reject) => {
-    const req = net.request({ url: new URL(route, backend).href, method: body ? 'POST' : 'GET',
+    const req = net.request({ url: new URL(route, backend).href, method: method || (body ? 'POST' : 'GET'),
       session: session.fromPartition(partition), useSessionCookies: true, redirect: 'error' });
     if (body) {
       req.setHeader('Content-Type', 'application/json');
@@ -96,7 +96,12 @@ async function authorizeWithGoogle() {
   } finally { clearTimeout(timeout); receiver.close(); }
 }
 
-// Keep tool arguments and provider output outside the native renderer.
+// Keep tool arguments and provider output outside the native renderer:
+// only the derived label crosses IPC, never arguments or output.
+// Labels mirror Web's ToolActivity.stepLabel (which derives them from
+// packages/shared executionActivity.normalizeToolName); the three legacy
+// labels below predate Web's wording and are kept verbatim because the
+// integration harness asserts them.
 const activityLabels = new Map([
   ["artifact_list", "Check workspace artifacts"],
   ["capabilities_inspect", "Inspect available capabilities"],
@@ -109,13 +114,91 @@ const activityLabels = new Map([
   ["execute_shell", "Run a command"],
 ]);
 
+const KNOWN_TOOL_NAMES = [
+  "project_run_command", "project_read_file", "project_list_files", "project_patch_file",
+  "project_write_file", "project_validate", "project_visual_review", "project_publish",
+  "project_generate_image", "project_generate_video", "project_import_font",
+  "delegate_task",
+];
+
+function normalizeToolName(name) {
+  for (const known of KNOWN_TOOL_NAMES) if (name.includes(known)) return known;
+  const segments = name.split(/(?:__|\/|\.)/).filter(Boolean);
+  return segments.at(-1) ?? name;
+}
+
+function baseName(value) {
+  if (typeof value !== 'string' || !value) return undefined;
+  const name = value.split('/').filter(Boolean).at(-1);
+  return name ? name.slice(0, 60) : undefined;
+}
+
+function stepLabel(rawName, args) {
+  const name = normalizeToolName(rawName);
+  if (activityLabels.has(name)) return activityLabels.get(name);
+  const file = baseName(args?.path) ?? baseName(args?.file) ?? baseName(args?.filename);
+  if (rawName === 'reasoning') return 'Considering options';
+  if (rawName.includes('tool_search')) return 'Looking up tools';
+  if (name === 'delegate_task') {
+    switch (args?.profile) {
+      case 'image': return 'Delegating photography to Orba Image';
+      case 'video': return 'Delegating video to Orba Video';
+      case 'light': return 'Delegating to Orba Light';
+      case 'pro': return 'Delegating to Orba Pro';
+      case 'max': return 'Delegating to Orba Max';
+      default: return 'Delegating to another Orba agent';
+    }
+  }
+  switch (name) {
+    case 'project_read_file': return file ? 'Reading ' + file : 'Reading files';
+    case 'project_list_files': return 'Inspecting files';
+    case 'project_patch_file': return file ? 'Editing ' + file : 'Editing files';
+    case 'project_write_file': return file ? 'Creating ' + file : 'Creating files';
+    case 'project_run_command': return 'Running a command';
+    case 'project_visual_review': return 'Checking the preview';
+    case 'project_publish': return 'Publishing the project';
+    case 'project_validate': return 'Validating the project';
+    case 'project_generate_image': return 'Generating an image';
+    case 'project_generate_video': return 'Generating a video';
+    case 'project_import_font': return 'Importing a font';
+    case 'media_image_generate': return 'Generating an image';
+    case 'media_video_generate': return 'Generating a video';
+  }
+  if (/image/.test(name)) return 'Generating an image';
+  if (/video/.test(name)) return 'Generating a video';
+  const words = name.replace(/_/g, ' ').trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : 'Run a tool';
+}
+
 function toolActivity(frame) {
   const started = frame.type === 'tool_call_start';
   const record = started ? frame.toolCall : frame.type === 'tool_call_result' ? frame.toolResult : null;
   const id = started ? record?.id : record?.toolCallId;
   if (typeof id !== 'string' || id.length === 0 || id.length > 256) return;
-  return { id, label: activityLabels.get(record.name) || 'Run a tool',
+  return { id, label: stepLabel(String(record.name || ''), started ? record.arguments : undefined),
     status: started ? 'Running' : record.success === true ? 'Succeeded' : 'Failed' };
+}
+
+const PROFILES = ['light', 'pro', 'max', 'image', 'video'];
+const REASONING_LEVELS = ['minimal', 'low', 'medium', 'high', 'maximum'];
+const CONTEXT_MODES = ['automatic', 'standard', 'extended', 'maximum'];
+const PROFILE_DEFAULT_REASONING = { light: 'low', pro: 'medium', max: 'high', image: 'medium', video: 'medium' };
+
+// Same normalization as packages/shared normalizeSelection.
+function normalizeIntelligence(input) {
+  const raw = input && typeof input === 'object' ? input : {};
+  const profile = PROFILES.includes(raw.profile) ? raw.profile : 'pro';
+  return {
+    profile,
+    reasoning: REASONING_LEVELS.includes(raw.reasoning) ? raw.reasoning : PROFILE_DEFAULT_REASONING[profile],
+    context: CONTEXT_MODES.includes(raw.context) ? raw.context : 'automatic',
+  };
+}
+
+const SESSION_ID = /^session_[0-9]{13}$/;
+function requireSessionId(id) {
+  if (typeof id !== 'string' || !SESSION_ID.test(id)) throw new Error('Invalid conversation id.');
+  return id;
 }
 
 function installBackend() {
@@ -178,10 +261,13 @@ function installBackend() {
     for (const window of workspaces) window.close();
     return true;
   });
-  handle('chat', async (event, messages, conversationId) => {
+  handle('chat', async (event, messages, conversationId, intelligence) => {
     await requireAccess();
+    requireSessionId(conversationId);
+    if (!Array.isArray(messages)) throw new Error('Invalid messages.');
     return request('/api/chat', {
-    modelId: 'auto', stream: true, trace: { conversationId }, messages,
+    modelId: 'auto', stream: true, intelligence: normalizeIntelligence(intelligence),
+    trace: { conversationId }, messages,
   }, frame => {
     if (frame.type === 'error') throw new Error(frame.error?.message || 'Agent execution failed.');
     if (event.sender.isDestroyed()) return;
@@ -192,8 +278,108 @@ function installBackend() {
       const artifact = media.register(frame.toolResult, backend.origin);
       if (artifact) event.sender.send('orba:artifact', artifact);
     }
+    if (frame.type === 'agent_activity' && typeof frame.durationMs === 'number') {
+      // Run finalization: measured duration (+ optional narration /
+      // agent attribution). The renderer folds this into the persistent
+      // "Worked for Ns" record, exactly like Web's useAgentChat.
+      event.sender.send('orba:summary', {
+        durationMs: frame.durationMs,
+        narration: typeof frame.narration === 'string' ? frame.narration.slice(0, 4000) : undefined,
+        agentLabel: typeof frame.agentLabel === 'string' ? frame.agentLabel.slice(0, 200) : undefined,
+      });
+    }
     if (frame.type === 'text_delta' && typeof frame.textDelta === 'string' && !event.sender.isDestroyed()) event.sender.send('orba:text', frame.textDelta);
   });
+  });
+  handle('conversations', async () => {
+    await requireAccess();
+    const data = await request('/api/chat/conversations');
+    const list = Array.isArray(data?.conversations) ? data.conversations : [];
+    return list.filter(c => c && typeof c.id === 'string' && Array.isArray(c.messages)).slice(0, 200).map(c => ({
+      id: c.id,
+      title: typeof c.title === 'string' ? c.title.slice(0, 200) : 'Conversation',
+      titleOverride: typeof c.titleOverride === 'string' ? c.titleOverride : null,
+      pinned: c.pinned === true,
+      archived: c.archived === true,
+      updatedAt: typeof c.updatedAt === 'number' ? c.updatedAt : 0,
+      messages: c.messages.filter(m => m && (m.role === 'user' || m.role === 'assistant')).slice(0, 500).map(m => ({
+        role: m.role,
+        content: typeof m.content === 'string' ? m.content : Array.isArray(m.content)
+          ? m.content.filter(part => part?.type === 'text' && typeof part.text === 'string').map(part => part.text).join('')
+          : '',
+      })),
+    }));
+  });
+  handle('conversationSave', async (_, conversation) => {
+    await requireAccess();
+    if (!conversation || typeof conversation !== 'object') throw new Error('Invalid conversation.');
+    requireSessionId(conversation.id);
+    if (!Array.isArray(conversation.messages)) throw new Error('Invalid conversation.');
+    return request('/api/chat/conversations', { conversation: {
+      id: conversation.id,
+      title: typeof conversation.title === 'string' ? conversation.title.slice(0, 200) : 'Conversation',
+      messages: conversation.messages.slice(0, 500),
+      createdAt: typeof conversation.createdAt === 'number' ? conversation.createdAt : Date.now(),
+      updatedAt: typeof conversation.updatedAt === 'number' ? conversation.updatedAt : Date.now(),
+    } }, undefined, 'PUT');
+  });
+  handle('conversationPatch', async (_, id, patch) => {
+    await requireAccess();
+    requireSessionId(id);
+    const body = { id };
+    if (patch && typeof patch === 'object') {
+      if (typeof patch.pinned === 'boolean') body.pinned = patch.pinned;
+      if (typeof patch.archived === 'boolean') body.archived = patch.archived;
+      if (typeof patch.titleOverride === 'string' || patch.titleOverride === null) body.titleOverride = patch.titleOverride;
+    }
+    if (Object.keys(body).length < 2) throw new Error('Nothing to update.');
+    return request('/api/chat/conversations', body, undefined, 'PATCH');
+  });
+  handle('permissions', async (_, conversationId) => {
+    await requireAccess();
+    requireSessionId(conversationId);
+    const data = await request('/api/chat/permissions?c=' + encodeURIComponent(conversationId));
+    const list = Array.isArray(data?.requests) ? data.requests : [];
+    return list.slice(0, 20).map(r => ({
+      id: String(r.id || ''), tool: String(r.tool || ''), summary: String(r.summary || '').slice(0, 1000),
+      status: String(r.status || ''), decision: r.decision ?? null,
+    })).filter(r => r.id);
+  });
+  handle('permissionDecide', async (_, requestId, decision) => {
+    await requireAccess();
+    if (typeof requestId !== 'string' || !requestId || requestId.length > 256) throw new Error('Invalid permission request.');
+    if (!['allow_once', 'always_allow', 'deny_once', 'always_deny'].includes(decision)) throw new Error('Invalid decision.');
+    return request('/api/chat/permissions', { requestId, decision });
+  });
+  handle('runs', async (_, conversationId) => {
+    await requireAccess();
+    requireSessionId(conversationId);
+    const data = await request('/api/chat/runs?conversationId=' + encodeURIComponent(conversationId));
+    const list = Array.isArray(data?.runs) ? data.runs : [];
+    return list.slice(0, 50).map(r => ({
+      runId: String(r.runId || ''), traceId: String(r.traceId || ''), status: String(r.status || ''),
+      text: typeof r.text === 'string' ? r.text.slice(0, 200000) : '',
+      createdAt: typeof r.createdAt === 'number' ? r.createdAt : 0,
+      finishedAt: typeof r.finishedAt === 'number' ? r.finishedAt : null,
+      durationMs: typeof r.result?.durationMs === 'number' ? r.result.durationMs : undefined,
+      narration: typeof r.result?.narration === 'string' ? r.result.narration.slice(0, 4000) : undefined,
+      agentLabel: typeof r.result?.agentLabel === 'string' ? r.result.agentLabel.slice(0, 200) : undefined,
+    })).filter(r => r.runId);
+  });
+  handle('assets', async (_, conversationId) => {
+    await requireAccess();
+    requireSessionId(conversationId);
+    const data = await request('/api/chat/assets?c=' + encodeURIComponent(conversationId));
+    const list = Array.isArray(data?.media) ? data.media : [];
+    const out = [];
+    for (const item of list.slice(0, 100)) {
+      if (!item || typeof item.name !== 'string' || !['image', 'video'].includes(item.kind)) continue;
+      const registered = media.registerChatAsset(conversationId, item.name, item.kind, backend.origin);
+      if (registered) out.push({ ...registered, name: item.name, kind: item.kind,
+        size: typeof item.size === 'number' ? item.size : 0,
+        modifiedAt: typeof item.modifiedAt === 'number' ? item.modifiedAt : 0 });
+    }
+    return out;
   });
   handle('workspace', async (_, area) => {
     await requireAccess();
