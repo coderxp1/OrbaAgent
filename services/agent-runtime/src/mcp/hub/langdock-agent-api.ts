@@ -61,6 +61,10 @@ export interface LangdockAgentTextCall {
    *  UI can show a truthful "Working" timeline. */
   onToolCall?: (call: LangdockToolCallRecord) => void;
   onToolResult?: (result: { toolCallId: string; success: boolean }) => void;
+  /** Fired once, when the agent's first reasoning chunk arrives —
+   *  the factual basis for a "Considering options" timeline step.
+   *  Carries no reasoning content, only the event. */
+  onReasoning?: () => void;
 }
 
 export interface LangdockAgentTextResult {
@@ -346,6 +350,7 @@ export function createLangdockAgentApiClient(deps: {
         // actually makes, keyed by the stream's toolCallId. Calls are
         // reported to the caller when their input is complete (or in
         // a final sweep), results when the output lands.
+        let reasoningReported = false;
         const toolCallRecords = new Map<string, LangdockToolCallRecord & { emitted: boolean }>();
         const emitToolCall = (record: LangdockToolCallRecord & { emitted: boolean }): void => {
           if (record.emitted) return;
@@ -359,6 +364,10 @@ export function createLangdockAgentApiClient(deps: {
           (chunk) => {
             sawChunk = true;
             if (!isRecord(chunk)) return;
+            if (!reasoningReported && (chunk.type === "reasoning-start" || chunk.type === "reasoning-delta")) {
+              reasoningReported = true;
+              call.onReasoning?.();
+            }
             if (typeof chunk.type === "string") {
               const keys = Object.keys(chunk).sort().join("+");
               chunkTypeSet.add(keys ? `${chunk.type}[${keys}]` : chunk.type);

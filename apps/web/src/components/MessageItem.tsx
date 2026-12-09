@@ -310,7 +310,7 @@ export function MessageItem({
           <RunSummary
             summary={message.runSummary}
             activity={activityCalls.length > 0 ? (
-              <div className="mt-1.5 border-l border-zinc-700 pl-2">
+              <div className="mt-1.5 pl-1">
                 <ToolActivity bare calls={activityCalls} results={message.toolResults}
                   pending={false} timestamp={message.timestamp} />
               </div>

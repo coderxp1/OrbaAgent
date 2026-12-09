@@ -289,6 +289,21 @@ export async function POST(request: Request) {
               controller.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`));
             const primaryStartedAt = Date.now();
             const toolNamesById = new Map<string, string>();
+            // The agent's reasoning phase is a real runtime phase,
+            // shown as one "Considering options" step (paul,
+            // 2026-12-08): it opens when the stream's first
+            // reasoning chunk arrives and closes when real tool work
+            // begins or the run ends. No reasoning content is shown.
+            const reasoningCallId = `${agentRunId}-reasoning`;
+            let reasoningStepOpen = false;
+            const closeReasoningStep = () => {
+              if (!reasoningStepOpen) return;
+              reasoningStepOpen = false;
+              send({
+                type: "tool_call_result", traceId,
+                toolResult: { toolCallId: reasoningCallId, name: "reasoning", success: true, output: "" },
+              } satisfies NormalizedEvent);
+            };
             // Snapshot the conversation's project state so the
             // post-run technical review (below) can tell whether this
             // run produced a new version.
@@ -320,7 +335,15 @@ export async function POST(request: Request) {
                 // they happen, so the "Working" timeline shows what
                 // the agent is actually doing, and the completed
                 // record persists on the message.
+                onReasoning: () => {
+                  reasoningStepOpen = true;
+                  send({
+                    type: "tool_call_start", traceId,
+                    toolCall: { id: reasoningCallId, name: "reasoning", arguments: {}, activity: { category: "planning" } },
+                  } satisfies NormalizedEvent);
+                },
                 onToolCall: (toolCall) => {
+                  closeReasoningStep();
                   toolNamesById.set(toolCall.id, toolCall.name);
                   send({ type: "tool_call_start", traceId, toolCall } satisfies NormalizedEvent);
                 },
@@ -407,6 +430,7 @@ export async function POST(request: Request) {
               // collapsible "Worked for Ns" record — with the MEASURED
               // duration of this run — and keeps only the final answer
               // as the message body.
+              closeReasoningStep();
               send({
                 type: "agent_activity", traceId,
                 activity: { step: "Completed", status: "completed" },

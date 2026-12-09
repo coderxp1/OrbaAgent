@@ -154,6 +154,9 @@ it("runText: separates working narration from the final answer at the last tool 
 it("runText: reports live tool activity with sanitized arguments", async () => {
   const streamPost = vi.fn(async (_url: string, _headers: Record<string, string>, _body: string,
     onChunk: (chunk: unknown) => void) => {
+    onChunk({ type: "reasoning-start", id: "r-1" });
+    onChunk({ type: "reasoning-delta", id: "r-1", delta: "private chain of thought" });
+    onChunk({ type: "reasoning-start", id: "r-2" });
     onChunk({ type: "tool-input-start", toolCallId: "call-1", toolName: "project_run_command" });
     onChunk({ type: "tool-input-available", toolCallId: "call-1", input: { conversation_id: "session_1796700000000", run_token: "tok-secret-value", argv: ["id"] } });
     onChunk({ type: "tool-output-available", toolCallId: "call-1", output: { content: [{ type: "text", text: "uid=0(root)" }] } });
@@ -168,11 +171,14 @@ it("runText: reports live tool activity with sanitized arguments", async () => {
   });
   const calls: unknown[] = [];
   const results: unknown[] = [];
+  let reasoningEvents = 0;
   const result = await client.runText({
     agentId: "agent-1", messages: [{ role: "user", text: "do you have root?" }], maxSteps: 4,
     onToolCall: (call) => calls.push(call),
     onToolResult: (entry) => results.push(entry),
+    onReasoning: () => { reasoningEvents += 1; },
   });
+  expect(reasoningEvents).toBe(1);
   expect(calls).toEqual([{
     id: "call-1", name: "project_run_command",
     arguments: { conversation_id: "session_1796700000000", argv: ["id"] },
