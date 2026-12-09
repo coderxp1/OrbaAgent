@@ -1,11 +1,12 @@
 "use client";
 import {useEffect, useRef, useState} from "react";
 import {unzipSync, strFromU8} from "fflate";
-import {Check, CloudUpload, Code2, ExternalLink, Eye, Monitor, PanelRightClose, Settings} from "lucide-react";
+import {Check, CloudUpload, Code2, Download, ExternalLink, Eye, Film, Monitor, PanelRightClose, Settings} from "lucide-react";
 import {selectSiteEntry} from "@/lib/project-reference-validation";
 
 type Version = {id:string; sha256:string; created:number; preview:string|null; reviewStatus?: "pending"|"incomplete"|"reviewed"|null; reviewSource?: "technical"|"visual"; current?:boolean};
 type Delivery = {project:string; versions:Version[]; publishable:string|null; currentPreview?:string|null};
+type MediaItem = {name:string; kind:"video"|"image"; url:string; size:number; modifiedAt:number};
 
 
 const previewMime: Record<string,string> = {".html":"text/html",".css":"text/css",".js":"text/javascript",".mjs":"text/javascript",
@@ -190,9 +191,42 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
     const current = delivery?.currentPreview ?? null;
     if (autoOpen && !busy && current && wasBusy.current && openedFor.current !== current && closedFor.current !== current) {
       openedFor.current = current;
+      setView("site");
       setUserOpen(true);
     }
   },[busy,delivery?.currentPreview,autoOpen]);
+  // Delivered media (paul, 2026-12-09): the chat box is where the
+  // agent works; the finished work is SEEN here. A run that delivers
+  // a video or image into the conversation's Orba storage opens the
+  // panel on the media view, exactly once per delivery — the same
+  // rule the promoted website version follows.
+  const [media,setMedia] = useState<MediaItem[]>([]);
+  const [mediaPick,setMediaPick] = useState("");
+  const [view,setView] = useState<"site"|"media">("site");
+  const openedForMedia = useRef<string|null>(null);
+  const closedForMedia = useRef<string|null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    async function load() {
+      try {
+        const res = await fetch("/api/chat/assets?c="+encodeURIComponent(conversation),{signal:controller.signal,cache:"no-store"});
+        if (!res.ok) return;
+        const data = await res.json() as {media?:MediaItem[]};
+        if (Array.isArray(data.media)) setMedia(data.media);
+      } catch {}
+    }
+    void load();
+    const interval = busy ? setInterval(load,2500) : undefined;
+    return () => {controller.abort(); clearInterval(interval);};
+  },[conversation,busy,refresh]);
+  const newestMedia = media[0] ?? null;
+  useEffect(() => {
+    if (autoOpen && !busy && newestMedia && wasBusy.current && openedForMedia.current !== newestMedia.name && closedForMedia.current !== newestMedia.name) {
+      openedForMedia.current = newestMedia.name;
+      setView("media");
+      setUserOpen(true);
+    }
+  },[busy,newestMedia,autoOpen]);
   const [error,setError] = useState("");
   const [blobPreview,setBlobPreview] = useState<string>();
   useEffect(() => {
@@ -258,12 +292,13 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
     setBlobPreview(built.url);
     return () => built.revoke();
   },[source,entryPath,version?.preview,refresh]);
-  if (!delivery) return null;
+  if (!delivery && media.length === 0) return null;
   // Nothing renderable yet (a bare workspace with no published version,
   // e.g. after a single terminal command): render nothing at all — the
   // manual affordance appears once there is a version to open.
-  if (userOpen !== true && !delivery.versions.length && !delivery.currentPreview) return null;
-  if (userOpen !== true) return <button onClick={()=>setUserOpen(true)} className="self-start p-3 text-sm text-zinc-300 underline">Open project</button>;
+  if (userOpen !== true && !(delivery?.versions.length) && !delivery?.currentPreview && media.length === 0) return null;
+  if (userOpen !== true) return <button onClick={()=>setUserOpen(true)} className="self-start p-3 text-sm text-zinc-300 underline">{media.length ? "Open preview" : "Open project"}</button>;
+  const activeMedia = media.find(m=>m.name===mediaPick) ?? newestMedia;
   const entry = selectSiteEntry(Object.keys(source ?? {}));
   const iconButton = "flex size-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-zinc-300 transition-colors hover:bg-white/10 hover:text-white";
   return <aside ref={panel} aria-label="Project workspace" className="fixed inset-0 z-30 flex flex-col gap-3 border-l border-zinc-700 bg-zinc-950 p-3 text-sm text-zinc-100 md:static md:z-auto md:w-[45%] md:min-w-72 md:max-w-[75%] md:resize-x md:overflow-auto">
@@ -275,19 +310,23 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
         code button switches to the file view. */}
     <header className="flex items-center gap-2">
       <button type="button" aria-label="Collapse panel" title="Collapse panel" className={iconButton}
-        onClick={()=>{closedFor.current = delivery?.currentPreview ?? null; setUserOpen(false);}}>
+        onClick={()=>{closedFor.current = delivery?.currentPreview ?? null; if (newestMedia) closedForMedia.current = newestMedia.name; setUserOpen(false);}}>
         <PanelRightClose className="size-4.5" aria-hidden />
       </button>
       <div className="flex rounded-lg border border-white/10 bg-black/40 p-0.5" role="group" aria-label="Preview mode">
-        <button type="button" aria-pressed={tab==="Preview"} onClick={()=>setTab("Preview")}
-          className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 ${tab==="Preview" ? "bg-white/10 text-white" : "text-zinc-400 hover:text-zinc-200"}`}>
+        <button type="button" aria-pressed={view==="site" && tab==="Preview"} onClick={()=>{setView("site"); setTab("Preview");}}
+          className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 ${view==="site" && tab==="Preview" ? "bg-white/10 text-white" : "text-zinc-400 hover:text-zinc-200"}`}>
           <Eye className="size-4" aria-hidden /> Preview
         </button>
-        <button type="button" aria-pressed={tab==="Live"} onClick={()=>setTab("Live")}
-          className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 ${tab==="Live" ? "bg-white/10 text-white" : "text-zinc-400 hover:text-zinc-200"}`}>
+        <button type="button" aria-pressed={view==="site" && tab==="Live"} onClick={()=>{setView("site"); setTab("Live");}}
+          className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 ${view==="site" && tab==="Live" ? "bg-white/10 text-white" : "text-zinc-400 hover:text-zinc-200"}`}>
           <Monitor className="size-4" aria-hidden /> Live
           {busy && <span className="size-1.5 animate-pulse rounded-full bg-emerald-400" aria-label="Updating" />}
         </button>
+        {media.length > 0 && <button type="button" aria-pressed={view==="media"} onClick={()=>setView("media")}
+          className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 ${view==="media" ? "bg-white/10 text-white" : "text-zinc-400 hover:text-zinc-200"}`}>
+          <Film className="size-4" aria-hidden /> Media
+        </button>}
       </div>
       <div className="relative">
         <button type="button" aria-label="Panel settings" title="Panel settings" aria-expanded={settingsOpen} className={iconButton}
@@ -308,8 +347,8 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
           </div>
         </>}
       </div>
-      <button type="button" aria-label="View code" title="View code" aria-pressed={tab==="Code"} className={`${iconButton} ${tab==="Code" ? "bg-white/15 text-white" : ""}`}
-        onClick={()=>setTab(t=>t==="Code" ? "Preview" : "Code")}>
+      <button type="button" aria-label="View code" title="View code" aria-pressed={view==="site" && tab==="Code"} className={`${iconButton} ${view==="site" && tab==="Code" ? "bg-white/15 text-white" : ""}`}
+        onClick={()=>{setView("site"); setTab(t=>t==="Code" ? "Preview" : "Code");}}>
         <Code2 className="size-4.5" aria-hidden />
       </button>
       <div className="ml-auto flex items-center gap-2 text-zinc-400">
@@ -342,24 +381,38 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
             </button>)}
       </div>
     </header>
-    {version && <select aria-label="Project version" value={selected} onChange={e=>select(e.target.value)}>
+    {view==="site" && version && delivery && <select aria-label="Project version" value={selected} onChange={e=>select(e.target.value)}>
       <option value="">{tab==="Live" ? "Live (newest version)" : delivery.currentPreview ? "Current preview" : "Latest version"}</option>
       {delivery.versions.map(v=><option key={v.id} value={v.id}>{new Date(v.created).toLocaleString()} · {v.sha256.slice(0,8)}{v.current ? " · current preview" : ""}</option>)}
     </select>}
-    {tab==="Live" && version && !version.current && <p role="status" className="text-xs text-zinc-400">Live: showing the newest version as work lands. The reviewed preview may differ.</p>}
-    {version?.reviewStatus && <p role="status" className="text-xs text-zinc-400">
+    {view==="site" && tab==="Live" && version && !version.current && <p role="status" className="text-xs text-zinc-400">Live: showing the newest version as work lands. The reviewed preview may differ.</p>}
+    {view==="site" && version?.reviewStatus && <p role="status" className="text-xs text-zinc-400">
       {version.reviewStatus==="reviewed"
         ? version.reviewSource==="technical" ? "Technical review passed" : "Automated visual review passed"
         : version.reviewStatus==="pending" && busy ? "Review in progress" : "Review incomplete"}
     </p>}
     {error && <p role="status">{error}</p>}
-    {tab==="Code" && source && <><select aria-label="Project file" value={file} onChange={e=>setFile(e.target.value)}>{Object.keys(source).map(p=><option key={p}>{p}</option>)}</select>
+    {view==="media" && activeMedia && <>
+      {media.length > 1 && <select aria-label="Delivered media" value={activeMedia.name} onChange={e=>setMediaPick(e.target.value)}>
+        {media.map(m=><option key={m.name} value={m.name}>{m.name}</option>)}
+      </select>}
+      {activeMedia.kind === "video"
+        ? <video key={activeMedia.name} src={activeMedia.url} controls playsInline className="mx-auto max-h-full min-h-64 w-full flex-1 bg-black" />
+        : <img key={activeMedia.name} src={activeMedia.url} alt={activeMedia.name} className="mx-auto max-h-full max-w-full flex-1 object-contain" />}
+      <div className="flex items-center gap-3 text-xs text-zinc-400">
+        <span className="truncate">{activeMedia.name}</span>
+        <a href={activeMedia.url} download className="ml-auto flex shrink-0 items-center gap-1.5 text-zinc-200 hover:text-white">
+          <Download className="size-3.5" aria-hidden /> Download
+        </a>
+      </div>
+    </>}
+    {view==="site" && tab==="Code" && source && <><select aria-label="Project file" value={file} onChange={e=>setFile(e.target.value)}>{Object.keys(source).map(p=><option key={p}>{p}</option>)}</select>
       <pre className="overflow-auto whitespace-pre">{source[file] && strFromU8(source[file].subarray(0,256*1024))}</pre></>}
-    {tab!=="Code" && entry && (version?.preview
+    {view==="site" && tab!=="Code" && entry && (version?.preview
       ? <iframe key={version.id+refresh} title="Interactive project preview" sandbox="allow-scripts" referrerPolicy="no-referrer" className="mx-auto min-h-64 max-w-full flex-1 bg-white" style={{width}} src={version.preview+entry.split("/").map(encodeURIComponent).join("/")}/>
       : blobPreview
         ? <iframe key={"blob-"+(version?.id ?? "")+refresh} title="Interactive project preview" sandbox="allow-scripts" referrerPolicy="no-referrer" className="mx-auto min-h-64 max-w-full flex-1 bg-white" style={{width}} src={blobPreview}/>
         : <p>The isolated preview origin is unavailable.</p>)}
-    {tab!=="Code" && source && !entry && <p>This version has no static HTML entry point.</p>}
+    {view==="site" && tab!=="Code" && source && !entry && <p>This version has no static HTML entry point.</p>}
   </aside>;
 }

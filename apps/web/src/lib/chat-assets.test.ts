@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { chatAssetName, persistChatImage, persistChatMedia, readChatAsset } from "./chat-assets";
+import { chatAssetName, listChatAssets, persistChatImage, persistChatMedia, readChatAsset } from "./chat-assets";
 
 const roots: string[] = [];
 function env() {
@@ -122,5 +122,23 @@ describe("persistChatImage + readChatAsset", () => {
       url: "https://signed.example/x", fetchImpl: fetchOf(pngBytes), env: {} as unknown as NodeJS.ProcessEnv,
     });
     expect(stored).toBeUndefined();
+  });
+});
+
+describe("listChatAssets (cycle 105)", () => {
+  it("lists the conversation's delivered media newest-first with kinds and owner URLs", async () => {
+    const e = env();
+    const mp4 = Buffer.from([0, 0, 0, 24, 102, 116, 121, 112]);
+    await persistChatMedia({ identity, conversationId: "session_1796828825006", url: "https://cdn.example.com/a/clip.mp4", fetchImpl: fetchOf(mp4, "video/mp4"), env: e });
+    await persistChatMedia({ identity, conversationId: "session_1796828825006", name: "still.png", url: "https://cdn.example.com/a/still", fetchImpl: fetchOf(pngBytes), env: e });
+    const media = await listChatAssets({ identity, conversationId: "session_1796828825006", env: e });
+    expect(media).toHaveLength(2);
+    expect(media.map((m) => m.kind).sort()).toEqual(["image", "video"]);
+    const video = media.find((m) => m.kind === "video")!;
+    expect(video.name).toBe("clip.mp4");
+    expect(video.url).toContain("/api/chat/asset?");
+    expect(video.url).toContain("n=clip.mp4");
+    // Another owner sees nothing of this conversation.
+    expect(await listChatAssets({ identity: { tenantId: "t2", userId: "u2" }, conversationId: "session_1796828825006", env: e })).toEqual([]);
   });
 });

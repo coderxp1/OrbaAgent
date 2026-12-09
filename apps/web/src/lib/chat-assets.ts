@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 /**
@@ -162,6 +162,56 @@ export async function persistChatImage(input: {
   env?: NodeJS.ProcessEnv;
 }): Promise<string | undefined> {
   return persistChatMedia(input);
+}
+
+export interface ChatAssetInfo {
+  name: string;
+  kind: "video" | "image";
+  url: string;
+  size: number;
+  modifiedAt: number;
+}
+
+/**
+ * The conversation's delivered media, newest first (cycle 105):
+ * the preview panel's media view is fed from this list — the
+ * deliverables a run produced for the conversation, straight from
+ * Orba's own storage, independent of any project version.
+ */
+export async function listChatAssets(input: {
+  identity: { tenantId: string; userId: string };
+  conversationId: string;
+  env?: NodeJS.ProcessEnv;
+}): Promise<ChatAssetInfo[]> {
+  const directory = chatAssetDirectory(input.identity, input.conversationId, input.env);
+  if (!directory) return [];
+  let names: string[];
+  try {
+    names = await readdir(directory);
+  } catch {
+    return [];
+  }
+  const items: ChatAssetInfo[] = [];
+  for (const name of names) {
+    if (name.startsWith(".tmp-")) continue;
+    const extension = name.split(".").pop()?.toLowerCase() ?? "";
+    const mime = MIME_BY_EXTENSION[extension];
+    if (!mime) continue;
+    try {
+      const info = await stat(join(directory, name));
+      if (!info.isFile()) continue;
+      items.push({
+        name,
+        kind: mime.startsWith("video/") ? "video" : "image",
+        url: chatAssetUrl(input.conversationId, name),
+        size: info.size,
+        modifiedAt: info.mtimeMs,
+      });
+    } catch {
+      // A file vanishing mid-list is not an error.
+    }
+  }
+  return items.sort((a, b) => b.modifiedAt - a.modifiedAt);
 }
 
 /** Read one of the caller's own stored chat images. The name is
