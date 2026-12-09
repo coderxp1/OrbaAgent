@@ -7,6 +7,7 @@ import {
   isRoleId,
 } from "@orbaagent/shared";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
+import { isPrivateStageAccount } from "./env";
 import { type CookieJar, supabaseServerClient } from "./server";
 
 /**
@@ -50,9 +51,11 @@ export function emailIsVerified(user: User): boolean {
   );
 }
 
-export function allowsPrivateStageAccount(userId: string): boolean {
-  const pilotUser = process.env.ORBA_PRIVATE_STAGE_USER_ID;
-  return pilotUser === undefined || userId === pilotUser;
+export function allowsPrivateStageAccount(
+  userId: string,
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return isPrivateStageAccount(userId, env);
 }
 
 export async function loadAccount(client: SupabaseClient, user: User): Promise<SupabaseAccount> {

@@ -66,6 +66,37 @@ describe("resolveIdentityFromSources", () => {
     );
     expect(identity.authenticated).toBe(false);
   });
+  it("admits a listed test identity to non-admin surfaces, in its own tenant only", async () => {
+    const env = {
+      ORBA_PRIVATE_STAGE_USER_ID: "pilot",
+      ORBA_STAGE_TEST_USER_IDS: "tester, second-tester",
+    };
+    for (const [userId, tenantId, expected] of [
+      ["pilot", "pilot", true],
+      ["tester", "tester", true],
+      ["second-tester", "second-tester", true],
+      ["tester", "pilot", false], // admitted account, wrong tenant: still wiped
+      ["stranger", "stranger", false],
+    ] as const) {
+      const { identity, mode } = await resolveIdentityFromSources(
+        {
+          headers: headers(),
+          providerSession: async () => ({ source: "supabase", tenantId, userId }),
+        },
+        emptyStore,
+        env,
+      );
+      expect(mode).toBe("required");
+      expect(identity.authenticated).toBe(expected);
+    }
+    // The additional list never admits credential (non-Supabase) callers.
+    const { identity } = await resolveIdentityFromSources(
+      { headers: headers(`Bearer ${API_KEY}`) },
+      storeWithCredentials(),
+      env,
+    );
+    expect(identity.authenticated).toBe(false);
+  });
   it("rejects an unauthenticated caller when credentials are configured", async () => {
     const { identity, mode } = await resolveIdentityFromSources(
       { headers: headers() },
