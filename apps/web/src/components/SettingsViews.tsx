@@ -23,6 +23,15 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
+import { PROFILE_DEFINITIONS, REASONING_LEVELS } from "../lib/intelligence/profiles";
+import {
+  DEFAULT_USER_PREFERENCES,
+  type DefaultProfileId,
+  normalizeUserPreferences,
+  type SendBehavior,
+  type UserPreferences,
+  writeLocalPreferences,
+} from "../lib/preferences";
 
 // --- 1. Account Profile View ---
 export function AccountProfileView({
@@ -162,50 +171,162 @@ export function AccountProfileView({
 }
 
 // --- 2. Preferences View ---
+// Backed by the account profile (/api/user/profile): every control here
+// is persisted per account and applied — the default agent/reasoning
+// seed new conversations (loadSelection in @orbaagent/shared) and the
+// send behavior drives the composer (InputArea). Appearance options
+// from the UX standard are intentionally absent: the app ships a single
+// dark design system today, so a theme switch would change nothing.
 export function PreferencesView() {
-  const [modelTier, setModelTier] = useState("auto");
-  const [sound, setSound] = useState(true);
+  const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_USER_PREFERENCES);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/user/profile")
+      .then((r) => {
+        if (!r.ok) throw new Error("Could not load your preferences. Sign in again and retry.");
+        return r.json();
+      })
+      .then((data) => {
+        setPreferences(normalizeUserPreferences(data.preferences));
+        setLoaded(true);
+      })
+      .catch((err) => setError(err.message));
+  }, []);
+
+  const handleSave = async () => {
+    setSaving(true);
+    setSaved(false);
+    setError("");
+    try {
+      const res = await fetch("/api/user/profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ preferences }),
+      });
+      if (!res.ok) throw new Error("Could not save your preferences.");
+      const data = (await res.json().catch(() => null)) as { profile?: { preferences?: unknown } } | null;
+      const persisted = normalizeUserPreferences(data?.profile?.preferences ?? preferences);
+      setPreferences(persisted);
+      // Mirror locally so the composer and new conversations apply the
+      // values immediately, without waiting for the next account sync.
+      writeLocalPreferences(persisted);
+      setSaved(true);
+      setTimeout(() => setSaved(false), 3000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save your preferences.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const selectClass =
+    "bg-zinc-900 border border-zinc-700 rounded-lg px-2.5 py-1 text-xs text-zinc-200 shrink-0";
 
   return (
     <div className="space-y-6 max-w-2xl">
       <div>
         <h3 className="text-xl font-bold text-white mb-1">Preferences</h3>
         <p className="text-xs text-zinc-400">
-          Configure your editor, model routing, and audio settings.
+          Defaults for new conversations and how the composer behaves. Saved to your
+          account, so they apply on Web and Desktop.
         </p>
       </div>
 
       <div className="space-y-4">
-        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex items-center justify-between">
+        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex items-center justify-between gap-4">
           <div>
-            <div className="text-xs font-semibold text-white">Default Model Routing</div>
-            <div className="text-[11px] text-zinc-400">Select routing behavior for new turns</div>
+            <div className="text-xs font-semibold text-white">Default agent</div>
+            <div className="text-[11px] text-zinc-400">
+              The Orba agent a new conversation starts with. You can still switch per
+              conversation, and a conversation you already used keeps your last choice.
+            </div>
           </div>
           <select
-            value={modelTier}
-            onChange={(e) => setModelTier(e.target.value)}
-            className="bg-zinc-900 border border-zinc-700 rounded-lg px-2.5 py-1 text-xs text-zinc-200"
+            aria-label="Default agent"
+            value={preferences.defaultProfile}
+            disabled={!loaded}
+            onChange={(e) =>
+              setPreferences((p) => ({ ...p, defaultProfile: e.target.value as DefaultProfileId }))
+            }
+            className={selectClass}
           >
-            <option value="auto">Auto Intelligence (Recommended)</option>
-            <option value="fast">Fast Latency (GPT-5.4-mini)</option>
-            <option value="pro">Pro Reasoning (GPT-5.2-pro / o3)</option>
+            {(["light", "pro", "max"] as DefaultProfileId[]).map((id) => (
+              <option key={id} value={id}>
+                {PROFILE_DEFINITIONS[id].label} — {PROFILE_DEFINITIONS[id].description}
+              </option>
+            ))}
           </select>
         </div>
 
-        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex items-center justify-between">
+        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex items-center justify-between gap-4">
           <div>
-            <div className="text-xs font-semibold text-white">Media Generation Audio Feedback</div>
+            <div className="text-xs font-semibold text-white">Default reasoning</div>
             <div className="text-[11px] text-zinc-400">
-              Play subtle chime when image/video generation completes
+              Reasoning effort a new conversation starts with.
             </div>
           </div>
-          <input
-            type="checkbox"
-            checked={sound}
-            onChange={(e) => setSound(e.target.checked)}
-            className="w-4 h-4 rounded accent-blue-600"
-          />
+          <select
+            aria-label="Default reasoning"
+            value={preferences.defaultReasoning}
+            disabled={!loaded}
+            onChange={(e) =>
+              setPreferences((p) => ({
+                ...p,
+                defaultReasoning: e.target.value as UserPreferences["defaultReasoning"],
+              }))
+            }
+            className={selectClass}
+          >
+            {REASONING_LEVELS.map((level) => (
+              <option key={level.id} value={level.id}>
+                {level.label}
+              </option>
+            ))}
+          </select>
         </div>
+
+        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex items-center justify-between gap-4">
+          <div>
+            <div className="text-xs font-semibold text-white">Send with</div>
+            <div className="text-[11px] text-zinc-400">
+              Which key sends a message in the composer. Shift+Enter always starts a new
+              line.
+            </div>
+          </div>
+          <select
+            aria-label="Send with"
+            value={preferences.sendBehavior}
+            disabled={!loaded}
+            onChange={(e) =>
+              setPreferences((p) => ({ ...p, sendBehavior: e.target.value as SendBehavior }))
+            }
+            className={selectClass}
+          >
+            <option value="enter">Enter</option>
+            <option value="ctrlEnter">Ctrl + Enter</option>
+          </select>
+        </div>
+
+        <div className="pt-2 flex items-center gap-3">
+          <button
+            onClick={handleSave}
+            disabled={saving || !loaded}
+            className="px-5 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white shadow-md transition-all flex items-center gap-2 disabled:opacity-50"
+          >
+            {saving ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : null}
+            <span>Save Preferences</span>
+          </button>
+          {saved && (
+            <span className="flex items-center gap-1.5 text-xs text-emerald-400">
+              <Check className="w-4 h-4" /> Preferences saved
+            </span>
+          )}
+        </div>
+        {error && <output className="block text-xs text-red-300">{error}</output>}
       </div>
     </div>
   );

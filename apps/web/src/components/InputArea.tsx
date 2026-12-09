@@ -2,6 +2,12 @@
 
 import { FileText, Mic, MicOff, Send, Square, Volume2, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import {
+  PREFERENCES_CHANGED_EVENT,
+  readLocalPreferences,
+  shouldSendOnKey,
+  type UserPreferences,
+} from "../lib/preferences";
 import { type AttachedFile, AttachmentMenu } from "./AttachmentMenu";
 
 interface InputAreaProps {
@@ -23,6 +29,20 @@ export function InputArea({ onSendMessage, isGenerating, onCancelGeneration }: I
   useEffect(() => {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
+    };
+  }, []);
+
+  // Send behavior comes from Settings → Preferences (account-persisted,
+  // mirrored locally). Re-read whenever the mirror changes so saving in
+  // Settings applies to this composer without a reload.
+  const [preferences, setPreferences] = useState<UserPreferences>(() => readLocalPreferences());
+  useEffect(() => {
+    const refresh = () => setPreferences(readLocalPreferences());
+    window.addEventListener(PREFERENCES_CHANGED_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener(PREFERENCES_CHANGED_EVENT, refresh);
+      window.removeEventListener("storage", refresh);
     };
   }, []);
 
@@ -130,7 +150,7 @@ export function InputArea({ onSendMessage, isGenerating, onCancelGeneration }: I
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (shouldSendOnKey(e, preferences)) {
       e.preventDefault();
       handleSend();
     }
@@ -301,9 +321,19 @@ export function InputArea({ onSendMessage, isGenerating, onCancelGeneration }: I
 
         <div className="flex items-center justify-between text-[11px] text-zinc-500 px-2 font-mono">
           <span>
-            Press <kbd className="rounded bg-zinc-800 px-1 text-zinc-400">Enter</kbd> to send,{" "}
-            <kbd className="rounded bg-zinc-800 px-1 text-zinc-400">Shift + Enter</kbd> for line
-            break
+            {preferences.sendBehavior === "ctrlEnter" ? (
+              <>
+                Press <kbd className="rounded bg-zinc-800 px-1 text-zinc-400">Ctrl + Enter</kbd>{" "}
+                to send, <kbd className="rounded bg-zinc-800 px-1 text-zinc-400">Enter</kbd> for
+                line break
+              </>
+            ) : (
+              <>
+                Press <kbd className="rounded bg-zinc-800 px-1 text-zinc-400">Enter</kbd> to send,{" "}
+                <kbd className="rounded bg-zinc-800 px-1 text-zinc-400">Shift + Enter</kbd> for
+                line break
+              </>
+            )}
           </span>
           <span>Orba Phase 1 & 2 — Powered by Model Gateway</span>
         </div>
