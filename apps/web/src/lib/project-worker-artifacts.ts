@@ -9,7 +9,7 @@ interface ProjectOwner {
   project: string;
 }
 
-const maxSize = 16 * 1024 * 1024;
+const maxSize = 64 * 1024 * 1024;
 const sha256 = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
 
 function artifactDatabase(path: string) {

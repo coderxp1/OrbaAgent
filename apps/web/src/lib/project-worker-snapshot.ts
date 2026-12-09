@@ -27,7 +27,7 @@ export function verifySnapshot(key: Buffer, body: string, signature: string | nu
       throw new Error("Invalid snapshot entry");
     const bytes = Buffer.from(file.base64, "base64");
     total += bytes.length;
-    if (total > 16 * 1024 * 1024 || bytes.toString("base64") !== file.base64 ||
+    if (total > 64 * 1024 * 1024 || bytes.toString("base64") !== file.base64 ||
         createHash("sha256").update(bytes).digest("hex") !== file.sha256) throw new Error("Snapshot integrity check failed");
     files.set(file.path, bytes);
   }

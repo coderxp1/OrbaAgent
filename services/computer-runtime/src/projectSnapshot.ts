@@ -6,7 +6,11 @@ import { createHash } from "node:crypto";
 export async function readProjectSnapshot(workspace: string, signal: AbortSignal) {
   if (await realpath(workspace) !== workspace) throw new Error("Invalid workspace");
   const files: Array<{ path: string; base64: string; sha256: string }> = [];
-  let remaining = 16 * 1024 * 1024;
+  // 64 MB total: a media-rich site (a dozen generated photos plus
+  // a hero video) legitimately exceeds the old 16 MB budget — the
+  // 2026-12-09 benchmark workspace was 17 MB and every snapshot
+  // was refused, so nothing could be reviewed or previewed.
+  let remaining = 64 * 1024 * 1024;
   let entries = 0;
   async function walk(prefix: string, depth: number) {
     if (depth > 24) throw new Error("Project tree too deep");
