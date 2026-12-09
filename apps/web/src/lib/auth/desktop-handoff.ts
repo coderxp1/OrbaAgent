@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { supabaseAdminClient } from "@/lib/supabase/server";
+import { readFileSync } from "node:fs";
+import { sqliteDesktopGrantStore } from "./desktop-grant-store";
 
 /**
  * One-time desktop sign-in handoff (ported from cca0f1e, reconciled with the
@@ -22,6 +23,15 @@ import { supabaseAdminClient } from "@/lib/supabase/server";
  * - Grants expire after {@link DESKTOP_GRANT_TTL_MS} (90 seconds).
  * - The stored session is AES-256-GCM encrypted under a key derived from
  *   ORBA_SESSION_SECRET; the database never holds a usable session.
+ *
+ * Storage (changed 2026-12-09, WS-1): grants live in the web app's own
+ * worker-state database (see desktop-grant-store.ts), NOT in Supabase.
+ * Grant storage was this path's only service-role operation; the finish
+ * route already holds the session via the ordinary cookie client and the
+ * redeem route sets it via the anon-key client, so the handoff now needs
+ * no Supabase privilege at all — and no grant touches the Supabase project
+ * staging shares with production. Migration 20261209_0008 (the Supabase
+ * grants table) is therefore not required for this path.
  */
 
 export const DESKTOP_GRANT_TTL_MS = 90_000;
@@ -44,7 +54,7 @@ export interface DesktopGrantRecord {
   expiresAt: string;
 }
 
-/** Storage for grants. The production store is Supabase (service role). */
+/** Storage for grants. The production store is the app-DB sqlite store. */
 export interface DesktopGrantStore {
   insert(record: DesktopGrantRecord): Promise<void>;
   /**
@@ -61,6 +71,10 @@ function encryptionKey(secret: string): Buffer {
 }
 
 function configuredSecret(env: Record<string, string | undefined>): string {
+  const file = (env.ORBA_SESSION_SECRET_FILE || "").trim();
+  if (file && (env.ORBA_SESSION_SECRET || "").trim())
+    throw new Error("Ambiguous session secret configuration");
+  if (file) return readFileSync(file, "utf8").trim();
   return (env.ORBA_SESSION_SECRET || "").trim();
 }
 
@@ -96,42 +110,8 @@ export function decryptDesktopSession(record: DesktopGrantRecord, secret: string
   ) as DesktopSession;
 }
 
-function supabaseGrantStore(): DesktopGrantStore {
-  return {
-    async insert(record) {
-      const { error } = await supabaseAdminClient().from("orba_desktop_grants").insert({
-        code_hash: record.codeHash,
-        challenge: record.challenge,
-        session_ciphertext: record.sessionCiphertext,
-        expires_at: record.expiresAt,
-      });
-      if (error) throw error;
-    },
-    async take(codeHash, challenge, nowIso) {
-      const { data, error } = await supabaseAdminClient()
-        .from("orba_desktop_grants")
-        .delete()
-        .eq("code_hash", codeHash)
-        .eq("challenge", challenge)
-        .gt("expires_at", nowIso)
-        .select("code_hash, challenge, session_ciphertext, expires_at")
-        .maybeSingle();
-      if (error || !data) return null;
-      return {
-        codeHash: data.code_hash as string,
-        challenge: data.challenge as string,
-        sessionCiphertext: data.session_ciphertext as string,
-        expiresAt: data.expires_at as string,
-      };
-    },
-    async purgeExpired(nowIso) {
-      const { error } = await supabaseAdminClient()
-        .from("orba_desktop_grants")
-        .delete()
-        .lt("expires_at", nowIso);
-      if (error) throw error;
-    },
-  };
+function defaultGrantStore(): DesktopGrantStore {
+  return sqliteDesktopGrantStore();
 }
 
 export interface DesktopHandoffDeps {
@@ -145,7 +125,7 @@ export async function grantDesktopSession(
   session: DesktopSession,
   deps: DesktopHandoffDeps = {},
 ): Promise<string> {
-  const store = deps.store ?? supabaseGrantStore();
+  const store = deps.store ?? defaultGrantStore();
   const now = deps.now ?? Date.now();
   const { code, record } = createDesktopGrant(
     challenge,
@@ -164,7 +144,7 @@ export async function redeemDesktopSession(
   deps: DesktopHandoffDeps = {},
 ): Promise<DesktopSession | null> {
   if (!validCode(code) || !validCode(verifier)) return null;
-  const store = deps.store ?? supabaseGrantStore();
+  const store = deps.store ?? defaultGrantStore();
   const now = deps.now ?? Date.now();
   const record = await store.take(digest(code), digest(verifier), new Date(now).toISOString());
   if (!record) return null;
