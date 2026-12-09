@@ -65,6 +65,11 @@ export interface LangdockAgentTextCall {
    *  the factual basis for a "Considering options" timeline step.
    *  Carries no reasoning content, only the event. */
   onReasoning?: () => void;
+  /** Fired the moment a generated image appears in the stream, so
+   *  the caller can copy it into durable storage while its signed
+   *  URL is fresh — waiting until the end of a long run lost all
+   *  six benchmark images on 2026-12-08. */
+  onImage?: (image: { url: string; name?: string; mimeType?: string }) => void;
 }
 
 export interface LangdockAgentTextResult {
@@ -415,11 +420,13 @@ export function createLangdockAgentApiClient(deps: {
                   if (!isRecord(entry) || typeof entry.url !== "string") continue;
                   if (!entry.url.startsWith("https://") || entry.url.length > 4096) continue;
                   if (images.some((image) => image.url === entry.url)) continue;
-                  images.push({
+                  const image = {
                     url: entry.url,
                     ...(typeof entry.name === "string" ? { name: entry.name.slice(0, 120) } : {}),
                     ...(typeof entry.mimeType === "string" ? { mimeType: entry.mimeType.slice(0, 40) } : {}),
-                  });
+                  };
+                  images.push(image);
+                  try { call.onImage?.(image); } catch {}
                 }
               }
             }

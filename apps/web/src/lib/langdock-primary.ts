@@ -72,6 +72,7 @@ export async function runLangdockPrimaryChat(input: {
   onToolCall?: (call: { id: string; name: string; arguments: Record<string, unknown> }) => void;
   onToolResult?: (result: { toolCallId: string; success: boolean }) => void;
   onReasoning?: () => void;
+  onImage?: (image: { url: string; name?: string; mimeType?: string }) => void;
 }): Promise<{ agent: NonNullable<ReturnType<typeof langdockProfileAgent>>; result: LangdockAgentTextResult }> {
   const agent = langdockProfileAgent(input.profile);
   if (!agent) throw new Error("LANGDOCK_PROFILE_UNMAPPED");
@@ -151,7 +152,12 @@ export async function runLangdockPrimaryChat(input: {
   }
   client ??= createLangdockAgentApiClient({
     authorization: async () => "Bearer " + (await readLangdockApiKeyFile()),
-    streamPost: createStreamingHttpsPost([LANGDOCK_AGENT_API_ENDPOINT], 150_000, 33_554_432),
+    // The streaming post's timeout is an IDLE timeout (re-armed on
+    // every chunk). A single long, silent tool execution — a 3.5
+    // minute ffmpeg render in the 2026-12-08 benchmark — starved it
+    // at 150s and severed the run mid-task. 620s aligns with the
+    // worker's 560s dispatch cap plus margin.
+    streamPost: createStreamingHttpsPost([LANGDOCK_AGENT_API_ENDPOINT], 620_000, 33_554_432),
   });
   const result = await client.runText({
     agentId: agent.agentId,
@@ -162,6 +168,7 @@ export async function runLangdockPrimaryChat(input: {
     onToolCall: input.onToolCall,
     onToolResult: input.onToolResult,
     onReasoning: input.onReasoning,
+    onImage: input.onImage,
   });
   return { agent, result };
 }

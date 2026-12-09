@@ -339,6 +339,36 @@ export async function POST(request: Request) {
                   )
                 : null;
             try {
+              // Generated-image ingest: copy each image into the
+              // conversation workspace (assets/generated/) the
+              // moment it is generated, while its signed URL is
+              // fresh. The end-of-run pass below remains as a
+              // backstop for anything missed. (The 2026-12-08
+              // benchmark lost all six photos when ingest waited
+              // ~9 minutes for the end of the run.)
+              const ingestedImages = new Set<string>();
+              const ingestGeneratedImage = async (image: { url: string; name?: string }): Promise<boolean> => {
+                const ingestConversation = followUpConversationId ?? traceId;
+                if (!/^session_[0-9]{13}$/.test(ingestConversation)) return false;
+                const rawName = (image.name ?? "generated.png").split("/").pop() ?? "generated.png";
+                const safeName = rawName.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 100) || "generated.png";
+                if (ingestedImages.has(safeName)) return true;
+                try {
+                  const script = `mkdir -p assets/generated && curl -fsSL --max-time 120 '${image.url.replace(/'/g, "'\\\\''")}' -o 'assets/generated/${safeName}'`;
+                  const outcome = await callMcpExecutionTool(
+                    { tenantId: identity.tenantId, userId: identity.userId },
+                    "project_run_command",
+                    { conversation_id: ingestConversation, argv: ["bash", "-lc", script] },
+                  ) as { isError?: boolean; content?: Array<{ text?: string }> };
+                  const ok = !outcome.isError;
+                  if (ok) ingestedImages.add(safeName);
+                  else console.warn(`[CHAT] run ${agentRunId} image ingest ${safeName} failed: ${(outcome.content?.[0]?.text ?? "no detail").slice(0, 160)}`);
+                  return ok;
+                } catch (error) {
+                  console.warn(`[CHAT] run ${agentRunId} image ingest ${safeName} failed: ${error instanceof Error ? error.message.slice(0, 160) : "unknown"}`);
+                  return false;
+                }
+              };
               const primaryCallbacks = {
                 onText: (delta: string) => {
                   try { chatRunStore?.appendText(agentRunId, delta); } catch {}
@@ -360,6 +390,9 @@ export async function POST(request: Request) {
                   closeReasoningStep();
                   toolNamesById.set(toolCall.id, toolCall.name);
                   send({ type: "tool_call_start", traceId, toolCall } satisfies NormalizedEvent);
+                },
+                onImage: (image: { url: string; name?: string }) => {
+                  void ingestGeneratedImage(image);
                 },
                 onToolResult: ({ toolCallId, success }: { toolCallId: string; success: boolean }) => {
                   toolSuccessById.set(toolCallId, success);
@@ -392,12 +425,12 @@ export async function POST(request: Request) {
               // continuation, and the combined record (text, steps,
               // images) stays a single assistant turn.
               if (
-                result.finishReason === "tool-calls" &&
+                (result.finishReason === "tool-calls" || result.finishReason === undefined) &&
                 (result.toolCalls?.length ?? 0) > 0 &&
                 !runAbort.signal.aborted &&
                 (routeProfile === "light" || routeProfile === "pro" || routeProfile === "max")
               ) {
-                console.info(`[CHAT] run ${agentRunId} continuing after step budget ended mid-task`);
+                console.info(`[CHAT] run ${agentRunId} continuing after ${result.finishReason === undefined ? "the stream ended without a finish marker mid-task" : "step budget ended mid-task"}`);
                 try {
                   const second = await runLangdockPrimaryChat({
                     profile: routeProfile,
