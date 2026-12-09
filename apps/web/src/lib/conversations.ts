@@ -27,6 +27,22 @@ export interface StoredConversation {
   messages: unknown[];
   createdAt: number;
   updatedAt: number;
+  /**
+   * Conversation toolbar metadata (paul, 2026-12-08: pin,
+   * rename, archive — server-persisted). The message-sync upsert
+   * never touches these; they change only through updateMeta, so
+   * a stale client copy can never unpin or un-rename a
+   * conversation. titleOverride wins over the derived title.
+   */
+  pinned?: boolean;
+  archived?: boolean;
+  titleOverride?: string | null;
+}
+
+export interface ConversationMetaPatch {
+  pinned?: boolean;
+  archived?: boolean;
+  titleOverride?: string | null;
 }
 
 export interface ConversationOwner {
@@ -66,12 +82,25 @@ export class ConversationStore {
       CREATE INDEX IF NOT EXISTS idx_conversations_owner_updated
         ON conversations (tenant_id, user_id, updated_at DESC);
     `);
+    // Toolbar metadata columns, added after the original schema;
+    // a duplicate-column error just means they already exist.
+    for (const ddl of [
+      "ALTER TABLE conversations ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE conversations ADD COLUMN archived INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE conversations ADD COLUMN title_override TEXT",
+    ]) {
+      try {
+        this.db.exec(ddl);
+      } catch {
+        /* column already present */
+      }
+    }
   }
 
   list(owner: ConversationOwner): StoredConversation[] {
     const rows = this.db
       .prepare(
-        `SELECT id, title, messages, created_at, updated_at FROM conversations
+        `SELECT id, title, messages, created_at, updated_at, pinned, archived, title_override FROM conversations
          WHERE tenant_id = ? AND user_id = ? ORDER BY updated_at DESC LIMIT ?`,
       )
       .all(owner.tenantId, owner.userId, MAX_CONVERSATIONS) as Array<{
@@ -80,6 +109,9 @@ export class ConversationStore {
       messages: string;
       created_at: number;
       updated_at: number;
+      pinned: number;
+      archived: number;
+      title_override: string | null;
     }>;
     return rows.map((row) => ({
       id: row.id,
@@ -87,6 +119,9 @@ export class ConversationStore {
       messages: JSON.parse(row.messages) as unknown[],
       createdAt: row.created_at,
       updatedAt: row.updated_at,
+      pinned: row.pinned === 1,
+      archived: row.archived === 1,
+      titleOverride: row.title_override,
     }));
   }
 
@@ -111,18 +146,8 @@ export class ConversationStore {
       | { created_at: number; updated_at: number }
       | undefined;
     if (existing && conversation.updatedAt < existing.updated_at) {
-      const stored = this.db
-        .prepare(
-          `SELECT title, messages FROM conversations WHERE tenant_id = ? AND user_id = ? AND id = ?`,
-        )
-        .get(owner.tenantId, owner.userId, conversation.id) as { title: string; messages: string };
-      return {
-        id: conversation.id,
-        title: stored.title,
-        messages: JSON.parse(stored.messages) as unknown[],
-        createdAt: existing.created_at,
-        updatedAt: existing.updated_at,
-      };
+      const stored = this.get(owner, conversation.id);
+      if (stored) return stored;
     }
     const createdAt = existing ? existing.created_at : conversation.createdAt || conversation.updatedAt;
     this.db
@@ -141,7 +166,47 @@ export class ConversationStore {
         createdAt,
         conversation.updatedAt,
       );
-    return { ...conversation, createdAt };
+    // The stored metadata (pin/archive/rename) is authoritative
+    // and survives every message sync; return it with the record.
+    const stored = this.get(owner, conversation.id);
+    return stored ?? { ...conversation, createdAt };
+  }
+
+  /**
+   * Applies a toolbar metadata change (pin / archive / rename)
+   * without touching the messages or the sync ordering. Returns
+   * the updated conversation, or undefined when it does not exist.
+   */
+  updateMeta(
+    owner: ConversationOwner,
+    id: string,
+    patch: ConversationMetaPatch,
+  ): StoredConversation | undefined {
+    const sets: string[] = [];
+    const values: Array<string | number | null> = [];
+    if (typeof patch.pinned === "boolean") {
+      sets.push("pinned = ?");
+      values.push(patch.pinned ? 1 : 0);
+    }
+    if (typeof patch.archived === "boolean") {
+      sets.push("archived = ?");
+      values.push(patch.archived ? 1 : 0);
+    }
+    if (patch.titleOverride !== undefined) {
+      sets.push("title_override = ?");
+      values.push(
+        typeof patch.titleOverride === "string" && patch.titleOverride.trim()
+          ? patch.titleOverride.trim().slice(0, 200)
+          : null,
+      );
+    }
+    if (!sets.length) return this.get(owner, id);
+    this.db
+      .prepare(
+        `UPDATE conversations SET ${sets.join(", ")} WHERE tenant_id = ? AND user_id = ? AND id = ?`,
+      )
+      .run(...values, owner.tenantId, owner.userId, id);
+    return this.get(owner, id);
   }
 
   remove(owner: ConversationOwner, id: string): boolean {

@@ -50,6 +50,34 @@ describe("ConversationStore", () => {
     expect(s.remove(owner, "a")).toBe(false);
   });
 
+  it("persists toolbar metadata through updateMeta and message syncs never overwrite it", () => {
+    const s = store();
+    s.upsert(owner, { id: "a", title: "Derived title", messages: [], createdAt: 1, updatedAt: 10 });
+    const fresh = s.list(owner)[0];
+    expect(fresh.pinned).toBe(false);
+    expect(fresh.archived).toBe(false);
+    expect(fresh.titleOverride).toBeNull();
+
+    const renamed = s.updateMeta(owner, "a", { titleOverride: "  My project  ", pinned: true });
+    expect(renamed?.titleOverride).toBe("My project");
+    expect(renamed?.pinned).toBe(true);
+
+    // A newer message sync (which carries no metadata) must not
+    // clear the pin or the rename.
+    s.upsert(owner, { id: "a", title: "Derived title v2", messages: [{ role: "user", content: "more" }], createdAt: 1, updatedAt: 20 });
+    const after = s.list(owner)[0];
+    expect(after.title).toBe("Derived title v2");
+    expect(after.pinned).toBe(true);
+    expect(after.titleOverride).toBe("My project");
+
+    // Clearing the override with an empty value restores the
+    // derived title; archiving is owner-scoped.
+    expect(s.updateMeta(owner, "a", { titleOverride: "" })?.titleOverride).toBeNull();
+    expect(s.updateMeta(other, "a", { archived: true })).toBeUndefined();
+    expect(s.updateMeta(owner, "a", { archived: true })?.archived).toBe(true);
+    expect(s.updateMeta(owner, "missing", { pinned: true })).toBeUndefined();
+  });
+
   it("rejects oversized conversations", () => {
     const s = store();
     const big = "x".repeat(5 * 1024 * 1024);

@@ -4,6 +4,7 @@ import { type ChatConnector, chatApps } from "@/lib/connector-directory";
 import type { ChatMessage } from "@orbaagent/shared";
 import {
   AlertCircle,
+  Archive,
   ArrowUp,
   BookOpen,
   Bot,
@@ -15,12 +16,16 @@ import {
   Home,
   LayoutGrid,
   Library,
+  Link2,
   Loader2,
   Menu,
   MessageSquare,
   Mic,
+  MoreHorizontal,
   Paperclip,
   PenSquare,
+  Pencil,
+  Pin,
   Plus,
   RotateCcw,
   Search,
@@ -117,9 +122,20 @@ export default function WorkspacePage() {
     title: string;
     updatedAt: string;
     messages: ChatMessage[];
+    pinned?: boolean;
+    archived?: boolean;
+    titleOverride?: string | null;
   }
 
+  const sessionTitle = (s: ChatSession) => s.titleOverride?.trim() || s.title;
+
   const [sessions, setSessions] = useState<ChatSession[]>([]);
+  // Conversation toolbar state (pin / rename / archive / share).
+  const [menuSessionId, setMenuSessionId] = useState<string | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [videoReviewOpen, setVideoReviewOpen] = useState(false);
   const [inputPrompt, setInputPrompt] = useState<string>("");
@@ -227,13 +243,24 @@ export default function WorkspacePage() {
         const res = await fetch("/api/chat/conversations");
         if (!res.ok) return;
         const data = (await res.json()) as {
-          conversations?: Array<{ id: string; title: string; messages: ChatMessage[]; updatedAt: number }>;
+          conversations?: Array<{
+            id: string;
+            title: string;
+            messages: ChatMessage[];
+            updatedAt: number;
+            pinned?: boolean;
+            archived?: boolean;
+            titleOverride?: string | null;
+          }>;
         };
         const remote = (data.conversations ?? []).map((c) => ({
           id: c.id,
           title: c.title,
           updatedAt: new Date(c.updatedAt).toISOString(),
           messages: c.messages,
+          pinned: c.pinned ?? false,
+          archived: c.archived ?? false,
+          titleOverride: c.titleOverride ?? null,
         })) as ChatSession[];
         if (cancelled) return;
         setSessions((prev) => {
@@ -241,6 +268,21 @@ export default function WorkspacePage() {
           for (const session of [...prev, ...remote]) {
             const existing = byId.get(session.id);
             if (!existing || session.updatedAt > existing.updatedAt) byId.set(session.id, session);
+          }
+          // Toolbar metadata is server-authoritative: whenever
+          // the account store has this conversation, its pin /
+          // archive / rename state wins over the local cache.
+          const remoteById = new Map(remote.map((c) => [c.id, c]));
+          for (const [id, session] of byId) {
+            const remoteSession = remoteById.get(id);
+            if (remoteSession) {
+              byId.set(id, {
+                ...session,
+                pinned: remoteSession.pinned ?? false,
+                archived: remoteSession.archived ?? false,
+                titleOverride: remoteSession.titleOverride ?? null,
+              });
+            }
           }
           const merged = [...byId.values()]
             .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
@@ -282,11 +324,16 @@ export default function WorkspacePage() {
 
     setSessions((prev) => {
       const existingIdx = prev.findIndex((s) => s.id === currentSessionId);
+      const existingSession = existingIdx >= 0 ? prev[existingIdx] : undefined;
       const updated: ChatSession = {
         id: currentSessionId,
         title,
         updatedAt: new Date().toISOString(),
         messages,
+        // Toolbar metadata survives message syncs untouched.
+        pinned: existingSession?.pinned ?? false,
+        archived: existingSession?.archived ?? false,
+        titleOverride: existingSession?.titleOverride ?? null,
       };
       let next: ChatSession[];
       if (existingIdx >= 0) {
@@ -343,7 +390,15 @@ export default function WorkspacePage() {
         const res = await fetch("/api/chat/conversations");
         if (!res.ok) return;
         const data = (await res.json()) as {
-          conversations?: Array<{ id: string; title: string; messages: ChatMessage[]; updatedAt: number }>;
+          conversations?: Array<{
+            id: string;
+            title: string;
+            messages: ChatMessage[];
+            updatedAt: number;
+            pinned?: boolean;
+            archived?: boolean;
+            titleOverride?: string | null;
+          }>;
         };
         const found = (data.conversations ?? []).find((c) => c.id === linkedId);
         if (!found) return;
@@ -352,6 +407,9 @@ export default function WorkspacePage() {
           title: found.title,
           updatedAt: new Date(found.updatedAt).toISOString(),
           messages: found.messages,
+          pinned: found.pinned ?? false,
+          archived: found.archived ?? false,
+          titleOverride: found.titleOverride ?? null,
         };
         setSessions((prev) => [session, ...prev.filter((s) => s.id !== session.id)]);
         loadMessages(session.messages, session.id);
@@ -377,6 +435,43 @@ export default function WorkspacePage() {
       setSelectedPlugins([]);
       setCurrentSessionId(`session_${Date.now()}`);
     }
+  };
+
+  // Conversation toolbar actions (paul, 2026-12-08): pin,
+  // rename, archive and share are account state, persisted on
+  // the server through the conversations PATCH — they follow the
+  // user across browsers, and the message sync never overwrites
+  // them.
+  const patchSessionMeta = (
+    session: ChatSession,
+    patch: { pinned?: boolean; archived?: boolean; titleOverride?: string | null },
+  ) => {
+    setSessions((prev) => {
+      const next = prev.map((s) => (s.id === session.id ? { ...s, ...patch } : s));
+      try {
+        localStorage.setItem("orba_recent_sessions", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+    void fetch("/api/chat/conversations", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: session.id, ...patch }),
+    }).catch(() => {});
+  };
+
+  const copySessionLink = (session: ChatSession) => {
+    const link = `${window.location.origin}/app?c=${session.id}`;
+    void navigator.clipboard?.writeText(link).catch(() => {});
+    setCopiedId(session.id);
+    window.setTimeout(() => setCopiedId((current) => (current === session.id ? null : current)), 2000);
+  };
+
+  const commitRename = (session: ChatSession) => {
+    const draft = renameDraft.trim();
+    setRenamingId(null);
+    if (draft === (session.titleOverride ?? "")) return;
+    patchSessionMeta(session, { titleOverride: draft === "" ? null : draft });
   };
 
   const handleStartNewChat = useCallback(() => {
@@ -687,6 +782,18 @@ export default function WorkspacePage() {
     setConnectorApp(appName);
   };
 
+  // Sidebar ordering: pinned conversations first, then most
+  // recent; archived ones hide behind the toggle.
+  const visibleSessions = sessions
+    .filter((s) => showArchived || !s.archived)
+    .slice()
+    .sort(
+      (a, b) =>
+        Number(b.pinned ?? false) - Number(a.pinned ?? false) ||
+        (a.updatedAt < b.updatedAt ? 1 : -1),
+    );
+  const archivedCount = sessions.filter((s) => s.archived).length;
+
   return (
     <div className="orba-chat-shell fixed inset-0 flex min-h-0 min-w-0 w-full max-w-full bg-[#111111] text-[#ededed] font-sans antialiased overflow-hidden select-none">
       {/* Mobile Sidebar Overlay Backdrop */}
@@ -835,13 +942,15 @@ export default function WorkspacePage() {
               <div className="px-2 py-2 text-[11px] text-zinc-600 italic">No past chats yet</div>
             ) : (
               <div className="flex flex-col gap-0.5 max-h-56 overflow-y-auto no-scrollbar">
-                {sessions.map((s) => {
+                {visibleSessions.map((s, index) => {
                   const isActive = currentSessionId === s.id && messages.length > 0;
+                  const menuOpen = menuSessionId === s.id;
+                  const menuUp = index >= visibleSessions.length - 2 && visibleSessions.length > 2;
                   return (
                     <div
                       key={s.id}
                       onClick={() => handleSelectSession(s)}
-                      className={`group/sess flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
+                      className={`group/sess relative flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
                         isActive
                           ? "bg-[#25252a] text-white font-medium border border-zinc-700/60 shadow-xs"
                           : "text-zinc-400 hover:text-zinc-200 hover:bg-[#1a1a1d]"
@@ -849,19 +958,116 @@ export default function WorkspacePage() {
                     >
                       <div className="flex items-center gap-2 truncate min-w-0">
                         <MessageSquare className="w-3.5 h-3.5 shrink-0 opacity-70 text-violet-400" />
-                        <span className="truncate text-[12px]">{s.title}</span>
+                        {s.pinned && <Pin className="w-3 h-3 shrink-0 text-zinc-400" aria-label="Pinned" />}
+                        {renamingId === s.id ? (
+                          <input
+                            autoFocus
+                            value={renameDraft}
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            onClick={(e) => e.stopPropagation()}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") commitRename(s);
+                              if (e.key === "Escape") setRenamingId(null);
+                            }}
+                            onBlur={() => commitRename(s)}
+                            className="w-full min-w-0 rounded bg-zinc-900 px-1 py-0.5 text-[12px] text-white outline-none ring-1 ring-zinc-600"
+                            aria-label="Rename chat"
+                          />
+                        ) : (
+                          <span className="truncate text-[12px]">{sessionTitle(s)}</span>
+                        )}
                       </div>
-                      <button
-                        onClick={(e) => handleDeleteSession(s.id, e)}
-                        type="button"
-                        className="opacity-0 group-hover/sess:opacity-100 p-1 hover:text-red-400 rounded transition-opacity"
-                        title="Delete chat"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
+                      <div className="flex items-center shrink-0">
+                        {copiedId === s.id && (
+                          <span className="mr-1 text-[10px] text-emerald-400">Link copied</span>
+                        )}
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setMenuSessionId(menuOpen ? null : s.id);
+                          }}
+                          type="button"
+                          className="opacity-0 group-hover/sess:opacity-100 p-1 hover:text-white rounded transition-opacity"
+                          title="Chat options"
+                          aria-haspopup="menu"
+                          aria-expanded={menuOpen}
+                        >
+                          <MoreHorizontal className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={(e) => handleDeleteSession(s.id, e)}
+                          type="button"
+                          className="opacity-0 group-hover/sess:opacity-100 p-1 hover:text-red-400 rounded transition-opacity"
+                          title="Delete chat"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                      {menuOpen && (
+                        <div
+                          role="menu"
+                          className={`absolute right-1 z-30 w-44 rounded-xl border border-zinc-700 bg-[#202024] p-1 shadow-2xl ${menuUp ? "bottom-full mb-1" : "top-full mt-1"}`}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-white/5"
+                            onClick={() => {
+                              copySessionLink(s);
+                              setMenuSessionId(null);
+                            }}
+                          >
+                            <Link2 className="w-3.5 h-3.5" /> Copy link
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-white/5"
+                            onClick={() => {
+                              patchSessionMeta(s, { pinned: !s.pinned });
+                              setMenuSessionId(null);
+                            }}
+                          >
+                            <Pin className="w-3.5 h-3.5" /> {s.pinned ? "Unpin" : "Pin"}
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-white/5"
+                            onClick={() => {
+                              setRenameDraft(s.titleOverride ?? "");
+                              setRenamingId(s.id);
+                              setMenuSessionId(null);
+                            }}
+                          >
+                            <Pencil className="w-3.5 h-3.5" /> Rename
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-white/5"
+                            onClick={() => {
+                              patchSessionMeta(s, { archived: !s.archived });
+                              setMenuSessionId(null);
+                            }}
+                          >
+                            <Archive className="w-3.5 h-3.5" /> {s.archived ? "Unarchive" : "Archive"}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
+                {archivedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowArchived((value) => !value)}
+                    className="px-2.5 py-1 text-left text-[11px] text-zinc-500 hover:text-zinc-300"
+                  >
+                    {showArchived ? "Hide archived" : `Show archived (${archivedCount})`}
+                  </button>
+                )}
               </div>
             )}
           </div>
