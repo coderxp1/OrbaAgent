@@ -51,6 +51,13 @@ export const DELEGATION_PROFILE_LABELS: Record<DelegationProfile, string> = {
 };
 
 const NESTED_TIMEOUT_MS = 480_000;
+// A delegated video run renders through HeyGen: starting the
+// render and polling it to completion legitimately takes longer
+// than any other specialist's work. The first live end-to-end
+// attempt (2026-12-09, run 9's delivery verification) was cut by
+// the generic 480s cap while the Video agent was still working
+// (journal: TRANSPORT_ABORTED), so video gets its own budget.
+const NESTED_VIDEO_TIMEOUT_MS = 1_200_000;
 const RESULT_CAP = 6_000;
 
 export interface DelegationOutcome {
@@ -265,7 +272,7 @@ export async function executeDelegation(input: {
       task,
       identity,
       conversationId: input.conversationId,
-      signal: AbortSignal.timeout(NESTED_TIMEOUT_MS),
+      signal: AbortSignal.timeout(target === "video" ? NESTED_VIDEO_TIMEOUT_MS : NESTED_TIMEOUT_MS),
       onImage: (image) => {
         imageCount += 1;
         const run = ingestChain.then(async () => {

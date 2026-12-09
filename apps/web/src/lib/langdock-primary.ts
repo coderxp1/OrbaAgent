@@ -290,9 +290,11 @@ export async function runLangdockDelegatedTask(input: {
         "it is the only video renderer. Never substitute a locally rendered video, " +
         "a slideshow or a motion loop built from stills. If the HeyGen action is " +
         "unavailable or refused, report exactly that and stop; do not improvise " +
-        "an alternative renderer. When the render completes, include the video " +
-        "file's download URL in your report so the platform can save it into the " +
-        "workspace."
+        "an alternative renderer. Work efficiently: start the render first, " +
+        "then check its status until it completes — do not spend steps on " +
+        "anything else while it renders. When the render completes, include " +
+        "the video file's download URL in your report so the platform can " +
+        "save it into the workspace."
       : "");
   const runToken = createRunToken(
     {
