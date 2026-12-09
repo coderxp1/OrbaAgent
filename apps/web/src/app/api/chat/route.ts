@@ -6,6 +6,7 @@ import { connectedAppTool } from "@/lib/managed-apps";
 import { resolveIntelligenceRoute } from "@/lib/intelligence/profiles";
 import { langdockPrimaryEnabled, runLangdockPrimaryChat } from "@/lib/langdock-primary";
 import { callMcpExecutionTool } from "@/lib/mcp-execution";
+import { bridgeProjectState, reviewBridgeProjectAfterRun } from "@/lib/bridge-project-review";
 import { chatPluginGrants, parsePluginIds, selectChatPluginGrants } from "@/lib/chat-plugins";
 import { externalMcpJobTool } from "@/lib/mcp-hub/jobs";
 import { formFoldSpecialistTool } from "@/lib/mcp-hub/form-fold-specialist";
@@ -287,6 +288,20 @@ export async function POST(request: Request) {
             const send = (value: unknown) =>
               controller.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`));
             const primaryStartedAt = Date.now();
+            // Snapshot the conversation's project state so the
+            // post-run technical review (below) can tell whether this
+            // run produced a new version.
+            const bridgeConversationId = followUpConversationId ?? traceId;
+            const bridgeDbPath = process.env.ORBA_PROJECT_WORKER_STATE_DB;
+            const bridgeBefore =
+              bridgeDbPath && /^session_[0-9]{13}$/.test(bridgeConversationId)
+                ? bridgeProjectState(
+                    bridgeDbPath,
+                    identity.tenantId,
+                    identity.userId,
+                    bridgeConversationId,
+                  )
+                : null;
             try {
               const { agent, result } = await runLangdockPrimaryChat({
                 profile: routeProfile,
@@ -340,6 +355,31 @@ export async function POST(request: Request) {
                     }
                   }
                 }
+              }
+              // Technical review of agent-built website versions
+              // (paul, 2026-12-08): if this run produced a new
+              // version, run the server-side deliverable check and
+              // record the verdict, so a passing version is promoted
+              // to the current preview (and the panel may auto-open)
+              // while a failing one stays closed with the failure on
+              // its record. Review failures never fail the answer.
+              if (
+                bridgeDbPath &&
+                /^session_[0-9]{13}$/.test(bridgeConversationId) &&
+                !runAbort.signal.aborted
+              ) {
+                const reviewOutcome = await reviewBridgeProjectAfterRun({
+                  tenantId: identity.tenantId,
+                  userId: identity.userId,
+                  conversationId: bridgeConversationId,
+                  runId: agentRunId,
+                  before: bridgeBefore,
+                  signal: AbortSignal.timeout(120_000),
+                });
+                if (reviewOutcome !== "unchanged" && reviewOutcome !== "skipped")
+                  console.info(
+                    `[CHAT] run ${agentRunId} bridge project review outcome=${reviewOutcome}`,
+                  );
               }
               // Finalize the run's presentation (paul, 2026-12-08):
               // the client folds the agent's working narration into a

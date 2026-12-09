@@ -1,0 +1,157 @@
+import { unzipSync } from "fflate";
+import {
+  ensureArtifactReviewRow,
+  projectDelivery,
+  readProjectArchive,
+  recordArtifactReview,
+} from "./project-worker-artifacts";
+import { collectProjectSnapshot, snapshotDigest } from "./project-worker-snapshot";
+import {
+  validateProjectHtml,
+  validateProjectReferences,
+} from "./project-reference-validation";
+
+/**
+ * Technical review for agent-built projects (paul, 2026-12-08).
+ *
+ * The managed build path earns a version its "reviewed" status through
+ * its validate/publish/visual-review tools. Projects built by the
+ * Langdock agents through the MCP bridge never pass through those
+ * tools: their versions are published by the delivery route with no
+ * review row at all, so they can never become the promoted preview and
+ * the chat panel's auto-open rule (a completed, technically verified
+ * previewable project) can never fire for them.
+ *
+ * This module closes that gap server-side, after a primary chat run:
+ * when the run produced a new version of a website project, the
+ * published snapshot itself is checked with the same deterministic
+ * deliverable gate the managed path uses (every local reference in the
+ * HTML/CSS resolves to a project file, and every HTML page is a
+ * complete document) and the verdict is recorded through the standard
+ * review path, which promotes passing versions to the current preview.
+ * Non-website workspaces are never reviewed or promoted, so terminal
+ * and file work keeps the panel closed, as required.
+ */
+
+export interface BridgeProjectState {
+  newestVersionId: string | null;
+  publishable: string | null;
+}
+
+export function bridgeProjectState(
+  dbPath: string,
+  tenant: string,
+  owner: string,
+  conversation: string,
+): BridgeProjectState | null {
+  try {
+    const delivery = projectDelivery(dbPath, tenant, owner, conversation);
+    if (!delivery) return null;
+    return {
+      newestVersionId: delivery.versions[0]?.id ?? null,
+      publishable: delivery.publishable,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export type BridgeReviewOutcome =
+  | "reviewed"
+  | "incomplete"
+  | "not-a-website"
+  | "unavailable";
+
+/** Run the deliverable check over one published artifact's own files
+ * and record the verdict. Purely database-local (no worker round
+ * trip): the artifact archive is the deliverable of record. */
+export function reviewBridgeArtifact(
+  dbPath: string,
+  scope: { tenant: string; owner: string; project: string },
+  artifact: { id: string; dispatch: string },
+  reviewId: string,
+): BridgeReviewOutcome {
+  const bytes = readProjectArchive(dbPath, scope, artifact.id);
+  if (!bytes) return "unavailable";
+  let files: Map<string, Uint8Array>;
+  try {
+    files = new Map(
+      Object.entries(unzipSync(bytes)).map(([name, data]) => [name, data as Uint8Array]),
+    );
+  } catch {
+    return "unavailable";
+  }
+  if (![...files.keys()].some((name) => /(^|\/)index\.html$/i.test(name)))
+    return "not-a-website";
+  const digest = snapshotDigest(files);
+  ensureArtifactReviewRow(dbPath, scope, artifact.id, digest);
+  const problems = [
+    ...validateProjectReferences(files),
+    ...validateProjectHtml(files),
+  ];
+  if (problems.length) {
+    recordArtifactReview(dbPath, scope, artifact.dispatch, "incomplete");
+    return "incomplete";
+  }
+  return recordArtifactReview(dbPath, scope, artifact.dispatch, "reviewed", {
+    snapshot: digest,
+    reviewId,
+  })
+    ? "reviewed"
+    : "unavailable";
+}
+
+/** After a Langdock-primary run: if the run left a new website version
+ * behind (a fresh artifact, or a completed dispatch the delivery route
+ * would publish on demand), publish and review it. Returns a short
+ * outcome token for logging; never throws. */
+export async function reviewBridgeProjectAfterRun(args: {
+  tenantId: string;
+  userId: string;
+  conversationId: string;
+  runId: string;
+  before: BridgeProjectState | null;
+  signal: AbortSignal;
+}): Promise<string> {
+  const dbPath = process.env.ORBA_PROJECT_WORKER_STATE_DB;
+  if (!dbPath) return "skipped";
+  try {
+    let delivery = projectDelivery(
+      dbPath,
+      args.tenantId,
+      args.userId,
+      args.conversationId,
+    );
+    if (!delivery) return "skipped";
+    if (delivery.publishable && delivery.publishable !== args.before?.publishable) {
+      await collectProjectSnapshot(
+        dbPath,
+        {
+          tenant: args.tenantId,
+          owner: args.userId,
+          project: delivery.project,
+        },
+        delivery.publishable,
+        args.signal,
+      );
+      delivery =
+        projectDelivery(dbPath, args.tenantId, args.userId, args.conversationId) ??
+        delivery;
+    }
+    const target = delivery.versions[0];
+    if (!target || target.id === args.before?.newestVersionId) return "unchanged";
+    if (target.reviewStatus === "reviewed") return "already-reviewed";
+    return reviewBridgeArtifact(
+      dbPath,
+      {
+        tenant: args.tenantId,
+        owner: args.userId,
+        project: delivery.project,
+      },
+      target,
+      `bridge-${args.runId}`,
+    );
+  } catch {
+    return "error";
+  }
+}

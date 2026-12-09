@@ -171,6 +171,26 @@ export function listProjectDeliveries(path: string, tenant: string, owner: strin
   } finally { db.close(); }
 }
 
+/** Artifacts published outside the managed path (for example by the
+ * delivery route for an agent-built project) have no review row, so
+ * recordArtifactReview can never match them. This inserts the pending
+ * row, keyed to the snapshot digest of the artifact's own files, so the
+ * standard review recording and promotion can proceed. Scoped by the
+ * owning project, tenant and owner; a no-op when a row already exists. */
+export function ensureArtifactReviewRow(databasePath: string, scope: ProjectOwner,
+  artifactId: string, manifest: string) {
+  const db = artifactDatabase(databasePath);
+  try {
+    const result = db.prepare(`
+      INSERT OR IGNORE INTO worker_artifact_reviews (artifact, manifest, status, review_id)
+      SELECT a.id, ?, 'pending', NULL FROM worker_artifacts a
+      JOIN worker_projects p ON p.id = a.project
+      WHERE a.id = ? AND p.id = ? AND p.tenant = ? AND p.owner = ?
+    `).run(manifest, artifactId, scope.project, scope.tenant, scope.owner);
+    return result.changes === 1;
+  } finally { db.close(); }
+}
+
 export function recordArtifactReview(databasePath:string, scope:ProjectOwner, dispatch:string,
   status:"incomplete"|"reviewed", evidence?:{snapshot:string;reviewId:string}) {
   if (status==="reviewed" && !evidence) return false;
