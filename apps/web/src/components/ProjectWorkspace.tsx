@@ -1,6 +1,7 @@
 "use client";
 import {useEffect, useRef, useState} from "react";
 import {unzipSync, strFromU8} from "fflate";
+import {Code2, Eye, Monitor, PanelRightClose, Settings} from "lucide-react";
 import {selectSiteEntry} from "@/lib/project-reference-validation";
 
 type Version = {id:string; sha256:string; created:number; preview:string|null; reviewStatus?: "pending"|"incomplete"|"reviewed"|null; reviewSource?: "technical"|"visual"; current?:boolean};
@@ -149,7 +150,14 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
   const [selected,select] = useState("");
   const [source,setSource] = useState<Record<string,Uint8Array>>();
   const [file,setFile] = useState("");
-  const [tab,setTab] = useState<"Preview"|"Code">("Preview");
+  const [tab,setTab] = useState<"Preview"|"Live"|"Code">("Preview");
+  const [settingsOpen,setSettingsOpen] = useState(false);
+  // Panel preference (paul, 2026-12-08): whether a newly promoted
+  // preview opens the panel on its own. Persisted per browser,
+  // controlled from the panel's settings (gear) menu.
+  const [autoOpen,setAutoOpen] = useState<boolean>(() => {
+    try { return localStorage.getItem("orba-panel-autoopen") !== "off"; } catch { return true; }
+  });
   const [width,setWidth] = useState("100%");
   const [refresh,reload] = useState(0);
   // Panel visibility (paul, 2026-12-08): the workspace stays CLOSED by
@@ -167,11 +175,11 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
   useEffect(() => { if (busy) wasBusy.current = true; },[busy]);
   useEffect(() => {
     const current = delivery?.currentPreview ?? null;
-    if (!busy && current && wasBusy.current && openedFor.current !== current && closedFor.current !== current) {
+    if (autoOpen && !busy && current && wasBusy.current && openedFor.current !== current && closedFor.current !== current) {
       openedFor.current = current;
       setUserOpen(true);
     }
-  },[busy,delivery?.currentPreview]);
+  },[busy,delivery?.currentPreview,autoOpen]);
   const [error,setError] = useState("");
   const [blobPreview,setBlobPreview] = useState<string>();
   useEffect(() => {
@@ -199,8 +207,12 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
   // Default to the promoted current preview (the latest technically
   // validated revision), not simply the newest published version: a newer
   // revision that failed review stays selectable in the version list but
-  // is never the default preview.
-  const version = delivery?.versions.find(v=>v.id===selected) ?? delivery?.versions.find(v=>v.current) ?? delivery?.versions[0];
+  // is never the default preview. Live mode is the exception by design:
+  // it follows the newest published version as the agent works. An
+  // explicit pick in the version selector overrides both.
+  const defaultVersion = delivery?.versions.find(v=>v.current) ?? delivery?.versions[0];
+  const version = delivery?.versions.find(v=>v.id===selected)
+    ?? (tab==="Live" ? delivery?.versions[0] : defaultVersion);
   const download = version && delivery ? "/api/worker-projects/"+delivery.project+"/artifacts/"+version.id : "";
   useEffect(() => {
     setSource(undefined);
@@ -238,22 +250,66 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
   if (userOpen !== true && !delivery.versions.length && !delivery.currentPreview) return null;
   if (userOpen !== true) return <button onClick={()=>setUserOpen(true)} className="self-start p-3 text-sm text-zinc-300 underline">Open project</button>;
   const entry = selectSiteEntry(Object.keys(source ?? {}));
+  const iconButton = "flex size-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-zinc-300 transition-colors hover:bg-white/10 hover:text-white";
   return <aside ref={panel} aria-label="Project workspace" className="fixed inset-0 z-30 flex flex-col gap-3 border-l border-zinc-700 bg-zinc-950 p-3 text-sm text-zinc-100 md:static md:z-auto md:w-[45%] md:min-w-72 md:max-w-[75%] md:resize-x md:overflow-auto">
-    <header className="flex items-center justify-between"><strong>Project workspace</strong>
-      <button onClick={()=>{closedFor.current = delivery?.currentPreview ?? null; setUserOpen(false);}}>Collapse</button></header>
-    <div className="flex flex-wrap items-center gap-3">
-      {(["Preview","Code"] as const).map(t=><button key={t} aria-pressed={tab===t} className={tab===t?"text-white underline":"text-zinc-400"} onClick={()=>setTab(t)}>{t}</button>)}
-      <select aria-label="Preview viewport" value={width} onChange={e=>setWidth(e.target.value)}>
-        <option value="100%">Desktop</option><option value="768px">Tablet</option><option value="390px">Mobile</option>
-      </select>
-      <button onClick={()=>reload(v=>v+1)}>Refresh</button>
-      <button onClick={()=>{const action=document.fullscreenElement?document.exitFullscreen():panel.current?.requestFullscreen();action?.catch(()=>setError("Fullscreen is unavailable."));}}>Fullscreen</button>
-      {download && <a href={download} download>Download project</a>}
-    </div>
+    {/* Panel toolbar (paul's reference, 2026-12-08): collapse icon,
+        a segmented Preview | Live control, settings, code. Every
+        control is functional: Preview = the reviewed promoted
+        version, Live = the newest version following the agent's
+        work, the gear holds the panel's real settings, and the
+        code button switches to the file view. */}
+    <header className="flex items-center gap-2">
+      <button type="button" aria-label="Collapse panel" title="Collapse panel" className={iconButton}
+        onClick={()=>{closedFor.current = delivery?.currentPreview ?? null; setUserOpen(false);}}>
+        <PanelRightClose className="size-4.5" aria-hidden />
+      </button>
+      <div className="flex rounded-lg border border-white/10 bg-black/40 p-0.5" role="group" aria-label="Preview mode">
+        <button type="button" aria-pressed={tab==="Preview"} onClick={()=>setTab("Preview")}
+          className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 ${tab==="Preview" ? "bg-white/10 text-white" : "text-zinc-400 hover:text-zinc-200"}`}>
+          <Eye className="size-4" aria-hidden /> Preview
+        </button>
+        <button type="button" aria-pressed={tab==="Live"} onClick={()=>setTab("Live")}
+          className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 ${tab==="Live" ? "bg-white/10 text-white" : "text-zinc-400 hover:text-zinc-200"}`}>
+          <Monitor className="size-4" aria-hidden /> Live
+          {busy && <span className="size-1.5 animate-pulse rounded-full bg-emerald-400" aria-label="Updating" />}
+        </button>
+      </div>
+      <div className="relative">
+        <button type="button" aria-label="Panel settings" title="Panel settings" aria-expanded={settingsOpen} className={iconButton}
+          onClick={()=>setSettingsOpen(o=>!o)}>
+          <Settings className="size-4.5" aria-hidden />
+        </button>
+        {settingsOpen && <>
+          <div className="fixed inset-0 z-10" onClick={()=>setSettingsOpen(false)} />
+          <div className="absolute left-0 z-20 mt-2 w-64 rounded-xl border border-white/10 bg-zinc-900 p-2 shadow-xl">
+            <label className="flex cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 hover:bg-white/5">
+              <input type="checkbox" className="mt-0.5" checked={autoOpen} onChange={e=>{
+                setAutoOpen(e.target.checked);
+                try { localStorage.setItem("orba-panel-autoopen", e.target.checked ? "on" : "off"); } catch {}
+              }} />
+              <span>Open the preview automatically when a new version is ready</span>
+            </label>
+            {download && <a href={download} download className="block rounded-lg px-2 py-1.5 text-zinc-200 hover:bg-white/5">Download project (.zip)</a>}
+          </div>
+        </>}
+      </div>
+      <button type="button" aria-label="View code" title="View code" aria-pressed={tab==="Code"} className={`${iconButton} ${tab==="Code" ? "bg-white/15 text-white" : ""}`}
+        onClick={()=>setTab(t=>t==="Code" ? "Preview" : "Code")}>
+        <Code2 className="size-4.5" aria-hidden />
+      </button>
+      <div className="ml-auto flex items-center gap-2 text-zinc-400">
+        <select aria-label="Preview viewport" value={width} onChange={e=>setWidth(e.target.value)} className="rounded-md bg-transparent text-xs">
+          <option value="100%">Desktop</option><option value="768px">Tablet</option><option value="390px">Mobile</option>
+        </select>
+        <button type="button" className="text-xs hover:text-white" onClick={()=>reload(v=>v+1)}>Refresh</button>
+        <button type="button" className="text-xs hover:text-white" onClick={()=>{const action=document.fullscreenElement?document.exitFullscreen():panel.current?.requestFullscreen();action?.catch(()=>setError("Fullscreen is unavailable."));}}>Fullscreen</button>
+      </div>
+    </header>
     {version && <select aria-label="Project version" value={selected} onChange={e=>select(e.target.value)}>
-      <option value="">{delivery.currentPreview ? "Current preview" : "Latest version"}</option>
+      <option value="">{tab==="Live" ? "Live (newest version)" : delivery.currentPreview ? "Current preview" : "Latest version"}</option>
       {delivery.versions.map(v=><option key={v.id} value={v.id}>{new Date(v.created).toLocaleString()} · {v.sha256.slice(0,8)}{v.current ? " · current preview" : ""}</option>)}
     </select>}
+    {tab==="Live" && version && !version.current && <p role="status" className="text-xs text-zinc-400">Live: showing the newest version as work lands. The reviewed preview may differ.</p>}
     {version?.reviewStatus && <p role="status" className="text-xs text-zinc-400">
       {version.reviewStatus==="reviewed"
         ? version.reviewSource==="technical" ? "Technical review passed" : "Automated visual review passed"
@@ -262,11 +318,11 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
     {error && <p role="status">{error}</p>}
     {tab==="Code" && source && <><select aria-label="Project file" value={file} onChange={e=>setFile(e.target.value)}>{Object.keys(source).map(p=><option key={p}>{p}</option>)}</select>
       <pre className="overflow-auto whitespace-pre">{source[file] && strFromU8(source[file].subarray(0,256*1024))}</pre></>}
-    {tab==="Preview" && entry && (version?.preview
+    {tab!=="Code" && entry && (version?.preview
       ? <iframe key={version.id+refresh} title="Interactive project preview" sandbox="allow-scripts" referrerPolicy="no-referrer" className="mx-auto min-h-64 max-w-full flex-1 bg-white" style={{width}} src={version.preview+entry.split("/").map(encodeURIComponent).join("/")}/>
       : blobPreview
         ? <iframe key={"blob-"+(version?.id ?? "")+refresh} title="Interactive project preview" sandbox="allow-scripts" referrerPolicy="no-referrer" className="mx-auto min-h-64 max-w-full flex-1 bg-white" style={{width}} src={blobPreview}/>
         : <p>The isolated preview origin is unavailable.</p>)}
-    {tab==="Preview" && source && !entry && <p>This version has no static HTML entry point.</p>}
+    {tab!=="Code" && source && !entry && <p>This version has no static HTML entry point.</p>}
   </aside>;
 }
