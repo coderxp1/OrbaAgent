@@ -6,6 +6,7 @@ import {
   type ChatRunStore,
 } from "./chat-runs";
 import { getConversationStore } from "./conversations";
+import { bridgeProjectState, reviewBridgeProjectAfterRun } from "./bridge-project-review";
 import { runLangdockPrimaryChat } from "./langdock-primary";
 import { PROFILE_DEFINITIONS, type OrbaProfileId } from "./intelligence/profiles";
 import { persistChatMedia } from "./chat-assets";
@@ -33,11 +34,14 @@ import { videoUrlsInRunOutput } from "./delegation";
  * the conversation) and continue from there, never starting a
  * duplicate render or repeating completed steps.
  *
- * Scope of v1: the resumed run executes the primary agent call and
- * the chat delivery passes (video persist + player). The website
- * technical-review/promotion pass remains a property of live turns;
- * a resumed website run still finishes its work and reports, and a
- * later turn runs the review.
+ * The resumed run executes the primary agent call, the chat
+ * delivery passes (video persist + player) and — since the
+ * lifecycle correction of 2026-12-09 — the same website
+ * technical-review/promotion pass a live turn runs: a resumed
+ * website build previously finished its work with no review at
+ * all, so its version was never promoted and the preview never
+ * opened. The recovery path now closes the delivery loop it
+ * reopens.
  */
 
 const RESUME_NOTE =
@@ -130,6 +134,14 @@ async function resumeRun(store: ChatRunStore, interrupted: ChatRunRecord, profil
   const abort = new AbortController();
   const timeout = setTimeout(() => abort.abort(), 25 * 60_000);
   const startedAt = Date.now();
+  // Delivery state before the resumed work, for the post-run
+  // technical review (the same before/after comparison a live turn
+  // makes in the chat route).
+  const bridgeDbPath = process.env.ORBA_PROJECT_WORKER_STATE_DB;
+  const bridgeBefore =
+    bridgeDbPath && /^session_[0-9]{13}$/.test(interrupted.conversationId)
+      ? bridgeProjectState(bridgeDbPath, identity.tenantId, identity.userId, interrupted.conversationId)
+      : null;
   store.start({
     runId,
     traceId: interrupted.traceId,
@@ -230,6 +242,36 @@ async function resumeRun(store: ChatRunStore, interrupted: ChatRunRecord, profil
         // the preview panel's media view is the delivery surface.
       }
       console.info(`[CHAT] run ${runId} video delivery urls=${urls.length} stored=${storedCount}`);
+    }
+    // Website technical review + promotion, the same pass a live
+    // turn runs after its work (paul, 2026-12-09): the resumed run
+    // is the platform's repair continuation for the interrupted
+    // request, and this review is what promotes its finished
+    // website to the current preview. Without it the recovery
+    // delivered the work but never the delivery.
+    if (
+      bridgeDbPath &&
+      /^session_[0-9]{13}$/.test(interrupted.conversationId) &&
+      !abort.signal.aborted &&
+      (profile === "light" || profile === "pro" || profile === "max")
+    ) {
+      const stateAfterResume = bridgeProjectState(
+        bridgeDbPath,
+        identity.tenantId,
+        identity.userId,
+        interrupted.conversationId,
+      );
+      const review = await reviewBridgeProjectAfterRun({
+        tenantId: identity.tenantId,
+        userId: identity.userId,
+        conversationId: interrupted.conversationId,
+        runId,
+        before: bridgeBefore,
+        preferredDispatch: stateAfterResume?.publishable ?? null,
+        signal: AbortSignal.timeout(120_000),
+      });
+      if (review.outcome !== "unchanged" && review.outcome !== "skipped")
+        console.info(`[CHAT] run ${runId} bridge project review outcome=${review.outcome}`);
     }
     store.recordResult(runId, {
       durationMs: Date.now() - startedAt,

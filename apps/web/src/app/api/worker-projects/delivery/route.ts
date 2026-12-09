@@ -25,7 +25,16 @@ async function delivery(request: Request) {
       try {
         await collectProjectSnapshot(path, {tenant, owner, project: current.project}, current.publishable, request.signal);
       } catch {
-        if (!result()?.versions.some(v => v.dispatch === current.publishable))
+        // Publication on demand is an optimization, not a gate on
+        // reading: when the worker refuses the snapshot (its replay
+        // checkpoint names another dispatch — the divergence that
+        // wedged the Form & Fold panel on 2026-12-09), the versions
+        // already in the store remain the delivery state and must
+        // stay loadable, so a project with any published version
+        // falls through to its current state. Only a project with
+        // nothing published has nothing to fall back to: there the
+        // refusal is the honest answer.
+        if (!result()?.versions.length)
           return Response.json({error: "The workspace could not be verified for publication."}, {status: 409});
       }
     }

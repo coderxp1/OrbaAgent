@@ -17,6 +17,18 @@ export interface ProjectCommandRequest {
 
 export const projectCommandEndpoint = "/v1/project-command";
 export const projectCapabilitiesEndpoint = "/v1/project-capabilities";
+/**
+ * Read-only query for the dispatch the worker's replay checkpoint
+ * currently names — the only dispatch a snapshot request may use.
+ * The web tier used to guess that dispatch from its own dispatch
+ * records; the records and the checkpoint diverge whenever a
+ * dispatch row's state no longer matches the worker's verified
+ * outcome, after which every review snapshot was refused and the
+ * project could never be reviewed or promoted (Form & Fold,
+ * 2026-12-09). The worker is the only authority on its checkpoint,
+ * so the review now asks.
+ */
+export const projectCheckpointEndpoint = "/v1/project-checkpoint";
 
 /** Directories the sandboxed project command PATH resolves against, in order. */
 export const projectWorkerPathDirs = ["/usr/bin", "/bin"] as const;

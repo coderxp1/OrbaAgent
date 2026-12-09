@@ -51,10 +51,21 @@ export function startProjectDispatch(path: string, scope: {
     const imports = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='worker_imports'").get();
     if (imports && db.prepare("SELECT 1 FROM worker_imports WHERE project=? AND state!='ready'").get(project))
       throw new Error("Project import has not completed");
+    // Reconcile dispatches a previous web process left unresolved
+    // (it died mid-command). The threshold must exceed the longest
+    // legitimate command lifetime — the vm-direct lease/deadline is
+    // 540s — or the sweep falsifies a dispatch that is still
+    // executing on the worker: when that command later completes,
+    // its finish() transition is refused (the row no longer reads
+    // 'running'), the record stays 'interrupted' forever, and the
+    // worker's replay checkpoint ends up naming a dispatch no
+    // web-tier query can see, which wedged delivery review for the
+    // Form & Fold project on 2026-12-09. Eleven minutes leaves the
+    // orphan sweep intact for genuinely dead processes.
     db.prepare(`
       UPDATE worker_dispatches SET state='interrupted', updated=?
       WHERE project=? AND state IN ('queued','running') AND updated < ?
-    `).run(now, project, now - 60_000);
+    `).run(now, project, now - 660_000);
     db.prepare("INSERT INTO worker_dispatches VALUES (?, ?, ?, 'queued', ?, ?, NULL)")
       .run(scope.request, project, scope.run, now, now);
     db.exec("COMMIT");
@@ -68,6 +79,30 @@ export function startProjectDispatch(path: string, scope: {
     },
     finish(state: Outcome, exitCode: number | null = null) {
       update(state, "running", exitCode);
+    },
+    /**
+     * Record the truthful terminal state for a dispatch whose row
+     * was marked 'interrupted' while its command was still
+     * executing (the stale-dispatch sweep above, or a state left by
+     * an earlier build with a shorter threshold). The caller holds
+     * the worker's signed result, so the outcome is not in doubt;
+     * without this, the record permanently disagrees with the
+     * worker's replay checkpoint, which advanced to exactly this
+     * dispatch when its command exited 0. Only an 'interrupted' row
+     * may be reconciled — a dispatch in any other state keeps the
+     * strict transition rules. Returns whether the row moved.
+     */
+    reconcile(state: Outcome, exitCode: number | null = null) {
+      const db = openProjectWorkerDatabase(path);
+      try {
+        const result = db.prepare(`
+          UPDATE worker_dispatches SET state=?, updated=?, exit_code=?
+          WHERE id=? AND project=? AND state='interrupted'
+        `).run(state, Date.now(), exitCode, scope.request, project);
+        return result.changes === 1;
+      } finally {
+        db.close();
+      }
     },
   };
   function update(state: string, previous: string, exitCode: number | null) {

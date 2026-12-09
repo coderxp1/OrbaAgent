@@ -155,10 +155,10 @@ export function projectDelivery(path: string, tenant: string, owner: string, con
     `).get(tenant, owner, conversation);
     if (typeof row?.project !== "string") return;
     const versions = db.prepare(`
-      SELECT a.id, a.dispatch, a.sha256, a.created, r.status AS reviewStatus, r.review_id AS reviewId FROM worker_artifacts a
+      SELECT a.id, a.dispatch, a.sha256, a.created, r.status AS reviewStatus, r.review_id AS reviewId, r.manifest AS reviewManifest FROM worker_artifacts a
       JOIN worker_dispatches d ON d.id = a.dispatch LEFT JOIN worker_artifact_reviews r ON r.artifact=a.id WHERE a.project = ?
       ORDER BY d.created DESC, d.rowid DESC
-    `).all(row.project) as Array<{id: string; dispatch: string; sha256: string; created: number; reviewStatus: string | null; reviewId: string | null}>;
+    `).all(row.project) as Array<{id: string; dispatch: string; sha256: string; created: number; reviewStatus: string | null; reviewId: string | null; reviewManifest: string | null}>;
     // The default customer-facing preview is the promoted revision: the
     // newest artifact whose browser review was recorded as reviewed (its
     // technical findings were empty). A newer revision that fails review
@@ -239,18 +239,36 @@ export function listProjectDeliveries(path: string, tenant: string, owner: strin
  * recordArtifactReview can never match them. This inserts the pending
  * row, keyed to the snapshot digest of the artifact's own files, so the
  * standard review recording and promotion can proceed. Scoped by the
- * owning project, tenant and owner; a no-op when a row already exists. */
+ * owning project, tenant and owner.
+ *
+ * Reconciliation: a row left 'pending' by a run that was killed
+ * before its review recorded a verdict (the managed path inserts its
+ * pending row at publication time, keyed to its own manifest) is
+ * re-keyed to the digest of the artifact's actual bytes, which are
+ * immutable — a pending row holds no verdict, so re-keying cannot
+ * rewrite history, and without it the standard review recording
+ * (which requires a manifest match) could never adopt the version.
+ * A row that already carries a verdict ('incomplete' or 'reviewed')
+ * is never touched. Returns whether the artifact now has a pending
+ * review row keyed to the given manifest. */
 export function ensureArtifactReviewRow(databasePath: string, scope: ProjectOwner,
   artifactId: string, manifest: string) {
   const db = artifactDatabase(databasePath);
   try {
-    const result = db.prepare(`
+    db.prepare(`
       INSERT OR IGNORE INTO worker_artifact_reviews (artifact, manifest, status, review_id)
       SELECT a.id, ?, 'pending', NULL FROM worker_artifacts a
       JOIN worker_projects p ON p.id = a.project
       WHERE a.id = ? AND p.id = ? AND p.tenant = ? AND p.owner = ?
     `).run(manifest, artifactId, scope.project, scope.tenant, scope.owner);
-    return result.changes === 1;
+    db.prepare(`
+      UPDATE worker_artifact_reviews SET manifest = ?
+      WHERE artifact = ? AND status = 'pending' AND manifest <> ?
+    `).run(manifest, artifactId, manifest);
+    const row = db.prepare(
+      "SELECT status, manifest FROM worker_artifact_reviews WHERE artifact = ?",
+    ).get(artifactId) as { status?: unknown; manifest?: unknown } | undefined;
+    return row?.status === "pending" && row?.manifest === manifest;
   } finally { db.close(); }
 }
 

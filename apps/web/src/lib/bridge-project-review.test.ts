@@ -74,9 +74,10 @@ describe("reviewBridgeProjectAfterRun snapshot fallbacks", () => {
 
   async function runReview(
     file: string,
-    collectSnapshot: (db: string, scope: unknown, dispatch: string) => Promise<unknown>,
+    fetchSnapshot: (scope: unknown, dispatch: string) => Promise<{ files: Map<string, Uint8Array> }>,
     before: { newestVersionId: string | null; publishable: string | null } | null = null,
     preferredDispatch: string | null = "dispatch-2",
+    fetchCheckpoint?: (scope: unknown) => Promise<string | null>,
   ) {
     process.env.ORBA_PROJECT_WORKER_STATE_DB = file;
     try {
@@ -88,7 +89,10 @@ describe("reviewBridgeProjectAfterRun snapshot fallbacks", () => {
         before,
         preferredDispatch,
         signal: new AbortController().signal,
-        deps: { collectSnapshot: collectSnapshot as never },
+        deps: {
+          fetchSnapshot: fetchSnapshot as never,
+          ...(fetchCheckpoint ? { fetchCheckpoint: fetchCheckpoint as never } : {}),
+        },
       });
     } finally {
       delete process.env.ORBA_PROJECT_WORKER_STATE_DB;
@@ -148,11 +152,11 @@ describe("reviewBridgeProjectAfterRun snapshot fallbacks", () => {
         const attempted: string[] = [];
         const { outcome } = await runReview(
           file,
-          async (_db, _scope, dispatch) => {
+          async (_scope, dispatch) => {
             attempted.push(dispatch);
             if (dispatch !== "dispatch-2")
               throw new Error("Snapshot unavailable for this dispatch");
-            return { id: "unused", sha256: "unused", size: 0 };
+            return { files: siteFiles() };
           },
           null,
           "dispatch-stale",
@@ -166,19 +170,107 @@ describe("reviewBridgeProjectAfterRun snapshot fallbacks", () => {
   );
 
   it(
-    "keeps the error outcome when no new version exists to fall back to",
+    "anchors on the worker checkpoint before the dispatch-record guesses",
+    { timeout: 30_000 },
+    async () => {
+      await withDbAsync(async (file) => {
+        publishThenAdvance(file);
+        const attempted: string[] = [];
+        const { outcome } = await runReview(
+          file,
+          async (_scope, dispatch) => {
+            attempted.push(dispatch);
+            if (dispatch !== "dispatch-2")
+              throw new Error("Snapshot unavailable for this dispatch");
+            return { files: siteFiles() };
+          },
+          null,
+          "dispatch-stale",
+          async () => "dispatch-2",
+        );
+        // The worker's own answer is attempted first and succeeds;
+        // the stale record-based guess is never needed.
+        expect(attempted).toEqual(["dispatch-2"]);
+        expect(outcome).toBe("reviewed");
+      });
+    },
+  );
+
+  it(
+    "reviews an existing unreviewed version from the store when every snapshot anchor is refused",
     { timeout: 30_000 },
     async () => {
       await withDbAsync(async (file) => {
         const { artifact } = publishThenAdvance(file);
+        // The run_28db6bcc shape: the version already existed (and
+        // was still unreviewed) when this run started; the run's own
+        // work changed the dispatch state but produced no new
+        // version, and every snapshot anchor was refused.
         const { outcome } = await runReview(file, unavailable, {
           newestVersionId: artifact.id,
           publishable: null,
         });
+        expect(outcome).toBe("reviewed");
+        const after = projectDelivery(file, owner.tenant, owner.owner, owner.conversation);
+        expect(after?.versions[0]?.id).toBe(artifact.id);
+        expect(after?.versions[0]?.reviewStatus).toBe("reviewed");
+        expect(after?.currentPreview).toBe(artifact.id);
+      });
+    },
+  );
+
+  it(
+    "keeps the error outcome when the only existing version already carries a verdict",
+    { timeout: 30_000 },
+    async () => {
+      await withDbAsync(async (file) => {
+        const { scope, artifact } = publishSite(file, siteFiles());
+        const second = startProjectDispatch(file, { ...owner, request: "dispatch-2" });
+        second.running();
+        second.finish("completed", 0);
+        expect(
+          reviewBridgeArtifact(file, scope, { id: artifact.id, dispatch: "dispatch-1" }, "bridge-run-0"),
+        ).toBe("reviewed");
+        const { outcome } = await runReview(file, unavailable, {
+          newestVersionId: artifact.id,
+          publishable: null,
+        });
+        // Identical bytes cannot change the recorded verdict, so
+        // the store fallback does not engage; the current
+        // workspace's unverifiability is the honest outcome, and
+        // the verified version stays promoted throughout.
         expect(outcome).toBe("error:Snapshot unavailable for this dispatch");
         const after = projectDelivery(file, owner.tenant, owner.owner, owner.conversation);
-        expect(after?.versions[0]?.reviewStatus).toBeNull();
-        expect(after?.currentPreview).toBeNull();
+        expect(after?.versions[0]?.reviewStatus).toBe("reviewed");
+        expect(after?.currentPreview).toBe(artifact.id);
+      });
+    },
+  );
+
+  it(
+    "does not manufacture a new version when the workspace is unchanged since the verified version",
+    { timeout: 30_000 },
+    async () => {
+      await withDbAsync(async (file) => {
+        const { scope, artifact } = publishSite(file, siteFiles());
+        expect(
+          reviewBridgeArtifact(file, scope, { id: artifact.id, dispatch: "dispatch-1" }, "bridge-run-0"),
+        ).toBe("reviewed");
+        const before = bridgeProjectState(file, owner.tenant, owner.owner, owner.conversation);
+        const third = startProjectDispatch(file, { ...owner, request: "dispatch-3" });
+        third.running();
+        third.finish("completed", 0);
+        const { outcome } = await runReview(
+          file,
+          async () => ({ files: siteFiles() }),
+          before,
+          "dispatch-3",
+          async () => "dispatch-3",
+        );
+        expect(outcome).toBe("already-reviewed");
+        const after = projectDelivery(file, owner.tenant, owner.owner, owner.conversation);
+        expect(after?.versions).toHaveLength(1);
+        expect(after?.currentPreview).toBe(artifact.id);
       });
     },
   );

@@ -20,7 +20,7 @@ class GuestConnection(http.client.HTTPConnection):
 
 def main():
     operation = os.environ.get("SSH_ORIGINAL_COMMAND", "")
-    if operation not in ("", "snapshot", "import", "capabilities"):
+    if operation not in ("", "snapshot", "import", "capabilities", "checkpoint"):
         raise ValueError("Invalid relay operation")
     endpoint = "/v1/project-" + (operation or "command")
     max_body = 1450000 if operation == "import" else MAX_BODY

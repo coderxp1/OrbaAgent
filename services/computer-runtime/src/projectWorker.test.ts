@@ -84,6 +84,83 @@ it("authenticates scoped requests and rejects replays after worker restart", asy
   }
 });
 
+it("reports the replay checkpoint dispatch and clears it after a failed command", async () => {
+  const root = await mkdtemp(join(tmpdir(), "orba-worker-checkpoint-"));
+  const replayRoot = join(root, "replay");
+  await mkdir(replayRoot);
+  const key = randomBytes(32);
+  const execute = vi.fn(async (_workspace: string, argv: readonly string[]) => ({
+    code: argv.includes("fail") ? 1 : 0,
+    signal: null,
+    interrupted: undefined,
+    stdout: { text: "ran", truncated: false },
+    stderr: { text: "", truncated: false },
+  }));
+  const inventory = { executables: ["printf"], versions: {} };
+  const server = createProjectWorker({
+    key, workspaceRoot: root, replayRoot, execute,
+    discoverCapabilities: async () => inventory,
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+  const checkpointEndpoint = "/v1/project-checkpoint";
+  let queryCount = 0;
+  async function queryCheckpoint() {
+    queryCount += 1;
+    const body = JSON.stringify({
+      tenantId: "tenant-a", taskId: "job", requestId: "checkpoint-query-" + queryCount,
+      expiresAt: Date.now() + 25000,
+    });
+    const response = await fetch(base + checkpointEndpoint, {
+      method: "POST", body,
+      headers: { authorization: "OrbaWorker " +
+        createHmac("sha256", key).update("POST " + checkpointEndpoint + "\n").update(body).digest("hex") },
+    });
+    expect(response.status).toBe(200);
+    const raw = await response.text();
+    expect(response.headers.get("x-orba-worker-result")).toBe(
+      createHmac("sha256", key).update("RESULT " + checkpointEndpoint + "\n").update(raw).digest("hex"),
+    );
+    return JSON.parse(raw) as { dispatchId: string | null };
+  }
+  try {
+    // No command has run: there is no verified state to snapshot.
+    expect((await queryCheckpoint()).dispatchId).toBeNull();
+
+    const ran = await fetch(base + "/v1/project-command", projectCommandRequest(key, {
+      tenantId: "tenant-a", taskId: "job", requestId: "id-ok",
+      expiresAt: Date.now() + 25000, argv: ["printf", "ok"],
+    }));
+    expect(ran.status).toBe(200);
+    expect((await queryCheckpoint()).dispatchId).toBe("id-ok");
+
+    // A failed command deletes the checkpoint and writes nothing:
+    // the workspace changed without a verified completion, so the
+    // honest checkpoint is "none" again.
+    const failed = await fetch(base + "/v1/project-command", projectCommandRequest(key, {
+      tenantId: "tenant-a", taskId: "job", requestId: "id-fail",
+      expiresAt: Date.now() + 25000, argv: ["printf", "fail"],
+    }));
+    expect(failed.status).toBe(200);
+    expect((await failed.json()).result.code).toBe(1);
+    expect((await queryCheckpoint()).dispatchId).toBeNull();
+
+    // The query is authenticated like every other worker request.
+    const body = JSON.stringify({
+      tenantId: "tenant-a", taskId: "job", requestId: "checkpoint-query-bad",
+      expiresAt: Date.now() + 25000,
+    });
+    const unauthenticated = await fetch(base + checkpointEndpoint, {
+      method: "POST", body, headers: { authorization: "OrbaWorker " + "0".repeat(64) },
+    });
+    expect(unauthenticated.status).toBe(401);
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())));
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
 it("reports its executable inventory and rejects unavailable executables before running", async () => {
   const root = await mkdtemp(join(tmpdir(), "orba-worker-capabilities-"));
   const replayRoot = join(root, "replay");

@@ -4,12 +4,14 @@ import {
   ensureArtifactReviewRow,
   projectDelivery,
   projectLatestCompletedDispatch,
+  publishProjectSnapshot,
   readProjectArchive,
   recordArtifactReview,
 } from "./project-worker-artifacts";
 import {
-  collectProjectSnapshot,
   EmptySnapshotError,
+  fetchProjectCheckpoint,
+  fetchProjectSnapshot,
   snapshotDigest,
 } from "./project-worker-snapshot";
 import {
@@ -188,10 +190,13 @@ export async function reviewBridgeProjectAfterRun(args: {
    *  the newest one. Snapshotting THAT dispatch reviews the agent's
    *  deliverable, not the platform's housekeeping. */
   preferredDispatch?: string | null;
-  /** Test seam: the snapshot collection step (worker round trip).
-   *  Production uses the real collector; tests substitute failures
-   *  to exercise the anchor and artifact fallbacks. */
-  deps?: { collectSnapshot?: typeof collectProjectSnapshot };
+  /** Test seams: the worker round trips. Production uses the real
+   *  checkpoint query and snapshot fetch; tests substitute them to
+   *  exercise the anchor order and the artifact fallbacks. */
+  deps?: {
+    fetchSnapshot?: typeof fetchProjectSnapshot;
+    fetchCheckpoint?: typeof fetchProjectCheckpoint;
+  };
 }): Promise<{ outcome: string; problems: string[] }> {
   const dbPath = process.env.ORBA_PROJECT_WORKER_STATE_DB;
   if (!dbPath) return { outcome: "skipped", problems: [] };
@@ -203,15 +208,23 @@ export async function reviewBridgeProjectAfterRun(args: {
       args.conversationId,
     );
     if (!delivery) return { outcome: "skipped", problems: [] };
+    const scope = {
+      tenant: args.tenantId,
+      owner: args.userId,
+      project: delivery.project,
+    };
     // Snapshot anchors, in the order they are attempted. The worker
-    // can only snapshot the dispatch its checkpoint names (the last
-    // command that exited 0 with nothing executed after it), and
-    // that is not always the anchor the delivery state points at:
-    // the preferred dispatch may predate the final exit-0 command,
-    // and a busy or checkpoint-mismatched worker refuses every
-    // other dispatch. Trying the newest completed dispatch as a
-    // second anchor reaches the checkpoint owner in exactly the
-    // cases where the first anchor misses it.
+    // can only snapshot the dispatch its replay checkpoint names,
+    // so the FIRST anchor is the checkpoint itself, asked from the
+    // worker — the only authority on it. The dispatch-record
+    // anchors follow as fallbacks for workers that cannot answer
+    // the query yet: the preferred dispatch (which may predate the
+    // final exit-0 command) and the newest completed dispatch (the
+    // checkpoint owner in the cases where the preferred anchor
+    // misses it). Guessing from the records alone wedged the
+    // Form & Fold review on 2026-12-09: the records' states had
+    // diverged from the worker's verified outcomes, every guessed
+    // anchor was refused, and the site was never reviewed.
     const anchors: string[] = [];
     const addAnchor = (dispatch: string | null | undefined) => {
       if (
@@ -221,6 +234,14 @@ export async function reviewBridgeProjectAfterRun(args: {
       )
         anchors.push(dispatch);
     };
+    const fetchCheckpoint = args.deps?.fetchCheckpoint ?? fetchProjectCheckpoint;
+    let workerCheckpoint: string | null | undefined;
+    try {
+      workerCheckpoint = await fetchCheckpoint(scope, args.signal);
+    } catch {
+      workerCheckpoint = undefined;
+    }
+    if (workerCheckpoint) addAnchor(workerCheckpoint);
     addAnchor(args.preferredDispatch ?? delivery.publishable);
     // Fallback anchor: the newest dispatch overall may not be
     // publishable (its exit code, or a trailing housekeeping
@@ -235,18 +256,46 @@ export async function reviewBridgeProjectAfterRun(args: {
     );
     if (latest && latest.dispatch !== delivery.versions[0]?.dispatch)
       addAnchor(latest.dispatch);
+    let storeFallbackVersionId: string | null = null;
     if (anchors.length) {
-      const scope = {
-        tenant: args.tenantId,
-        owner: args.userId,
-        project: delivery.project,
+      // The delivery state the attempts compare against (captured
+      // once; `delivery` itself is re-read after a publication).
+      const deliveryAtStart = delivery;
+      const fetchSnapshot = args.deps?.fetchSnapshot ?? fetchProjectSnapshot;
+      // One anchor attempt: fetch the workspace snapshot and publish
+      // it as a new version — unless the content is byte-identical
+      // to the newest already-verified version, in which case the
+      // existing immutable version is the review's subject and no
+      // new revision is manufactured for an unchanged workspace
+      // (paul, 2026-12-09).
+      const attempt = async (anchor: string): Promise<"published" | "unchanged-verified"> => {
+        const fetchOnce = async (): Promise<"published" | "unchanged-verified"> => {
+          const { files } = await fetchSnapshot(scope, anchor, args.signal);
+          const verified = deliveryAtStart.versions.find(
+            (version) => version.reviewStatus === "reviewed",
+          );
+          if (verified && verified.reviewManifest === snapshotDigest(files))
+            return "unchanged-verified";
+          publishProjectSnapshot(dbPath, scope, anchor, files);
+          return "published";
+        };
+        try {
+          return await fetchOnce();
+        } catch (error) {
+          if (error instanceof EmptySnapshotError) throw error;
+          // The worker may still be materializing the snapshot when
+          // the run ends; one short retry before moving on.
+          await new Promise((resolve) => setTimeout(resolve, 3_000));
+          return fetchOnce();
+        }
       };
-      const collectSnapshot = args.deps?.collectSnapshot ?? collectProjectSnapshot;
       let snapshotError: unknown = null;
       let snapshotted = false;
       for (const anchor of anchors) {
         try {
-          await collectSnapshot(dbPath, scope, anchor, args.signal);
+          const result = await attempt(anchor);
+          if (result === "unchanged-verified")
+            return { outcome: "already-reviewed", problems: [] };
           snapshotted = true;
           break;
         } catch (error) {
@@ -257,46 +306,47 @@ export async function reviewBridgeProjectAfterRun(args: {
           if (error instanceof EmptySnapshotError)
             return { outcome: "not-a-website", problems: [] };
           snapshotError = error;
-          // The worker may still be materializing the snapshot when
-          // the run ends; one short retry before moving on.
-          await new Promise((resolve) => setTimeout(resolve, 3_000));
-          try {
-            await collectSnapshot(dbPath, scope, anchor, args.signal);
-            snapshotted = true;
-            break;
-          } catch (retryError) {
-            if (retryError instanceof EmptySnapshotError)
-              return { outcome: "not-a-website", problems: [] };
-            snapshotError = retryError;
-          }
         }
       }
       if (!snapshotted) {
-        // Every snapshot anchor was refused. If this run still
-        // left a NEW published version behind — the delivery route
-        // publishes on demand while a run is in flight, so a
-        // complete version can already sit in the artifact store
-        // (Form & Fold, 2026-12-09: version published mid-run, the
-        // post-run review then died on the snapshot and the site
-        // was never reviewed or promoted) — review THAT artifact
-        // from the store. Its archive already passed the
+        // Every snapshot anchor was refused. The newest published
+        // version is still reviewable from the artifact store when
+        // it has never been reviewed — whether it was published
+        // during this run (the delivery route publishes on demand
+        // while a run is in flight) or left unreviewed by an
+        // earlier one (Form & Fold, 2026-12-09: version 8324e634
+        // published mid-run, orphaned when every later review died
+        // on the snapshot anchor). Its archive already passed the
         // publication gate when it was published, and the full
         // deterministic review gate below runs over its files
-        // unchanged, so no check is weakened. With no new version
-        // there is nothing reviewable: surface the original error.
+        // unchanged, so no check is weakened. A version that
+        // already carries a verdict is not re-reviewed from the
+        // store: identical bytes cannot change the verdict, and
+        // the current workspace's unverifiability is the honest
+        // outcome — surface the original error.
         const fresh = delivery.versions[0];
-        if (!fresh || fresh.id === args.before?.newestVersionId)
-          throw snapshotError;
+        const isNew = !!fresh && fresh.id !== args.before?.newestVersionId;
+        const unreviewed =
+          !!fresh && (fresh.reviewStatus === null || fresh.reviewStatus === "pending");
         console.info(
-          `[BRIDGE-REVIEW] run ${args.runId} snapshot unavailable for ${anchors.join(",")}; reviewing published version ${fresh.id} from the artifact store`,
+          `[BRIDGE-REVIEW] run ${args.runId} snapshot refused: anchors=${anchors.join(",") || "none"} workerCheckpoint=${workerCheckpoint ?? "unavailable"} publishable=${delivery.publishable ?? "null"} latestCompleted=${latest?.dispatch ?? "null"} newestVersion=${fresh ? `${fresh.id}:${fresh.reviewStatus ?? "unreviewed"}` : "none"}`,
         );
+        if (!fresh || (!isNew && !unreviewed)) throw snapshotError;
+        console.info(
+          `[BRIDGE-REVIEW] run ${args.runId} reviewing ${isNew ? "published" : "existing unreviewed"} version ${fresh.id} from the artifact store`,
+        );
+        storeFallbackVersionId = fresh.id;
       }
       delivery =
         projectDelivery(dbPath, args.tenantId, args.userId, args.conversationId) ??
         delivery;
     }
     const target = delivery.versions[0];
-    if (!target || target.id === args.before?.newestVersionId)
+    if (
+      !target ||
+      (target.id === args.before?.newestVersionId &&
+        target.id !== storeFallbackVersionId)
+    )
       return { outcome: "unchanged", problems: [] };
     if (target.reviewStatus === "reviewed") return { outcome: "already-reviewed", problems: [] };
     const problems: string[] = [];

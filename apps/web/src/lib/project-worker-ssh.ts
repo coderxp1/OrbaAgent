@@ -6,7 +6,7 @@ export function dispatchProjectOverSsh(
   configFile: string,
   command: { headers: { authorization: string }; body: string },
   signal: AbortSignal,
-  operation: "command" | "snapshot" | "import" | "capabilities" = "command",
+  operation: "command" | "snapshot" | "import" | "capabilities" | "checkpoint" = "command",
   timeoutMs = 42_000,
 ): Promise<Response> {
   if (!isAbsolute(configFile)) throw new Error("Worker SSH configuration path must be absolute");

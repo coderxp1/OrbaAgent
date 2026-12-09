@@ -163,7 +163,23 @@ async function dispatchWorkerCommand(
     )
       throw new Error("Invalid project worker result");
     const success = result.code === 0 && result.signal === null && result.interrupted === undefined;
-    dispatch.finish(success ? "completed" : result.interrupted === "cancelled" ? "cancelled" : "failed", result.code);
+    const outcome = success ? "completed" : result.interrupted === "cancelled" ? "cancelled" : "failed";
+    try {
+      dispatch.finish(outcome, result.code);
+    } catch {
+      // The row may have been marked 'interrupted' while this
+      // command was still executing (the stale-dispatch sweep
+      // cannot see the worker). The signed worker result is the
+      // truth: reconcile the record to it instead of failing a tool
+      // call whose work verifiably happened, and instead of leaving
+      // the record permanently diverged from the worker's replay
+      // checkpoint, which names exactly this dispatch when its
+      // command exited 0 (the divergence wedged delivery review
+      // for the Form & Fold project on 2026-12-09).
+      if (!dispatch.reconcile(outcome, result.code))
+        throw new Error("Invalid worker dispatch transition");
+      console.info(`[WORKER] dispatch ${requestId} record reconciled to ${outcome} after a mid-flight interruption mark`);
+    }
     return { result: result as WorkerResult, requestId };
   } catch (error) {
     try { dispatch.finish("interrupted"); } catch { /* Leave unresolved work for reconciliation. */ }

@@ -69,6 +69,40 @@ export async function fetchProjectSnapshot(scope: SnapshotScope, dispatchId: str
   return verifySnapshot(key, await response.text(), response.headers.get(projectResultSignatureHeader), scope, dispatchId, requestId);
 }
 
+/**
+ * Ask the worker which dispatch its replay checkpoint currently
+ * names — the only dispatch a snapshot request may use. Returns the
+ * dispatch id, or null when the worker reports no verified state
+ * (the last command failed, was interrupted, or none has run).
+ * Throws on transport or protocol failure (an older worker without
+ * the endpoint, a relay that does not forward the operation):
+ * callers fall back to the dispatch-record anchors, exactly as
+ * before this query existed. The answer is verified the same way
+ * as a snapshot reply: result signature plus echoed scope.
+ */
+export async function fetchProjectCheckpoint(scope: SnapshotScope, signal: AbortSignal, config = process.env.ORBA_PROJECT_WORKER_SSH_CONFIG_FILE) {
+  const keyPath = process.env.ORBA_PROJECT_WORKER_KEY_FILE;
+  if (!config || !keyPath) throw new Error("Private transfer unavailable");
+  const key = await readFile(keyPath);
+  if (key.length < 32) throw new Error("Invalid worker key");
+  const requestId = randomUUID();
+  const body = JSON.stringify({ tenantId: scope.tenant, taskId: scope.project, requestId,
+    expiresAt: Date.now() + 20000 });
+  const auth = createHmac("sha256", key).update("POST /v1/project-checkpoint\n").update(body).digest("hex");
+  const response = await dispatchProjectOverSsh(config, {body, headers: {authorization: "OrbaWorker " + auth}}, signal, "checkpoint");
+  if (response.status !== 200) throw new Error("Worker checkpoint unavailable");
+  const text = await response.text();
+  const expected = createHmac("sha256", key).update("RESULT /v1/project-checkpoint\n").update(text).digest();
+  const signature = response.headers.get(projectResultSignatureHeader);
+  if (!signature || !/^[a-f0-9]{64}$/.test(signature) ||
+      !timingSafeEqual(expected, Buffer.from(signature, "hex"))) throw new Error("Invalid checkpoint signature");
+  const reply = JSON.parse(text);
+  if (reply.requestId !== requestId || reply.taskId !== scope.project || reply.tenantId !== scope.tenant ||
+      !(reply.dispatchId === null || (typeof reply.dispatchId === "string" && /^[a-f0-9-]{36}$/.test(reply.dispatchId))))
+    throw new Error("Invalid checkpoint scope");
+  return reply.dispatchId as string | null;
+}
+
 export function snapshotDigest(files: ReadonlyMap<string, Uint8Array>) {
   const manifest = [...files].sort(([a],[b]) => a<b ? -1 : a>b ? 1 : 0)
     .map(([path,data]) => [path,createHash("sha256").update(data).digest("hex")]);

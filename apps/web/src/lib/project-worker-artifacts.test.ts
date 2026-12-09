@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { unzipSync } from "fflate";
 import { expect, it } from "vitest";
-import { publishProjectSnapshot, readProjectArchive, recordArtifactReview, projectDelivery, projectLatestCompletedDispatch } from "./project-worker-artifacts";
-import { startProjectDispatch } from "./project-worker-state";
+import { ensureArtifactReviewRow, publishProjectSnapshot, readProjectArchive, recordArtifactReview, projectDelivery, projectLatestCompletedDispatch } from "./project-worker-artifacts";
+import { openProjectWorkerDatabase, startProjectDispatch } from "./project-worker-state";
 
 const digest = "c".repeat(64);
 const imagePath = `assets/orba-image-${digest}.webp`;
@@ -134,6 +134,110 @@ it("publishes only completed owned snapshots and preserves the previous archive 
     const archive = readProjectArchive(file, scope, artifact.id);
     expect(archive?.length).toBe(artifact.size);
     expect(Buffer.from(unzipSync(archive!)["website/index.html"]).toString()).toBe("<h1>Working version</h1>");
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
+it("the stale-dispatch sweep never falsifies a dispatch inside the longest command lifetime", () => {
+  const root = mkdtempSync(join(tmpdir(), "orba-dispatch-sweep-"));
+  const file = join(root, "state.sqlite");
+  const owner = { tenant: "tenant-a", owner: "owner-a", conversation: "session", run: "run" };
+  const backdate = (id: string, ageMs: number) => {
+    const db = openProjectWorkerDatabase(file);
+    try {
+      db.prepare("UPDATE worker_dispatches SET updated=? WHERE id=?").run(Date.now() - ageMs, id);
+    } finally { db.close(); }
+  };
+  const stateOf = (id: string) => {
+    const db = openProjectWorkerDatabase(file);
+    try {
+      return (db.prepare("SELECT state FROM worker_dispatches WHERE id=?").get(id) as { state?: unknown } | undefined)?.state;
+    } finally { db.close(); }
+  };
+  try {
+    // A command still executing at two minutes old (installs and
+    // builds legitimately run far longer; the lease is 540s) must
+    // survive the next dispatch start with its record intact, and
+    // its truthful finish must land.
+    const long = startProjectDispatch(file, { ...owner, request: "long-1" });
+    long.running();
+    backdate("long-1", 120_000);
+    const next = startProjectDispatch(file, { ...owner, request: "next-2" });
+    expect(stateOf("long-1")).toBe("running");
+    long.finish("completed", 0);
+    expect(stateOf("long-1")).toBe("completed");
+    next.running();
+    next.finish("completed", 0);
+
+    // A dispatch left 'running' by a web process that died over
+    // eleven minutes ago is genuinely orphaned: the sweep still
+    // reconciles it so the project is never wedged.
+    const orphan = startProjectDispatch(file, { ...owner, request: "orphan-3" });
+    orphan.running();
+    backdate("orphan-3", 700_000);
+    startProjectDispatch(file, { ...owner, request: "sweeper-4" });
+    expect(stateOf("orphan-3")).toBe("interrupted");
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
+it("reconcile records the truthful terminal state for a dispatch marked interrupted mid-flight", () => {
+  const root = mkdtempSync(join(tmpdir(), "orba-dispatch-reconcile-"));
+  const file = join(root, "state.sqlite");
+  const owner = { tenant: "tenant-a", owner: "owner-a", conversation: "session", run: "run" };
+  try {
+    const dispatch = startProjectDispatch(file, { ...owner, request: "swept-1" });
+    dispatch.running();
+    // Simulate the historical falsification: the row was marked
+    // 'interrupted' while the worker was still executing the
+    // command (its verified exit-0 result then had nowhere to land,
+    // and the worker's checkpoint named a dispatch no query saw).
+    const db = openProjectWorkerDatabase(file);
+    try {
+      db.prepare("UPDATE worker_dispatches SET state='interrupted' WHERE id=?").run("swept-1");
+    } finally { db.close(); }
+    expect(() => dispatch.finish("completed", 0)).toThrow();
+    expect(dispatch.reconcile("completed", 0)).toBe(true);
+    expect(projectLatestCompletedDispatch(file, owner.tenant, owner.owner, owner.conversation)?.dispatch)
+      .toBe("swept-1");
+    // A second reconcile has nothing to move: only an 'interrupted'
+    // row may be reconciled.
+    expect(dispatch.reconcile("completed", 0)).toBe(false);
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
+it("ensureArtifactReviewRow re-keys a pending row left by a killed run so the standard review can adopt the version", () => {
+  const root = mkdtempSync(join(tmpdir(), "orba-review-rekey-"));
+  const file = join(root, "state.sqlite");
+  const owner = { tenant: "tenant-a", owner: "owner-a", conversation: "session", run: "run" };
+  try {
+    const dispatch = startProjectDispatch(file, { ...owner, request: "rekey-1" });
+    const scope = { ...owner, project: dispatch.project };
+    dispatch.running();
+    dispatch.finish("completed", 0);
+    const artifact = publishProjectSnapshot(file, scope, "rekey-1", new Map([
+      ["index.html", document("<h1>Hi</h1>")],
+    ]));
+    // The managed path's leftover: a pending review row keyed to a
+    // manifest the bridge review cannot match (its run was killed
+    // before any verdict). Recording a review against it fails
+    // until the row is re-keyed to the artifact's own digest.
+    const db = openProjectWorkerDatabase(file);
+    try {
+      db.prepare("INSERT INTO worker_artifact_reviews VALUES (?,?,'pending',NULL)")
+        .run(artifact.id, "managed-manifest");
+    } finally { db.close(); }
+    expect(recordArtifactReview(file, scope, "rekey-1", "reviewed", { snapshot: "bridge-digest", reviewId: "bridge-run" }))
+      .toBe(false);
+    expect(ensureArtifactReviewRow(file, scope, artifact.id, "bridge-digest")).toBe(true);
+    expect(recordArtifactReview(file, scope, "rekey-1", "reviewed", { snapshot: "bridge-digest", reviewId: "bridge-run" }))
+      .toBe(true);
+    // A verdict row is never re-keyed.
+    expect(ensureArtifactReviewRow(file, scope, artifact.id, "other-digest")).toBe(false);
   } finally {
     rmSync(root, { force: true, recursive: true });
   }

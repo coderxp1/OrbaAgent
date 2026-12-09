@@ -13,6 +13,7 @@ import {
   type ProjectCommandRequest as CommandRequest,
   executableAvailability,
   projectCapabilitiesEndpoint,
+  projectCheckpointEndpoint,
   projectCommandEndpoint as endpoint,
   projectCommandSignature as signature,
   projectResultSignature,
@@ -26,6 +27,32 @@ import {
 
 const id = /^[a-zA-Z0-9_-]{1,128}$/;
 const snapshotEndpoint = "/v1/project-snapshot";
+/** Checkpoint contents are dispatch ids the worker itself wrote:
+ * command request ids (validated against the id shape when the
+ * command was accepted) or asset-install transfer ids (36-char
+ * hyphenated hex, a subset of the same shape). Anything else in
+ * the file is corruption, not a checkpoint. */
+const checkpointValue = id;
+
+/** The checkpoint query carries scope + lease only, no argv. */
+function parseScopeRequest(body: Buffer):
+  { tenantId: string; taskId: string; requestId: string; expiresAt: number } | undefined {
+  let value: { tenantId?: unknown; taskId?: unknown; requestId?: unknown; expiresAt?: unknown };
+  try {
+    value = JSON.parse(body.toString("utf8"));
+  } catch {
+    return;
+  }
+  if (
+    !value ||
+    [value.tenantId, value.taskId, value.requestId].some(
+      (field) => typeof field !== "string" || !id.test(field),
+    ) ||
+    !Number.isSafeInteger(value.expiresAt)
+  )
+    return;
+  return value as { tenantId: string; taskId: string; requestId: string; expiresAt: number };
+}
 const maxBody = 32 * 1024;
 const maxTtl = 30_000;
 // vm-direct profile: long engineering commands (installs, builds) need
@@ -96,7 +123,8 @@ export function createProjectWorker(options: {
     const importing = req.url === "/v1/project-import";
     const snapshot = req.url === snapshotEndpoint;
     const capabilitiesRequest = req.url === projectCapabilitiesEndpoint;
-    if (req.method !== "POST" || (!importing && !snapshot && !capabilitiesRequest && req.url !== endpoint)) {
+    const checkpointRequest = req.url === projectCheckpointEndpoint;
+    if (req.method !== "POST" || (!importing && !snapshot && !capabilitiesRequest && !checkpointRequest && req.url !== endpoint)) {
       reply(404, { error: "unknown_endpoint" });
       return;
     }
@@ -119,24 +147,26 @@ export function createProjectWorker(options: {
         chunks.push(chunk);
       }
       const body = Buffer.concat(chunks);
-      const expected = snapshot || importing || capabilitiesRequest
+      const expected = snapshot || importing || capabilitiesRequest || checkpointRequest
         ? createHmac("sha256", options.key).update("POST " + req.url + "\n").update(body).digest()
         : signature(options.key, body);
       if (!timingSafeEqual(Buffer.from(match[1], "hex"), expected)) {
         reply(401, { error: "unauthenticated" });
         return;
       }
-      const command = parseCommand(body);
+      const command = checkpointRequest ? undefined : parseCommand(body);
+      const scopeRequest = checkpointRequest ? parseScopeRequest(body) : undefined;
+      const request = checkpointRequest ? scopeRequest : command;
       const dispatchId: unknown = snapshot && command ? JSON.parse(body.toString()).dispatchId : undefined;
       if (snapshot && (typeof dispatchId !== "string" || !id.test(dispatchId))) {
         reply(400, { error: "invalid_snapshot_scope" });
         return;
       }
-      if (!command) {
+      if (!request) {
         reply(400, { error: "invalid_command" });
         return;
       }
-      const ttl = command.expiresAt - Date.now();
+      const ttl = request.expiresAt - Date.now();
       if (ttl <= 0 || ttl > ttlCeiling) {
         reply(403, { error: "expired_or_invalid_lease" });
         return;
@@ -147,9 +177,9 @@ export function createProjectWorker(options: {
       }
       active = true;
       try {
-        const workspace = projectWorkspace(options.workspaceRoot, command.tenantId, command.taskId);
+        const workspace = projectWorkspace(options.workspaceRoot, request.tenantId, request.taskId);
         const claim = createHash("sha256")
-          .update(JSON.stringify([command.tenantId, command.taskId, command.requestId]))
+          .update(JSON.stringify([request.tenantId, request.taskId, request.requestId]))
           .digest("hex");
         try {
           await mkdir(join(options.replayRoot, claim), { mode: 0o700 });
@@ -165,8 +195,24 @@ export function createProjectWorker(options: {
           // Read-only inventory report. A failed discovery throws and the
           // request fails visibly; the web side must never guess instead.
           const capabilities = await discoverCapabilities();
-          responseBody = JSON.stringify({ requestId: command.requestId, tenantId: command.tenantId,
-            taskId: command.taskId, capabilities });
+          responseBody = JSON.stringify({ requestId: request.requestId, tenantId: request.tenantId,
+            taskId: request.taskId, capabilities });
+        } else if (checkpointRequest) {
+          // Read-only checkpoint report: the dispatch a snapshot
+          // request must name right now (the last exit-0 command's
+          // request id, or an asset install's transfer id), or null
+          // when no verified state exists — a command that failed,
+          // was interrupted, or is still the latest word leaves no
+          // checkpoint, and the honest answer is "none". The web
+          // tier anchors its delivery review on this value instead
+          // of guessing from its own dispatch records, whose states
+          // can diverge from the worker's verified outcomes.
+          const current = await readFile(checkpoint, "utf8").catch(() => undefined);
+          const currentDispatch = current && checkpointValue.test(current.trim())
+            ? current.trim()
+            : null;
+          responseBody = JSON.stringify({ requestId: request.requestId, tenantId: request.tenantId,
+            taskId: request.taskId, dispatchId: currentDispatch });
         } else if (importing) {
           const payload = JSON.parse(body.toString());
           const result = payload.action === "asset"
@@ -174,14 +220,15 @@ export function createProjectWorker(options: {
               ? await receiveProjectVideoAsset(workspace,checkpoint,payload,abort.signal)
               : await receiveProjectAsset(workspace,checkpoint,payload,abort.signal)
             : await receiveImport(options.replayRoot,workspace,body,abort.signal);
-          responseBody = JSON.stringify({requestId:command.requestId,tenantId:command.tenantId,taskId:command.taskId,result});
+          responseBody = JSON.stringify({requestId:request.requestId,tenantId:request.tenantId,taskId:request.taskId,result});
         } else if (snapshot) {
           if (await readFile(checkpoint, "utf8").catch(() => undefined) !== dispatchId) {
             reply(409, { error: "snapshot_dispatch_is_not_current" });
             return;
           }
           const files = await readProjectSnapshot(workspace, abort.signal);
-          const review = command.argv.length === 1 && command.argv[0] === "review";
+          const argv = command?.argv ?? [];
+          const review = argv.length === 1 && argv[0] === "review";
           let captures;
           if (review) {
             const entry = files.map(file => file.path).filter(path => /(^|\/)index\.html$/i.test(path))
@@ -189,9 +236,9 @@ export function createProjectWorker(options: {
             if (!entry || !/^[a-zA-Z0-9._/-]+$/.test(entry)) throw new Error("Static preview entry unavailable");
             captures = await renderProjectOverSocket(workspace,entry,abort.signal);
           }
-          responseBody = JSON.stringify({ requestId: command.requestId, tenantId: command.tenantId,
-            taskId: command.taskId, dispatchId, files, captures });
-        } else {
+          responseBody = JSON.stringify({ requestId: request.requestId, tenantId: request.tenantId,
+            taskId: request.taskId, dispatchId, files, captures });
+        } else if (command) {
           // Reject executables the worker does not have before anything
           // runs, with the real inventory as the alternative list. The
           // checkpoint is left untouched: nothing executed, so the last
@@ -219,10 +266,13 @@ export function createProjectWorker(options: {
               await writeFile(checkpoint, command.requestId, { flag: "wx", mode: 0o600, flush: true });
             responseBody = JSON.stringify({ requestId: command.requestId, result });
           }
+        } else {
+          reply(400, { error: "invalid_command" });
+          return;
         }
         if (!res.destroyed) res.writeHead(200, {
           "content-type": "application/json",
-          [projectResultSignatureHeader]: (snapshot || importing || capabilitiesRequest
+          [projectResultSignatureHeader]: (snapshot || importing || capabilitiesRequest || checkpointRequest
             ? createHmac("sha256", options.key).update("RESULT " + req.url + "\n").update(responseBody).digest()
             : projectResultSignature(options.key, responseBody)).toString("hex"),
         }).end(responseBody);
