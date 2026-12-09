@@ -422,7 +422,7 @@ export async function POST(request: Request) {
                   tools: [],
                 });
               } catch {}
-              console.info(`[CHAT] run ${agentRunId} engine=langdock agent=${agent.agentId} (${agent.agentName}) model=${agent.model} textChars=${result.text.length} images=${result.images?.length ?? 0} inputTokens=${result.inputTokens ?? "?"} outputTokens=${result.outputTokens ?? "?"}${result.inputTokens === undefined && result.usageChunkKeys ? ` usageChunkKeys=[${result.usageChunkKeys.join(",")}]` : ""}${result.chunkTypes ? ` chunkTypes=[${result.chunkTypes.join(",")}]` : ""}${result.toolOutputShapes?.length ? ` toolOutputShapes=[${result.toolOutputShapes.join(",")}]` : ""}`);
+              console.info(`[CHAT] run ${agentRunId} engine=langdock agent=${agent.agentId} (${agent.agentName}) model=${agent.model} textChars=${result.text.length} images=${result.images?.length ?? 0} inputTokens=${result.inputTokens ?? "?"} outputTokens=${result.outputTokens ?? "?"}${result.inputTokens === undefined && result.usageChunkKeys ? ` usageChunkKeys=[${result.usageChunkKeys.join(",")}]` : ""}${result.chunkTypes ? ` chunkTypes=[${result.chunkTypes.join(",")}]` : ""}${result.toolOutputShapes?.length ? ` toolOutputShapes=[${result.toolOutputShapes.join(",")}]` : ""}${result.toolCalls?.length ? ` tools=[${result.toolCalls.map((entry) => entry.name).join(",")}]` : ""}`);
             } catch (error) {
               const code = error instanceof Error ? error.message : "LANGDOCK_AGENT_FAILED";
               try { chatRunStore?.finish(agentRunId, runAbort.signal.aborted ? "cancelled" : "failed"); } catch {}

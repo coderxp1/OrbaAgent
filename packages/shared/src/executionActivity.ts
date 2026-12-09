@@ -16,6 +16,22 @@ const names: Record<string, Category> = {
   github_acceptance_read: "inspect", github_acceptance_write: "edit", read_connected_app: "connected",
 };
 
+const KNOWN_TOOL_NAMES = [
+  "project_run_command", "project_read_file", "project_list_files", "project_patch_file",
+  "project_write_file", "project_validate", "project_visual_review", "project_publish",
+  "project_generate_image", "project_generate_video", "project_import_font",
+];
+
+/** Providers may namespace tool names in their streams (an
+ *  integration prefix, a "__" separator, a display slug). Reduce a
+ *  raw stream name to the canonical tool name when one is embedded,
+ *  so categorization and labels work regardless of the prefix. */
+export function normalizeToolName(name: string): string {
+  for (const known of KNOWN_TOOL_NAMES) if (name.includes(known)) return known;
+  const segments = name.split(/(?:__|\/|\.)/).filter(Boolean);
+  return segments.at(-1) ?? name;
+}
+
 function commandCategory(argv: unknown): Category {
   if (!Array.isArray(argv) || typeof argv[0] !== "string") return "operations";
   const executable = argv[0].split("/").at(-1);
@@ -32,20 +48,21 @@ function commandCategory(argv: unknown): Category {
 }
 
 export function executionActivity(call: ToolCall, metadata?: ToolMetadata, existingProject = false): Activity {
-  if (call.name === "project_write_file") {
+  const name = normalizeToolName(call.name);
+  if (name === "project_write_file") {
     const path = call.arguments.path;
     if (typeof path === "string" && /\.(css|scss|less)$/i.test(path)) return {category:"design"};
     if (typeof path === "string" && /\.html?$/i.test(path)) return {category:existingProject?"edit":"create",subject:"website"};
     return {category:existingProject?"edit":"create"};
   }
-  const known = Object.hasOwn(names,call.name) ? names[call.name] : undefined;
+  const known = Object.hasOwn(names,name) ? names[name] : undefined;
   if (known) return {category:known};
-  if (call.name === "project_run_command" || call.name === "execute_shell") return {category:commandCategory(call.arguments.argv)};
-  if (/^(?:web_search|web_fetch|research_|search_web)/.test(call.name)) return {category:"research"};
-  if (/image/.test(call.name)) return {category:"image"};
-  if (/video/.test(call.name)) return {category:"video"};
-  if (/^(?:document_|slides_|pdf_)/.test(call.name)) return {category:"document"};
-  if (/^(?:spreadsheet_|data_|chart_)/.test(call.name)) return {category:"data"};
+  if (name === "project_run_command" || name === "execute_shell") return {category:commandCategory(call.arguments.argv)};
+  if (/^(?:web_search|web_fetch|research_|search_web)/.test(name)) return {category:"research"};
+  if (/image/.test(name)) return {category:"image"};
+  if (/video/.test(name)) return {category:"video"};
+  if (/^(?:document_|slides_|pdf_)/.test(name)) return {category:"document"};
+  if (/^(?:spreadsheet_|data_|chart_)/.test(name)) return {category:"data"};
   if (metadata?.provider === "connector" || metadata?.provider === "mcp") return {category:"connected"};
   if (metadata?.category === "filesystem") return {category:metadata.riskTier === "TIER_0_READ" ? "read" : "edit"};
   return {category:"operations"};

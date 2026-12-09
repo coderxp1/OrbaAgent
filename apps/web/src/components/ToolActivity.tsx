@@ -1,6 +1,6 @@
 "use client";
 
-import { executionActivity, type ToolCall, type ToolExecutionResult } from "@orbaagent/shared";
+import { executionActivity, normalizeToolName, type ToolCall, type ToolExecutionResult } from "@orbaagent/shared";
 import { BookOpen, Check, ChevronRight, Circle, CircleAlert, ClipboardList, Code2, Download, FilePlus2,
   FileText, FolderOpen, Image, LoaderCircle, Monitor, Package, Palette, Plug, Search, Table2, Terminal,
   TestTube2, Video, Wrench } from "lucide-react";
@@ -76,7 +76,7 @@ export function stepLabel(call: ToolCall): string {
   const file = basename(args.path) ?? basename(args.file) ?? basename(args.filename);
   const argv = Array.isArray(args.argv) ? args.argv : undefined;
   const exe = argv && typeof argv[0] === "string" ? basename(argv[0]) : undefined;
-  switch (call.name) {
+  switch (normalizeToolName(call.name)) {
     case "project_read_file": return file ? `Read ${file}` : "Read project files";
     case "project_list_files": return "List workspace files";
     case "project_patch_file": return file ? `Edit ${file}` : "Edit source files";

@@ -111,7 +111,7 @@ export const ExecutionActivitySchema = z.object({
     "install","build","test","repair","artifact","preview","research","document","data","connected","operations"]),
   subject: z.enum(["website"]).optional(),
 });
-export { executionActivity } from "./executionActivity.js";
+export { executionActivity, normalizeToolName } from "./executionActivity.js";
 
 export const ToolCallSchema = z.object({
   id: z.string(),
