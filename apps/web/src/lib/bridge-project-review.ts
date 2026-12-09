@@ -7,7 +7,11 @@ import {
   readProjectArchive,
   recordArtifactReview,
 } from "./project-worker-artifacts";
-import { collectProjectSnapshot, snapshotDigest } from "./project-worker-snapshot";
+import {
+  collectProjectSnapshot,
+  EmptySnapshotError,
+  snapshotDigest,
+} from "./project-worker-snapshot";
 import {
   selectSiteEntry,
   validateProjectHtml,
@@ -224,11 +228,23 @@ export async function reviewBridgeProjectAfterRun(args: {
       };
       try {
         await collectProjectSnapshot(dbPath, scope, snapshotDispatch, args.signal);
-      } catch {
+      } catch (error) {
+        // An empty workspace holds nothing to deliver: a clean
+        // skip, never a failed review (a commands-only
+        // conversation once went through the repair loop for a
+        // website that never existed).
+        if (error instanceof EmptySnapshotError)
+          return { outcome: "not-a-website", problems: [] };
         // The worker may still be materializing the snapshot when
         // the run ends; one short retry before giving up on it.
         await new Promise((resolve) => setTimeout(resolve, 3_000));
-        await collectProjectSnapshot(dbPath, scope, snapshotDispatch, args.signal);
+        try {
+          await collectProjectSnapshot(dbPath, scope, snapshotDispatch, args.signal);
+        } catch (retryError) {
+          if (retryError instanceof EmptySnapshotError)
+            return { outcome: "not-a-website", problems: [] };
+          throw retryError;
+        }
       }
       delivery =
         projectDelivery(dbPath, args.tenantId, args.userId, args.conversationId) ??

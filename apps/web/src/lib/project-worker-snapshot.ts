@@ -11,6 +11,24 @@ interface SnapshotScope {
   project: string;
 }
 
+/**
+ * The snapshot is authentic and well-formed, but the workspace
+ * holds nothing to deliver (an empty workspace, or only staged
+ * font files). Callers that review "whatever the run produced"
+ * treat this as a clean skip; callers that were explicitly asked
+ * to publish or review treat it as the failure it is for them.
+ * Kept distinct from genuine scope/integrity failures, which
+ * must keep surfacing as errors (a commands-only conversation
+ * once earned a failed "Delivering website" step and a repair
+ * loop demanding a website that never existed, 2026-12-09).
+ */
+export class EmptySnapshotError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "EmptySnapshotError";
+  }
+}
+
 export function verifySnapshot(key: Buffer, body: string, signature: string | null,
   scope: SnapshotScope, dispatchId: string, requestId: string) {
   const expected = createHmac("sha256", key).update("RESULT /v1/project-snapshot\n").update(body).digest();
@@ -18,8 +36,9 @@ export function verifySnapshot(key: Buffer, body: string, signature: string | nu
       !timingSafeEqual(expected, Buffer.from(signature, "hex"))) throw new Error("Invalid snapshot signature");
   const reply = JSON.parse(body);
   if (reply.requestId !== requestId || reply.taskId !== scope.project || reply.tenantId !== scope.tenant ||
-      reply.dispatchId !== dispatchId || !Array.isArray(reply.files) || !reply.files.length || reply.files.length > 256)
+      reply.dispatchId !== dispatchId || !Array.isArray(reply.files) || reply.files.length > 256)
     throw new Error("Invalid snapshot scope or manifest");
+  if (!reply.files.length) throw new EmptySnapshotError("Snapshot contains no files");
   const files = new Map<string, Uint8Array>();
   let total = 0;
   for (const file of reply.files) {
@@ -32,7 +51,7 @@ export function verifySnapshot(key: Buffer, body: string, signature: string | nu
     files.set(file.path, bytes);
   }
   for (const path of files.keys()) if (projectFontStagingPath.test(path)) files.delete(path);
-  if (!files.size) throw new Error("Empty project snapshot");
+  if (!files.size) throw new EmptySnapshotError("Empty project snapshot");
   return {files,captures:reply.captures as unknown};
 }
 
