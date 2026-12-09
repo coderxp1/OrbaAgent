@@ -304,7 +304,7 @@ function openPreview(item, assets) {
   body.appendChild(download);
   pane.hidden = false;
 }
-function closePreview() { element('preview-pane').hidden = true; }
+function closePreview() { element('preview-pane').hidden = true; element('preview-body').replaceChildren(); }
 function closePreviewByUser() {
   const select = element('preview-body').querySelector('select');
   previewClosedFor = select ? select.value : '__closed__';
@@ -430,6 +430,10 @@ async function sendMessage() {
   const turn = { role: 'user', content: text };
   try {
     await window.orba.chat([...turns, turn], conversationId, intelligenceSelection());
+    // IPC stream events and the invoke resolution travel on separate
+    // channels: give frames the main process already forwarded a beat
+    // to land before judging whether the reply has text.
+    await new Promise(resolve => setTimeout(resolve, 120));
     turns.push(turn);
     if (activeReply.textContent) turns.push({ role: 'assistant', content: activeReply.textContent });
     else activeReply.textContent = 'Open the workspace to review the result.';
