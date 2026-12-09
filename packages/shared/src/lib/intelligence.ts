@@ -206,6 +206,36 @@ export function selectionLabel(selection: IntelligenceSelection): string {
 const STORAGE_PREFIX = "orba.intelligence.";
 /** Last selection the user made anywhere; new conversations inherit it. */
 const LAST_USED_KEY = "orba.intelligence.last";
+/**
+ * Account preferences mirror (written by Settings → Preferences and by
+ * the account sync on app load). Only the default agent / reasoning
+ * fields are read here; the full preferences shape is owned by the web
+ * app's preferences module, which uses this same key.
+ */
+export const PREFERENCES_STORAGE_KEY = "orba.preferences.v1";
+
+/**
+ * Derive the starting selection from a stored account-preferences JSON
+ * payload. Returns null when the payload is absent, unparsable, or does
+ * not name a chat profile (Light / Pro / Max) — media profiles are task
+ * profiles and are never a conversation default. Never throws.
+ */
+export function selectionFromStoredPreferences(raw: string | null): IntelligenceSelection | null {
+  if (!raw) return null;
+  try {
+    const prefs = JSON.parse(raw) as Record<string, unknown>;
+    const profile = prefs.defaultProfile;
+    if (!isProfileId(profile) || profile === "image" || profile === "video") return null;
+    const def = PROFILE_DEFINITIONS[profile];
+    return {
+      profile,
+      reasoning: isReasoningLevel(prefs.defaultReasoning) ? prefs.defaultReasoning : def.defaultReasoning,
+      context: DEFAULT_SELECTION.context,
+    };
+  } catch {
+    return null;
+  }
+}
 
 export function storageKeyForConversation(conversationId: string): string {
   return `${STORAGE_PREFIX}${conversationId}`;
@@ -217,9 +247,15 @@ export function loadSelection(conversationId: string): IntelligenceSelection {
     const raw = globalThis.localStorage?.getItem(storageKeyForConversation(conversationId));
     if (raw) return normalizeSelection(JSON.parse(raw));
     // A brand-new conversation inherits the user's last-used selection;
-    // only a user who never chose anything gets the product default.
+    // failing that, the default agent chosen in Settings → Preferences
+    // (persisted on the account, mirrored locally by the account sync);
+    // only a user who set neither gets the product default.
     const last = globalThis.localStorage?.getItem(LAST_USED_KEY);
     if (last) return normalizeSelection(JSON.parse(last));
+    const fromPreferences = selectionFromStoredPreferences(
+      globalThis.localStorage?.getItem(PREFERENCES_STORAGE_KEY) ?? null,
+    );
+    if (fromPreferences) return fromPreferences;
     return { ...DEFAULT_SELECTION };
   } catch {
     return { ...DEFAULT_SELECTION };
