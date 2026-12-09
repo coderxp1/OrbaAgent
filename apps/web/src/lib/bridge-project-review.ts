@@ -121,6 +121,11 @@ export async function reviewBridgeProjectAfterRun(args: {
   runId: string;
   before: BridgeProjectState | null;
   signal: AbortSignal;
+  /** The agent run's own last dispatch, captured before any
+   *  server-side follow-up dispatches (image ingest) could become
+   *  the newest one. Snapshotting THAT dispatch reviews the agent's
+   *  deliverable, not the platform's housekeeping. */
+  preferredDispatch?: string | null;
 }): Promise<string> {
   const dbPath = process.env.ORBA_PROJECT_WORKER_STATE_DB;
   if (!dbPath) return "skipped";
@@ -132,17 +137,21 @@ export async function reviewBridgeProjectAfterRun(args: {
       args.conversationId,
     );
     if (!delivery) return "skipped";
-    if (delivery.publishable && delivery.publishable !== args.before?.publishable) {
-      await collectProjectSnapshot(
-        dbPath,
-        {
-          tenant: args.tenantId,
-          owner: args.userId,
-          project: delivery.project,
-        },
-        delivery.publishable,
-        args.signal,
-      );
+    const snapshotDispatch = args.preferredDispatch ?? delivery.publishable;
+    if (snapshotDispatch && snapshotDispatch !== args.before?.publishable) {
+      const scope = {
+        tenant: args.tenantId,
+        owner: args.userId,
+        project: delivery.project,
+      };
+      try {
+        await collectProjectSnapshot(dbPath, scope, snapshotDispatch, args.signal);
+      } catch {
+        // The worker may still be materializing the snapshot when
+        // the run ends; one short retry before giving up on it.
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
+        await collectProjectSnapshot(dbPath, scope, snapshotDispatch, args.signal);
+      }
       delivery =
         projectDelivery(dbPath, args.tenantId, args.userId, args.conversationId) ??
         delivery;

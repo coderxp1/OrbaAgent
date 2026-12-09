@@ -467,27 +467,183 @@ export async function POST(request: Request) {
                   );
                 }
               }
+              // The agent run's own end state, captured BEFORE the
+              // ingest backstop's dispatches can become the newest
+              // ones: the technical review snapshots the agent's last
+              // dispatch, and the repair loop below compares against
+              // the pre-run state. (The wrap-up that used to sit here
+              // now runs after the review/repair loop, so it judges
+              // the FINAL merged result.)
+              const stateAfterRun =
+                bridgeDbPath && /^session_[0-9]{13}$/.test(bridgeConversationId)
+                  ? bridgeProjectState(bridgeDbPath, identity.tenantId, identity.userId, bridgeConversationId)
+                  : null;
+              // Agent-generated images ride the same text channel as
+              // markdown images: the chat UI renders ![alt](url) in
+              // assistant text, and the journal keeps the text, so
+              // the image shows live and after a reload. (Provider
+              // URLs are signed; Orba-side ingest is the durability
+              // follow-up.)
+              if (result.images?.length) {
+                const markdown = result.images
+                  .map((image) => `\n\n![${(image.name ?? "Generated image").replace(/[\][\n\r]/g, " ").trim() || "Generated image"}](${image.url})`)
+                  .join("");
+                try { chatRunStore?.appendText(agentRunId, markdown); } catch {}
+                send({ type: "text_delta", traceId, textDelta: markdown } satisfies NormalizedEvent);
+              }
+              // Orba-side ingest (paul, 2026-12-08): copy each
+              // generated image into the conversation's workspace
+              // (assets/generated/) server-side, so later turns use
+              // the local file. The signed provider URL must never
+              // travel through a model — the Bean & Leaf build lost
+              // its pastry photo because an agent could not reproduce
+              // the URL character-for-character ("Signature did not
+              // match"). Ingest failures never fail the answer.
+              if (result.images?.length) {
+                for (const image of result.images) {
+                  await ingestGeneratedImage(image);
+                }
+              }
+              // Technical review of agent-built website versions
+              // (paul, 2026-12-08): if this run produced a new
+              // version, run the server-side deliverable check and
+              // record the verdict, so a passing version is promoted
+              // to the current preview (and the panel may auto-open)
+              // while a failing one stays closed with the failure on
+              // its record. Review failures never fail the answer.
+              let reviewOutcome: string | null = null;
+              if (
+                bridgeDbPath &&
+                /^session_[0-9]{13}$/.test(bridgeConversationId) &&
+                !runAbort.signal.aborted
+              ) {
+                reviewOutcome = await reviewBridgeProjectAfterRun({
+                  tenantId: identity.tenantId,
+                  userId: identity.userId,
+                  conversationId: bridgeConversationId,
+                  runId: agentRunId,
+                  before: bridgeBefore,
+                  preferredDispatch: stateAfterRun?.publishable ?? null,
+                  signal: AbortSignal.timeout(120_000),
+                });
+                if (reviewOutcome !== "unchanged" && reviewOutcome !== "skipped")
+                  console.info(
+                    `[CHAT] run ${agentRunId} bridge project review outcome=${reviewOutcome}`,
+                  );
+              }
+              // Deliverable-driven repair (paul, 2026-12-08:
+              // build-inspect-refine): when the agent ended its turn
+              // but the delivery check did not pass — an incomplete
+              // gate verdict, or no snapshot of its work at all —
+              // the platform sends it back ONCE with the verdict and
+              // has the result re-checked, instead of leaving a
+              // half-built site behind a narration fragment. (The
+              // 2026-12-09 benchmark run stopped mid-build with
+              // finishReason "stop" and an unfinished index.html;
+              // nothing in the turn ever asked it to finish.)
+              if (
+                bridgeDbPath &&
+                /^session_[0-9]{13}$/.test(bridgeConversationId) &&
+                !runAbort.signal.aborted &&
+                reviewOutcome !== null &&
+                reviewOutcome !== "reviewed" &&
+                reviewOutcome !== "already-reviewed" &&
+                reviewOutcome !== "unchanged" &&
+                reviewOutcome !== "skipped" &&
+                reviewOutcome !== "not-a-website" &&
+                reviewOutcome !== "unavailable" &&
+                stateAfterRun !== null &&
+                (stateAfterRun.newestVersionId !== (bridgeBefore?.newestVersionId ?? null) ||
+                  stateAfterRun.publishable !== (bridgeBefore?.publishable ?? null)) &&
+                (routeProfile === "light" || routeProfile === "pro" || routeProfile === "max")
+              ) {
+                console.info(
+                  `[CHAT] run ${agentRunId} delivery check did not pass (${reviewOutcome}); asking the agent to finish and verify`,
+                );
+                try {
+                  const repair = await runLangdockPrimaryChat({
+                    profile: routeProfile,
+                    history: [
+                      ...history,
+                      ...(result.text ? [{ role: "assistant" as const, text: result.text }] : []),
+                      {
+                        role: "user",
+                        text: `The delivery check for the website you are building did not pass yet (outcome: ${reviewOutcome}). Inspect the current state of the workspace, finish everything that is incomplete — missing files, unfinished sections, unresolved references — and verify with the tools that every local reference in the page resolves to a real file. Then end with a concise summary of the finished site.`,
+                      },
+                    ],
+                    identity: { tenantId: identity.tenantId, userId: identity.userId },
+                    conversationId: followUpConversationId ?? traceId,
+                    runId: agentRunId,
+                    signal: runAbort.signal,
+                    ...primaryCallbacks,
+                  });
+                  const first = result;
+                  result = {
+                    ...repair.result,
+                    text: first.text + repair.result.text,
+                    narration: repair.result.narration
+                      ? first.text + repair.result.narration
+                      : first.text,
+                    images: [...(first.images ?? []), ...(repair.result.images ?? [])],
+                    toolCalls: [...(first.toolCalls ?? []), ...(repair.result.toolCalls ?? [])],
+                    skippedStreamLines:
+                      (first.skippedStreamLines ?? 0) + (repair.result.skippedStreamLines ?? 0) || undefined,
+                  };
+                  agent = repair.agent;
+                  if (result.images?.length) {
+                    for (const image of result.images) {
+                      await ingestGeneratedImage(image);
+                    }
+                  }
+                  const stateAfterRepair = bridgeProjectState(
+                    bridgeDbPath,
+                    identity.tenantId,
+                    identity.userId,
+                    bridgeConversationId,
+                  );
+                  reviewOutcome = await reviewBridgeProjectAfterRun({
+                    tenantId: identity.tenantId,
+                    userId: identity.userId,
+                    conversationId: bridgeConversationId,
+                    runId: agentRunId,
+                    before: stateAfterRun,
+                    preferredDispatch: stateAfterRepair?.publishable ?? null,
+                    signal: AbortSignal.timeout(120_000),
+                  });
+                  console.info(
+                    `[CHAT] run ${agentRunId} bridge project review after repair outcome=${reviewOutcome}`,
+                  );
+                } catch (repairError) {
+                  console.info(
+                    `[CHAT] run ${agentRunId} repair continuation failed: ${repairError instanceof Error ? repairError.message : String(repairError)}`,
+                  );
+                }
+              }
               // Wrap-up (paul, 2026-12-08): a run that did the work
-              // but left no closing answer (tools-only stream, or a
-              // continuation that ended mid-thought) gets ONE
-              // summary-only call, so the turn ends with the agent's
-              // own account of what it did instead of an error or a
-              // narration fragment.
+              // but left no closing answer gets ONE summary-only
+              // call, so the turn ends with the agent's own account
+              // of what it did instead of an error or a narration
+              // fragment. The decision uses the text AFTER the last
+              // tool step: when a run ends with no post-tool text at
+              // all, runText leaves narration undefined and the whole
+              // narration blob would otherwise pose as the answer
+              // (the 2026-12-09 benchmark run: 613 chars of progress
+              // notes, no summary, and this check never fired).
               {
-                const answerSegment = result.narration
-                  ? result.text.slice(result.narration.length)
-                  : result.text;
+                const postToolSegment =
+                  result.narration !== undefined
+                    ? result.text.slice(result.narration.length)
+                    : (result.toolCalls?.length ?? 0) > 0
+                      ? ""
+                      : result.text;
                 // Also fire when a long working run "answers" with
-                // only a short mid-work fragment (2026-12-08: a
-                // 25-step refinement ended with 945 chars of plan
-                // narration and a fragment after the last step —
-                // no summary of the redesign at all).
+                // only a short mid-work fragment after its last step.
                 const fragmentAnswer =
                   (result.toolCalls?.length ?? 0) >= 8 &&
-                  answerSegment.trim().length > 0 &&
-                  answerSegment.trim().length < 200;
+                  postToolSegment.trim().length > 0 &&
+                  postToolSegment.trim().length < 200;
                 if (
-                  (!answerSegment.trim() || fragmentAnswer) &&
+                  (!postToolSegment.trim() || fragmentAnswer) &&
                   (result.toolCalls?.length ?? 0) > 0 &&
                   !runAbort.signal.aborted &&
                   (routeProfile === "light" || routeProfile === "pro" || routeProfile === "max")
@@ -532,83 +688,21 @@ export async function POST(request: Request) {
               }
               // Last resort: never end a worked turn blank or as an
               // error. A plain platform sentence, clearly not a
-              // fabricated agent summary.
+              // fabricated agent summary. The closing segment is the
+              // text after the last tool step (see the wrap-up note).
               {
-                const finalAnswer = result.narration
-                  ? result.text.slice(result.narration.length)
-                  : result.text;
+                const finalAnswer =
+                  result.narration !== undefined
+                    ? result.text.slice(result.narration.length)
+                    : (result.toolCalls?.length ?? 0) > 0
+                      ? ""
+                      : result.text;
                 if (!finalAnswer.trim() && (result.toolCalls?.length ?? 0) > 0) {
                   const note = `${result.text ? "\n\n" : ""}The agent completed the steps shown above but did not leave a written summary.`;
                   result = { ...result, text: result.text + note };
                   try { chatRunStore?.appendText(agentRunId, note); } catch {}
                   send({ type: "text_delta", traceId, textDelta: note } satisfies NormalizedEvent);
                 }
-              }
-              // Agent-generated images ride the same text channel as
-              // markdown images: the chat UI renders ![alt](url) in
-              // assistant text, and the journal keeps the text, so
-              // the image shows live and after a reload. (Provider
-              // URLs are signed; Orba-side ingest is the durability
-              // follow-up.)
-              if (result.images?.length) {
-                const markdown = result.images
-                  .map((image) => `\n\n![${(image.name ?? "Generated image").replace(/[\][\n\r]/g, " ").trim() || "Generated image"}](${image.url})`)
-                  .join("");
-                try { chatRunStore?.appendText(agentRunId, markdown); } catch {}
-                send({ type: "text_delta", traceId, textDelta: markdown } satisfies NormalizedEvent);
-              }
-              // Orba-side ingest (paul, 2026-12-08): copy each
-              // generated image into the conversation's workspace
-              // (assets/generated/) server-side, so later turns use
-              // the local file. The signed provider URL must never
-              // travel through a model — the Bean & Leaf build lost
-              // its pastry photo because an agent could not reproduce
-              // the URL character-for-character ("Signature did not
-              // match"). Ingest failures never fail the answer.
-              if (result.images?.length) {
-                const ingestConversation = followUpConversationId ?? traceId;
-                if (/^session_[0-9]{13}$/.test(ingestConversation)) {
-                  for (const image of result.images) {
-                    try {
-                      const rawName = (image.name ?? "generated.png").split("/").pop() ?? "generated.png";
-                      const safeName = rawName.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 100) || "generated.png";
-                      const script = `mkdir -p assets/generated && curl -fsSL --max-time 120 '${image.url.replace(/'/g, "'\\''")}' -o 'assets/generated/${safeName}'`;
-                      const outcome = await callMcpExecutionTool(
-                        { tenantId: identity.tenantId, userId: identity.userId },
-                        "project_run_command",
-                        { conversation_id: ingestConversation, argv: ["bash", "-lc", script] },
-                      ) as { isError?: boolean };
-                      console.info(`[CHAT] run ${agentRunId} image ingest ${safeName} ok=${!outcome.isError}`);
-                    } catch {
-                      console.warn(`[CHAT] run ${agentRunId} image ingest failed`);
-                    }
-                  }
-                }
-              }
-              // Technical review of agent-built website versions
-              // (paul, 2026-12-08): if this run produced a new
-              // version, run the server-side deliverable check and
-              // record the verdict, so a passing version is promoted
-              // to the current preview (and the panel may auto-open)
-              // while a failing one stays closed with the failure on
-              // its record. Review failures never fail the answer.
-              if (
-                bridgeDbPath &&
-                /^session_[0-9]{13}$/.test(bridgeConversationId) &&
-                !runAbort.signal.aborted
-              ) {
-                const reviewOutcome = await reviewBridgeProjectAfterRun({
-                  tenantId: identity.tenantId,
-                  userId: identity.userId,
-                  conversationId: bridgeConversationId,
-                  runId: agentRunId,
-                  before: bridgeBefore,
-                  signal: AbortSignal.timeout(120_000),
-                });
-                if (reviewOutcome !== "unchanged" && reviewOutcome !== "skipped")
-                  console.info(
-                    `[CHAT] run ${agentRunId} bridge project review outcome=${reviewOutcome}`,
-                  );
               }
               // Finalize the run's presentation (paul, 2026-12-08):
               // the client folds the agent's working narration into a
