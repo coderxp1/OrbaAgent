@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld('orba', {
   permissions: conversationId => ipcRenderer.invoke('orba:permissions', conversationId),
   permissionDecide: (requestId, decision) => ipcRenderer.invoke('orba:permissionDecide', requestId, decision),
   runs: conversationId => ipcRenderer.invoke('orba:runs', conversationId),
+  delivery: conversationId => ipcRenderer.invoke('orba:delivery', conversationId),
+  registerArtifact: url => ipcRenderer.invoke('orba:registerArtifact', url),
   assets: conversationId => ipcRenderer.invoke('orba:assets', conversationId),
   workspace: area => ipcRenderer.invoke('orba:workspace', area),
   save: id => ipcRenderer.invoke('orba:save', id),
@@ -22,5 +24,7 @@ contextBridge.exposeInMainWorld('orba', {
   onArtifact: fn => { ipcRenderer.on('orba:artifact', (_, artifact) => fn(artifact)); },
   onActivity: fn => { ipcRenderer.on('orba:activity', (_, activity) => fn(activity)); },
   onSummary: fn => { ipcRenderer.on('orba:summary', (_, summary) => fn(summary)); },
+  onSkills: fn => { ipcRenderer.on('orba:skills', (_, skills) => fn(skills)); },
+  onFileChanges: fn => { ipcRenderer.on('orba:filechanges', (_, changes) => fn(changes)); },
   onText: fn => { ipcRenderer.on('orba:text', (_, text) => fn(text)); },
 });

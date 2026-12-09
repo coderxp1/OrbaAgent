@@ -463,6 +463,18 @@
     .permission-actions button { padding:5px 10px; font-size:12px; border-radius:6px; border:1px solid var(--zinc-700); background:transparent; color:var(--zinc-50); cursor:pointer; }
     #preview-pane { width:42%; min-width:280px; border-left:1px solid var(--zinc-800); background:var(--zinc-950); display:flex; flex-direction:column; padding:12px; gap:8px; overflow-y:auto; }
     #preview-pane[hidden] { display:none; }
+    #context-pane { width:300px; min-width:240px; border-left:1px solid var(--zinc-800); background:var(--zinc-950); display:flex; flex-direction:column; overflow-y:auto; }
+    #context-pane[hidden] { display:none; }
+    #context-pane > header { display:flex; justify-content:space-between; align-items:center; font-size:13px; padding:12px; border-bottom:1px solid var(--zinc-800); }
+    .context-section { border-bottom:1px solid var(--zinc-800); padding:8px 12px; }
+    .context-section-header { display:flex; width:100%; align-items:center; gap:8px; background:none; border:none; color:var(--zinc-50); font-size:13px; font-weight:500; cursor:pointer; padding:4px 0; text-align:left; }
+    .context-count { color:var(--zinc-500); font-size:12px; font-weight:400; }
+    .context-rows { display:flex; flex-direction:column; gap:2px; margin-top:4px; }
+    .context-row { display:flex; align-items:center; flex-wrap:wrap; gap:2px 8px; margin:0; padding:5px 8px; border-radius:6px; font-size:13px; color:var(--zinc-300); }
+    .context-row-main { flex:1; min-width:120px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .context-row-sub { font-size:11px; color:var(--zinc-500); overflow-wrap:anywhere; }
+    .context-action { cursor:pointer; }
+    .context-action:hover { background:var(--zinc-800); }
     #preview-pane header { display:flex; justify-content:space-between; align-items:center; font-size:13px; }
     #preview-body { display:flex; flex-direction:column; gap:8px; }
     #preview-body video, #preview-body img { background:#000; border-radius:6px; }
@@ -579,6 +591,7 @@
             <option value="maximum">Maximum</option>
           </select>
         </div>
+        <button class="btn" id="context-toggle" type="button" onclick="toggleContextPanel()" aria-label="Open conversation context" hidden>Context</button>
         <button class="btn" onclick="openWorkspace('chat')">Open workspace</button>
         <button class="btn" id="billing-manage-active" type="button" onclick="manageSubscription()" hidden>Manage subscription</button>
         <button class="btn" onclick="logOut()">Sign out</button>
@@ -629,6 +642,10 @@
       <header><span>Preview</span><button class="icon-btn" type="button" onclick="closePreviewByUser()" aria-label="Close preview">&times;</button></header>
       <div id="preview-body"></div>
     </aside>
+    <aside id="context-pane" hidden aria-label="Conversation context">
+      <header><span>Conversation context</span><button class="icon-btn" type="button" onclick="toggleContextPanel(false)" aria-label="Close conversation context">&times;</button></header>
+      <div id="context-body"></div>
+    </aside>
   </div>
 
   <!-- Settings Modal -->
@@ -645,6 +662,15 @@
           <h4>App connectors</h4>
           <button class="btn btn-secondary" onclick="openWorkspace('marketplace')">Connectors</button>
           <button class="btn btn-secondary" onclick="openWorkspace('integrations')">MCP connections</button>
+          <button class="btn btn-secondary" onclick="openWorkspace('platform')">Platform connection</button>
+        </div>
+
+        <div class="connector-section">
+          <h4>Workspace settings</h4>
+          <button class="btn btn-secondary" onclick="openWorkspace('settings')">Settings</button>
+          <button class="btn btn-secondary" onclick="openWorkspace('skills')">Skills</button>
+          <button class="btn btn-secondary" onclick="openWorkspace('agents')">Agents</button>
+          <button class="btn btn-secondary" onclick="openWorkspace('permissions')">Permissions</button>
         </div>
 
       </div>

@@ -170,13 +170,40 @@ function stepLabel(rawName, args) {
   return words ? words.charAt(0).toUpperCase() + words.slice(1) : 'Run a tool';
 }
 
+// The external integration a tool call exercised, if any — a verbatim
+// mirror of Web's conversation-context.integrationForTool, so the
+// desktop contextual panel names integrations exactly as Web does.
+// Only the derived name crosses IPC, never arguments or output.
+const BRIDGE_TOOLS = new Set([
+  'project_run_command', 'project_read_file', 'project_patch_file', 'project_list_files', 'list_projects',
+]);
+const WEB_TOOLS = new Set(['open_url', 'fetch_url', 'read_url', 'web_search', 'search_web']);
+function integrationForTool(rawName) {
+  const name = normalizeToolName(String(rawName || ''));
+  if (BRIDGE_TOOLS.has(name)) return 'Orba Execution Engine';
+  if (WEB_TOOLS.has(name)) return 'Web';
+  if (name.includes('heygen')) return 'HeyGen';
+  if (name.includes('github')) return 'GitHub';
+  if (name === 'image_generation') return 'Image generation';
+  return undefined;
+}
+function integrationCounts(names) {
+  const counts = new Map();
+  for (const raw of names) {
+    const integration = integrationForTool(raw);
+    if (integration) counts.set(integration, (counts.get(integration) ?? 0) + 1);
+  }
+  return [...counts.entries()].map(([name, calls]) => ({ name, calls }));
+}
+
 function toolActivity(frame) {
   const started = frame.type === 'tool_call_start';
   const record = started ? frame.toolCall : frame.type === 'tool_call_result' ? frame.toolResult : null;
   const id = started ? record?.id : record?.toolCallId;
   if (typeof id !== 'string' || id.length === 0 || id.length > 256) return;
   return { id, label: stepLabel(String(record.name || ''), started ? record.arguments : undefined),
-    status: started ? 'Running' : record.success === true ? 'Succeeded' : 'Failed' };
+    status: started ? 'Running' : record.success === true ? 'Succeeded' : 'Failed',
+    ...(started ? { integration: integrationForTool(record.name) } : {}) };
 }
 
 const PROFILES = ['light', 'pro', 'max', 'image', 'video'];
@@ -278,6 +305,21 @@ function installBackend() {
       const artifact = media.register(frame.toolResult, backend.origin);
       if (artifact) event.sender.send('orba:artifact', artifact);
     }
+    if (frame.type === 'agent_activity' && frame.activity?.step === 'Activated installed skills' &&
+        typeof frame.activity.details === 'string' && frame.activity.details) {
+      // Same signal Web's useAgentChat folds into the message as
+      // activatedSkills for the contextual panel.
+      event.sender.send('orba:skills', frame.activity.details.slice(0, 512));
+    }
+    if (frame.type === 'file_changes_detected' && Array.isArray(frame.changes)) {
+      // Same frame Web folds into the message as fileChanges; only
+      // path + status cross IPC.
+      const changes = frame.changes
+        .filter(c => c && typeof c.path === 'string' && c.path)
+        .slice(0, 50)
+        .map(c => ({ path: c.path.slice(0, 300), status: typeof c.status === 'string' ? c.status.slice(0, 40) : '' }));
+      if (changes.length) event.sender.send('orba:filechanges', changes);
+    }
     if (frame.type === 'agent_activity' && typeof frame.durationMs === 'number') {
       // Run finalization: measured duration (+ optional narration /
       // agent attribution). The renderer folds this into the persistent
@@ -307,6 +349,21 @@ function installBackend() {
         content: typeof m.content === 'string' ? m.content : Array.isArray(m.content)
           ? m.content.filter(part => part?.type === 'text' && typeof part.text === 'string').map(part => part.text).join('')
           : '',
+        // Contextual-panel fields, mirroring what Web's
+        // deriveConversationContext reads from the same stored
+        // messages: server-attested agent label, activated skills,
+        // file changes (path + status only) and the integrations the
+        // message's tool calls exercised (derived here from tool
+        // names; the names themselves never cross IPC).
+        ...(m.role === 'assistant' && typeof m.agentLabel === 'string' ? { agentLabel: m.agentLabel.slice(0, 200) } : {}),
+        ...(m.role === 'assistant' && typeof m.activatedSkills === 'string' ? { activatedSkills: m.activatedSkills.slice(0, 512) } : {}),
+        ...(m.role === 'assistant' && Array.isArray(m.fileChanges) ? {
+          fileChanges: m.fileChanges.filter(c => c && typeof c.path === 'string' && c.path).slice(0, 50)
+            .map(c => ({ path: c.path.slice(0, 300), status: typeof c.status === 'string' ? c.status.slice(0, 40) : '' })),
+        } : {}),
+        ...(Array.isArray(m.toolCalls) ? {
+          integrations: integrationCounts(m.toolCalls.filter(c => c && typeof c.name === 'string').slice(0, 100).map(c => c.name)),
+        } : {}),
       })),
     }));
   });
@@ -364,7 +421,36 @@ function installBackend() {
       durationMs: typeof r.result?.durationMs === 'number' ? r.result.durationMs : undefined,
       narration: typeof r.result?.narration === 'string' ? r.result.narration.slice(0, 4000) : undefined,
       agentLabel: typeof r.result?.agentLabel === 'string' ? r.result.agentLabel.slice(0, 200) : undefined,
+      // The journal's durable trace records tool names + outcomes
+      // only; the integrations they exercised are derived here so the
+      // contextual panel can cover runs whose stored messages carry
+      // no tool records (e.g. turns driven from Desktop itself).
+      integrations: integrationCounts(Array.isArray(r.trace?.tools)
+        ? r.trace.tools.filter(t => t && typeof t.name === 'string').slice(0, 100).map(t => t.name) : []),
     })).filter(r => r.runId);
+  });
+  handle('delivery', async (_, conversationId) => {
+    await requireAccess();
+    requireSessionId(conversationId);
+    // The same endpoint Web's ContextPanel reads for its Artifacts
+    // section. It 404s when the conversation produced no project
+    // delivery (the common case) — that simply means no section.
+    let data;
+    try { data = await request('/api/worker-projects/delivery?conversation=' + encodeURIComponent(conversationId)); }
+    catch { return null; }
+    const versions = Array.isArray(data?.versions) ? data.versions : [];
+    return { versions: versions.slice(0, 20).map(v => ({
+      id: String(v.id || ''), created: typeof v.created === 'number' ? v.created : 0,
+      reviewStatus: typeof v.reviewStatus === 'string' ? v.reviewStatus : null,
+      reviewSource: v.reviewSource === 'technical' || v.reviewSource === 'visual' ? v.reviewSource : undefined,
+      current: v.current === true,
+    })).filter(v => v.id) };
+  });
+  handle('registerArtifact', async (_, url) => {
+    await requireAccess();
+    const registered = media.registerDocument(url, backend.origin);
+    if (!registered) throw new Error('That file is not available for download.');
+    return registered;
   });
   handle('assets', async (_, conversationId) => {
     await requireAccess();
@@ -384,7 +470,13 @@ function installBackend() {
   handle('workspace', async (_, area) => {
     await requireAccess();
     const marketplace = '/app/integrations/marketplace';
-    const page = { chat: '/app', projects: '/app/projects', integrations: '/app/integrations/mcp', marketplace }[area];
+    // Web has no /app/settings index page — its own navigation leads
+    // to the skills page — so the Settings area opens that page; the
+    // remaining settings areas map to their real Web routes.
+    const page = { chat: '/app', projects: '/app/projects', integrations: '/app/integrations/mcp', marketplace,
+      platform: '/app/integrations/platform-connection',
+      settings: '/app/settings/skills', skills: '/app/settings/skills',
+      agents: '/app/settings/agents', permissions: '/app/settings/permissions' }[area];
     if (typeof page !== 'string') throw new Error('Unknown workspace view.');
     const win = new BrowserWindow({ width: 1200, height: 800, webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false } });
     workspaces.add(win);
