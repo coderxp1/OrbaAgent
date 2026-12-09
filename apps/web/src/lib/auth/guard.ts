@@ -1,4 +1,4 @@
-import { supabaseAuthEnabled } from "@/lib/supabase/env";
+import { isPrivateStageAccount, supabaseAuthEnabled } from "@/lib/supabase/env";
 import { findSupabaseSession } from "@/lib/supabase/identity";
 import { nextCookieJar } from "@/lib/supabase/server";
 import {
@@ -90,11 +90,17 @@ export async function resolveIdentityFromSources(
     deployment: deploymentIdentityFromEnv(env),
   });
   const pilotUser = env.ORBA_PRIVATE_STAGE_USER_ID;
+  // Private stage: only Supabase accounts admitted by the stage list
+  // (the owner, plus any ORBA_STAGE_TEST_USER_IDS test identities) keep
+  // their identity, and only in their own tenant (tenantId === userId).
+  // Owner-only surfaces re-check the exact owner id themselves, so an
+  // admitted test identity gains no administrator, MCP-key, platform or
+  // private-workspace access here.
   const identity =
     pilotUser === undefined ||
     (resolved.source === "supabase" &&
-      resolved.userId === pilotUser &&
-      resolved.tenantId === pilotUser)
+      resolved.tenantId === resolved.userId &&
+      isPrivateStageAccount(resolved.userId, env))
       ? resolved
       : resolveCallerIdentity({});
 

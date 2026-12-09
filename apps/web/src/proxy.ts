@@ -1,3 +1,4 @@
+import { isPrivateStageAccount } from "@/lib/supabase/env";
 import { type CookieOptions, createServerClient } from "@supabase/ssr";
 import { type NextRequest, NextResponse } from "next/server";
 
@@ -53,7 +54,7 @@ export async function proxy(request: NextRequest) {
       } = await supabase.auth.getUser();
       if (
         user &&
-        (pilotUser === undefined || user.id === pilotUser) &&
+        (pilotUser === undefined || isPrivateStageAccount(user.id)) &&
         (user.email_confirmed_at ||
           user.identities?.some((i) => i.identity_data?.email_verified === true))
       )
