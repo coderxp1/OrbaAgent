@@ -715,7 +715,7 @@ export async function POST(request: Request) {
                         ...(result.text ? [{ role: "assistant" as const, text: result.text }] : []),
                         {
                           role: "user",
-                          text: "The work for this task is now complete. Write a concise final summary of what was accomplished, based on the conversation and the current state of the workspace. You may verify the state with the tools, but do not start new work. If any part of the original request could not be delivered — for example a requested video, which needs a separate authorized rendering path — say so plainly in the summary and state what was delivered instead; never let a substitution pass silently.",
+                          text: `The work for this task is now complete. Write a concise final summary of what was accomplished, based on the conversation and the current state of the workspace. You may verify the state with the tools, but do not start new work. If any part of the original request could not be delivered — for example a requested video, which needs a separate authorized rendering path — say so plainly in the summary and state what was delivered instead; never let a substitution pass silently.${reviewOutcome === "reviewed" ? " The platform's delivery check has passed, and this version is now the current preview in the user's project panel — describe it as delivered and previewable, not as unpublished." : ""}`,
                         },
                       ],
                       identity: { tenantId: identity.tenantId, userId: identity.userId },
