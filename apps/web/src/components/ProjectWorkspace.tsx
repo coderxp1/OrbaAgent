@@ -169,6 +169,18 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
   // close it manually; a load error is shown only inside an open panel,
   // never as a panel by itself.
   const [userOpen,setUserOpen] = useState<boolean|null>(null);
+  const pendingFile = useRef<string|null>(null);
+  // The contextual panel can ask for this panel to open (artifact
+  // click), optionally straight to a file in the code view.
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const file = (event as CustomEvent<{ file?: string }>).detail?.file;
+      if (file) { pendingFile.current = file; setTab("Code"); }
+      setUserOpen(true);
+    };
+    window.addEventListener("orba:open-project", handler);
+    return () => window.removeEventListener("orba:open-project", handler);
+  },[]);
   const wasBusy = useRef(false);
   const openedFor = useRef<string|null>(null);
   const closedFor = useRef<string|null>(null);
@@ -228,7 +240,9 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
       const files = unzipSync(zip);
       if (!controller.signal.aborted) {
         setSource(files);
-        setFile(selectSiteEntry(Object.keys(files)) ?? Object.keys(files)[0] ?? "");
+        const wanted = pendingFile.current && files[pendingFile.current] ? pendingFile.current : null;
+        pendingFile.current = null;
+        setFile(wanted ?? selectSiteEntry(Object.keys(files)) ?? Object.keys(files)[0] ?? "");
       }
     }
     open().catch(()=>{if (!controller.signal.aborted) setError("The project archive could not be verified.");});

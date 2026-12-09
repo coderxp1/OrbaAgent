@@ -56,6 +56,7 @@ import {
 import { VideoReviewDialog } from "@/components/VideoReview";
 import {ProjectImportDialog} from "../../components/ProjectImportDialog";
 import {ProjectWorkspace} from "../../components/ProjectWorkspace";
+import {ContextPanel} from "../../components/ContextPanel";
 import { type AttachedFile, AttachmentMenu } from "../../components/AttachmentMenu";
 import { ConnectionsModal } from "../../components/ConnectionsModal";
 import ConnectorDirectory from "../../components/ConnectorDirectory";
@@ -1444,6 +1445,7 @@ export default function WorkspacePage() {
       </main>
       {importOpen && <ProjectImportDialog key={currentSessionId} conversation={currentSessionId} close={()=>setImportOpen(false)}/>}
       {messages.length > 0 && <ProjectWorkspace key={currentSessionId} conversation={currentSessionId} busy={isGenerating}/>}
+      {messages.length > 0 && <ContextPanel key={"context-"+currentSessionId} conversation={currentSessionId} messages={messages} busy={isGenerating}/>}
 
       {/* =========================================================================
           CONNECTIONS SETTINGS MODAL

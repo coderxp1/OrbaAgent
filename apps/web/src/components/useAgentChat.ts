@@ -431,6 +431,7 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
                   // only the final answer as the message body.
                   const durationMs = event.durationMs;
                   const narration = typeof event.narration === "string" ? event.narration : undefined;
+                  const agentLabel = typeof event.agentLabel === "string" ? event.agentLabel : undefined;
                   setMessages((prev) =>
                     prev.map((msg) => {
                       if (msg.id !== assistantMsgId) return msg;
@@ -438,7 +439,7 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
                       const stripped = narration && content.startsWith(narration)
                         ? content.slice(narration.length).replace(/^\s+/, "")
                         : content;
-                      return { ...msg, content: stripped, runSummary: { durationMs, ...(narration ? { narration } : {}) } };
+                      return { ...msg, content: stripped, runSummary: { durationMs, ...(narration ? { narration } : {}) }, ...(agentLabel ? { agentLabel } : {}) };
                     }),
                   );
                 } else if (event.type === "agent_activity" && event.activity) {

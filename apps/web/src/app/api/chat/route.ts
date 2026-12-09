@@ -3,7 +3,7 @@ import * as path from "node:path";
 import { containedArtifactPath } from "@/lib/artifact-path";
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
 import { connectedAppTool } from "@/lib/managed-apps";
-import { resolveIntelligenceRoute } from "@/lib/intelligence/profiles";
+import { PROFILE_DEFINITIONS, resolveIntelligenceRoute } from "@/lib/intelligence/profiles";
 import { langdockPrimaryEnabled, runLangdockPrimaryChat } from "@/lib/langdock-primary";
 import { callMcpExecutionTool } from "@/lib/mcp-execution";
 import { bridgeProjectState, reviewBridgeProjectAfterRun } from "@/lib/bridge-project-review";
@@ -567,6 +567,10 @@ export async function POST(request: Request) {
                 activity: { step: "Completed", status: "completed" },
                 durationMs: Date.now() - primaryStartedAt,
                 ...(result.narration ? { narration: result.narration } : {}),
+                // Server-attested attribution for the contextual
+                // panel's Agents section: the profile the user picked
+                // and the Langdock agent that actually ran.
+                agentLabel: `${PROFILE_DEFINITIONS[routeProfile].label} · ${agent.agentName}`,
               } satisfies NormalizedEvent);
               try {
                 chatRunStore?.finish(agentRunId, runAbort.signal.aborted ? "cancelled" : "completed");

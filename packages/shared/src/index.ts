@@ -241,6 +241,8 @@ export const ChatMessageSchema = z.object({
     durationMs: z.number(),
     narration: z.string().max(20_000).optional(),
   }).optional(),
+  /** Server-attested attribution for the turn, e.g. "Orba Max · Elite Execution Agent". */
+  agentLabel: z.string().max(200).optional(),
 });
 export type ChatMessage = z.infer<typeof ChatMessageSchema>;
 
@@ -535,6 +537,7 @@ export const NormalizedEventSchema = z.object({
   resetReason: z.string().optional(),
   durationMs: z.number().optional(),
   narration: z.string().optional(),
+  agentLabel: z.string().max(200).optional(),
 });
 export type NormalizedEvent = z.infer<typeof NormalizedEventSchema>;
 
