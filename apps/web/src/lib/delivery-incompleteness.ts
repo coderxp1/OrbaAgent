@@ -87,6 +87,29 @@
  * is also the accepted caveat about things outside the
  * deliverable ("the live booking service was not tested
  * because it doesn't exist yet"), which must not fire.
+ *
+ * Cycle 120 (battery attempt 8, build 2, Zahnarztpraxis Isar,
+ * 2026-12-10) added the plan-ending family — in a SEPARATE
+ * detector below, because its scope is the opposite of the
+ * sentence-scanning patterns above: only the closing's FINAL
+ * sentence counts. That build delivered fully (the repair loop
+ * had already recovered a favicon refusal inside the run), but
+ * its closing text ended on a forward-looking plan — "Next I'll
+ * check that the fonts are wired in, then render the page at
+ * three widths to test the layout." — and the announced checks
+ * never ran inside the run. No earlier family could see it: the
+ * sentence is complete and punctuated, so cycle 119's
+ * truncation classifier correctly stays silent, and nothing
+ * above names an intention as outstanding work. A closing that
+ * ends on the agent's own future plan IS a declaration that
+ * work remains — the agent says so itself, in future tense —
+ * so it takes the same route as every declaration above: the
+ * cycle-112 finish continuation, which sends the agent back to
+ * DO the announced steps and verify, under the same shared
+ * one-continuation budget and precedence. Per paul's explicit
+ * directive it is never routed to the wrap-up: a plan-ending
+ * must not be resolved by asking for a nicer summary of work
+ * that was not done.
  */
 
 export interface DeclaredIncompleteness {
@@ -255,4 +278,57 @@ export function detectDeclaredIncompleteness(summary: string): DeclaredIncomplet
   }
   if (phrase === null) return null;
   return { phrase, sentences: declaring };
+}
+
+/**
+ * Cycle 120 plan-ending patterns: a closing's FINAL sentence in
+ * the first person, future or immediate-intent form, announcing
+ * the agent's own next step of this same run. The openers are
+ * the plan-announcing ones — a sentence that merely contains a
+ * future verb mid-text is not a plan-ending (see the negatives
+ * pinned in the tests: user-addressed plans, conditional
+ * offers, and future mentions followed by a delivered final
+ * statement all match nothing). First-person singular only:
+ * "we" forms are excluded as the conservative default.
+ */
+const PLAN_ENDING_PATTERNS: readonly RegExp[] = [
+  // "Next I'll…", "Now I'll…", "Then I'll…", "After that
+  // I'll…", "Next I will…" — the incident's own shape.
+  /^(?:next|now|then|after that)\s*,?\s+(?:i['’]ll|i will)\b/i,
+  // "Now I need to…", "Next I have to…" — the agent's own
+  // outstanding obligation, announced in place of a summary.
+  /^(?:next|now|then)\s*,?\s+i\s+(?:need to|have to)\b/i,
+  // "I'll now check…", "I will then render…" — the same plan
+  // with the time word after the verb.
+  /^(?:i['’]ll|i will)\s+(?:now|next|then)\b/i,
+  // German: "Als Nächstes werde ich…", "Jetzt werde ich…".
+  /^als nächstes\s+werde ich\b/i,
+  /^jetzt\s+werde ich\b/i,
+  // German verb-second with "noch": "Jetzt prüfe ich noch…",
+  // "Jetzt sehe ich mir noch … an" — present tense, but in
+  // final position it announces work that has not started.
+  /^jetzt\s+\S+\s+ich\s+(?:\S+\s+)?noch\b/i,
+];
+
+/**
+ * Examine a closing summary for a plan-ending: its final
+ * sentence announces, in the first person, work of this run
+ * that has not been done yet. Returns the matched opener plus
+ * the final sentence (the continuation prompt quotes it back
+ * as the remaining-steps list), or null. Judged ONLY on the
+ * final sentence — a plan mentioned mid-summary and followed
+ * by a delivered closing statement is a summary, not a plan.
+ */
+export function detectPlanEndingClosing(summary: string): DeclaredIncompleteness | null {
+  if (!summary || !summary.trim()) return null;
+  const sentences = splitSentences(summary);
+  const last = sentences.at(-1);
+  if (!last) return null;
+  // A final list item is judged on its text, not its marker.
+  const candidate = last.replace(/^(?:[-*+•]|\d{1,3}[.)])\s+/, "");
+  for (const pattern of PLAN_ENDING_PATTERNS) {
+    const match = pattern.exec(candidate);
+    if (match) return { phrase: match[0], sentences: [last] };
+  }
+  return null;
 }
