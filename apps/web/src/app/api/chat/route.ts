@@ -355,6 +355,22 @@ export async function POST(request: Request) {
                     bridgeConversationId,
                   )
                 : null;
+            // Cycle 121: the promoted preview before the run.
+            // The final-completion-pass gate below compares it
+            // against the post-repair delivery to tell "this
+            // run published nothing the user can see" apart
+            // from a version merely being recorded — an
+            // incomplete review still records its artifact, so
+            // the version list alone cannot make the call.
+            const previewBefore =
+              bridgeDbPath && /^session_[0-9]{13}$/.test(bridgeConversationId)
+                ? (projectDelivery(
+                    bridgeDbPath,
+                    identity.tenantId,
+                    identity.userId,
+                    bridgeConversationId,
+                  )?.currentPreview ?? null)
+                : null;
             // Cycle 116: the newest VERIFIED dispatch before the
             // run, captured alongside the delivery pointers. The
             // publishable pointer keys on the newest dispatch row
@@ -882,6 +898,105 @@ export async function POST(request: Request) {
                   console.info(
                     `[CHAT] run ${agentRunId} bridge project review after repair outcome=${reviewOutcome}`,
                   );
+                  // Cycle 121: fundamental incompleteness — the
+                  // repair pass ran, the re-check STILL finds the
+                  // captured site incomplete, and this run has
+                  // published no version at all: there is no
+                  // deliverable, only groundwork. (Battery
+                  // attempt 9 build 2, run_f9c53ef1: the first
+                  // pass laid groundwork — images, font,
+                  // stylesheet, script — and the repair pass
+                  // wrote five page fragments into src/ but
+                  // never assembled them into the served page;
+                  // both checks found the entry page a stub, and
+                  // the run ended with nothing publishable while
+                  // the very next user message completed the
+                  // same site from the same workspace.) One
+                  // final completion pass is granted for exactly
+                  // this case — the gate is the conjunction, so
+                  // a run that published a version, or whose
+                  // failure is a capture error rather than a
+                  // concrete incompleteness verdict, never pays
+                  // for it — and its prompt is assembly-first:
+                  // it names the served page as the only thing
+                  // the check counts and binds the agent to the
+                  // original request's full deliverable list.
+                  const deliveryAfterRepair = projectDelivery(
+                    bridgeDbPath,
+                    identity.tenantId,
+                    identity.userId,
+                    bridgeConversationId,
+                  );
+                  if (
+                    reviewOutcome === "incomplete" &&
+                    stateAfterRepair !== null &&
+                    (deliveryAfterRepair?.currentPreview ?? null) === previewBefore &&
+                    !runAbort.signal.aborted
+                  ) {
+                    console.info(
+                      `[CHAT] run ${agentRunId} delivery still incomplete after the repair pass with nothing from this run published; asking the agent to assemble the complete site (final completion pass)`,
+                    );
+                    const originalRequest =
+                      [...history].reverse().find((entry) => entry.role === "user")?.text ?? "";
+                    const completion = await runLangdockPrimaryChat({
+                      profile: routeProfile,
+                      history: [
+                        ...history,
+                        ...(result.text ? [{ role: "assistant" as const, text: result.text }] : []),
+                        {
+                          role: "user",
+                          text:
+                            `The delivery check for the website you are building still did not pass after a repair pass (outcome: incomplete), and nothing from this run has been published — the preview shows no finished site from this work.${reviewProblems.length ? ` Problems found: ${reviewProblems.slice(0, 5).join("; ")}.` : ""} This is the final completion pass. The delivery check reviews the page the preview serves — the site's entry page and everything it references — and work that exists only as unassembled fragments in the workspace does not count as delivered. Assemble the complete site FIRST: combine the fragments already in the workspace into the served pages, and write any part of the original request that is still missing directly into those pages. The original request was: "${originalRequest.slice(0, 2000)}" — every section and page it asks for must exist in the assembled site. Only after the complete site is assembled, verify with the tools that every local reference in the pages resolves to a real file and every script parses, make your last tool call a simple command that succeeds (exit code 0), and end with a concise summary of the finished site.` +
+                            toolResultsContext(result),
+                        },
+                      ],
+                      identity: { tenantId: identity.tenantId, userId: identity.userId },
+                      conversationId: followUpConversationId ?? traceId,
+                      runId: agentRunId,
+                      signal: runAbort.signal,
+                      ...primaryCallbacks,
+                    });
+                    const beforeCompletion = result;
+                    result = {
+                      ...completion.result,
+                      text: beforeCompletion.text + completion.result.text,
+                      narration: completion.result.narration
+                        ? beforeCompletion.text + completion.result.narration
+                        : beforeCompletion.text,
+                      images: [...(beforeCompletion.images ?? []), ...(completion.result.images ?? [])],
+                      toolCalls: [...(beforeCompletion.toolCalls ?? []), ...(completion.result.toolCalls ?? [])],
+                      toolResults: [...(beforeCompletion.toolResults ?? []), ...(completion.result.toolResults ?? [])],
+                      skippedStreamLines:
+                        (beforeCompletion.skippedStreamLines ?? 0) + (completion.result.skippedStreamLines ?? 0) || undefined,
+                    };
+                    agent = completion.agent;
+                    finalAnswerSegment = closingSegmentOf(completion.result);
+                    if (result.images?.length) {
+                      for (const image of result.images) {
+                        await ingestGeneratedImage(image);
+                      }
+                    }
+                    const stateAfterCompletion = bridgeProjectState(
+                      bridgeDbPath,
+                      identity.tenantId,
+                      identity.userId,
+                      bridgeConversationId,
+                    );
+                    const reviewAfterCompletion = await reviewBridgeProjectAfterRun({
+                      tenantId: identity.tenantId,
+                      userId: identity.userId,
+                      conversationId: bridgeConversationId,
+                      runId: agentRunId,
+                      before: stateAfterRepair,
+                      preferredDispatch: stateAfterCompletion?.publishable ?? null,
+                      signal: AbortSignal.timeout(120_000),
+                    });
+                    reviewOutcome = reviewAfterCompletion.outcome;
+                    reviewProblems = reviewAfterCompletion.problems;
+                    console.info(
+                      `[CHAT] run ${agentRunId} bridge project review after final completion pass outcome=${reviewOutcome}`,
+                    );
+                  }
                 } catch (repairError) {
                   console.info(
                     `[CHAT] run ${agentRunId} repair continuation failed: ${repairError instanceof Error ? repairError.message : String(repairError)}`,
@@ -944,7 +1059,23 @@ export async function POST(request: Request) {
                 declaredIncomplete &&
                 stateAfterRun !== null &&
                 deliveryEngaged &&
-                !deliveryContinuationUsed &&
+                (!deliveryContinuationUsed ||
+                  // Cycle 121: the repair pass spent the shared
+                  // budget FIXING the delivery, and the delivery
+                  // now passes — a closing that still declares
+                  // (or plans) outstanding work is a different
+                  // defect from the one the repair addressed, so
+                  // the finish continuation may still run, once.
+                  // (Battery attempt 9 build 2, Part B,
+                  // run_9661474b: repair → reviewed and
+                  // published, but the closing ended on an
+                  // announced verification step that never ran,
+                  // and the run closed with no summary at all.)
+                  // When the delivery has NOT passed, the budget
+                  // stands and the cycle-116 honest close below
+                  // owns the ending.
+                  (repairContinuationUsed &&
+                    (reviewOutcome === "reviewed" || reviewOutcome === "already-reviewed"))) &&
                 (routeProfile === "light" || routeProfile === "pro" || routeProfile === "max")
               ) {
                 deliveryContinuationUsed = true;

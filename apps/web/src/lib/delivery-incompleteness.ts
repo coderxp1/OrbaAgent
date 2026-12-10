@@ -330,5 +330,22 @@ export function detectPlanEndingClosing(summary: string): DeclaredIncompleteness
     const match = pattern.exec(candidate);
     if (match) return { phrase: match[0], sentences: [last] };
   }
+  // Cycle 121: the bare first-person future opener — "I'll
+  // inject a measurement script into temporary copies and read
+  // the results at three widths." (battery attempt 9 build 2,
+  // Part B, run_9661474b). The openers above all require a time
+  // word (next/now/then) beside the future verb; this shape has
+  // none, so no detector fired and the run — delivery reviewed
+  // and published — closed with no summary at all: no
+  // continuation, no wrap-up, no note. A closing's final
+  // sentence that opens "I'll / I will" announces the agent's
+  // own next step by construction: a report of finished work
+  // is past tense. The one shape that is NOT an announced step
+  // is the user-conditional offer ("I'll happily adjust the
+  // colours if you'd like changes"), which stays a negative.
+  if (!/\bif you\b/i.test(candidate)) {
+    const bare = /^(?:i['’]ll|i will)\s+\S+/i.exec(candidate);
+    if (bare) return { phrase: bare[0], sentences: [last] };
+  }
   return null;
 }

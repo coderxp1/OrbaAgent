@@ -309,6 +309,29 @@ describe("detectPlanEndingClosing — plan endings fire", () => {
   ])("fires on: %s", (summary) => {
     expect(detectPlanEndingClosing(summary)).not.toBeNull();
   });
+
+  // Cycle 121: the bare first-person future opener — no time
+  // word at all. Battery attempt 9 build 2, Part B
+  // (run_9661474b): the repair pass delivered and published
+  // the site, and the run's only text ended on this sentence;
+  // no detector fired, so the run closed with no summary.
+  it("fires on the bare I'll opener (attempt 9 build 2, Part B verbatim)", () => {
+    const summary =
+      "The appointment section is in the served page with the full form and the reply note. " +
+      "I'll inject a measurement script into temporary copies and read the results at three widths.";
+    const found = detectPlanEndingClosing(summary);
+    expect(found).not.toBeNull();
+    expect(found?.phrase).toContain("I'll inject");
+    expect(found?.sentences[0]).toContain("measurement script");
+    expect(detectDeclaredIncompleteness(summary)).toBeNull();
+  });
+
+  it.each([
+    "Done. I'll verify the booking form once more in the browser.",
+    "The page is published. I will assemble the legal pages into the site next.",
+  ])("fires on bare future opener: %s", (summary) => {
+    expect(detectPlanEndingClosing(summary)).not.toBeNull();
+  });
 });
 
 describe("detectPlanEndingClosing — pinned negatives never fire", () => {
@@ -330,6 +353,11 @@ describe("detectPlanEndingClosing — pinned negatives never fire", () => {
     "Die Seite ist fertig und in der Vorschau veröffentlicht; alle Prüfungen sind abgeschlossen.",
     // A closing that ends on the work's result, not a plan.
     "The winter specials are live in the preview with all three teas and their prices.",
+    // Cycle 121: user-conditional offers that happen to open
+    // with the bare future form are offers, not announced
+    // steps of this run.
+    "The site is finished and this version is the current preview. I'll happily adjust the colours if you'd like any changes.",
+    "Everything is delivered. I'll be here if you need anything else.",
   ])("does not fire on: %s", (summary) => {
     expect(detectPlanEndingClosing(summary)).toBeNull();
   });
