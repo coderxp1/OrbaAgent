@@ -6,12 +6,9 @@ import {
   type ChatRunStore,
 } from "./chat-runs";
 import { getConversationStore } from "./conversations";
-import { bridgeProjectState, reviewBridgeProjectAfterRun } from "./bridge-project-review";
 import { runLangdockPrimaryChat } from "./langdock-primary";
-import { retryWrapUpCall } from "./wrap-up-retry";
 import { PROFILE_DEFINITIONS, type OrbaProfileId } from "./intelligence/profiles";
-import { persistChatMedia } from "./chat-assets";
-import { videoUrlsInRunOutput } from "./delegation";
+import { captureRunDeliveryBaseline, runPostStreamDelivery } from "./run-delivery-pipeline";
 
 /**
  * Resume driver for interrupted chat runs (cycle 103, paul
@@ -43,6 +40,17 @@ import { videoUrlsInRunOutput } from "./delegation";
  * all, so its version was never promoted and the preview never
  * opened. The recovery path now closes the delivery loop it
  * reopens.
+ *
+ * Cycle 124: the review alone was not the loop. A resumed run
+ * whose review came back incomplete, or whose closing text was
+ * truncated, still finished "completed" over a partial site —
+ * the review was the only pipeline step the resume driver ran,
+ * and it only logged the outcome (battery attempt 12 build 8,
+ * run_0ccaccdf). The resumed run now goes through the SAME
+ * post-stream delivery pipeline as a live turn
+ * (run-delivery-pipeline.ts): closing judgment, repair and
+ * finish continuations under the shared budget, delivery
+ * failure recording, wrap-up and platform closing notes.
  */
 
 const RESUME_NOTE =
@@ -135,14 +143,10 @@ async function resumeRun(store: ChatRunStore, interrupted: ChatRunRecord, profil
   const abort = new AbortController();
   const timeout = setTimeout(() => abort.abort(), 25 * 60_000);
   const startedAt = Date.now();
-  // Delivery state before the resumed work, for the post-run
-  // technical review (the same before/after comparison a live turn
-  // makes in the chat route).
-  const bridgeDbPath = process.env.ORBA_PROJECT_WORKER_STATE_DB;
-  const bridgeBefore =
-    bridgeDbPath && /^session_[0-9]{13}$/.test(interrupted.conversationId)
-      ? bridgeProjectState(bridgeDbPath, identity.tenantId, identity.userId, interrupted.conversationId)
-      : null;
+  // Delivery state before the resumed work, for the shared
+  // pipeline's post-run technical review (the same before/after
+  // comparison a live turn makes in the chat route).
+  const baseline = captureRunDeliveryBaseline(identity, interrupted.conversationId);
   store.start({
     runId,
     traceId: interrupted.traceId,
@@ -159,6 +163,9 @@ async function resumeRun(store: ChatRunStore, interrupted: ChatRunRecord, profil
     const toolNamesById = new Map<string, string>();
     const toolSuccessById = new Map<string, boolean>();
     const callbacks = {
+      onText: (delta: string) => {
+        try { store.appendText(runId, delta); } catch {}
+      },
       onToolCall: (call: { id: string; name: string }) => {
         toolNamesById.set(call.id, call.name);
       },
@@ -166,128 +173,43 @@ async function resumeRun(store: ChatRunStore, interrupted: ChatRunRecord, profil
         toolSuccessById.set(toolCallId, success);
       },
     };
-    const { agent, result } = await runLangdockPrimaryChat({
+    let { agent, result } = await runLangdockPrimaryChat({
       profile,
       history: [...history, { role: "user", text: RESUME_NOTE }],
       identity,
       conversationId: interrupted.conversationId,
       runId,
       signal: abort.signal,
-      onText: (delta: string) => {
-        try { store.appendText(runId, delta); } catch {}
-      },
       ...callbacks,
     });
-    // Video runs close with the platform wrap-up, exactly like live
-    // turns (cycle 106): the agent's raw closing — which keeps
-    // naming the provider, video IDs and raw URLs — becomes the
-    // narration record, and the wrap-up written under the
-    // presentation instruction becomes the answer.
-    let narration = result.narration ?? "";
-    let wrapResult: typeof result | undefined;
-    if (profile === "video" && (result.toolCalls?.length ?? 0) > 0 && !abort.signal.aborted) {
-      try {
-        const toolRecord = (result.toolResults ?? [])
-          .map((entry) => `[${entry.name}] ${entry.text}`)
-          .join("\n")
-          .slice(0, 6_000);
-        // Cycle 117: same bounded transient retry as the live
-        // route's wrap-up — the call is summary-only, and a
-        // resumed run has already survived one interruption; a
-        // provider 503 must not be what finally silences it.
-        const wrap = await retryWrapUpCall(
-          () =>
-            runLangdockPrimaryChat({
-              profile,
-              history: [
-                ...history,
-                ...(result.text ? [{ role: "assistant" as const, text: result.text }] : []),
-                {
-                  role: "user" as const,
-                  text:
-                    "The work for this task is now complete. Write a concise final summary based on your tool results. State the render's status plainly. Orba reads the finished video's address from your tool results and attaches the video to this conversation automatically, so do NOT include any video URL, video ID or the rendering provider's name in your summary — describe only the video itself: what it shows, its length and its format. If it is still rendering, check its status again with the get-video actions and wait for it to complete before summarizing; never promise that a player will appear or update later." +
-                    (toolRecord ? `\n\nPlatform record — results your tools already returned earlier in this run:\n${toolRecord}` : ""),
-                },
-              ],
-              identity,
-              conversationId: interrupted.conversationId,
-              runId,
-              signal: abort.signal,
-              ...callbacks,
-            }),
-          {
-            signal: abort.signal,
-            onRetry: (retryError, retryNumber) =>
-              console.info(
-                `[CHAT] resume ${runId} wrap-up attempt failed transiently (${retryError instanceof Error ? retryError.message : String(retryError)}); retry ${retryNumber}`,
-              ),
-          },
-        );
-        wrapResult = wrap.result;
-        try { store.appendText(runId, wrap.result.text); } catch {}
-        narration = result.text + (wrap.result.narration ?? "");
-      } catch (wrapError) {
-        console.info(
-          `[CHAT] resume ${runId} wrap-up failed: ${wrapError instanceof Error ? wrapError.message : String(wrapError)}`,
-        );
-      }
-    }
-    // Video delivery, same rule as live turns (cycle 100-102): a
-    // finished render named anywhere in the run's words or tool
-    // results is persisted into Orba storage and appended as a
-    // player — a bare URL in the text does not count as delivered.
-    if (/^session_[0-9]{13}$/.test(interrupted.conversationId)) {
-      const outputs = [result, ...(wrapResult ? [wrapResult] : [])];
-      const urls = videoUrlsInRunOutput(
-        outputs.flatMap((output) => [
-          output.text,
-          ...(output.toolResults ?? []).map((entry) => entry.text),
-        ]),
-      ).filter((url) => !outputs.some((output) => output.text.includes(`](${url})`)));
-      let storedCount = 0;
-      for (const url of urls.slice(0, 2)) {
-        const stored = await persistChatMedia({
-          identity,
-          conversationId: interrupted.conversationId,
-          url,
-        });
-        if (!stored) continue;
-        storedCount += 1;
-        // Cycle 107: no player/link is appended to the chat text —
-        // the preview panel's media view is the delivery surface.
-      }
-      console.info(`[CHAT] run ${runId} video delivery urls=${urls.length} stored=${storedCount}`);
-    }
-    // Website technical review + promotion, the same pass a live
-    // turn runs after its work (paul, 2026-12-09): the resumed run
-    // is the platform's repair continuation for the interrupted
-    // request, and this review is what promotes its finished
-    // website to the current preview. Without it the recovery
-    // delivered the work but never the delivery.
-    if (
-      bridgeDbPath &&
-      /^session_[0-9]{13}$/.test(interrupted.conversationId) &&
-      !abort.signal.aborted &&
-      (profile === "light" || profile === "pro" || profile === "max")
-    ) {
-      const stateAfterResume = bridgeProjectState(
-        bridgeDbPath,
-        identity.tenantId,
-        identity.userId,
-        interrupted.conversationId,
-      );
-      const review = await reviewBridgeProjectAfterRun({
-        tenantId: identity.tenantId,
-        userId: identity.userId,
-        conversationId: interrupted.conversationId,
-        runId,
-        before: bridgeBefore,
-        preferredDispatch: stateAfterResume?.publishable ?? null,
-        signal: AbortSignal.timeout(120_000),
-      });
-      if (review.outcome !== "unchanged" && review.outcome !== "skipped")
-        console.info(`[CHAT] run ${runId} bridge project review outcome=${review.outcome}`);
-    }
+    // Post-stream delivery pipeline (cycle 124): the resumed run
+    // goes through the SAME pipeline a live turn runs — video
+    // wrap-up and delivery, the bridge review, the repair and
+    // finish continuations under the shared one-continuation
+    // budget, the closing judgment (declared-incomplete,
+    // plan-ending, truncated), delivery-failure recording and
+    // the platform closing notes. Before this cycle the resume
+    // driver ran the review alone and finished "completed" over
+    // whatever state the run had left. Platform notes journal
+    // into the run record; there is no live client to stream to.
+    const delivered = await runPostStreamDelivery({
+      profile,
+      history: [...history, { role: "user", text: RESUME_NOTE }],
+      identity,
+      conversationId: interrupted.conversationId,
+      runId,
+      signal: abort.signal,
+      agent,
+      result,
+      baseline,
+      callbacks,
+      emitNote: (note) => {
+        try { store.appendText(runId, note); } catch {}
+      },
+    });
+    agent = delivered.agent;
+    result = delivered.result;
+    const narration = result.narration ?? "";
     store.recordResult(runId, {
       durationMs: Date.now() - startedAt,
       ...(narration ? { narration } : {}),
