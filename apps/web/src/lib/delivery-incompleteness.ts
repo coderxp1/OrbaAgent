@@ -64,6 +64,29 @@
  * The separable in-page senses — no handler, not wired to an
  * in-page action, does nothing, just reloads — are what the
  * patterns name.
+ *
+ * Cycle 118 (battery attempt 6, build 3, Kissa Sora,
+ * 2026-12-10) added the verification-gap family. That build was
+ * complete and promoted, and its closing summary declared its
+ * own VERIFICATION unfinished instead: the final test run
+ * "stopped with an error after the time-slot step", so form
+ * submission, the confirmation and navigation from the final
+ * version "were never tested"; and the agent "could not
+ * visually inspect the photos" itself — "only automated checks
+ * ran". Cycle 117's visual-check patterns are scoped to
+ * layout/width subjects, and no family covered untested
+ * interactions, so nothing fired. The new patterns name the
+ * verification gap itself: a named interaction or flow declared
+ * untested, a test or verification run declared stopped,
+ * errored or failed, a visual inspection declared not done,
+ * and automated checks declared as the only verification that
+ * ran. The tested-negation shapes are scoped the way the
+ * incident scopes them — "never tested" outright, first-person
+ * test negations, and "not tested" only behind a named
+ * in-deliverable subject — because the bare third-person form
+ * is also the accepted caveat about things outside the
+ * deliverable ("the live booking service was not tested
+ * because it doesn't exist yet"), which must not fire.
  */
 
 export interface DeclaredIncompleteness {
@@ -157,6 +180,46 @@ const PATTERNS: readonly RegExp[] = [
   /\bdid no (?:final )?(?:visual )?check\b/i,
   /\bno (?:final )?(?:visual )?check was (?:done|performed|run)\b/i,
   /\b(?:didn['’]t|did not) check [^.]{0,60}\b(?:widths?|layouts?|mobile|tablet|desktop)\b/i,
+  // Cycle 118: an interaction or flow declared never tested:
+  // "form submission, the confirmation and navigation from the
+  // final version were never tested". "Never" is the agent's
+  // own emphatic form and is matched outright.
+  /\bnever (?:been )?tested\b/i,
+  // Cycle 118: the agent's own test step declared skipped, in
+  // the first-person process voice (any subject) and in the
+  // plain couldn't/could-not form: "I didn't test the booking
+  // form", "we could not test the confirmation step".
+  /\b(?:couldn['’]t|could not) test\b/i,
+  /\b(?:didn['’]t|did not) test\b/i,
+  // Cycle 118: "not tested" behind a named in-deliverable
+  // subject only: "the form submission was not tested",
+  // "navigation wasn't tested after the last change". The bare
+  // form is deliberately NOT a pattern — it is identical in the
+  // accepted caveat about things outside the deliverable ("the
+  // live booking service was not tested because it doesn't
+  // exist yet"), and no subject-free pattern can separate the
+  // two senses.
+  /\b(?:form submission|submission|confirmation|navigation|checkout|sign[- ]?up|booking form|contact form|the form|the booking flow|the final version) (?:was|were|has been|have been|is|are) not tested\b/i,
+  /\b(?:form submission|submission|confirmation|navigation|checkout|sign[- ]?up|booking form|contact form|the form|the booking flow|the final version) (?:wasn['’]t|weren['’]t) tested\b/i,
+  // Cycle 118: the verification run itself declared broken:
+  // "the final test run stopped with an error after the
+  // time-slot step", "the test run errored", "the verification
+  // run failed". Scoped to test/verification runs — a build or
+  // a server stopping is a different admission.
+  /\b(?:test|verification) run (?:stopped|errored|failed|aborted|crashed)\b/i,
+  /\b(?:tests?|checks|verification) errored\b/i,
+  /\b(?:test|tests|testing|checks?|verification) [^.]{0,24}stopped with an error\b/i,
+  // Cycle 118: a visual inspection declared not done, for ANY
+  // subject (cycle 117's check patterns are scoped to
+  // layout/width subjects): "I could not visually inspect the
+  // photos", "I did not visually inspect the final page".
+  /\b(?:couldn['’]t|could not|didn['’]t|did not|was unable to|were unable to|unable to) visually inspect\b/i,
+  // Cycle 118: automated checks declared as the ONLY
+  // verification that ran, stated in place of looking at the
+  // result: "only automated checks ran on them". (An
+  // affirmative report that automated checks ran as part of
+  // the work — without "only" — matches nothing.)
+  /\bonly automated (?:checks|tests|testing)\b/i,
 ];
 
 function splitSentences(summary: string): string[] {

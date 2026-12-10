@@ -122,6 +122,61 @@ describe("detectDeclaredIncompleteness — incident phrasings fire", () => {
     expect(detectDeclaredIncompleteness(summary)).not.toBeNull();
   });
 
+  it("fires on the cycle-118 incident's composite summary and quotes its declaring sentences", () => {
+    // Battery attempt 6 build 3 (Kissa Sora, 2026-12-10): the
+    // site was complete and promoted, and the closing summary
+    // declared its own verification unfinished — the final test
+    // run stopped with an error, the delivered interactions
+    // were never tested, and the photos were never visually
+    // inspected. The second sentence (the booking form is not
+    // connected to a service, guest data is not saved) is the
+    // accepted back-end caveat and is NOT quoted.
+    const summary =
+      "The Kissa Sora tea house site is built and delivered as a one-page preview with the menu, our story, tea ceremony bookings, a gallery and visit information. " +
+      "The booking form is not connected to a booking service or email, so guest data is not saved. " +
+      "The final test run stopped with an error after the time-slot step, so form submission, the confirmation and navigation from the final version were never tested. " +
+      "I could not visually inspect the photos myself; only automated checks ran on them.";
+    const found = detectDeclaredIncompleteness(summary);
+    expect(found).not.toBeNull();
+    expect(found?.phrase.toLowerCase()).toContain("never tested");
+    expect(found?.sentences).toHaveLength(2);
+    expect(found?.sentences[0]).toContain("stopped with an error");
+    expect(found?.sentences[0]).toContain("never tested");
+    expect(found?.sentences[1]).toContain("could not visually inspect");
+    expect(found?.sentences[1]).toContain("only automated checks ran");
+  });
+
+  it.each([
+    // Interactions and flows declared never tested.
+    "Form submission, the confirmation and navigation from the final version were never tested.",
+    "The checkout flow was never tested end to end.",
+    "The new gallery has never been tested in a browser.",
+    // The agent's own test step declared skipped.
+    "I didn't test the booking form before finishing.",
+    "We could not test the confirmation step against the final version.",
+    "I did not test the menu after the last edit.",
+    // "Not tested" behind a named in-deliverable subject.
+    "The form submission was not tested.",
+    "The booking form is not tested against the served page.",
+    "Navigation wasn't tested after the last change.",
+    "The final version was not tested in a browser.",
+    // The verification run itself declared broken.
+    "The final test run stopped with an error after the time-slot step.",
+    "The test run errored before it reached the booking flow.",
+    "The verification run failed, so the final page went unchecked.",
+    "The checks errored on the last pass over the served page.",
+    // A visual inspection declared not done, any subject.
+    "I could not visually inspect the photos myself.",
+    "I couldn't visually inspect the gallery images.",
+    "I did not visually inspect the final page.",
+    "The agent was unable to visually inspect the result.",
+    // Automated checks declared as the only verification.
+    "Only automated checks ran on the new photos.",
+    "Only automated tests were run against the final version.",
+  ])("fires on: %s", (summary) => {
+    expect(detectDeclaredIncompleteness(summary)).not.toBeNull();
+  });
+
   it("collects only the declaring sentences from a mixed summary", () => {
     const summary =
       "The clinic site is complete: treatments, team, prices and FAQ are all in place. " +
@@ -179,6 +234,27 @@ describe("detectDeclaredIncompleteness — advisory caveats never fire", () => {
     // Cycle 117: verification that WAS performed.
     "I checked the layout at desktop, tablet and mobile widths; nothing overflows and the menu holds at every size.",
     "The footer year fills in automatically from the visitor's clock, so it is never stale.",
+    // Cycle 118: verification that WAS performed — affirmative
+    // test reports from passing battery summaries, including
+    // the position-measuring substitute the vineyard build's
+    // follow-up declared and passed with.
+    "I tested the sign-up in a browser at desktop, tablet and mobile widths; no errors and no sideways scrolling.",
+    "I checked the layout by measuring positions rather than screenshots, and everything lines up.",
+    "Tested at desktop, tablet and phone widths with no overflow; the menu holds at every size.",
+    "I tested the form submission, the confirmation and the navigation in a browser; all three work.",
+    "I visually inspected every photograph and the finished layout at three widths.",
+    "The automated checks ran as part of the build and all of them passed.",
+    // Cycle 118: the tested-negation in its outside-the-
+    // deliverable sense — the thing not tested is a service
+    // that does not exist, while the form itself works in the
+    // browser. Bare "was not tested" is not a pattern (see the
+    // detector), and no named in-deliverable subject appears.
+    "The live booking service was not tested because it doesn't exist yet; the form validates in the browser and opens the visitor's email app prefilled.",
+    // Cycle 118: the Kissa Sora incident's own caveat sentence
+    // — back-end absence, stated next to the declarations that
+    // DO fire, and not itself a declaration.
+    "The booking form is not connected to a booking service or email, so guest data is not saved; it validates in the browser instead.",
+    "The form does not send on its own — it opens the visitor's email program prefilled and they must press send.",
   ])("does not fire on: %s", (summary) => {
     expect(detectDeclaredIncompleteness(summary)).toBeNull();
   });
