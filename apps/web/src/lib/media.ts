@@ -109,6 +109,7 @@ export function inferContentType(filename: string): string {
   if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
   if (lower.endsWith(".gif")) return "image/gif";
   if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".avif")) return "image/avif";
   if (lower.endsWith(".svg")) return "image/svg+xml";
   if (lower.endsWith(".txt") || lower.endsWith(".url.txt")) return "text/plain; charset=utf-8";
   if (lower.endsWith(".json")) return "application/json";
@@ -119,6 +120,47 @@ export function inferContentType(filename: string): string {
   if (lower.endsWith(".webm")) return "video/webm";
   if (lower.endsWith(".wav")) return "audio/wav";
   return "application/octet-stream";
+}
+
+export type ByteRangeResult =
+  | { kind: "range"; start: number; end: number }
+  | { kind: "unsatisfiable" }
+  | { kind: "ignore" };
+
+/**
+ * Resolve a single-range `Range` header against a body size, for the media
+ * serving routes (chat assets, artifacts) so clients — above all the desktop
+ * app's video playback — can seek instead of downloading the whole body.
+ *
+ * Only the single-range forms `bytes=start-end`, `bytes=start-` and
+ * `bytes=-suffix` are honored. Anything else (no header, a foreign unit, a
+ * multi-range, malformed numbers, start after end) is `"ignore"`: the caller
+ * serves the full body with 200, which RFC 9110 §14.2 permits for ranges a
+ * server does not honor. A syntactically valid range that cannot be satisfied
+ * (start at or beyond the body, zero suffix) is `"unsatisfiable"` → 416.
+ * Returned `end` is inclusive and already clamped to the body.
+ */
+export function resolveByteRange(
+  header: string | null | undefined,
+  size: number,
+): ByteRangeResult {
+  if (!header) return { kind: "ignore" };
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!match) return { kind: "ignore" };
+  const [, first, last] = match as unknown as [string, string, string];
+  if (first === "" && last === "") return { kind: "ignore" };
+  if (size <= 0) return { kind: "unsatisfiable" };
+  if (first === "") {
+    const suffix = Number(last);
+    if (suffix <= 0) return { kind: "unsatisfiable" };
+    return { kind: "range", start: Math.max(0, size - suffix), end: size - 1 };
+  }
+  const start = Number(first);
+  if (start >= size) return { kind: "unsatisfiable" };
+  if (last === "") return { kind: "range", start, end: size - 1 };
+  const end = Number(last);
+  if (end < start) return { kind: "ignore" };
+  return { kind: "range", start, end: Math.min(end, size - 1) };
 }
 
 /** Whether a filename is safe to use as a single path segment. */
