@@ -1,5 +1,6 @@
 import * as path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { expirePendingPermissionRequests } from "./permissions-store";
 
 /**
  * Durable journal + live registry for chat runs.
@@ -140,9 +141,27 @@ export class ChatRunStore {
     // A previous process died with runs in flight: those runs are not
     // recoverable (their orchestrator is gone), so record them honestly
     // as interrupted instead of leaving them "running" forever.
+    const orphaned = this.db
+      .prepare(
+        "SELECT tenant_id, user_id, conversation_id FROM chat_runs WHERE status = 'running'",
+      )
+      .all() as unknown as Array<{ tenant_id: string; user_id: string; conversation_id: string }>;
     this.db
       .prepare("UPDATE chat_runs SET status = 'interrupted', finished_at = ? WHERE status = 'running'")
       .run(Date.now());
+    // Cycle 115: an interrupted run is a closed run — its undecided
+    // permission cards expire with it (see expireRunPermissions).
+    const seen = new Set<string>();
+    for (const row of orphaned) {
+      const key = `${row.tenant_id}\n${row.user_id}\n${row.conversation_id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      expireRunPermissions({
+        tenantId: row.tenant_id,
+        userId: row.user_id,
+        conversationId: row.conversation_id,
+      });
+    }
   }
 
   start(record: { runId: string; traceId: string; conversationId: string; tenantId: string; userId: string }): void {
@@ -222,9 +241,25 @@ export class ChatRunStore {
 
   finish(runId: string, status: Exclude<ChatRunStatus, "running">): void {
     const now = Date.now();
+    const before = this.db
+      .prepare("SELECT tenant_id, user_id, conversation_id, status FROM chat_runs WHERE run_id = ?")
+      .get(runId) as
+      | { tenant_id: string; user_id: string; conversation_id: string; status: string }
+      | undefined;
     this.db
       .prepare("UPDATE chat_runs SET status = ?, updated_at = ?, finished_at = ? WHERE run_id = ? AND status = 'running'")
       .run(status, now, now, runId);
+    // Cycle 115: every run close path funnels through here (both
+    // chat-route execution paths, the cancel endpoint, the resume
+    // driver) — expiring the run's undecided permission cards here
+    // binds them to the run lifecycle in exactly one place.
+    if (before && before.status === "running") {
+      expireRunPermissions(
+        { tenantId: before.tenant_id, userId: before.user_id, conversationId: before.conversation_id },
+        runId,
+        status,
+      );
+    }
   }
 
   recordTrace(runId: string, trace: RunTrace): void {
@@ -372,6 +407,34 @@ function parseTrace(json: string): RunTrace | undefined {
     return parsed;
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * Cycle 115: expire a closed run's undecided permission requests
+ * (lib/permissions-store). Best-effort by design — permission
+ * expiry must never break a run close path, and the permission
+ * store is simply absent in contexts without a worker state DB.
+ */
+function expireRunPermissions(
+  scope: { tenantId: string; userId: string; conversationId: string },
+  runId?: string,
+  status?: string,
+): void {
+  try {
+    const expired = expirePendingPermissionRequests(
+      { tenantId: scope.tenantId, userId: scope.userId },
+      scope.conversationId,
+    );
+    if (expired.length) {
+      const context = runId ? `run=${runId} closed${status ? ` (${status})` : ""}` : "run interrupted";
+      console.info(
+        `[PERMISSIONS] expired pending request(s) ${expired.join(", ")} conversation=${scope.conversationId} ${context}`,
+      );
+    }
+  } catch {
+    // The journal close already happened; a failed expiry is
+    // retried by the next run close in the same conversation.
   }
 }
 

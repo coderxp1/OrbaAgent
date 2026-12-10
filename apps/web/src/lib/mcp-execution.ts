@@ -276,7 +276,7 @@ export async function callMcpExecutionTool(
       if (authorization.decision === "deny")
         return textResult(`Permission denied: this command was not run. Reason: ${authorization.reason} Do not retry it or work around the refusal; tell the user what was blocked and continue with the rest of the assignment if you can.`, true);
       if (authorization.decision === "pending")
-        return textResult("This command needs the user's permission first. A permission card is now showing in the user's conversation; the command has NOT run. Do not retry it in this run — tell the user the card is waiting for their decision, and continue with any work that does not need this command. If the user allows it, the same command will go through on a later attempt.", true);
+        return textResult("This command needs the user's permission first. A permission card is now showing in the user's conversation; the command has NOT run. Do not retry it in this run — tell the user the card is waiting for their decision, and continue with any work that does not need this command. The card expires when this run ends: a decision only counts while this run is still going, so never promise the user you will run the command after they approve it once this run is over. If the user allows it in time, the same command will go through on a later attempt.", true);
       const run = await runWorker(scope, conversationId, argv as string[]);
       console.info(`[MCP] tool=project_run_command owner=${scope.userId} conversation=${conversationId} exit=${run.exitCode} ok=${run.success}`);
       return textResult(JSON.stringify(run, null, 1), !run.success);
@@ -300,7 +300,7 @@ export async function callMcpExecutionTool(
       if (authorization.decision === "deny")
         return textResult(`Permission denied: this edit was not applied. Reason: ${authorization.reason} Do not retry it or work around the refusal; tell the user what was blocked and continue with the rest of the assignment if you can.`, true);
       if (authorization.decision === "pending")
-        return textResult("This edit needs the user's permission first. A permission card is now showing in the user's conversation; the edit has NOT been applied. Do not retry it in this run — tell the user the card is waiting for their decision, and continue with any work that does not need this edit.", true);
+        return textResult("This edit needs the user's permission first. A permission card is now showing in the user's conversation; the edit has NOT been applied. Do not retry it in this run — tell the user the card is waiting for their decision, and continue with any work that does not need this edit. The card expires when this run ends: a decision only counts while this run is still going, so never promise the user you will apply the edit after they approve it once this run is over.", true);
       const runId = `mcp_${randomUUID()}`;
       const signal = AbortSignal.timeout(560_000);
       const identity = { tenantId: scope.tenantId, userId: scope.userId, authenticated: true };

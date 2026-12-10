@@ -15,7 +15,7 @@ import { DatabaseSync } from "node:sqlite";
 
 export type PolicyMode = "allow" | "ask_destructive" | "ask" | "deny";
 export type PermissionDecision = "allow_once" | "always_allow" | "deny_once" | "always_deny";
-export type PermissionRequestStatus = "pending" | "allowed" | "denied";
+export type PermissionRequestStatus = "pending" | "allowed" | "denied" | "expired";
 
 export interface ToolPolicy {
   tool: string;
@@ -293,6 +293,45 @@ export function consumeOneShotGrant(identity: Identity, tool: string, summaryHas
     if (!row) return false;
     db.prepare("UPDATE permission_requests SET consumed = 1 WHERE id = ? AND consumed = 0").run(row.id);
     return true;
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Expires every still-pending request of one conversation (cycle
+ * 115): a permission card must never outlive the run that created
+ * it. When a chat run closes — finished, cancelled, failed, or
+ * interrupted by a process death — its undecided requests become
+ * "expired": no longer actionable, and a late click is rejected by
+ * the decision endpoint instead of being recorded against a dead
+ * run (battery attempt 3, build 2: the run completed in the
+ * background while its card stayed pending, and the user's
+ * "Allow once" was silently recorded after the run was over).
+ * Requests already decided are untouched — an "allow once" the
+ * user granted while the run was alive stays consumable by the
+ * agent's next identical call. Scoped by conversation because
+ * every request in a conversation belongs to that conversation's
+ * runs, delegated child runs included (they execute inside the
+ * parent run's lifetime, in the same conversation). Returns the
+ * expired request ids.
+ */
+export function expirePendingPermissionRequests(identity: Identity, conversationId: string): string[] {
+  const db = open();
+  if (!db) return [];
+  try {
+    const rows = db
+      .prepare(
+        `SELECT id FROM permission_requests
+         WHERE tenant_id = ? AND user_id = ? AND conversation_id = ? AND status = 'pending'`,
+      )
+      .all(identity.tenantId, identity.userId, conversationId) as Array<{ id: string }>;
+    if (!rows.length) return [];
+    db.prepare(
+      `UPDATE permission_requests SET status = 'expired', decided_at = ?
+       WHERE tenant_id = ? AND user_id = ? AND conversation_id = ? AND status = 'pending'`,
+    ).run(Date.now(), identity.tenantId, identity.userId, conversationId);
+    return rows.map((row) => row.id);
   } finally {
     db.close();
   }

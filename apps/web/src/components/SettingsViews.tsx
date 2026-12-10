@@ -1712,7 +1712,9 @@ export function PermissionsView() {
                 <p className="mt-1 text-[11px] text-zinc-500">
                   {entry.status === "pending"
                     ? "Waiting for your decision in the conversation"
-                    : `${entry.status === "allowed" ? "Allowed" : "Denied"}${entry.decision ? ` (${entry.decision.replace(/_/g, " ")})` : ""}${entry.decidedAt ? ` · ${new Date(entry.decidedAt).toLocaleString()}` : ""}`}
+                    : entry.status === "expired"
+                      ? `Expired — the run ended before a decision${entry.decidedAt ? ` · ${new Date(entry.decidedAt).toLocaleString()}` : ""}`
+                      : `${entry.status === "allowed" ? "Allowed" : "Denied"}${entry.decision ? ` (${entry.decision.replace(/_/g, " ")})` : ""}${entry.decidedAt ? ` · ${new Date(entry.decidedAt).toLocaleString()}` : ""}`}
                 </p>
               </li>
             ))}

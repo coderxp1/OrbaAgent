@@ -18,7 +18,7 @@ interface PermissionRequestView {
   id: string;
   tool: string;
   summary: string;
-  status: "pending" | "allowed" | "denied";
+  status: "pending" | "allowed" | "denied" | "expired";
   decision: string | null;
   createdAt: number;
   decidedAt: number | null;
@@ -35,6 +35,7 @@ export function PermissionCard({ conversationId }: { conversationId: string }) {
   const [requests, setRequests] = useState<PermissionRequestView[]>([]);
   const [deciding, setDeciding] = useState<string | null>(null);
   const [justDecided, setJustDecided] = useState<Record<string, string>>({});
+  const [decisionErrors, setDecisionErrors] = useState<Record<string, string>>({});
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const load = useCallback(async () => {
@@ -80,6 +81,25 @@ export function PermissionCard({ conversationId }: { conversationId: string }) {
                     ? "Blocked — this tool is now off until you change Settings → Permissions"
                     : "Denied",
           }));
+          setDecisionErrors((prev) => {
+            const next = { ...prev };
+            delete next[requestId];
+            return next;
+          });
+          await load();
+        } else {
+          // The request is no longer actionable (cycle 115: its
+          // run ended and the request expired, or it was already
+          // decided). Say so on the card, then reload — the stored
+          // state replaces this card with its true final state.
+          let message = "That request is no longer actionable.";
+          try {
+            const body = (await response.json()) as { error?: unknown };
+            if (typeof body.error === "string" && body.error) message = body.error;
+          } catch {
+            // Keep the generic message.
+          }
+          setDecisionErrors((prev) => ({ ...prev, [requestId]: message }));
           await load();
         }
       } finally {
@@ -91,9 +111,13 @@ export function PermissionCard({ conversationId }: { conversationId: string }) {
 
   const pending = requests.filter((request) => request.status === "pending");
   const decidedNotes = requests.filter(
-    (request) => request.status !== "pending" && justDecided[request.id],
+    (request) => request.status !== "pending" && request.status !== "expired" && justDecided[request.id],
   );
-  if (!pending.length && !decidedNotes.length) return null;
+  // Expired requests render from the stored record (cycle 115), so
+  // a card whose run ended shows its true state after a reload too
+  // — never as a still-actionable prompt.
+  const expired = requests.filter((request) => request.status === "expired");
+  if (!pending.length && !decidedNotes.length && !expired.length) return null;
 
   return (
     <div className="px-4 pb-2">
@@ -117,6 +141,11 @@ export function PermissionCard({ conversationId }: { conversationId: string }) {
                 <p className="mt-1 text-[11px] text-zinc-500">
                   The agent is paused on this step. Nothing runs until you decide.
                 </p>
+                {decisionErrors[request.id] ? (
+                  <p className="mt-1 text-[11px] font-medium text-red-300">
+                    {decisionErrors[request.id]}
+                  </p>
+                ) : null}
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button
                     type="button"
@@ -161,6 +190,15 @@ export function PermissionCard({ conversationId }: { conversationId: string }) {
             className="rounded-xl border border-zinc-800 bg-[#18181b] px-4 py-2 text-xs text-zinc-400"
           >
             {justDecided[request.id]}: <span className="font-mono text-zinc-500">{request.summary.slice(0, 120)}</span>
+          </div>
+        ))}
+        {expired.map((request) => (
+          <div
+            key={request.id}
+            className="rounded-xl border border-zinc-800 bg-[#18181b] px-4 py-2 text-xs text-zinc-400"
+          >
+            Expired — the run ended before this was decided:{" "}
+            <span className="font-mono text-zinc-500">{request.summary.slice(0, 120)}</span>
           </div>
         ))}
       </div>

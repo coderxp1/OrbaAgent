@@ -96,9 +96,12 @@ function sleep(ms: number): Promise<void> {
  * Decides whether a bridge tool call may execute. When the call
  * needs the user, a permission request is recorded and this waits
  * (up to waitMs) for the in-conversation decision; on timeout the
- * request stays pending for the card, and a later "Allow once"
- * becomes a one-shot grant the agent's next identical call
- * consumes.
+ * request stays pending for the card while this run is still
+ * alive, and an "Allow once" decided in that window becomes a
+ * one-shot grant the agent's next identical call consumes. The
+ * card does not outlive the run (cycle 115): when the run closes,
+ * its still-pending requests expire (ChatRunStore.finish →
+ * expirePendingPermissionRequests) and late clicks are rejected.
  */
 export async function authorizeBridgeTool(input: {
   tenantId: string;
@@ -142,6 +145,17 @@ export async function authorizeBridgeTool(input: {
     await sleep(POLL_INTERVAL_MS);
     const current = getPermissionRequest(identity, request.id);
     if (!current || current.status === "pending") continue;
+    if (current.status === "expired") {
+      // The run that asked has already closed (cycle 115): the
+      // card is dead, so the call is refused with the true reason
+      // rather than left hanging on a decision that can no longer
+      // be taken.
+      console.info(`[PERMISSIONS] request=${request.id} expired before a decision -> denied`);
+      return {
+        decision: "deny",
+        reason: "the permission request expired before the user decided, because the run that asked for it had already ended.",
+      };
+    }
     if (current.status === "allowed") {
       markRequestConsumed(request.id);
       console.info(`[PERMISSIONS] request=${request.id} decision=${current.decision} -> allowed`);
