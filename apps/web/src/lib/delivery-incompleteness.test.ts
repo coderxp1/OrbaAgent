@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectDeclaredIncompleteness } from "./delivery-incompleteness";
+import { detectDeclaredIncompleteness, detectPlanEndingClosing } from "./delivery-incompleteness";
 
 // Cycle 112: a run must not close as an unqualified success when
 // the agent's own closing summary declares the requested work
@@ -257,5 +257,85 @@ describe("detectDeclaredIncompleteness — advisory caveats never fire", () => {
     "The form does not send on its own — it opens the visitor's email program prefilled and they must press send.",
   ])("does not fire on: %s", (summary) => {
     expect(detectDeclaredIncompleteness(summary)).toBeNull();
+  });
+});
+
+// Cycle 120: a closing that ends on the agent's own future plan
+// declares the announced work outstanding. The positives are the
+// battery attempt 8 build 2 incident's actual closing sentence
+// and its structural variants; the negatives are the closings a
+// plan-detector must never send back — plans addressed to the
+// user, conditional offers, and future mentions that are
+// followed by a delivered final statement. The remedy in the
+// route is the cycle-112 continuation (the agent goes back and
+// does the announced work), never a re-summary.
+
+describe("detectPlanEndingClosing — plan endings fire", () => {
+  it("fires on the incident's closing sentence verbatim and quotes it", () => {
+    const summary =
+      "The clinic site is built: hero, services, team, price list, FAQ and contact are all in the served page, and all 193 local references resolve. " +
+      "Next I'll check that the fonts are wired in, then render the page at three widths to test the layout.";
+    const found = detectPlanEndingClosing(summary);
+    expect(found).not.toBeNull();
+    expect(found?.phrase).toContain("Next I'll");
+    expect(found?.sentences).toHaveLength(1);
+    expect(found?.sentences[0]).toContain("Next I'll check that the fonts are wired in");
+    // The sentence-scanning detector sees nothing in this
+    // summary — the plan-ending signal is the only trigger.
+    expect(detectDeclaredIncompleteness(summary)).toBeNull();
+  });
+
+  it("fires when the plan sentence is the whole closing", () => {
+    expect(
+      detectPlanEndingClosing(
+        "Next I'll check that the fonts are wired in, then render the page at three widths to test the layout.",
+      ),
+    ).not.toBeNull();
+  });
+
+  it.each([
+    "The site is delivered and the preview is current. Now I'll verify the booking form in the browser.",
+    "Everything is in the served page. Then I'll run the final check on the gallery.",
+    "The build is complete. Next I will rebuild the page and confirm the section is there.",
+    "The page is published. Now I need to check the mobile layout.",
+    "The page is published. Next I have to confirm the prices render.",
+    "Done so far. I'll now render the page at three widths.",
+    "Done so far. I will then check the served page once more.",
+    "Die Seite ist gebaut und veröffentlicht. Als Nächstes werde ich die Schriftarten prüfen.",
+    "Die Seite ist gebaut. Jetzt werde ich die Seite in drei Breiten rendern.",
+    "Die Seite ist gebaut. Jetzt prüfe ich noch die Schriftarten und die drei Breiten.",
+    "Die Seite ist gebaut. Jetzt sehe ich mir noch die Screenshots an.",
+    "The site is built.\n- Next I'll check the fonts.",
+  ])("fires on: %s", (summary) => {
+    expect(detectPlanEndingClosing(summary)).not.toBeNull();
+  });
+});
+
+describe("detectPlanEndingClosing — pinned negatives never fire", () => {
+  it.each([
+    // Plans addressed to the user.
+    "The site is finished and this version is the current preview. Next, you can download the finished project as a zip.",
+    "Everything is delivered. Next steps for you: connect your domain and replace the sample prices with the real ones.",
+    // A conditional offer at the end is an offer, not an
+    // announced step of this run.
+    "The site is finished. If you'd like, I can also add a contact form.",
+    "All sections are in the preview. If you want, I could also translate the page into English.",
+    // A plan mentioned mid-summary, followed by a delivered
+    // final statement — only the ending counts.
+    "Now I'll mention the caveats I noted while building. The site is finished: all sections are in the preview and the delivery check passed.",
+    "Next I'll summarise what was built. The clinic site is complete, published, and this version is the current preview.",
+    // Final sentences reporting completed work.
+    "I checked the fonts and rendered the page at three widths; everything holds and the preview is current.",
+    "The site is finished and this version is the current preview.",
+    "Die Seite ist fertig und in der Vorschau veröffentlicht; alle Prüfungen sind abgeschlossen.",
+    // A closing that ends on the work's result, not a plan.
+    "The winter specials are live in the preview with all three teas and their prices.",
+  ])("does not fire on: %s", (summary) => {
+    expect(detectPlanEndingClosing(summary)).toBeNull();
+  });
+
+  it("does not fire on an empty summary", () => {
+    expect(detectPlanEndingClosing("")).toBeNull();
+    expect(detectPlanEndingClosing("   ")).toBeNull();
   });
 });

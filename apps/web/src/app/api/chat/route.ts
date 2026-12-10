@@ -7,7 +7,10 @@ import { PROFILE_DEFINITIONS, resolveIntelligenceRoute } from "@/lib/intelligenc
 import { langdockPrimaryEnabled, runLangdockPrimaryChat } from "@/lib/langdock-primary";
 import { callMcpExecutionTool } from "@/lib/mcp-execution";
 import { bridgeProjectState, reviewBridgeProjectAfterRun } from "@/lib/bridge-project-review";
-import { detectDeclaredIncompleteness } from "@/lib/delivery-incompleteness";
+import {
+  detectDeclaredIncompleteness,
+  detectPlanEndingClosing,
+} from "@/lib/delivery-incompleteness";
 import { retryWrapUpCall } from "@/lib/wrap-up-retry";
 import { closingTextEndsAbnormally } from "@/lib/closing-text";
 import {
@@ -912,7 +915,23 @@ export async function POST(request: Request) {
               // delivery-incompleteness.ts): advisory caveats about
               // sample content never fire it.
               let incompleteDeliveryReason: string | null = null;
-              const declaredIncomplete = detectDeclaredIncompleteness(finalAnswerSegment);
+              // Cycle 120: a closing that ends on the agent's own
+              // future plan ("Next I'll check that the fonts are
+              // wired in, then render the page at three widths…")
+              // declares outstanding work of the same kind — the
+              // announced steps never ran — so it takes the SAME
+              // finish continuation below, which sends the agent
+              // back to do them (paul's directive: a plan-ending
+              // is never resolved by requesting a nicer summary;
+              // it is deliberately NOT routed to the wrap-up
+              // block further down). The sentence-scanning
+              // detector keeps precedence; the plan-ending
+              // detector judges only the final sentence, and both
+              // share this gate, the one-continuation budget and
+              // the honest close.
+              const declaredIncomplete =
+                detectDeclaredIncompleteness(finalAnswerSegment) ??
+                detectPlanEndingClosing(finalAnswerSegment);
               if (
                 bridgeDbPath &&
                 /^session_[0-9]{13}$/.test(bridgeConversationId) &&
@@ -1009,7 +1028,9 @@ export async function POST(request: Request) {
                   console.info(
                     `[CHAT] run ${agentRunId} bridge project review after finish continuation outcome=${reviewOutcome}`,
                   );
-                  const stillDeclared = detectDeclaredIncompleteness(finalAnswerSegment);
+                  const stillDeclared =
+                    detectDeclaredIncompleteness(finalAnswerSegment) ??
+                    detectPlanEndingClosing(finalAnswerSegment);
                   if (stillDeclared)
                     console.info(
                       `[CHAT] run ${agentRunId} agent still declares the delivery incomplete after the finish continuation ("${stillDeclared.phrase}")`,
