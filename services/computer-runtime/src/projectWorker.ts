@@ -199,13 +199,25 @@ export function createProjectWorker(options: {
             taskId: request.taskId, capabilities });
         } else if (checkpointRequest) {
           // Read-only checkpoint report: the dispatch a snapshot
-          // request must name right now (the last exit-0 command's
+          // request must name right now (the last SETTLED command's
           // request id, or an asset install's transfer id), or null
-          // when no verified state exists — a command that failed,
-          // was interrupted, or is still the latest word leaves no
-          // checkpoint, and the honest answer is "none". The web
-          // tier anchors its delivery review on this value instead
-          // of guessing from its own dispatch records, whose states
+          // when no settled state exists — a command that was
+          // interrupted, was killed, or is still running leaves no
+          // checkpoint, and the honest answer is "none". Settled
+          // means the process ran to completion, whatever its exit
+          // code: the checkpoint attests quiescence and provenance
+          // (the workspace is exactly the cumulative result of the
+          // dispatches up to and including this one, and nothing is
+          // in flight), never quality — whether the settled work is
+          // publishable is the review gate's judgement on the
+          // snapshot bytes, not the exit code of the agent's last
+          // shell probe (cycle 123: run_783fc333's final verification
+          // compound ended in `which convert rsvg-convert`, exit 1
+          // because the probed tools are absent, and the exit-0 rule
+          // destroyed the checkpoint of a complete, correct site in
+          // both the build pass and the repair pass). The web tier
+          // anchors its delivery review on this value instead of
+          // guessing from its own dispatch records, whose states
           // can diverge from the worker's verified outcomes.
           const current = await readFile(checkpoint, "utf8").catch(() => undefined);
           const currentDispatch = current && checkpointValue.test(current.trim())
@@ -277,7 +289,16 @@ export function createProjectWorker(options: {
               env: command.env,
               deadlineMs: command.expiresAt - Date.now(),
             });
-            if (result.code === 0 && result.signal === null && !result.interrupted)
+            // Settled (ran to completion, not signal-killed, not
+            // interrupted) is what makes this dispatch the
+            // checkpoint — NOT its exit code. The checkpoint was
+            // deleted before execution, so a dispatch that never
+            // settles leaves "none" behind: no snapshot can ever be
+            // taken of a state a killed or interrupted command may
+            // have half-written. A settled dispatch's state is
+            // complete in itself, publishable or not; the review
+            // gate judges the bytes (cycle 123).
+            if (result.signal === null && !result.interrupted)
               await writeFile(checkpoint, command.requestId, { flag: "wx", mode: 0o600, flush: true });
             responseBody = JSON.stringify({ requestId: command.requestId, result });
           }
