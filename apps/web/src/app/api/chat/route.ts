@@ -8,7 +8,7 @@ import { langdockPrimaryEnabled, runLangdockPrimaryChat } from "@/lib/langdock-p
 import { callMcpExecutionTool } from "@/lib/mcp-execution";
 import { bridgeProjectState, reviewBridgeProjectAfterRun } from "@/lib/bridge-project-review";
 import { detectDeclaredIncompleteness } from "@/lib/delivery-incompleteness";
-import { recordProjectDeliveryFailure } from "@/lib/project-worker-artifacts";
+import { projectDelivery, recordProjectDeliveryFailure } from "@/lib/project-worker-artifacts";
 import { chatPluginGrants, parsePluginIds, selectChatPluginGrants } from "@/lib/chat-plugins";
 import { externalMcpJobTool } from "@/lib/mcp-hub/jobs";
 import { formFoldSpecialistTool } from "@/lib/mcp-hub/form-fold-specialist";
@@ -963,6 +963,28 @@ export async function POST(request: Request) {
                     stateAtClose.publishable !== (bridgeBefore?.publishable ?? null))
                 ) {
                   deliveryFailureReason = reviewOutcome.slice("error:".length);
+                }
+                if (deliveryFailureReason === null && stateAtClose !== null) {
+                  // Cycle 113: the state-change test above misses
+                  // the run whose work could not be published while
+                  // neither pointer moved — a trailing dispatch
+                  // that never completed holds publishable at null
+                  // on both sides of the run, and the newest
+                  // version is an earlier run's leftover (battery
+                  // restart build 2, 2026-12-10). The review
+                  // records that failure on the project, keyed to
+                  // this run; a record carrying this run's id is
+                  // sufficient evidence on its own, and a stale
+                  // record from an earlier run can never close
+                  // this one.
+                  const deliveryAtClose = projectDelivery(
+                    bridgeDbPath,
+                    identity.tenantId,
+                    identity.userId,
+                    bridgeConversationId,
+                  );
+                  if (deliveryAtClose?.deliveryFailure?.run === agentRunId)
+                    deliveryFailureReason = deliveryAtClose.deliveryFailure.reason;
                 }
               }
               // Wrap-up (paul, 2026-12-08): a run that did the work

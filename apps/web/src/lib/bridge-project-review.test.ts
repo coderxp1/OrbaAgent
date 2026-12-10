@@ -327,6 +327,149 @@ describe("reviewBridgeProjectAfterRun snapshot fallbacks", () => {
   );
 
   it(
+    "never closes reviewed against a stale artifact when this run's fetched work could not be published",
+    { timeout: 30_000 },
+    async () => {
+      await withDbAsync(async (file) => {
+        // The 2026-12-10 incident (battery restart build 2,
+        // run_251be27a): an earlier run left an unreviewed artifact
+        // in the store; THIS run's work was fetched from the worker
+        // but its publication was denied (a newer verified dispatch
+        // superseded its anchor), and the store fallback recorded
+        // the run as "reviewed" against the stale artifact.
+        const { artifact: stale } = publishSite(file, siteFiles());
+        const work = startProjectDispatch(file, { ...owner, request: "dispatch-2" });
+        work.running();
+        work.finish("completed", 0);
+        const superseding = startProjectDispatch(file, { ...owner, request: "dispatch-3" });
+        superseding.running();
+        superseding.finish("completed", 0);
+        // A trailing lost-result command, as in the incident:
+        // publishable stays null on both sides of the run.
+        const lost = startProjectDispatch(file, { ...owner, request: "dispatch-4" });
+        lost.running();
+        lost.finish("interrupted");
+        const changed = siteFiles();
+        changed.set("index.html", page("<h1>This run's work</h1>"));
+        const { outcome } = await runReview(
+          file,
+          async (_scope, dispatch) => {
+            // The worker holds this run's snapshot for its
+            // checkpoint (dispatch-2) and refuses any other.
+            if (dispatch !== "dispatch-2")
+              throw new Error("Snapshot unavailable for this dispatch");
+            return { files: changed };
+          },
+          { newestVersionId: stale.id, publishable: null },
+          "dispatch-2",
+          async () => "dispatch-2",
+        );
+        expect(outcome).toBe("error:Project artifact publication denied");
+        const after = projectDelivery(file, owner.tenant, owner.owner, owner.conversation);
+        // The stale artifact was NOT reviewed or promoted in this
+        // run's name, and no version of this run's work exists —
+        // the loss is a recorded delivery failure instead.
+        expect(after?.versions).toHaveLength(1);
+        expect(after?.versions[0]?.reviewStatus).toBeNull();
+        expect(after?.currentPreview).toBeNull();
+        expect(after?.deliveryFailure?.reason).toContain("Project artifact publication denied");
+        expect(after?.deliveryFailure?.run).toBe("run-1");
+      });
+    },
+  );
+
+  it(
+    "publishes this run's fetched work despite a trailing lost-result dispatch (the incident, gate side)",
+    { timeout: 30_000 },
+    async () => {
+      await withDbAsync(async (file) => {
+        // The incident with the gate fixed: the run's checkpoint
+        // dispatch is the newest VERIFIED dispatch; only a
+        // trailing 'interrupted' row is newer. The snapshot the
+        // worker attests must publish, be reviewed, and promote.
+        const { artifact: stale } = publishSite(file, siteFiles());
+        const work = startProjectDispatch(file, { ...owner, request: "dispatch-2" });
+        work.running();
+        work.finish("completed", 0);
+        const lost = startProjectDispatch(file, { ...owner, request: "dispatch-3" });
+        lost.running();
+        lost.finish("interrupted");
+        const changed = siteFiles();
+        changed.set("index.html", page("<h1>This run's work</h1>"));
+        const { outcome } = await runReview(
+          file,
+          async () => ({ files: changed }),
+          { newestVersionId: stale.id, publishable: null },
+          "dispatch-2",
+          async () => "dispatch-2",
+        );
+        expect(outcome).toBe("reviewed");
+        const after = projectDelivery(file, owner.tenant, owner.owner, owner.conversation);
+        expect(after?.versions).toHaveLength(2);
+        expect(after?.versions[0]?.dispatch).toBe("dispatch-2");
+        expect(after?.versions[0]?.reviewStatus).toBe("reviewed");
+        expect(after?.currentPreview).toBe(after?.versions[0]?.id);
+        expect(after?.deliveryFailure).toBeNull();
+      });
+    },
+  );
+
+  it(
+    "reviews and promotes this run's own artifact when it reached the store but the snapshot fetch is refused",
+    { timeout: 30_000 },
+    async () => {
+      await withDbAsync(async (file) => {
+        // The run's own work was published mid-run (the delivery
+        // route's on-demand collect) and left unreviewed; the
+        // run-end snapshot fetch is refused. The fallback reviews
+        // THAT artifact — it contains this run's work — and the
+        // review promotes it to the visible current preview.
+        const { artifact } = publishSite(file, siteFiles());
+        const { outcome } = await runReview(
+          file,
+          unavailable,
+          { newestVersionId: null, publishable: null },
+          "dispatch-1",
+          async () => "dispatch-1",
+        );
+        expect(outcome).toBe("reviewed");
+        const after = projectDelivery(file, owner.tenant, owner.owner, owner.conversation);
+        expect(after?.versions[0]?.id).toBe(artifact.id);
+        expect(after?.versions[0]?.reviewStatus).toBe("reviewed");
+        expect(after?.currentPreview).toBe(artifact.id);
+      });
+    },
+  );
+
+  it(
+    "reviews the artifact a concurrent collect already stored for the anchor instead of erroring on the duplicate",
+    { timeout: 30_000 },
+    async () => {
+      await withDbAsync(async (file) => {
+        // The panel's on-demand collect published this run's
+        // snapshot for the checkpoint dispatch before the run-end
+        // review tried to publish the same dispatch: the insert
+        // now fails on the existing artifact. The review must
+        // proceed against the stored artifact — the run's own
+        // work — not error out and not skip it as "unchanged".
+        const { artifact } = publishSite(file, siteFiles());
+        const { outcome } = await runReview(
+          file,
+          async () => ({ files: siteFiles() }),
+          { newestVersionId: artifact.id, publishable: null },
+          "dispatch-1",
+          async () => "dispatch-1",
+        );
+        expect(outcome).toBe("reviewed");
+        const after = projectDelivery(file, owner.tenant, owner.owner, owner.conversation);
+        expect(after?.versions).toHaveLength(1);
+        expect(after?.versions[0]?.reviewStatus).toBe("reviewed");
+        expect(after?.currentPreview).toBe(artifact.id);
+      });
+    },
+  );
+
+  it(
     "does not manufacture a new version when the workspace is unchanged since the verified version",
     { timeout: 30_000 },
     async () => {

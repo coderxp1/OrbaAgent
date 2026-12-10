@@ -73,6 +73,25 @@ export type BridgeReviewOutcome =
   | "not-a-website"
   | "unavailable";
 
+/** The worker handed this run its workspace snapshot and the
+ * artifact store refused to publish it (as opposed to the snapshot
+ * FETCH failing, where the run's work was never in hand at all).
+ * The distinction decides the store fallback below: when the run's
+ * own current work was fetched but could not be published, no
+ * stored version may absorb the run's verdict — an older version's
+ * bytes are not this run's work (battery restart build 2,
+ * 2026-12-10: a modification run closed "reviewed" against the
+ * previous build's leftover artifact after its own publication was
+ * denied). */
+class PublicationError extends Error {
+  readonly cause: unknown;
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause));
+    this.name = "PublicationError";
+    this.cause = cause;
+  }
+}
+
 /** JavaScript syntax gate: a truncated or malformed script passes
  * the reference check (the file exists) while silently killing
  * every behavior on the page — benchmark run 5 promoted a site
@@ -232,7 +251,21 @@ export async function reviewBridgeProjectAfterRun(args: {
     const settleDeliveryFailure = () => {
       try {
         const now = projectDelivery(dbPath, args.tenantId, args.userId, args.conversationId);
-        if (now && !now.publishable) clearDeliveryFailure();
+        if (!now) return;
+        // "No unpublished work remains" must be judged on the
+        // newest VERIFIED dispatch, not on the publishable
+        // pointer: a trailing dispatch that never completed (a
+        // lost-result command left 'interrupted') holds publishable
+        // at null even while a completed dispatch's work has no
+        // version — exactly the state a recorded failure describes
+        // — and keying the clear on publishable erased such a
+        // record on the next non-error review (2026-12-10).
+        const latestCompleted = projectLatestCompletedDispatch(
+          dbPath, args.tenantId, args.userId, args.conversationId,
+        );
+        const unpublished = !!latestCompleted &&
+          !now.versions.some((version) => version.dispatch === latestCompleted.dispatch);
+        if (!unpublished) clearDeliveryFailure();
       } catch { /* as above */ }
     };
     // Snapshot anchors, in the order they are attempted. The worker
@@ -298,7 +331,11 @@ export async function reviewBridgeProjectAfterRun(args: {
           );
           if (verified && verified.reviewManifest === snapshotDigest(files))
             return "unchanged-verified";
-          publishProjectSnapshot(dbPath, scope, anchor, files);
+          try {
+            publishProjectSnapshot(dbPath, scope, anchor, files);
+          } catch (error) {
+            throw new PublicationError(error);
+          }
           return "published";
         };
         try {
@@ -312,6 +349,7 @@ export async function reviewBridgeProjectAfterRun(args: {
         }
       };
       let snapshotError: unknown = null;
+      let publicationError: unknown = null;
       let snapshotted = false;
       for (const anchor of anchors) {
         try {
@@ -331,32 +369,71 @@ export async function reviewBridgeProjectAfterRun(args: {
             clearDeliveryFailure();
             return { outcome: "not-a-website", problems: [] };
           }
+          if (error instanceof PublicationError) {
+            // The snapshot WAS fetched — this run's current work
+            // was in hand — and the store refused it. One benign
+            // shape remains: the run's work is already stored
+            // under this very dispatch (the panel's on-demand
+            // collect published it while the run was in flight,
+            // and the duplicate insert is what failed). Then the
+            // review simply proceeds against that artifact below.
+            // Otherwise the refusal stands as this run's outcome:
+            // the store fallback further down exists for snapshots
+            // that could not be fetched at all, and adopting an
+            // older stored version here would record this run's
+            // verdict against content that is not its work.
+            const stored = projectDelivery(
+              dbPath, args.tenantId, args.userId, args.conversationId,
+            )?.versions.find((version) => version.dispatch === anchor);
+            if (stored) {
+              // Mark it as the review's subject the way the
+              // store fallback does, so the target selection
+              // below does not mistake it for an unchanged
+              // pre-run version and skip its review.
+              storeFallbackVersionId = stored.id;
+              snapshotted = true;
+              break;
+            }
+            publicationError ??= error.cause;
+            continue;
+          }
           snapshotError = error;
         }
       }
       if (!snapshotted) {
-        // Every snapshot anchor was refused. The newest published
-        // version is still reviewable from the artifact store when
-        // it has never been reviewed — whether it was published
-        // during this run (the delivery route publishes on demand
-        // while a run is in flight) or left unreviewed by an
-        // earlier one (Form & Fold, 2026-12-09: version 8324e634
-        // published mid-run, orphaned when every later review died
-        // on the snapshot anchor). Its archive already passed the
-        // publication gate when it was published, and the full
-        // deterministic review gate below runs over its files
-        // unchanged, so no check is weakened. A version that
-        // already carries a verdict is not re-reviewed from the
-        // store: identical bytes cannot change the verdict, and
-        // the current workspace's unverifiability is the honest
-        // outcome — surface the original error.
+        // Every snapshot anchor was refused AT THE FETCH — the
+        // publication-denied case never reaches this fallback (it
+        // throws above): when the run's own work was fetched, only
+        // its own publication or an honest error may follow. The
+        // newest published version is still reviewable from the
+        // artifact store when it has never been reviewed — whether
+        // it was published during this run (the delivery route
+        // publishes on demand while a run is in flight) or left
+        // unreviewed by an earlier one (Form & Fold, 2026-12-09:
+        // version 8324e634 published mid-run, orphaned when every
+        // later review died on the snapshot anchor). Its archive
+        // already passed the publication gate when it was
+        // published, and the full deterministic review gate below
+        // runs over its files unchanged, so no check is weakened.
+        // A version that already carries a verdict is not
+        // re-reviewed from the store: identical bytes cannot
+        // change the verdict, and the current workspace's
+        // unverifiability is the honest outcome — surface the
+        // original error.
         const fresh = delivery.versions[0];
         const isNew = !!fresh && fresh.id !== args.before?.newestVersionId;
         const unreviewed =
           !!fresh && (fresh.reviewStatus === null || fresh.reviewStatus === "pending");
+        const refusal = publicationError ?? snapshotError;
         console.info(
-          `[BRIDGE-REVIEW] run ${args.runId} snapshot refused: anchors=${anchors.join(",") || "none"} workerCheckpoint=${workerCheckpoint ?? "unavailable"} publishable=${delivery.publishable ?? "null"} latestCompleted=${latest?.dispatch ?? "null"} newestVersion=${fresh ? `${fresh.id}:${fresh.reviewStatus ?? "unreviewed"}` : "none"} error=${snapshotError instanceof Error ? snapshotError.message.replace(/\s+/g, " ").slice(0, 200) : String(snapshotError)}`,
+          `[BRIDGE-REVIEW] run ${args.runId} snapshot refused: anchors=${anchors.join(",") || "none"} workerCheckpoint=${workerCheckpoint ?? "unavailable"} publishable=${delivery.publishable ?? "null"} latestCompleted=${latest?.dispatch ?? "null"} newestVersion=${fresh ? `${fresh.id}:${fresh.reviewStatus ?? "unreviewed"}` : "none"} error=${refusal instanceof Error ? refusal.message.replace(/\s+/g, " ").slice(0, 200) : String(refusal)}`,
         );
+        // A publication refusal for work this run fetched is the
+        // run's outcome, full stop: it propagates to the error
+        // path (repair loop, recorded delivery failure) instead of
+        // being papered over by reviewing a stored version whose
+        // bytes predate the run.
+        if (publicationError) throw publicationError;
         if (!fresh || (!isNew && !unreviewed)) throw snapshotError;
         console.info(
           `[BRIDGE-REVIEW] run ${args.runId} reviewing ${isNew ? "published" : "existing unreviewed"} version ${fresh.id} from the artifact store`,
@@ -405,10 +482,26 @@ export async function reviewBridgeProjectAfterRun(args: {
     // version. Record it as the project's delivery failure, with
     // this reason, so the panel shows it instead of silently
     // serving the previous version behind the agent's success
-    // summary (battery build 4, 2026-12-09).
+    // summary (battery build 4, 2026-12-09). Cycle 113: the record
+    // must also fire when the publishable pointer never moved —
+    // verified work with no version of its own is the failure,
+    // however the pointer behaved.
     try {
       const now = projectDelivery(dbPath, args.tenantId, args.userId, args.conversationId);
-      if (now?.publishable && now.publishable !== (args.before?.publishable ?? null))
+      // The publishable pointer alone misses the shape where a
+      // trailing never-completed dispatch holds it at null on both
+      // sides of the run while the run's verified work sits
+      // unpublished (2026-12-10): judge unpublished work on the
+      // newest verified dispatch, as settleDeliveryFailure does.
+      const latestCompleted = projectLatestCompletedDispatch(
+        dbPath, args.tenantId, args.userId, args.conversationId,
+      );
+      const unpublishedVerifiedWork = !!latestCompleted &&
+        !(now?.versions.some((version) => version.dispatch === latestCompleted.dispatch));
+      if (
+        (now?.publishable && now.publishable !== (args.before?.publishable ?? null)) ||
+        unpublishedVerifiedWork
+      )
         recordProjectDeliveryFailure(
           dbPath, args.tenantId, args.userId, args.conversationId, message, args.runId,
         );

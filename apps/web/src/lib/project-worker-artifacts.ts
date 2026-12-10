@@ -94,13 +94,28 @@ export function publishProjectSnapshot(
     db.exec("BEGIN IMMEDIATE");
     const id = randomUUID();
     const digest = sha256(bytes);
+    // Currency guard: the dispatch must be the project's newest
+    // VERIFIED dispatch (state 'completed', exit_code 0) — the same
+    // state the worker's replay checkpoint attests, and every
+    // publication path fetches its snapshot through that attestation
+    // first. It must NOT be read as "newest dispatch row of any
+    // state": a trailing dispatch that never produced a verified
+    // state (a final command whose result was lost in transport and
+    // whose row is left 'interrupted', a failed housekeeping
+    // command) does not advance the worker's checkpoint either, and
+    // letting it veto publication stranded a completed modification
+    // behind "Project artifact publication denied" on 2026-12-10 —
+    // the run's work was fetched, verified and then refused solely
+    // because a lost-result command had left a newer row behind.
+    // A newer verified dispatch still vetoes: an older checkpoint
+    // state must never be published over it.
     const result = db.prepare(`
       INSERT INTO worker_artifacts (id, project, dispatch, created, sha256, bytes)
       SELECT ?, p.id, d.id, ?, ?, ?
       FROM worker_projects p JOIN worker_dispatches d ON d.project = p.id
       WHERE p.id = ? AND p.tenant = ? AND p.owner = ?
         AND d.id = ? AND d.state = 'completed' AND d.exit_code = 0
-        AND d.id = (SELECT latest.id FROM worker_dispatches latest WHERE latest.project=p.id ORDER BY latest.created DESC,latest.rowid DESC LIMIT 1)
+        AND d.id = (SELECT latest.id FROM worker_dispatches latest WHERE latest.project=p.id AND latest.state='completed' AND latest.exit_code=0 ORDER BY latest.created DESC,latest.rowid DESC LIMIT 1)
     `).run(id, Date.now(), digest, bytes, scope.project, scope.tenant, scope.owner, dispatchId);
     if (result.changes !== 1) throw new Error("Project artifact publication denied");
     if (visualManifest) db.prepare("INSERT INTO worker_artifact_reviews VALUES (?,?,'pending',NULL)").run(id,visualManifest);
@@ -175,15 +190,19 @@ export function projectDelivery(path: string, tenant: string, owner: string, con
     let currentPreview = typeof marker?.artifact === "string" &&
       versions.some(v => v.id === marker.artifact) ? marker.artifact : undefined;
     currentPreview ??= versions.find(v => v.reviewStatus === "reviewed")?.id;
-    const failure = db.prepare("SELECT reason, created FROM worker_delivery_failures WHERE project = ?")
-      .get(row.project) as {reason?: unknown; created?: unknown} | undefined;
+    const failure = db.prepare("SELECT reason, created, run FROM worker_delivery_failures WHERE project = ?")
+      .get(row.project) as {reason?: unknown; created?: unknown; run?: unknown} | undefined;
     return {project: row.project,
       // A recorded delivery failure (cycle 111): the newest finished
       // work exists in the workspace but could not be published as a
       // version. The panel shows it so the previous version is never
       // silently presented as if it were the latest work.
       deliveryFailure: typeof failure?.reason === "string"
-        ? {reason: failure.reason, created: typeof failure.created === "number" ? failure.created : 0}
+        ? {reason: failure.reason, created: typeof failure.created === "number" ? failure.created : 0,
+           // Which run recorded the failure: the chat route's
+           // closing note keys on it, so a record left by an
+           // earlier run can never close a later one.
+           run: typeof failure.run === "string" ? failure.run : null}
         : null,
       versions: versions.map(v => ({...v, current: v.id === currentPreview,
         // Which review actually verified this version: the bridge

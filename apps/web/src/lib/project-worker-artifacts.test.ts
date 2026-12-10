@@ -139,6 +139,59 @@ it("publishes only completed owned snapshots and preserves the previous archive 
   }
 });
 
+it("a trailing dispatch that never completed cannot veto publication of the newest verified dispatch", () => {
+  const root = mkdtempSync(join(tmpdir(), "orba-artifact-trailing-"));
+  const file = join(root, "state.sqlite");
+  const owner = { tenant: "tenant-a", owner: "owner-a", conversation: "session", run: "run" };
+  const source = new Map([["website/index.html", Buffer.from("<h1>Finished work</h1>")]]);
+  try {
+    // The 2026-12-10 incident shape: the run's last verified
+    // dispatch completed its work, then a final command's result
+    // was lost in transport, leaving a NEWER dispatch row in
+    // 'interrupted'. Publication of the verified dispatch was
+    // refused with "Project artifact publication denied" solely
+    // because that row existed.
+    const verified = startProjectDispatch(file, { ...owner, request: "verified-work" });
+    const scope = { ...owner, project: verified.project };
+    verified.running();
+    verified.finish("completed", 0);
+    const lost = startProjectDispatch(file, { ...owner, request: "lost-result" });
+    lost.running();
+    lost.finish("interrupted");
+    const artifact = publishProjectSnapshot(file, scope, "verified-work", source);
+    expect(artifact.id).toBeTruthy();
+    expect(projectDelivery(file, scope.tenant, scope.owner, owner.conversation)?.versions[0]?.id)
+      .toBe(artifact.id);
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
+it("a newer verified dispatch still vetoes publication of an older checkpoint state", () => {
+  const root = mkdtempSync(join(tmpdir(), "orba-artifact-currency-"));
+  const file = join(root, "state.sqlite");
+  const owner = { tenant: "tenant-a", owner: "owner-a", conversation: "session", run: "run" };
+  const source = new Map([["website/index.html", Buffer.from("<h1>Older state</h1>")]]);
+  try {
+    const older = startProjectDispatch(file, { ...owner, request: "older-state" });
+    const scope = { ...owner, project: older.project };
+    older.running();
+    older.finish("completed", 0);
+    const newer = startProjectDispatch(file, { ...owner, request: "newer-state" });
+    newer.running();
+    newer.finish("completed", 0);
+    // The currency guard survives the trailing-dispatch fix: an
+    // older verified state must never be published over a newer
+    // verified one.
+    expect(() => publishProjectSnapshot(file, scope, "older-state", source))
+      .toThrow("Project artifact publication denied");
+    const artifact = publishProjectSnapshot(file, scope, "newer-state", source);
+    expect(artifact.id).toBeTruthy();
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
 it("the stale-dispatch sweep never falsifies a dispatch inside the longest command lifetime", () => {
   const root = mkdtempSync(join(tmpdir(), "orba-dispatch-sweep-"));
   const file = join(root, "state.sqlite");
