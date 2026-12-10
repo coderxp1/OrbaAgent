@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { unzipSync } from "fflate";
 import * as ts from "typescript";
 import {
@@ -5,11 +6,13 @@ import {
   ensureArtifactReviewRow,
   projectDelivery,
   projectLatestCompletedDispatch,
+  projectUnpublishedVerifiedDispatch,
   publishProjectSnapshot,
   readProjectArchive,
   recordArtifactReview,
   recordProjectDeliveryFailure,
 } from "./project-worker-artifacts";
+import { getChatRunStore } from "./chat-runs";
 import {
   EmptySnapshotError,
   fetchProjectCheckpoint,
@@ -508,4 +511,166 @@ export async function reviewBridgeProjectAfterRun(args: {
     } catch { /* the record is a courtesy surface; the outcome still stands */ }
     return { outcome: `error:${message.replace(/\s+/g, " ").slice(0, 160)}`, problems: [] };
   }
+}
+
+/**
+ * Checkpoint-vs-version reconciliation on the panel's delivery
+ * path (cycle 114).
+ *
+ * The review above runs only inside a chat run's delivery phase.
+ * Work a run failed to publish can therefore strand in the guest
+ * worker invisibly: the worker's replay checkpoint names a
+ * verified dispatch whose changes never reached the artifact
+ * store, while the store's newest version is an older, fully
+ * reviewed artifact — every load path sees a consistent state and
+ * nothing ever looks at the worker again (battery restart build
+ * 2, 2026-12-10: the appointment section existed only in the
+ * guest workspace; opening the conversation produced no delivery
+ * activity at all). The Bark & Bloom recovery worked on load only
+ * because its stranded state was an unreviewed artifact already
+ * IN the store.
+ *
+ * The delivery route calls this before answering, so the panel's
+ * ordinary state fetch is the reconciliation surface — no polling,
+ * no timers. The cheap store-side test runs first (the newest
+ * verified dispatch has no version and is newer than every
+ * version's anchor): only then is the worker asked for its
+ * checkpoint, inside the same review pipeline a chat run uses —
+ * collect, snapshot, deterministic review, promote — with the
+ * same fail-closed outcomes (a recorded delivery failure, never
+ * a pass against older content).
+ */
+
+/** Default in-flight test: the durable chat-run journal. A run is
+ * in flight while its record reads 'running'. An interrupted run
+ * the resume driver will re-drive when the conversation loads
+ * counts as in flight too: its own delivery phase owns the
+ * checkpoint then, and reconciling underneath it could publish a
+ * state the resumed agent is about to supersede. */
+function chatRunInFlight(tenantId: string, userId: string, conversationId: string): boolean {
+  try {
+    const store = getChatRunStore();
+    if (!store) return false;
+    if (
+      store
+        .listForConversation(conversationId, tenantId, userId)
+        .some((run) => run.status === "running")
+    )
+      return true;
+    return store.listInterruptedResumable(tenantId, userId, conversationId).length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** Single-flight registry, shared across module instances the
+ * way the chat-run controller registry is: a panel load that
+ * arrives while a reconciliation for the same conversation is
+ * already running awaits that attempt instead of starting a
+ * duplicate snapshot of the same checkpoint. */
+const reconciliationKey = Symbol.for("orba.deliveryReconciliations");
+function reconciliations(): Map<string, Promise<{ outcome: string }>> {
+  const g = globalThis as unknown as Record<
+    symbol,
+    Map<string, Promise<{ outcome: string }>> | undefined
+  >;
+  if (!g[reconciliationKey]) g[reconciliationKey] = new Map();
+  return g[reconciliationKey] as Map<string, Promise<{ outcome: string }>>;
+}
+
+export interface DeliveryReconciliationDeps {
+  fetchSnapshot?: typeof fetchProjectSnapshot;
+  fetchCheckpoint?: typeof fetchProjectCheckpoint;
+  /** Test seam: the in-flight test. Production reads the durable
+   * chat-run journal. */
+  hasRunInFlight?: (tenantId: string, userId: string, conversationId: string) => boolean;
+}
+
+/** Reconcile one conversation's delivery state against the
+ * worker's checkpoint, if the store shows verified work stranded
+ * without a version. Returns the outcome token for logging; never
+ * throws. Outcomes: "skipped" (no worker projects / no project),
+ * "current" (nothing stranded), "run-in-flight" (a chat run owns
+ * the delivery phase), otherwise the review pipeline's outcome
+ * ("reviewed", "already-reviewed", "incomplete", "not-a-website",
+ * "error:<reason>", …). */
+export async function reconcileBridgeProjectDelivery(args: {
+  tenantId: string;
+  userId: string;
+  conversationId: string;
+  deps?: DeliveryReconciliationDeps;
+}): Promise<{ outcome: string }> {
+  const dbPath = process.env.ORBA_PROJECT_WORKER_STATE_DB;
+  if (!dbPath) return { outcome: "skipped" };
+  const key = `${args.tenantId}\0${args.userId}\0${args.conversationId}`;
+  const existing = reconciliations().get(key);
+  if (existing) return existing;
+  const attempt = (async () => {
+    try {
+      return await reconcileOnce(dbPath, args);
+    } catch {
+      return { outcome: "unavailable" };
+    } finally {
+      reconciliations().delete(key);
+    }
+  })();
+  reconciliations().set(key, attempt);
+  return attempt;
+}
+
+async function reconcileOnce(
+  dbPath: string,
+  args: {
+    tenantId: string;
+    userId: string;
+    conversationId: string;
+    deps?: DeliveryReconciliationDeps;
+  },
+): Promise<{ outcome: string }> {
+  const delivery = projectDelivery(dbPath, args.tenantId, args.userId, args.conversationId);
+  if (!delivery) return { outcome: "skipped" };
+  const stranded = projectUnpublishedVerifiedDispatch(
+    dbPath,
+    args.tenantId,
+    args.userId,
+    args.conversationId,
+  );
+  if (!stranded) return { outcome: "current" };
+  const hasRunInFlight = args.deps?.hasRunInFlight ?? chatRunInFlight;
+  if (hasRunInFlight(args.tenantId, args.userId, args.conversationId))
+    return { outcome: "run-in-flight" };
+  const before = bridgeProjectState(dbPath, args.tenantId, args.userId, args.conversationId);
+  // The review is anchored on the stranded dispatch and compares
+  // against the newest stored version. Its `before.publishable`
+  // is deliberately null, not the delivery state's pointer: that
+  // pointer keys on the newest dispatch row of any state — the
+  // exact mechanism that cannot see checkpoint-stranded work —
+  // and passing it would make the review skip the very dispatch
+  // it was invoked to collect whenever the pointer does name it.
+  // The truthful newestVersionId still guards the verdict: it may
+  // only land on a version this reconciliation produced (or on
+  // the stranded dispatch's own stored artifact).
+  const review = await reviewBridgeProjectAfterRun({
+    tenantId: args.tenantId,
+    userId: args.userId,
+    conversationId: args.conversationId,
+    runId: `reconcile-${randomUUID()}`,
+    before: before
+      ? { newestVersionId: before.newestVersionId, publishable: null }
+      : null,
+    preferredDispatch: stranded.dispatch,
+    // The attempt is detached from any single request: a panel
+    // that navigates away mid-reconciliation must not abort the
+    // snapshot the next load is waiting on. Worker calls carry
+    // their own signed expiry, so this cannot hang indefinitely.
+    signal: new AbortController().signal,
+    deps: {
+      fetchSnapshot: args.deps?.fetchSnapshot,
+      fetchCheckpoint: args.deps?.fetchCheckpoint,
+    },
+  });
+  console.info(
+    `[BRIDGE-REVIEW] reconcile conversation=${args.conversationId} stranded=${stranded.dispatch} outcome=${review.outcome}`,
+  );
+  return { outcome: review.outcome };
 }

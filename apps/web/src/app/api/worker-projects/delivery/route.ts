@@ -1,5 +1,6 @@
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
 import { isTrustedOrigin } from "@/lib/auth/session-cookie";
+import { reconcileBridgeProjectDelivery } from "@/lib/bridge-project-review";
 import {previewBase} from "@/lib/project-preview";
 import { projectDelivery, promoteProjectVersion } from "@/lib/project-worker-artifacts";
 import { collectProjectSnapshot } from "@/lib/project-worker-snapshot";
@@ -17,8 +18,23 @@ async function delivery(request: Request) {
   const conversation = new URL(request.url).searchParams.get("conversation");
   if (!conversation || conversation.length > 200) return new Response(null, {status: 400});
   const result = () => projectDelivery(path, tenant, owner, conversation);
-  const current = result();
-  if (!current) return new Response(null, {status: 404});
+  const initial = result();
+  if (!initial) return new Response(null, {status: 404});
+  // Cycle 114: checkpoint-vs-version reconciliation. Verified work
+  // can strand in the guest worker with no version in the store
+  // (a run whose publication was refused closed against an older
+  // artifact); the store alone then reports a consistent reviewed
+  // state and no surface ever looks at the worker again. The
+  // panel's state fetch is the reconciliation surface: when the
+  // store shows such stranded work and no chat run is in flight,
+  // the standard review pipeline collects, reviews and promotes
+  // it (or records the delivery failure) before we answer. In the
+  // common case this is one indexed store query and no worker
+  // round trip.
+  await reconcileBridgeProjectDelivery({
+    tenantId: tenant, userId: owner, conversationId: conversation,
+  }).catch(() => undefined);
+  const current = result() ?? initial;
   if (request.method === "POST") {
     if (!isTrustedOrigin(request)) return new Response(null, {status: 403});
     if (current.publishable) {

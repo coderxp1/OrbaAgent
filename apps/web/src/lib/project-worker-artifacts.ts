@@ -281,6 +281,48 @@ export function projectLatestCompletedDispatch(path: string, tenant: string, own
   } finally { db.close(); }
 }
 
+/** The newest VERIFIED dispatch (state 'completed', exit_code 0 —
+ * the currency the publication gate and the worker's replay
+ * checkpoint both attest) whose work has no artifact version yet,
+ * provided it is at least as new as every published version's
+ * anchor dispatch. This is work that exists only in the worker's
+ * workspace: every store-side surface reports a consistent,
+ * already-reviewed state, because the newest VERSION is older
+ * than the checkpoint and fully reviewed, while the checkpoint's
+ * own work never reached the store. It arises when a run's
+ * delivery phase could not publish (battery restart build 2,
+ * 2026-12-10: publication was denied inside the run, the run
+ * closed against a stale artifact, and afterwards no load path
+ * ever looked at the worker again — the stranded section reached
+ * the preview only if a later chat run happened to review it).
+ * The publishable pointer cannot see this state: it keys on the
+ * newest dispatch row of ANY state, so a trailing never-completed
+ * row (a lost-result command left 'interrupted') holds it at null
+ * exactly when verified work is stranded behind it.
+ * Managed-run dispatches are excluded: the managed path publishes
+ * and reviews its own work through its own machinery. */
+export function projectUnpublishedVerifiedDispatch(path: string, tenant: string, owner: string, conversation: string) {
+  const db = artifactDatabase(path);
+  try {
+    const row = db.prepare(`
+      SELECT p.id AS project, d.id AS dispatch
+      FROM worker_projects p JOIN worker_dispatches d ON d.project = p.id
+      WHERE p.tenant = ? AND p.owner = ? AND p.conversation = ?
+        AND d.state = 'completed' AND d.exit_code = 0
+        AND NOT EXISTS (SELECT 1 FROM worker_artifacts a WHERE a.dispatch = d.id)
+        AND NOT EXISTS (SELECT 1 FROM worker_managed_runs m WHERE m.id = d.run)
+        AND NOT EXISTS (
+          SELECT 1 FROM worker_artifacts a JOIN worker_dispatches ad ON ad.id = a.dispatch
+          WHERE a.project = p.id
+            AND (ad.created > d.created OR (ad.created = d.created AND ad.rowid > d.rowid))
+        )
+      ORDER BY d.created DESC, d.rowid DESC LIMIT 1
+    `).get(tenant, owner, conversation) as { project?: unknown; dispatch?: unknown } | undefined;
+    if (typeof row?.project !== "string" || typeof row?.dispatch !== "string") return undefined;
+    return { project: row.project, dispatch: row.dispatch };
+  } finally { db.close(); }
+}
+
 /** Every published website project owned by this tenant/user, newest
  * activity first. The Projects page lists these so a published site
  * stays reachable from the owner's account — until 2026-12-08 the
