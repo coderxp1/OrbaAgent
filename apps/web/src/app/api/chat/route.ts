@@ -9,6 +9,7 @@ import { callMcpExecutionTool } from "@/lib/mcp-execution";
 import { bridgeProjectState, reviewBridgeProjectAfterRun } from "@/lib/bridge-project-review";
 import { detectDeclaredIncompleteness } from "@/lib/delivery-incompleteness";
 import { retryWrapUpCall } from "@/lib/wrap-up-retry";
+import { closingTextEndsAbnormally } from "@/lib/closing-text";
 import {
   projectDelivery,
   projectLatestCompletedDispatch,
@@ -1154,13 +1155,35 @@ export async function POST(request: Request) {
                 // written under the presentation instruction, becomes
                 // the answer.
                 const videoAlwaysWrap = routeProfile === "video";
+                // Cycle 119: a closing segment can be long,
+                // delivered and still not be a closing at all —
+                // the agent's stream can end mid-sentence while
+                // the provider reports finishReason "stop"
+                // (attempt 7 build 1: "…Now a real browser test
+                // at desktop,"; attempt 6 build 2: "…That command
+                // was over th"). The finish marker is trusted
+                // verbatim and neither the empty check nor the
+                // fragment check above looks at HOW the segment
+                // ends, so those runs closed on a narration
+                // fragment with no wrap-up ever requested. A
+                // segment that ends abnormally — trailing off
+                // mid-sentence, or produced by a stream that
+                // ended without a normal finish — is treated as
+                // MISSING its closing and takes the same wrap-up
+                // (see closing-text.ts; the test is conservative
+                // and never fires on list/link/code/emoji
+                // endings).
+                const truncatedClosing =
+                  !videoAlwaysWrap &&
+                  postToolSegment.trim().length > 0 &&
+                  closingTextEndsAbnormally(postToolSegment, result.finishReason);
                 if (
-                  (videoAlwaysWrap || !postToolSegment.trim() || fragmentAnswer) &&
+                  (videoAlwaysWrap || !postToolSegment.trim() || fragmentAnswer || truncatedClosing) &&
                   (result.toolCalls?.length ?? 0) > 0 &&
                   !runAbort.signal.aborted &&
                   (routeProfile === "light" || routeProfile === "pro" || routeProfile === "max" || routeProfile === "video")
                 ) {
-                  console.info(`[CHAT] run ${agentRunId} requesting wrap-up summary (work done, ${fragmentAnswer ? "fragment closing text" : "no closing answer"})`);
+                  console.info(`[CHAT] run ${agentRunId} requesting wrap-up summary (work done, ${fragmentAnswer ? "fragment closing text" : truncatedClosing ? "truncated closing text" : "no closing answer"})`);
                   try {
                     // Cycle 117: the wrap-up is summary-only, so a
                     // transient provider failure on it is retried
@@ -1218,6 +1241,35 @@ export async function POST(request: Request) {
                       `[CHAT] run ${agentRunId} wrap-up failed: ${wrapError instanceof Error ? wrapError.message : String(wrapError)}`,
                     );
                   }
+                }
+                // Cycle 119: the wrap-up was requested BECAUSE the
+                // closing was truncated, and it either failed or
+                // came back truncated itself — the run must not
+                // close on the fragment in silence. Close on the
+                // platform note (the same sentences the last-resort
+                // block below uses for a worked run with no usable
+                // written summary): setting it as the closing
+                // segment folds the fragment into the narration
+                // record, and the note is the answer the user
+                // reads. A wrap-up that produced a sound closing
+                // (or an empty one, which the last-resort block
+                // owns) never reaches this.
+                if (
+                  truncatedClosing &&
+                  (result.toolCalls?.length ?? 0) > 0 &&
+                  !runAbort.signal.aborted &&
+                  (routeProfile === "light" || routeProfile === "pro" || routeProfile === "max") &&
+                  closingTextEndsAbnormally(finalAnswerSegment, result.finishReason)
+                ) {
+                  const deliveredImages = result.images?.length ?? 0;
+                  const note = `${result.text ? "\n\n" : ""}${deliveredImages > 0
+                    ? `${deliveredImages === 1 ? "Your image is ready" : `Your ${deliveredImages} images are ready`} — generated above and saved in your Orba storage.`
+                    : "The agent completed the steps shown above but did not leave a written summary."}`;
+                  result = { ...result, text: result.text + note };
+                  finalAnswerSegment = note;
+                  try { chatRunStore?.appendText(agentRunId, note); } catch {}
+                  send({ type: "text_delta", traceId, textDelta: note } satisfies NormalizedEvent);
+                  console.info(`[CHAT] run ${agentRunId} closing still truncated after the wrap-up; closed with the platform note`);
                 }
               }
               // Last resort: never end a worked turn blank or as an
