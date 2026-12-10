@@ -5,7 +5,7 @@ import { mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import {receiveImport} from "./projectImport.js";
-import { readProjectSnapshot } from "./projectSnapshot.js";
+import { ProjectSnapshotError, readProjectSnapshot } from "./projectSnapshot.js";
 import { runProjectCommand } from "./projectCommand.js";
 import { runProjectCommandVm } from "./projectCommandVm.js";
 
@@ -226,7 +226,22 @@ export function createProjectWorker(options: {
             reply(409, { error: "snapshot_dispatch_is_not_current" });
             return;
           }
-          const files = await readProjectSnapshot(workspace, abort.signal);
+          let files: Awaited<ReturnType<typeof readProjectSnapshot>>;
+          try {
+            files = await readProjectSnapshot(workspace, abort.signal);
+          } catch (error) {
+            // A snapshot refusal carries its concrete reason back
+            // to the web tier as a structured body (cycle 111): the
+            // catch-all 503 below is for genuine worker failures,
+            // and collapsing a size refusal into it is what hid
+            // the build-4 delivery failure behind "Snapshot
+            // unavailable for this dispatch".
+            if (error instanceof ProjectSnapshotError) {
+              reply(error.status, { ...error.body });
+              return;
+            }
+            throw error;
+          }
           const argv = command?.argv ?? [];
           const review = argv.length === 1 && argv[0] === "review";
           let captures;

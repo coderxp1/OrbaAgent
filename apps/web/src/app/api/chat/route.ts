@@ -733,7 +733,7 @@ export async function POST(request: Request) {
                       ...(result.text ? [{ role: "assistant" as const, text: result.text }] : []),
                       {
                         role: "user",
-                        text: `The delivery check for the website you are building did not pass yet (outcome: ${reviewOutcome}).${reviewProblems.length ? ` Problems found: ${reviewProblems.slice(0, 5).join("; ")}.` : ""} Inspect the current state of the workspace, finish everything that is incomplete — missing files, unfinished sections, unresolved references, scripts that do not parse — and verify with the tools that every local reference in the page resolves to a real file and every script parses. Then end with a concise summary of the finished site.` + toolResultsContext(result),
+                        text: `The delivery check for the website you are building did not pass yet (outcome: ${reviewOutcome}).${reviewProblems.length ? ` Problems found: ${reviewProblems.slice(0, 5).join("; ")}.` : ""}${reviewOutcome.includes("too large") ? " The failure is a snapshot size failure: the workspace snapshot exceeds the platform's size budget. Remove scratch material that is not part of the site — the qa/ folder's screenshots and test scripts, and any unreferenced original-resolution images (keep the web-sized files the page actually references) — so the finished site fits the budget, then verify again." : ""} Inspect the current state of the workspace, finish everything that is incomplete — missing files, unfinished sections, unresolved references, scripts that do not parse — and verify with the tools that every local reference in the page resolves to a real file and every script parses. Then end with a concise summary of the finished site.` + toolResultsContext(result),
                       },
                     ],
                     identity: { tenantId: identity.tenantId, userId: identity.userId },
@@ -788,6 +788,35 @@ export async function POST(request: Request) {
                   );
                 }
               }
+              // Cycle 111: the delivery check still failed after the
+              // repair pass AND this run left finished work that never
+              // became a version. That state is recorded on the
+              // project by the review itself (the panel shows it);
+              // here it is computed for the closing note below, so
+              // the run cannot end on the agent's unverified success
+              // summary (battery build 4, 2026-12-09: a completed
+              // modification was lost behind exactly that summary).
+              let deliveryFailureReason: string | null = null;
+              if (
+                bridgeDbPath &&
+                /^session_[0-9]{13}$/.test(bridgeConversationId) &&
+                reviewOutcome !== null &&
+                reviewOutcome.startsWith("error:")
+              ) {
+                const stateAtClose = bridgeProjectState(
+                  bridgeDbPath,
+                  identity.tenantId,
+                  identity.userId,
+                  bridgeConversationId,
+                );
+                if (
+                  stateAtClose !== null &&
+                  (stateAtClose.newestVersionId !== (bridgeBefore?.newestVersionId ?? null) ||
+                    stateAtClose.publishable !== (bridgeBefore?.publishable ?? null))
+                ) {
+                  deliveryFailureReason = reviewOutcome.slice("error:".length);
+                }
+              }
               // Wrap-up (paul, 2026-12-08): a run that did the work
               // but left no closing answer gets ONE summary-only
               // call, so the turn ends with the agent's own account
@@ -834,7 +863,7 @@ export async function POST(request: Request) {
                           role: "user",
                           text: (routeProfile === "video"
                             ? `The work for this task is now complete. Write a concise final summary based on your tool results. State the render's status plainly. Orba reads the finished video's address from your tool results and attaches the video to this conversation automatically, so do NOT include any video URL, video ID or the rendering provider's name in your summary — describe only the video itself: what it shows, its length and its format. If it is still rendering, check its status again with the get-video actions and wait for it to complete before summarizing; never promise that a player will appear or update later.`
-                            : `The work for this task is now complete. Write a concise final summary of what was accomplished, based on the conversation and the current state of the workspace. You may verify the state with the tools, but do not start new work. If any part of the original request could not be delivered — for example a requested video, which needs a separate authorized rendering path — say so plainly in the summary and state what was delivered instead; never let a substitution pass silently.${reviewOutcome === "reviewed" ? " The platform's delivery check has passed, and this version is now the current preview in the user's project panel — describe it as delivered and previewable, not as unpublished." : ""}`) + toolResultsContext(result),
+                            : `The work for this task is now complete. Write a concise final summary of what was accomplished, based on the conversation and the current state of the workspace. You may verify the state with the tools, but do not start new work. If any part of the original request could not be delivered — for example a requested video, which needs a separate authorized rendering path — say so plainly in the summary and state what was delivered instead; never let a substitution pass silently.${reviewOutcome === "reviewed" ? " The platform's delivery check has passed, and this version is now the current preview in the user's project panel — describe it as delivered and previewable, not as unpublished." : reviewOutcome?.startsWith("error:") ? ` The platform's delivery check FAILED (${reviewOutcome}), so the changes from this run are NOT published as a new version — say so plainly in the summary, name the reason, and do not describe the work as delivered or previewable.` : ""}`) + toolResultsContext(result),
                         },
                       ],
                       identity: { tenantId: identity.tenantId, userId: identity.userId },
@@ -886,6 +915,21 @@ export async function POST(request: Request) {
                   try { chatRunStore?.appendText(agentRunId, note); } catch {}
                   send({ type: "text_delta", traceId, textDelta: note } satisfies NormalizedEvent);
                 }
+              }
+              // Cycle 111: a run whose work could not be published
+              // closes with a platform-written delivery note AFTER
+              // any agent summary — the agent's success claim is
+              // never the last word on a failed delivery. The note
+              // joins the closing segment so the client's answer
+              // split keeps it visible (not folded into narration).
+              if (deliveryFailureReason) {
+                const note = `${result.text ? "\n\n" : ""}Delivery note from Orba: this run's changes are saved in the project workspace, but they could not be published as a new version (${deliveryFailureReason}). The preview still shows the previous published version, so it does not reflect the latest work.`;
+                const endsWithSegment = !!finalAnswerSegment && result.text.endsWith(finalAnswerSegment);
+                result = { ...result, text: result.text + note };
+                finalAnswerSegment = endsWithSegment ? finalAnswerSegment + note : note;
+                try { chatRunStore?.appendText(agentRunId, note); } catch {}
+                send({ type: "text_delta", traceId, textDelta: note } satisfies NormalizedEvent);
+                console.info(`[CHAT] run ${agentRunId} delivery failure noted at close: ${deliveryFailureReason}`);
               }
               // Re-derive the merged narration from the tracked
               // closing segment, so the client's fold (and the

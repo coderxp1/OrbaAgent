@@ -5,7 +5,34 @@ import {Check, CloudUpload, Code2, Download, ExternalLink, Eye, Film, Monitor, P
 import {selectSiteEntry} from "@/lib/project-reference-validation";
 
 type Version = {id:string; sha256:string; created:number; preview:string|null; reviewStatus?: "pending"|"incomplete"|"reviewed"|null; reviewSource?: "technical"|"visual"; current?:boolean};
-type Delivery = {project:string; versions:Version[]; publishable:string|null; currentPreview?:string|null};
+type Delivery = {project:string; versions:Version[]; publishable:string|null; currentPreview?:string|null; deliveryFailure?: {reason:string; created:number}|null};
+
+/** Per-version panel marks, persisted per browser (cycle 111): the
+ * panel auto-opens exactly once per promoted version — when the run
+ * that produced it finishes in this session, or when a conversation
+ * is loaded showing a promoted version this browser has never
+ * opened (the disconnect/reopen case: before cycle 111 the auto-open
+ * only fired for runs observed live in the page session, so a
+ * delivered version waited behind a manual "Open project" click).
+ * A version the user collapsed the panel on is never auto-opened
+ * again. Bounded lists; losing them only costs one re-open. */
+const OPENED_VERSIONS_KEY = "orba-panel-opened-versions";
+const CLOSED_VERSIONS_KEY = "orba-panel-closed-versions";
+function readVersionMarks(key:string): string[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) ?? "[]");
+    return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+  } catch { return []; }
+}
+function markVersion(key:string, id:string) {
+  try {
+    const list = readVersionMarks(key);
+    if (!list.includes(id)) {
+      list.push(id);
+      localStorage.setItem(key, JSON.stringify(list.slice(-50)));
+    }
+  } catch {}
+}
 type MediaItem = {name:string; kind:"video"|"image"; url:string; size:number; modifiedAt:number};
 
 
@@ -167,9 +194,13 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
   // GitHub work, research and builds in progress never open it. It
   // opens itself exactly once per promoted version: when a run that
   // happened in this session finishes and a technically reviewed
-  // (promoted) preview version exists. The user can always open or
-  // close it manually; a load error is shown only inside an open panel,
-  // never as a panel by itself.
+  // (promoted) preview version exists — or, since cycle 111, when a
+  // conversation loads showing a promoted version this browser has
+  // never opened (the disconnect/reopen case). The per-version marks
+  // persist in localStorage; a version the user collapsed the panel
+  // on never auto-opens again. The user can always open or close it
+  // manually; a load error is shown only inside an open panel, never
+  // as a panel by itself.
   const [userOpen,setUserOpen] = useState<boolean|null>(null);
   const pendingFile = useRef<string|null>(null);
   // The contextual panel can ask for this panel to open (artifact
@@ -184,16 +215,15 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
     return () => window.removeEventListener("orba:open-project", handler);
   },[]);
   const wasBusy = useRef(false);
-  const openedFor = useRef<string|null>(null);
-  const closedFor = useRef<string|null>(null);
   useEffect(() => { if (busy) wasBusy.current = true; },[busy]);
   useEffect(() => {
     const current = delivery?.currentPreview ?? null;
-    if (autoOpen && !busy && current && wasBusy.current && openedFor.current !== current && closedFor.current !== current) {
-      openedFor.current = current;
-      setView("site");
-      setUserOpen(true);
-    }
+    if (!autoOpen || busy || !current) return;
+    if (readVersionMarks(CLOSED_VERSIONS_KEY).includes(current)) return;
+    if (readVersionMarks(OPENED_VERSIONS_KEY).includes(current)) return;
+    markVersion(OPENED_VERSIONS_KEY, current);
+    setView("site");
+    setUserOpen(true);
   },[busy,delivery?.currentPreview,autoOpen]);
   // Delivered media (paul, 2026-12-09): the chat box is where the
   // agent works; the finished work is SEEN here. A run that delivers
@@ -295,9 +325,11 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
   if (!delivery && media.length === 0) return null;
   // Nothing renderable yet (a bare workspace with no published version,
   // e.g. after a single terminal command): render nothing at all — the
-  // manual affordance appears once there is a version to open.
-  if (userOpen !== true && !(delivery?.versions.length) && !delivery?.currentPreview && media.length === 0) return null;
-  if (userOpen !== true) return <button onClick={()=>setUserOpen(true)} className="self-start p-3 text-sm text-zinc-300 underline">{media.length ? "Open preview" : "Open project"}</button>;
+  // manual affordance appears once there is a version to open. A
+  // recorded delivery failure also earns the affordance: the user
+  // must be able to see that the latest work never published.
+  if (userOpen !== true && !(delivery?.versions.length) && !delivery?.currentPreview && !delivery?.deliveryFailure && media.length === 0) return null;
+  if (userOpen !== true) return <button onClick={()=>{if (delivery?.currentPreview) markVersion(OPENED_VERSIONS_KEY, delivery.currentPreview); setUserOpen(true);}} className="self-start p-3 text-sm text-zinc-300 underline">{media.length ? "Open preview" : "Open project"}</button>;
   const activeMedia = media.find(m=>m.name===mediaPick) ?? newestMedia;
   const entry = selectSiteEntry(Object.keys(source ?? {}));
   const iconButton = "flex size-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-zinc-300 transition-colors hover:bg-white/10 hover:text-white";
@@ -310,7 +342,7 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
         code button switches to the file view. */}
     <header className="flex items-center gap-2">
       <button type="button" aria-label="Collapse panel" title="Collapse panel" className={iconButton}
-        onClick={()=>{closedFor.current = delivery?.currentPreview ?? null; if (newestMedia) closedForMedia.current = newestMedia.name; setUserOpen(false);}}>
+        onClick={()=>{if (delivery?.currentPreview) markVersion(CLOSED_VERSIONS_KEY, delivery.currentPreview); if (newestMedia) closedForMedia.current = newestMedia.name; setUserOpen(false);}}>
         <PanelRightClose className="size-4.5" aria-hidden />
       </button>
       <div className="flex rounded-lg border border-white/10 bg-black/40 p-0.5" role="group" aria-label="Preview mode">
@@ -381,6 +413,9 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
             </button>)}
       </div>
     </header>
+    {delivery?.deliveryFailure && <p role="alert" className="rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-xs text-amber-200">
+      Latest changes could not be published — {delivery.deliveryFailure.reason}. The preview still shows the previous published version.
+    </p>}
     {view==="site" && version && delivery && <select aria-label="Project version" value={selected} onChange={e=>select(e.target.value)}>
       <option value="">{tab==="Live" ? "Live (newest version)" : delivery.currentPreview ? "Current preview" : "Latest version"}</option>
       {delivery.versions.map(v=><option key={v.id} value={v.id}>{new Date(v.created).toLocaleString()} · {v.sha256.slice(0,8)}{v.current ? " · current preview" : ""}</option>)}

@@ -161,6 +161,72 @@ it("reports the replay checkpoint dispatch and clears it after a failed command"
   }
 });
 
+it("excludes qa/ scratch from snapshots and answers an over-budget snapshot with a structured 413, not a 503", { timeout: 60_000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "orba-worker-snapshot-"));
+  const replayRoot = join(root, "replay");
+  await mkdir(replayRoot);
+  const key = randomBytes(32);
+  const execute = vi.fn(async () => ({
+    code: 0,
+    signal: null,
+    interrupted: undefined,
+    stdout: { text: "ran", truncated: false },
+    stderr: { text: "", truncated: false },
+  }));
+  const inventory = { executables: ["printf"], versions: {} };
+  const server = createProjectWorker({
+    key, workspaceRoot: root, replayRoot, execute,
+    discoverCapabilities: async () => inventory,
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+  const endpoint = "/v1/project-snapshot";
+  async function snapshot(dispatchId: string, requestId: string) {
+    const body = JSON.stringify({
+      tenantId: "tenant-a", taskId: "job", requestId, dispatchId,
+      expiresAt: Date.now() + 25000, argv: ["snapshot"],
+    });
+    return fetch(base + endpoint, {
+      method: "POST", body,
+      headers: { authorization: "OrbaWorker " +
+        createHmac("sha256", key).update("POST " + endpoint + "\n").update(body).digest("hex") },
+    });
+  }
+  try {
+    const ran = await fetch(base + "/v1/project-command", projectCommandRequest(key, {
+      tenantId: "tenant-a", taskId: "job", requestId: "id-1",
+      expiresAt: Date.now() + 25000, argv: ["printf", "ok"],
+    }));
+    expect(ran.status).toBe(200);
+    const workspace = projectWorkspace(root, "tenant-a", "job");
+    await writeFile(join(workspace, "index.html"), "<h1>Site</h1>");
+    await mkdir(join(workspace, "qa"));
+    // Over the whole snapshot budget in QA screenshots alone: the
+    // snapshot still succeeds because qa/ is scratch, not site.
+    await writeFile(join(workspace, "qa", "desktop-full.png"), Buffer.alloc(140 * 1024 * 1024));
+    const first = await snapshot("id-1", "snapshot-1");
+    expect(first.status).toBe(200);
+    expect(JSON.parse(await first.text()).files.map((file: { path: string }) => file.path))
+      .toEqual(["index.html"]);
+
+    // Included files past the budget: a structured 413 naming the
+    // total, the budget and the largest file — never the old
+    // catch-all 503 that hid the cause from the web tier.
+    await writeFile(join(workspace, "hero.png"), Buffer.alloc(130 * 1024 * 1024));
+    const refused = await snapshot("id-1", "snapshot-2");
+    expect(refused.status).toBe(413);
+    const refusal = JSON.parse(await refused.text());
+    expect(refusal.error).toBe("snapshot_too_large");
+    expect(refusal.budget).toBe(128 * 1024 * 1024);
+    expect(refusal.bytes).toBeGreaterThan(130 * 1024 * 1024);
+    expect(refusal.largest[0]).toEqual({ path: "hero.png", bytes: 130 * 1024 * 1024 });
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())));
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
 it("reports its executable inventory and rejects unavailable executables before running", async () => {
   const root = await mkdtemp(join(tmpdir(), "orba-worker-capabilities-"));
   const replayRoot = join(root, "replay");

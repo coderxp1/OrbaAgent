@@ -29,6 +29,87 @@ export const projectCapabilitiesEndpoint = "/v1/project-capabilities";
  * so the review now asks.
  */
 export const projectCheckpointEndpoint = "/v1/project-checkpoint";
+export const projectSnapshotEndpoint = "/v1/project-snapshot";
+
+/**
+ * The ONE snapshot size budget, shared by the worker that produces
+ * the snapshot, the web tier that verifies it, and the artifact
+ * store that publishes it. It used to be three independent hard-coded
+ * 64 MiB constants, and the incident history is a staircase of single
+ * caps being raised while the others stayed (16 MB, then the relay's
+ * 24 MB, then 64 MB): battery build 4 (2026-12-09) lost a completed
+ * modification because the workspace reached 78.5 MB and every layer
+ * refused the snapshot. 128 MiB, defined once, here.
+ */
+export const projectSnapshotMaxBytes = 128 * 1024 * 1024;
+
+/**
+ * Structured snapshot refusal, returned by the worker as the JSON
+ * error body instead of the catch-all 503: the web tier surfaces the
+ * concrete reason (and the repair loop can quote it to the agent)
+ * instead of collapsing every refusal into "Snapshot unavailable".
+ */
+export type ProjectSnapshotErrorCode =
+  | "snapshot_too_large"
+  | "snapshot_too_many_files"
+  | "snapshot_tree_too_deep"
+  | "snapshot_invalid_tree"
+  | "snapshot_invalid_file"
+  | "snapshot_changed_during_read";
+
+export interface ProjectSnapshotErrorBody {
+  error: ProjectSnapshotErrorCode;
+  /** Total bytes of the files the snapshot would carry (size failures). */
+  bytes?: number;
+  /** The budget the total was measured against (size failures). */
+  budget?: number;
+  /** The largest included files, biggest first (size failures). */
+  largest?: Array<{ path: string; bytes: number }>;
+}
+
+const projectSnapshotErrorCodes: readonly string[] = [
+  "snapshot_too_large",
+  "snapshot_too_many_files",
+  "snapshot_tree_too_deep",
+  "snapshot_invalid_tree",
+  "snapshot_invalid_file",
+  "snapshot_changed_during_read",
+] satisfies ProjectSnapshotErrorCode[];
+
+export function isProjectSnapshotErrorBody(value: unknown): value is ProjectSnapshotErrorBody {
+  if (typeof value !== "object" || value === null) return false;
+  const error = (value as { error?: unknown }).error;
+  // Exact code membership, not a prefix: the worker's other
+  // snapshot-adjacent refusals (snapshot_dispatch_is_not_current)
+  // are a different, older vocabulary and must keep their existing
+  // handling on the web tier.
+  return typeof error === "string" && projectSnapshotErrorCodes.includes(error);
+}
+
+/** Human-readable one-line form of a structured snapshot refusal. */
+export function describeProjectSnapshotError(body: ProjectSnapshotErrorBody): string {
+  const mib = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  switch (body.error) {
+    case "snapshot_too_large": {
+      const largest = body.largest?.length
+        ? ` Largest files: ${body.largest.map((file) => `${file.path} (${mib(file.bytes)})`).join(", ")}.`
+        : "";
+      return `Snapshot too large: the workspace snapshot is ${mib(body.bytes ?? 0)} and the limit is ${mib(body.budget ?? projectSnapshotMaxBytes)}.${largest}`;
+    }
+    case "snapshot_too_many_files":
+      return "Snapshot refused: the workspace holds more files than a snapshot may carry.";
+    case "snapshot_tree_too_deep":
+      return "Snapshot refused: the workspace folder tree is too deep.";
+    case "snapshot_invalid_tree":
+      return "Snapshot refused: the workspace contains an entry the snapshot cannot carry (a link, an unreadable name, or too many entries).";
+    case "snapshot_invalid_file":
+      return "Snapshot refused: a workspace file changed type or is linked from more than one place.";
+    case "snapshot_changed_during_read":
+      return "Snapshot refused: a workspace file changed while the snapshot was being read.";
+    default:
+      return `Snapshot refused: ${body.error}`;
+  }
+}
 
 /** Directories the sandboxed project command PATH resolves against, in order. */
 export const projectWorkerPathDirs = ["/usr/bin", "/bin"] as const;

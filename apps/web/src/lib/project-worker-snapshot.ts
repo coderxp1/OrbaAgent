@@ -1,6 +1,12 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { projectResultSignatureHeader } from "@orbaagent/shared/project-worker-protocol";
+import {
+  describeProjectSnapshotError,
+  isProjectSnapshotErrorBody,
+  projectResultSignatureHeader,
+  projectSnapshotMaxBytes,
+  type ProjectSnapshotErrorBody,
+} from "@orbaagent/shared/project-worker-protocol";
 import { dispatchProjectOverSsh } from "./project-worker-ssh";
 import { projectFontStagingPath } from "./project-fonts";
 import { publishProjectSnapshot } from "./project-worker-artifacts";
@@ -29,6 +35,33 @@ export class EmptySnapshotError extends Error {
   }
 }
 
+/**
+ * The worker refused the snapshot and said why (cycle 111): a
+ * structured refusal (too large, too many files, an invalid tree…)
+ * carried back as the error body. The message names the concrete
+ * cause so the bridge review's outcome — and the repair prompt that
+ * quotes it — can act on it. Before this, every non-200 collapsed
+ * into "Snapshot unavailable for this dispatch", which is now
+ * reserved for refusals that carry no reason (a stale checkpoint's
+ * 409, an auth or lease failure) and genuine transport failures.
+ */
+export class SnapshotRefusedError extends Error {
+  readonly status: number;
+  readonly code: ProjectSnapshotErrorBody["error"];
+  readonly bytes?: number;
+  readonly budget?: number;
+  readonly largest?: Array<{ path: string; bytes: number }>;
+  constructor(status: number, body: ProjectSnapshotErrorBody) {
+    super(describeProjectSnapshotError(body));
+    this.name = "SnapshotRefusedError";
+    this.status = status;
+    this.code = body.error;
+    this.bytes = body.bytes;
+    this.budget = body.budget;
+    this.largest = body.largest;
+  }
+}
+
 export function verifySnapshot(key: Buffer, body: string, signature: string | null,
   scope: SnapshotScope, dispatchId: string, requestId: string) {
   const expected = createHmac("sha256", key).update("RESULT /v1/project-snapshot\n").update(body).digest();
@@ -46,7 +79,7 @@ export function verifySnapshot(key: Buffer, body: string, signature: string | nu
       throw new Error("Invalid snapshot entry");
     const bytes = Buffer.from(file.base64, "base64");
     total += bytes.length;
-    if (total > 64 * 1024 * 1024 || bytes.toString("base64") !== file.base64 ||
+    if (total > projectSnapshotMaxBytes || bytes.toString("base64") !== file.base64 ||
         createHash("sha256").update(bytes).digest("hex") !== file.sha256) throw new Error("Snapshot integrity check failed");
     files.set(file.path, bytes);
   }
@@ -65,7 +98,20 @@ export async function fetchProjectSnapshot(scope: SnapshotScope, dispatchId: str
     expiresAt: Date.now() + 20000, argv: [review ? "review" : "snapshot"] });
   const auth = createHmac("sha256", key).update("POST /v1/project-snapshot\n").update(body).digest("hex");
   const response = await dispatchProjectOverSsh(config, {body, headers: {authorization: "OrbaWorker " + auth}}, signal, "snapshot");
-  if (response.status !== 200) throw new Error("Snapshot unavailable for this dispatch");
+  if (response.status !== 200) {
+    // A structured refusal names its cause (cycle 111); surface it
+    // verbatim. Only a refusal without one — or a transport failure,
+    // which throws out of dispatchProjectOverSsh before this point —
+    // keeps the generic message.
+    let refusal: unknown;
+    try {
+      refusal = JSON.parse(await response.text());
+    } catch {
+      refusal = undefined;
+    }
+    if (isProjectSnapshotErrorBody(refusal)) throw new SnapshotRefusedError(response.status, refusal);
+    throw new Error("Snapshot unavailable for this dispatch");
+  }
   return verifySnapshot(key, await response.text(), response.headers.get(projectResultSignatureHeader), scope, dispatchId, requestId);
 }
 

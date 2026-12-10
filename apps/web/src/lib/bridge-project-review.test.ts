@@ -12,6 +12,7 @@ import {
   reviewBridgeArtifact,
   reviewBridgeProjectAfterRun,
 } from "./bridge-project-review";
+import { SnapshotRefusedError } from "./project-worker-snapshot";
 
 const owner = {
   tenant: "tenant-a",
@@ -243,6 +244,84 @@ describe("reviewBridgeProjectAfterRun snapshot fallbacks", () => {
         const after = projectDelivery(file, owner.tenant, owner.owner, owner.conversation);
         expect(after?.versions[0]?.reviewStatus).toBe("reviewed");
         expect(after?.currentPreview).toBe(artifact.id);
+      });
+    },
+  );
+
+  it(
+    "names the cause and records a delivery failure when every anchor refuses with a too-large error",
+    { timeout: 30_000 },
+    async () => {
+      await withDbAsync(async (file) => {
+        const { scope, artifact } = publishSite(file, siteFiles());
+        const second = startProjectDispatch(file, { ...owner, request: "dispatch-2" });
+        second.running();
+        second.finish("completed", 0);
+        expect(
+          reviewBridgeArtifact(file, scope, { id: artifact.id, dispatch: "dispatch-1" }, "bridge-run-0"),
+        ).toBe("reviewed");
+        // The build-4 shape (cycle 111): the run's new dispatch
+        // finished real work, but the workspace outgrew the snapshot
+        // budget, so no snapshot of it can ever be taken. The
+        // outcome must name the cause — not the old opaque string —
+        // and the loss must be recorded on the project.
+        const tooLarge = async () => {
+          throw new SnapshotRefusedError(413, {
+            error: "snapshot_too_large",
+            bytes: 150 * 1024 * 1024,
+            budget: 128 * 1024 * 1024,
+            largest: [{ path: "assets/hero.png", bytes: 90 * 1024 * 1024 }],
+          });
+        };
+        const { outcome } = await runReview(file, tooLarge, {
+          newestVersionId: artifact.id,
+          publishable: null,
+        });
+        expect(outcome).toMatch(/^error:Snapshot too large/);
+        const after = projectDelivery(file, owner.tenant, owner.owner, owner.conversation);
+        expect(after?.deliveryFailure?.reason).toContain("Snapshot too large");
+        // The verified version stays promoted; the failure record
+        // rides alongside it instead of displacing it.
+        expect(after?.currentPreview).toBe(artifact.id);
+      });
+    },
+  );
+
+  it(
+    "clears a recorded delivery failure once a later review publishes and reviews the work",
+    { timeout: 30_000 },
+    async () => {
+      await withDbAsync(async (file) => {
+        const { scope, artifact } = publishSite(file, siteFiles());
+        const second = startProjectDispatch(file, { ...owner, request: "dispatch-2" });
+        second.running();
+        second.finish("completed", 0);
+        expect(
+          reviewBridgeArtifact(file, scope, { id: artifact.id, dispatch: "dispatch-1" }, "bridge-run-0"),
+        ).toBe("reviewed");
+        const refused = async () => {
+          throw new Error("Snapshot unavailable for this dispatch");
+        };
+        await runReview(file, refused, { newestVersionId: artifact.id, publishable: null });
+        expect(
+          projectDelivery(file, owner.tenant, owner.owner, owner.conversation)?.deliveryFailure,
+        ).not.toBeNull();
+
+        // A later run whose agent produces a new completed
+        // dispatch in the same workspace (the repair-continuation
+        // shape): its review can finally snapshot the work.
+        const before = bridgeProjectState(file, owner.tenant, owner.owner, owner.conversation);
+        const third = startProjectDispatch(file, { ...owner, request: "dispatch-3" });
+        third.running();
+        third.finish("completed", 0);
+        const changed = siteFiles();
+        changed.set("index.html", page("<h1>Hello, updated</h1>"));
+        const { outcome } = await runReview(file, async () => ({ files: changed }), before, "dispatch-3");
+        expect(outcome).toBe("reviewed");
+        const after = projectDelivery(file, owner.tenant, owner.owner, owner.conversation);
+        expect(after?.deliveryFailure).toBeNull();
+        expect(after?.versions[0]?.reviewStatus).toBe("reviewed");
+        expect(after?.currentPreview).toBe(after?.versions[0]?.id);
       });
     },
   );

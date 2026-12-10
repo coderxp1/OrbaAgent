@@ -1,12 +1,14 @@
 import { unzipSync } from "fflate";
 import * as ts from "typescript";
 import {
+  clearProjectDeliveryFailure,
   ensureArtifactReviewRow,
   projectDelivery,
   projectLatestCompletedDispatch,
   publishProjectSnapshot,
   readProjectArchive,
   recordArtifactReview,
+  recordProjectDeliveryFailure,
 } from "./project-worker-artifacts";
 import {
   EmptySnapshotError,
@@ -213,6 +215,26 @@ export async function reviewBridgeProjectAfterRun(args: {
       owner: args.userId,
       project: delivery.project,
     };
+    // Cycle 111: settle the project's recorded delivery failure
+    // against this review. A review that verifies the workspace
+    // (reviewed / already-reviewed) or finds nothing deliverable
+    // (not-a-website) clears any earlier record outright; other
+    // non-error outcomes clear it only when no unpublished work
+    // remains. The error path (the catch below) is the mirror: it
+    // records the failure when the run's changed work could not be
+    // captured at all, so the loss is a visible state, not a silent
+    // success (battery build 4, 2026-12-09).
+    const clearDeliveryFailure = () => {
+      try {
+        clearProjectDeliveryFailure(dbPath, args.tenantId, args.userId, args.conversationId);
+      } catch { /* the record is a courtesy surface; never fail a review over it */ }
+    };
+    const settleDeliveryFailure = () => {
+      try {
+        const now = projectDelivery(dbPath, args.tenantId, args.userId, args.conversationId);
+        if (now && !now.publishable) clearDeliveryFailure();
+      } catch { /* as above */ }
+    };
     // Snapshot anchors, in the order they are attempted. The worker
     // can only snapshot the dispatch its replay checkpoint names,
     // so the FIRST anchor is the checkpoint itself, asked from the
@@ -294,8 +316,10 @@ export async function reviewBridgeProjectAfterRun(args: {
       for (const anchor of anchors) {
         try {
           const result = await attempt(anchor);
-          if (result === "unchanged-verified")
+          if (result === "unchanged-verified") {
+            clearDeliveryFailure();
             return { outcome: "already-reviewed", problems: [] };
+          }
           snapshotted = true;
           break;
         } catch (error) {
@@ -303,8 +327,10 @@ export async function reviewBridgeProjectAfterRun(args: {
           // skip, never a failed review (a commands-only
           // conversation once went through the repair loop for a
           // website that never existed).
-          if (error instanceof EmptySnapshotError)
+          if (error instanceof EmptySnapshotError) {
+            clearDeliveryFailure();
             return { outcome: "not-a-website", problems: [] };
+          }
           snapshotError = error;
         }
       }
@@ -329,7 +355,7 @@ export async function reviewBridgeProjectAfterRun(args: {
         const unreviewed =
           !!fresh && (fresh.reviewStatus === null || fresh.reviewStatus === "pending");
         console.info(
-          `[BRIDGE-REVIEW] run ${args.runId} snapshot refused: anchors=${anchors.join(",") || "none"} workerCheckpoint=${workerCheckpoint ?? "unavailable"} publishable=${delivery.publishable ?? "null"} latestCompleted=${latest?.dispatch ?? "null"} newestVersion=${fresh ? `${fresh.id}:${fresh.reviewStatus ?? "unreviewed"}` : "none"}`,
+          `[BRIDGE-REVIEW] run ${args.runId} snapshot refused: anchors=${anchors.join(",") || "none"} workerCheckpoint=${workerCheckpoint ?? "unavailable"} publishable=${delivery.publishable ?? "null"} latestCompleted=${latest?.dispatch ?? "null"} newestVersion=${fresh ? `${fresh.id}:${fresh.reviewStatus ?? "unreviewed"}` : "none"} error=${snapshotError instanceof Error ? snapshotError.message.replace(/\s+/g, " ").slice(0, 200) : String(snapshotError)}`,
         );
         if (!fresh || (!isNew && !unreviewed)) throw snapshotError;
         console.info(
@@ -346,9 +372,14 @@ export async function reviewBridgeProjectAfterRun(args: {
       !target ||
       (target.id === args.before?.newestVersionId &&
         target.id !== storeFallbackVersionId)
-    )
+    ) {
+      settleDeliveryFailure();
       return { outcome: "unchanged", problems: [] };
-    if (target.reviewStatus === "reviewed") return { outcome: "already-reviewed", problems: [] };
+    }
+    if (target.reviewStatus === "reviewed") {
+      clearDeliveryFailure();
+      return { outcome: "already-reviewed", problems: [] };
+    }
     const problems: string[] = [];
     const outcome = reviewBridgeArtifact(
       dbPath,
@@ -361,12 +392,27 @@ export async function reviewBridgeProjectAfterRun(args: {
       `bridge-${args.runId}`,
       problems,
     );
+    if (outcome === "reviewed" || outcome === "not-a-website") clearDeliveryFailure();
+    else settleDeliveryFailure();
     return { outcome, problems };
   } catch (error) {
     // The outcome lands in the run's log line; keep the cause with it
     // (an unexplained "error" cost a full diagnosis cycle on
     // 2026-12-08).
     const message = error instanceof Error ? error.message : String(error);
+    // Cycle 111: an errored review whose run changed the publishable
+    // dispatch means finished work exists that never became a
+    // version. Record it as the project's delivery failure, with
+    // this reason, so the panel shows it instead of silently
+    // serving the previous version behind the agent's success
+    // summary (battery build 4, 2026-12-09).
+    try {
+      const now = projectDelivery(dbPath, args.tenantId, args.userId, args.conversationId);
+      if (now?.publishable && now.publishable !== (args.before?.publishable ?? null))
+        recordProjectDeliveryFailure(
+          dbPath, args.tenantId, args.userId, args.conversationId, message, args.runId,
+        );
+    } catch { /* the record is a courtesy surface; the outcome still stands */ }
     return { outcome: `error:${message.replace(/\s+/g, " ").slice(0, 160)}`, problems: [] };
   }
 }

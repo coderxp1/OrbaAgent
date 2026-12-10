@@ -2,52 +2,128 @@ import { constants } from "node:fs";
 import { lstat, open, opendir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
+import {
+  projectSnapshotMaxBytes,
+  type ProjectSnapshotErrorBody,
+} from "@orbaagent/shared/project-worker-protocol";
+
+/**
+ * A snapshot refusal with its concrete reason, carried to the web
+ * tier as a structured error body (see the protocol module). Before
+ * cycle 111 every refusal escaped as the worker's catch-all 503
+ * "worker_execution_unavailable" and the web tier collapsed it into
+ * "Snapshot unavailable for this dispatch" — a completed website
+ * modification (battery build 4, 2026-12-09) was lost behind that
+ * string because nobody, including the agent sent back to repair
+ * it, was ever told the workspace had outgrown the size budget.
+ */
+export class ProjectSnapshotError extends Error {
+  readonly status: number;
+  readonly body: ProjectSnapshotErrorBody;
+  constructor(status: number, body: ProjectSnapshotErrorBody) {
+    super(body.error);
+    this.name = "ProjectSnapshotError";
+    this.status = status;
+    this.body = body;
+  }
+}
+
+/**
+ * Top-level workspace entries that are working material, never part
+ * of the deliverable, and therefore neither snapshotted nor priced
+ * against the size budget: the agent's `qa/` scratch (test scripts
+ * and the screenshots it takes to check its own work — the agents
+ * themselves describe it as deletable before publishing) and the
+ * `.orba-*` transfer-staging paths (font transfers and friends,
+ * already pruned web-side when a snapshot is verified). In the
+ * build-4 incident these two classes were 89% of the workspace
+ * weight and vetoed delivery of an 8.8 MB site.
+ */
+function isSnapshotScratch(topLevelName: string, isDirectory: boolean): boolean {
+  if (topLevelName.startsWith(".orba-")) return true;
+  return isDirectory && topLevelName === "qa";
+}
+
+interface SnapshotEntry {
+  path: string;
+  size: number;
+  dev: number;
+  ino: number;
+}
 
 export async function readProjectSnapshot(workspace: string, signal: AbortSignal) {
   if (await realpath(workspace) !== workspace) throw new Error("Invalid workspace");
-  const files: Array<{ path: string; base64: string; sha256: string }> = [];
-  // 64 MB total: a media-rich site (a dozen generated photos plus
-  // a hero video) legitimately exceeds the old 16 MB budget — the
-  // 2026-12-09 benchmark workspace was 17 MB and every snapshot
-  // was refused, so nothing could be reviewed or previewed.
-  let remaining = 64 * 1024 * 1024;
+  // Phase 1: walk and stat the included tree, so a size refusal can
+  // report the workspace's true total and its largest files instead
+  // of dying partway through the read with nothing to report.
+  const included: SnapshotEntry[] = [];
   let entries = 0;
   async function walk(prefix: string, depth: number) {
-    if (depth > 24) throw new Error("Project tree too deep");
+    if (depth > 24)
+      throw new ProjectSnapshotError(422, { error: "snapshot_tree_too_deep" });
     for await (const entry of await opendir(join(workspace, prefix))) {
       signal.throwIfAborted();
+      if (!prefix && isSnapshotScratch(entry.name, entry.isDirectory())) continue;
       if (++entries > 1024 || /[\\:\x00-\x1f]/.test(entry.name) || entry.name === "." || entry.name === "..")
-        throw new Error("Invalid project tree");
+        throw new ProjectSnapshotError(422, { error: "snapshot_invalid_tree" });
       const path = prefix ? prefix + "/" + entry.name : entry.name;
       const full = join(workspace, path);
       if (entry.isDirectory()) {
-        if (await realpath(full) !== full) throw new Error("Invalid project directory");
+        if (await realpath(full) !== full)
+          throw new ProjectSnapshotError(422, { error: "snapshot_invalid_tree" });
         await walk(path, depth + 1);
       } else {
-        if (!entry.isFile() || files.length >= 256) throw new Error("Unsupported project entry");
+        if (!entry.isFile())
+          throw new ProjectSnapshotError(422, { error: "snapshot_invalid_file" });
+        if (included.length >= 256)
+          throw new ProjectSnapshotError(413, { error: "snapshot_too_many_files" });
         const stat = await lstat(full);
-        if (!stat.isFile() || stat.nlink !== 1 || stat.size > remaining)
-          throw new Error("Invalid project file");
-        const file = await open(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-        try {
-          const verified = await file.stat();
-          if (!verified.isFile() || verified.ino !== stat.ino || verified.dev !== stat.dev ||
-              verified.nlink !== 1 || verified.size !== stat.size) throw new Error("Project changed during snapshot");
-          const data = Buffer.alloc(stat.size);
-          let offset = 0;
-          while (offset < data.length) {
-            const { bytesRead } = await file.read(data, offset, data.length - offset, offset);
-            if (!bytesRead) throw new Error("Incomplete project snapshot");
-            offset += bytesRead;
-          }
-          remaining -= data.length;
-          files.push({ path, base64: data.toString("base64"), sha256: createHash("sha256").update(data).digest("hex") });
-        } finally {
-          await file.close();
-        }
+        if (!stat.isFile() || stat.nlink !== 1)
+          throw new ProjectSnapshotError(422, { error: "snapshot_invalid_file" });
+        included.push({ path, size: stat.size, dev: stat.dev, ino: stat.ino });
       }
     }
   }
   await walk("", 0);
+  const total = included.reduce((sum, file) => sum + file.size, 0);
+  if (total > projectSnapshotMaxBytes) {
+    const largest = [...included]
+      .sort((a, b) => b.size - a.size)
+      .slice(0, 5)
+      .map((file) => ({ path: file.path, bytes: file.size }));
+    throw new ProjectSnapshotError(413, {
+      error: "snapshot_too_large",
+      bytes: total,
+      budget: projectSnapshotMaxBytes,
+      largest,
+    });
+  }
+  // Phase 2: read each file, verifying it is still the file phase 1
+  // statted (same inode, device, link count and size).
+  const files: Array<{ path: string; base64: string; sha256: string }> = [];
+  for (const entry of included) {
+    signal.throwIfAborted();
+    const file = await open(
+      join(workspace, entry.path),
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      const verified = await file.stat();
+      if (!verified.isFile() || verified.ino !== entry.ino || verified.dev !== entry.dev ||
+          verified.nlink !== 1 || verified.size !== entry.size)
+        throw new ProjectSnapshotError(422, { error: "snapshot_changed_during_read" });
+      const data = Buffer.alloc(entry.size);
+      let offset = 0;
+      while (offset < data.length) {
+        const { bytesRead } = await file.read(data, offset, data.length - offset, offset);
+        if (!bytesRead)
+          throw new ProjectSnapshotError(422, { error: "snapshot_changed_during_read" });
+        offset += bytesRead;
+      }
+      files.push({ path: entry.path, base64: data.toString("base64"), sha256: createHash("sha256").update(data).digest("hex") });
+    } finally {
+      await file.close();
+    }
+  }
   return files;
 }

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { zipSync, unzipSync } from "fflate";
+import { projectSnapshotMaxBytes } from "@orbaagent/shared/project-worker-protocol";
 import { openProjectWorkerDatabase } from "./project-worker-state";
 import { formatProjectProblems, selectSiteEntry, validateProjectReferences } from "./project-reference-validation";
 
@@ -9,7 +10,7 @@ interface ProjectOwner {
   project: string;
 }
 
-const maxSize = 64 * 1024 * 1024;
+const maxSize = projectSnapshotMaxBytes;
 const sha256 = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
 
 function artifactDatabase(path: string) {
@@ -30,6 +31,10 @@ function artifactDatabase(path: string) {
         project TEXT PRIMARY KEY REFERENCES worker_projects(id),
         artifact TEXT NOT NULL REFERENCES worker_artifacts(id),
         promoted INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS worker_delivery_failures (
+        project TEXT PRIMARY KEY REFERENCES worker_projects(id),
+        reason TEXT NOT NULL, run TEXT, created INTEGER NOT NULL
       );
     `);
     return db;
@@ -170,7 +175,16 @@ export function projectDelivery(path: string, tenant: string, owner: string, con
     let currentPreview = typeof marker?.artifact === "string" &&
       versions.some(v => v.id === marker.artifact) ? marker.artifact : undefined;
     currentPreview ??= versions.find(v => v.reviewStatus === "reviewed")?.id;
+    const failure = db.prepare("SELECT reason, created FROM worker_delivery_failures WHERE project = ?")
+      .get(row.project) as {reason?: unknown; created?: unknown} | undefined;
     return {project: row.project,
+      // A recorded delivery failure (cycle 111): the newest finished
+      // work exists in the workspace but could not be published as a
+      // version. The panel shows it so the previous version is never
+      // silently presented as if it were the latest work.
+      deliveryFailure: typeof failure?.reason === "string"
+        ? {reason: failure.reason, created: typeof failure.created === "number" ? failure.created : 0}
+        : null,
       versions: versions.map(v => ({...v, current: v.id === currentPreview,
         // Which review actually verified this version: the bridge
         // path's deterministic technical check (review ids minted as
@@ -183,6 +197,45 @@ export function projectDelivery(path: string, tenant: string, owner: string, con
       currentPreview: currentPreview ?? null, publishable:
       !row.managed && row.state === "completed" && row.exit_code === 0 && typeof row.dispatch === "string" &&
       !versions.some(v => v.dispatch === row.dispatch) ? row.dispatch : null};
+  } finally { db.close(); }
+}
+
+/** Record that a run's finished work could not be published as a
+ * version, with the concrete reason (cycle 111). Battery build 4
+ * (2026-12-09) ended with the agent reporting success while its
+ * changes had never become a version and no surface anywhere said
+ * so; this record is what the project panel reads to show "latest
+ * changes could not be published — <reason>" over the previous
+ * version. One row per project: a newer failure replaces the older
+ * one, and a successful review clears it (clearProjectDeliveryFailure). */
+export function recordProjectDeliveryFailure(
+  path: string, tenant: string, owner: string, conversation: string,
+  reason: string, runId?: string,
+): boolean {
+  const db = artifactDatabase(path);
+  try {
+    const project = db.prepare(
+      "SELECT id FROM worker_projects WHERE tenant = ? AND owner = ? AND conversation = ?",
+    ).get(tenant, owner, conversation) as { id?: unknown } | undefined;
+    if (typeof project?.id !== "string") return false;
+    db.prepare("INSERT OR REPLACE INTO worker_delivery_failures VALUES (?,?,?,?)")
+      .run(project.id, reason.slice(0, 500), runId ?? null, Date.now());
+    return true;
+  } finally { db.close(); }
+}
+
+/** Clear a project's recorded delivery failure: the work has since
+ * been published and reviewed (or there is no unpublished work
+ * left), so the panel must stop warning about it. */
+export function clearProjectDeliveryFailure(
+  path: string, tenant: string, owner: string, conversation: string,
+): void {
+  const db = artifactDatabase(path);
+  try {
+    db.prepare(`
+      DELETE FROM worker_delivery_failures
+      WHERE project = (SELECT id FROM worker_projects WHERE tenant = ? AND owner = ? AND conversation = ?)
+    `).run(tenant, owner, conversation);
   } finally { db.close(); }
 }
 
