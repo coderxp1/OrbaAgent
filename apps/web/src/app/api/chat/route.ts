@@ -8,7 +8,11 @@ import { langdockPrimaryEnabled, runLangdockPrimaryChat } from "@/lib/langdock-p
 import { callMcpExecutionTool } from "@/lib/mcp-execution";
 import { bridgeProjectState, reviewBridgeProjectAfterRun } from "@/lib/bridge-project-review";
 import { detectDeclaredIncompleteness } from "@/lib/delivery-incompleteness";
-import { projectDelivery, recordProjectDeliveryFailure } from "@/lib/project-worker-artifacts";
+import {
+  projectDelivery,
+  projectLatestCompletedDispatch,
+  recordProjectDeliveryFailure,
+} from "@/lib/project-worker-artifacts";
 import { chatPluginGrants, parsePluginIds, selectChatPluginGrants } from "@/lib/chat-plugins";
 import { externalMcpJobTool } from "@/lib/mcp-hub/jobs";
 import { formFoldSpecialistTool } from "@/lib/mcp-hub/form-fold-specialist";
@@ -346,6 +350,33 @@ export async function POST(request: Request) {
                     bridgeConversationId,
                   )
                 : null;
+            // Cycle 116: the newest VERIFIED dispatch before the
+            // run, captured alongside the delivery pointers. The
+            // publishable pointer keys on the newest dispatch row
+            // of ANY state, so a run whose last commands never
+            // completed holds it at null on both sides of the run
+            // — the pointer comparison below then reads "nothing
+            // changed" for a run that in fact left finished,
+            // unpublished work behind (battery attempt 4 build 2,
+            // 2026-12-10). The verified-dispatch comparison is the
+            // run-scoped signal that sees that work.
+            const latestCompletedDispatchOf = (): string | null => {
+              if (!bridgeDbPath || !/^session_[0-9]{13}$/.test(bridgeConversationId))
+                return null;
+              try {
+                return (
+                  projectLatestCompletedDispatch(
+                    bridgeDbPath,
+                    identity.tenantId,
+                    identity.userId,
+                    bridgeConversationId,
+                  )?.dispatch ?? null
+                );
+              } catch {
+                return null;
+              }
+            };
+            const bridgeBeforeLatestCompleted = latestCompletedDispatchOf();
             try {
               // Generated-image ingest: copy each image into the
               // conversation workspace (assets/generated/) the
@@ -698,6 +729,67 @@ export async function POST(request: Request) {
                     `[CHAT] run ${agentRunId} bridge project review outcome=${reviewOutcome}`,
                   );
               }
+              // Cycle 116: delivery engagement — did THIS run leave
+              // work in the delivery pipeline? The original test
+              // compares the delivery pointers across the run, but
+              // the publishable pointer keys on the newest dispatch
+              // row of any state: a run whose final commands failed
+              // or lost their results holds it at null on BOTH
+              // sides, and no version exists on either side either,
+              // so the comparison reads "nothing changed" for the
+              // exact runs that most need the repair pass below
+              // (battery attempt 4 build 2, 2026-12-10: the agent
+              // stopped mid-build, the review could not snapshot
+              // anything, and neither the repair loop nor the
+              // cycle-112 continuation engaged; the same blindness
+              // kept the repair loop out of the cycle-113 incident).
+              // The second test is run-scoped and verified-only:
+              // the newest completed dispatch moved during this run
+              // and its work has no version. A run that produced no
+              // dispatches (plain chat over a project with older
+              // stranded work) moves nothing and never engages.
+              let deliveryEngaged =
+                stateAfterRun !== null &&
+                (stateAfterRun.newestVersionId !== (bridgeBefore?.newestVersionId ?? null) ||
+                  stateAfterRun.publishable !== (bridgeBefore?.publishable ?? null));
+              if (!deliveryEngaged && stateAfterRun !== null && bridgeDbPath) {
+                try {
+                  const latestCompleted = latestCompletedDispatchOf();
+                  if (
+                    latestCompleted !== null &&
+                    latestCompleted !== bridgeBeforeLatestCompleted
+                  ) {
+                    const deliveryNow = projectDelivery(
+                      bridgeDbPath,
+                      identity.tenantId,
+                      identity.userId,
+                      bridgeConversationId,
+                    );
+                    if (
+                      deliveryNow &&
+                      !deliveryNow.versions.some(
+                        (version) => version.dispatch === latestCompleted,
+                      )
+                    )
+                      deliveryEngaged = true;
+                  }
+                } catch { /* engagement is a gate, never a failure source */ }
+              }
+              // Cycle 116: ONE delivery continuation budget per
+              // run, shared by the repair loop below and the
+              // cycle-112 finish continuation. The repair loop runs
+              // first because it is driven by the platform's own
+              // verdict (the gate's problems, the capture error);
+              // the finish continuation is for the narrower case
+              // where the check passed but the agent's own summary
+              // declares the work unfinished. The cycle-112 honest
+              // close (record + platform note) is NOT part of the
+              // budget: it costs no agent call, and a run must
+              // never close as an unqualified success behind a
+              // declaring summary just because the budget is spent.
+              let deliveryContinuationUsed = false;
+              let repairContinuationUsed = false;
+              let finishContinuationUsed = false;
               // Deliverable-driven repair (paul, 2026-12-08:
               // build-inspect-refine): when the agent ended its turn
               // but the delivery check did not pass — an incomplete
@@ -720,10 +812,11 @@ export async function POST(request: Request) {
                 reviewOutcome !== "not-a-website" &&
                 reviewOutcome !== "unavailable" &&
                 stateAfterRun !== null &&
-                (stateAfterRun.newestVersionId !== (bridgeBefore?.newestVersionId ?? null) ||
-                  stateAfterRun.publishable !== (bridgeBefore?.publishable ?? null)) &&
+                deliveryEngaged &&
                 (routeProfile === "light" || routeProfile === "pro" || routeProfile === "max")
               ) {
+                deliveryContinuationUsed = true;
+                repairContinuationUsed = true;
                 console.info(
                   `[CHAT] run ${agentRunId} delivery check did not pass (${reviewOutcome}); asking the agent to finish and verify`,
                 );
@@ -735,7 +828,7 @@ export async function POST(request: Request) {
                       ...(result.text ? [{ role: "assistant" as const, text: result.text }] : []),
                       {
                         role: "user",
-                        text: `The delivery check for the website you are building did not pass yet (outcome: ${reviewOutcome}).${reviewProblems.length ? ` Problems found: ${reviewProblems.slice(0, 5).join("; ")}.` : ""}${reviewOutcome.includes("too large") ? " The failure is a snapshot size failure: the workspace snapshot exceeds the platform's size budget. Remove scratch material that is not part of the site — the qa/ folder's screenshots and test scripts, and any unreferenced original-resolution images (keep the web-sized files the page actually references) — so the finished site fits the budget, then verify again." : ""} Inspect the current state of the workspace, finish everything that is incomplete — missing files, unfinished sections, unresolved references, scripts that do not parse — and verify with the tools that every local reference in the page resolves to a real file and every script parses. Then end with a concise summary of the finished site.` + toolResultsContext(result),
+                        text: `The delivery check for the website you are building did not pass yet (outcome: ${reviewOutcome}).${reviewProblems.length ? ` Problems found: ${reviewProblems.slice(0, 5).join("; ")}.` : ""}${reviewOutcome.includes("too large") ? " The failure is a snapshot size failure: the workspace snapshot exceeds the platform's size budget. Remove scratch material that is not part of the site — the qa/ folder's screenshots and test scripts, and any unreferenced original-resolution images (keep the web-sized files the page actually references) — so the finished site fits the budget, then verify again." : ""}${reviewOutcome.startsWith("error:") ? ` The check could not capture the workspace at all (${reviewOutcome.slice("error:".length)}), so nothing from this run could be published. When the site is finished, make your last tool call a simple command that succeeds (exit code 0 — for example, listing the finished site's files): the platform can only publish the workspace state that a successful final command leaves behind.` : ""} Inspect the current state of the workspace, finish everything that is incomplete — missing files, unfinished sections, unresolved references, scripts that do not parse — and verify with the tools that every local reference in the page resolves to a real file and every script parses. Then end with a concise summary of the finished site.` + toolResultsContext(result),
                       },
                     ],
                     identity: { tenantId: identity.tenantId, userId: identity.userId },
@@ -829,10 +922,12 @@ export async function POST(request: Request) {
                 reviewOutcome !== "unavailable" &&
                 declaredIncomplete &&
                 stateAfterRun !== null &&
-                (stateAfterRun.newestVersionId !== (bridgeBefore?.newestVersionId ?? null) ||
-                  stateAfterRun.publishable !== (bridgeBefore?.publishable ?? null)) &&
+                deliveryEngaged &&
+                !deliveryContinuationUsed &&
                 (routeProfile === "light" || routeProfile === "pro" || routeProfile === "max")
               ) {
+                deliveryContinuationUsed = true;
+                finishContinuationUsed = true;
                 console.info(
                   `[CHAT] run ${agentRunId} agent declared the delivery incomplete ("${declaredIncomplete.phrase}"); asking the agent to finish its declared remaining steps`,
                 );
@@ -935,6 +1030,48 @@ export async function POST(request: Request) {
                     `the agent's own summary reports the requested work as unfinished ("${declaredIncomplete.phrase}") and the completion pass could not run`,
                   );
                 }
+              }
+              // Cycle 116: the detector fired on the post-repair
+              // segment and the run was delivery-engaged, but the
+              // repair pass above already spent the run's one
+              // continuation (shared budget), so the finish
+              // continuation could not run. No second agent call;
+              // the honest close is not part of the budget, so the
+              // run still records the failure and closes with the
+              // platform note below, and the agent's declaring
+              // summary is never the last word.
+              if (
+                incompleteDeliveryReason === null &&
+                repairContinuationUsed &&
+                !finishContinuationUsed &&
+                bridgeDbPath &&
+                /^session_[0-9]{13}$/.test(bridgeConversationId) &&
+                !runAbort.signal.aborted &&
+                reviewOutcome !== null &&
+                reviewOutcome !== "skipped" &&
+                reviewOutcome !== "unchanged" &&
+                reviewOutcome !== "not-a-website" &&
+                reviewOutcome !== "unavailable" &&
+                declaredIncomplete &&
+                stateAfterRun !== null &&
+                deliveryEngaged &&
+                (routeProfile === "light" || routeProfile === "pro" || routeProfile === "max")
+              ) {
+                const reason = `the agent's own summary reports the requested work as unfinished ("${declaredIncomplete.phrase}")`;
+                incompleteDeliveryReason = reason;
+                try {
+                  recordProjectDeliveryFailure(
+                    bridgeDbPath,
+                    identity.tenantId,
+                    identity.userId,
+                    bridgeConversationId,
+                    reason,
+                    agentRunId,
+                  );
+                } catch { /* the record is a courtesy surface; the closing note still stands */ }
+                console.info(
+                  `[CHAT] run ${agentRunId} agent declared the delivery incomplete ("${declaredIncomplete.phrase}") with the continuation budget already spent; recording the honest close without a second continuation`,
+                );
               }
               // Cycle 111: the delivery check still failed after the
               // repair pass AND this run left finished work that never

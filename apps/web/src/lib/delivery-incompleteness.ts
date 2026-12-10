@@ -26,6 +26,23 @@
  * backend is connected, invented quotes, "the site is not deployed
  * yet" (Orba delivers a preview, not public hosting) — match
  * nothing here, and the unit tests pin those negatives.
+ *
+ * Cycle 116 (battery attempt 4, build 2, 2026-12-10) added the
+ * plain first-person and whole-deliverable forms — "I didn't
+ * finish the website", "what exists is incomplete" — after a run
+ * stopped mid-build and its wrap-up said exactly that, in words
+ * none of the cycle-112 patterns matched. The same wrap-up's
+ * third declaration, "none of it is published", was deliberately
+ * NOT added, and neither was the rest of the published family
+ * ("nothing is published", "not published yet"): those words are
+ * also the routine hosting caveat on DELIVERED previews ("nothing
+ * has been published yet" — to a public domain; the panel's
+ * Published badge is the delivery), and no pattern can separate
+ * the two senses. That incident shape does not need the prose
+ * signal: its review errored and recorded a delivery failure
+ * against the run's own unpublished verified dispatch, and the
+ * repair continuation now keys on exactly that (cycle 116, chat
+ * route delivery-engagement test).
  */
 
 export interface DeclaredIncompleteness {
@@ -63,6 +80,21 @@ const PATTERNS: readonly RegExp[] = [
   /\bnot (?:yet )?reflected in the preview\b/i,
   /\bdoes not (?:yet )?appear in the preview\b/i,
   /\bnot (?:yet )?visible in the preview\b/i,
+  // First-person declarations that the work itself was not
+  // finished: "I didn't finish the Zahnarztpraxis Isar website",
+  // "I could not finish the booking page". Subject-scoped on
+  // purpose: a subsystem failing to finish ("the form did not
+  // finish sending in the browser test, because no mail server
+  // is connected") is a caveat about that subsystem on a
+  // delivered site, not a declaration about the deliverable.
+  /\b(?:i|we) (?:didn['’]t|did not|couldn['’]t|could not) finish\b/i,
+  // The deliverable as a whole declared incomplete: "the website
+  // is still incomplete", "what exists is incomplete". Scoped to
+  // whole-deliverable subjects: "the practice address is
+  // incomplete in the sample data" is a data caveat and must not
+  // fire (pinned in the tests).
+  /\b(?:site|website|page|build|work) is (?:still )?incomplete\b/i,
+  /\bwhat exists is incomplete\b/i,
 ];
 
 function splitSentences(summary: string): string[] {

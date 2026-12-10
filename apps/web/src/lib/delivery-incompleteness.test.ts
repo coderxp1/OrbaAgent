@@ -39,6 +39,33 @@ describe("detectDeclaredIncompleteness — incident phrasings fire", () => {
     expect(detectDeclaredIncompleteness(summary)).not.toBeNull();
   });
 
+  it("fires on the cycle-116 incident's wrap-up and quotes its declaring sentences", () => {
+    // Battery attempt 4 build 2 (2026-12-10): the agent stopped
+    // mid-build; the wrap-up it was asked for said exactly this.
+    // The third sentence's "none of it is published" is
+    // deliberately NOT a pattern (the published family is
+    // excluded — see the negatives), so only the first two
+    // sentences are quoted.
+    const summary =
+      "I didn't finish the Zahnarztpraxis Isar website. " +
+      "What exists is incomplete, and none of it is published.";
+    const found = detectDeclaredIncompleteness(summary);
+    expect(found).not.toBeNull();
+    expect(found?.phrase.toLowerCase()).toContain("didn't finish");
+    expect(found?.sentences).toHaveLength(2);
+    expect(found?.sentences[0]).toContain("didn't finish");
+    expect(found?.sentences[1]).toContain("What exists is incomplete");
+  });
+
+  it.each([
+    "The website is still incomplete: the gallery and the price list are missing.",
+    "The site is incomplete — index.html is only a stub with the title and meta tags.",
+    "I could not finish the booking page, so the form is not wired up.",
+    "We didn't finish the migration of the old pages.",
+  ])("fires on: %s", (summary) => {
+    expect(detectDeclaredIncompleteness(summary)).not.toBeNull();
+  });
+
   it("collects only the declaring sentences from a mixed summary", () => {
     const summary =
       "The clinic site is complete: treatments, team, prices and FAQ are all in place. " +
@@ -70,6 +97,17 @@ describe("detectDeclaredIncompleteness — advisory caveats never fire", () => {
     "Taking payments would need Shopify or Stripe plus account details.",
     "The rating figure, bios, prices and contact details should be checked before real use.",
     "Everything is delivered: the new section is in the preview, the accent color is updated, and the version was promoted.",
+    // Cycle 116: the published family in its hosting sense — the
+    // same words the attempt-4 wrap-up used about the preview are
+    // the routine caveat about public hosting on a delivered
+    // preview, and no pattern may fire on them.
+    "Nothing has been published yet: the site is not on a public domain, and the preview in your project panel is the delivered version.",
+    "The site is not published to a public web address yet; hosting is a separate step whenever you want it.",
+    // Cycle 116: a subsystem failing to finish is a caveat about
+    // that subsystem, not a declaration about the deliverable.
+    "The form did not finish sending in the browser test because no mail server is connected; the site itself is complete and in the preview.",
+    // Cycle 116: a data caveat with a non-deliverable subject.
+    "The practice address is incomplete in the sample data; replace it with the real address before launch.",
   ])("does not fire on: %s", (summary) => {
     expect(detectDeclaredIncompleteness(summary)).toBeNull();
   });

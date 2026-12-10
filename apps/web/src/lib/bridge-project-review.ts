@@ -293,11 +293,36 @@ export async function reviewBridgeProjectAfterRun(args: {
         anchors.push(dispatch);
     };
     const fetchCheckpoint = args.deps?.fetchCheckpoint ?? fetchProjectCheckpoint;
+    // Cycle 116: the checkpoint query is a single-flight worker
+    // read, and its failure modes are transient by construction —
+    // the worker refuses every other request while it is executing
+    // anything (429 worker_busy: the tail of this run's own work,
+    // a media ingest), and the SSH relay can drop a result
+    // outright. One bounded retry after a short wait, mirroring
+    // the snapshot attempt's retry below. A null answer (the
+    // worker honestly has no checkpoint: its last dispatch did
+    // not complete cleanly) is an ANSWER, not a failure, and is
+    // not retried. The two cases are also kept apart in the
+    // refusal log line further down: before this cycle, both a
+    // thrown query and a null answer rendered as "unavailable"
+    // through the nullish formatting, and the battery attempt-4
+    // build-2 diagnosis (2026-12-10) could not tell from the log
+    // which of them had happened.
     let workerCheckpoint: string | null | undefined;
+    let checkpointQueryFailed = false;
     try {
       workerCheckpoint = await fetchCheckpoint(scope, args.signal);
-    } catch {
-      workerCheckpoint = undefined;
+    } catch (error) {
+      console.info(
+        `[BRIDGE-REVIEW] run ${args.runId} checkpoint query failed (${error instanceof Error ? error.message.replace(/\s+/g, " ").slice(0, 120) : String(error)}); retrying once`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      try {
+        workerCheckpoint = await fetchCheckpoint(scope, args.signal);
+      } catch {
+        checkpointQueryFailed = true;
+        workerCheckpoint = undefined;
+      }
     }
     if (workerCheckpoint) addAnchor(workerCheckpoint);
     addAnchor(args.preferredDispatch ?? delivery.publishable);
@@ -429,7 +454,7 @@ export async function reviewBridgeProjectAfterRun(args: {
           !!fresh && (fresh.reviewStatus === null || fresh.reviewStatus === "pending");
         const refusal = publicationError ?? snapshotError;
         console.info(
-          `[BRIDGE-REVIEW] run ${args.runId} snapshot refused: anchors=${anchors.join(",") || "none"} workerCheckpoint=${workerCheckpoint ?? "unavailable"} publishable=${delivery.publishable ?? "null"} latestCompleted=${latest?.dispatch ?? "null"} newestVersion=${fresh ? `${fresh.id}:${fresh.reviewStatus ?? "unreviewed"}` : "none"} error=${refusal instanceof Error ? refusal.message.replace(/\s+/g, " ").slice(0, 200) : String(refusal)}`,
+          `[BRIDGE-REVIEW] run ${args.runId} snapshot refused: anchors=${anchors.join(",") || "none"} workerCheckpoint=${checkpointQueryFailed ? "unavailable" : (workerCheckpoint ?? "none")} publishable=${delivery.publishable ?? "null"} latestCompleted=${latest?.dispatch ?? "null"} newestVersion=${fresh ? `${fresh.id}:${fresh.reviewStatus ?? "unreviewed"}` : "none"} error=${refusal instanceof Error ? refusal.message.replace(/\s+/g, " ").slice(0, 200) : String(refusal)}`,
         );
         // A publication refusal for work this run fetched is the
         // run's outcome, full stop: it propagates to the error

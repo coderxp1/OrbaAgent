@@ -198,6 +198,65 @@ describe("reviewBridgeProjectAfterRun snapshot fallbacks", () => {
   );
 
   it(
+    "retries a failed checkpoint query once and anchors on its answer (cycle 116)",
+    { timeout: 30_000 },
+    async () => {
+      await withDbAsync(async (file) => {
+        publishThenAdvance(file);
+        let checkpointCalls = 0;
+        const attempted: string[] = [];
+        const { outcome } = await runReview(
+          file,
+          async (_scope, dispatch) => {
+            attempted.push(dispatch);
+            return { files: siteFiles() };
+          },
+          null,
+          "dispatch-stale",
+          async () => {
+            checkpointCalls += 1;
+            // The worker is single-flight: while it is executing
+            // anything it refuses every other request, so the
+            // first query can fail transiently (worker_busy, a
+            // dropped relay result) moments before the same query
+            // succeeds — the battery attempt-4 build-2 review
+            // (2026-12-10) found the checkpoint "unavailable" and
+            // the reconcile shortly after reached the worker fine.
+            if (checkpointCalls === 1) throw new Error("Worker checkpoint unavailable");
+            return "dispatch-2";
+          },
+        );
+        expect(checkpointCalls).toBe(2);
+        expect(attempted).toEqual(["dispatch-2"]);
+        expect(outcome).toBe("reviewed");
+      });
+    },
+  );
+
+  it(
+    "does not retry a null checkpoint answer — it is an answer, not a failure (cycle 116)",
+    { timeout: 30_000 },
+    async () => {
+      await withDbAsync(async (file) => {
+        publishThenAdvance(file);
+        let checkpointCalls = 0;
+        const { outcome } = await runReview(
+          file,
+          async () => ({ files: siteFiles() }),
+          null,
+          "dispatch-2",
+          async () => {
+            checkpointCalls += 1;
+            return null;
+          },
+        );
+        expect(checkpointCalls).toBe(1);
+        expect(outcome).toBe("reviewed");
+      });
+    },
+  );
+
+  it(
     "reviews an existing unreviewed version from the store when every snapshot anchor is refused",
     { timeout: 30_000 },
     async () => {
