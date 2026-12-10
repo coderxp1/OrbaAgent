@@ -66,6 +66,62 @@ describe("detectDeclaredIncompleteness — incident phrasings fire", () => {
     expect(detectDeclaredIncompleteness(summary)).not.toBeNull();
   });
 
+  it("fires on the cycle-117 incident's composite summary and quotes its declaring sentences", () => {
+    // Battery attempt 5 build 5 (Viña Altamira, 2026-12-10): the
+    // site was complete and promoted, and the closing summary
+    // enumerated five unfinished items inside the delivered page.
+    // The first sentence (the delivery claim) and the last (the
+    // file check) declare nothing and are not quoted.
+    const summary =
+      "The Viña Altamira site is built and delivered as a one-page preview with the wines, tours, story and visit sections in place. " +
+      "The reservation form has no handler, so pressing 'Send reservation request' just reloads the page. " +
+      "The wine-club form also has no handler. " +
+      "The 'Book' buttons are not wired to pre-select an experience. " +
+      "The footer year is not filled in. " +
+      "I did no final visual check at desktop, tablet or mobile widths. " +
+      "I did check that every image, stylesheet and script exists and that the script parses.";
+    const found = detectDeclaredIncompleteness(summary);
+    expect(found).not.toBeNull();
+    expect(found?.phrase.toLowerCase()).toContain("has no handler");
+    expect(found?.sentences).toHaveLength(5);
+    expect(found?.sentences[0]).toContain("has no handler");
+    expect(found?.sentences[0]).toContain("just reloads the page");
+    expect(found?.sentences[2]).toContain("not wired to pre-select");
+    expect(found?.sentences[3]).toContain("not filled in");
+    expect(found?.sentences[4]).toContain("did no final visual check");
+  });
+
+  it.each([
+    // No handler, in its several phrasings.
+    "The reservation form has no handler yet, so submitting it does nothing in the page.",
+    "The form has no submit handler.",
+    "The button doesn't have a click handler.",
+    "The form does not have a handler for its submit event.",
+    "No handler is attached to the newsletter form.",
+    "No submit handler was attached, so the form cannot send anything.",
+    // Unwired controls, in-page sense.
+    "The 'Book' buttons are not wired to pre-select an experience.",
+    "The gallery tabs are not wired up yet.",
+    "The buttons are not wired, so they cannot switch the view.",
+    "The menu is not wired, and tapping it stays on the same section.",
+    // Does nothing / just reloads.
+    "Clicking the reserve button does nothing until the booking script is added.",
+    "The link does not do anything when clicked.",
+    "Pressing 'Send reservation request' just reloads the page.",
+    "Submitting the form merely reloads the page.",
+    // Dynamic fields left unfilled.
+    "The footer year is not filled in; the copyright line renders empty.",
+    "The copyright year was left blank in the footer.",
+    // Verification step declared skipped.
+    "I did no final visual check before wrapping up.",
+    "No final visual check was performed on the finished page.",
+    "No final check was run at phone width.",
+    "I didn't check the layout at mobile widths, so the menu may overflow.",
+    "I did not check the page at tablet widths after the last edit.",
+  ])("fires on: %s", (summary) => {
+    expect(detectDeclaredIncompleteness(summary)).not.toBeNull();
+  });
+
   it("collects only the declaring sentences from a mixed summary", () => {
     const summary =
       "The clinic site is complete: treatments, team, prices and FAQ are all in place. " +
@@ -108,6 +164,21 @@ describe("detectDeclaredIncompleteness — advisory caveats never fire", () => {
     "The form did not finish sending in the browser test because no mail server is connected; the site itself is complete and in the preview.",
     // Cycle 116: a data caveat with a non-deliverable subject.
     "The practice address is incomplete in the sample data; replace it with the real address before launch.",
+    // Cycle 117: back-end absence where the form still validates
+    // and responds in the browser — the accepted caveat family
+    // the in-page patterns must not swallow.
+    "The booking form is not connected to a receiver yet; it validates every field in the browser and shows a confirmation message.",
+    "The club form, like the order basket, does not send anything yet and needs an email or CRM service; in the page it validates and confirms the request.",
+    "The form needs no handler: it posts directly to the booking service, which replies by email.",
+    "The contact form has a handler that validates every field in the browser before showing the confirmation.",
+    "The newsletter form is not wired up to a mailing list yet; sign-ups are stored in the browser until one is connected.",
+    "Payments are not wired to Stripe yet; the checkout button opens an enquiry form instead.",
+    // Cycle 117: the "does nothing but" idiom describes a
+    // working element's single job.
+    "The hamburger button does nothing but open the menu; the divider does nothing but separate the sections.",
+    // Cycle 117: verification that WAS performed.
+    "I checked the layout at desktop, tablet and mobile widths; nothing overflows and the menu holds at every size.",
+    "The footer year fills in automatically from the visitor's clock, so it is never stale.",
   ])("does not fire on: %s", (summary) => {
     expect(detectDeclaredIncompleteness(summary)).toBeNull();
   });

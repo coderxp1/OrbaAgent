@@ -8,6 +8,7 @@ import { langdockPrimaryEnabled, runLangdockPrimaryChat } from "@/lib/langdock-p
 import { callMcpExecutionTool } from "@/lib/mcp-execution";
 import { bridgeProjectState, reviewBridgeProjectAfterRun } from "@/lib/bridge-project-review";
 import { detectDeclaredIncompleteness } from "@/lib/delivery-incompleteness";
+import { retryWrapUpCall } from "@/lib/wrap-up-retry";
 import {
   projectDelivery,
   projectLatestCompletedDispatch,
@@ -1161,24 +1162,41 @@ export async function POST(request: Request) {
                 ) {
                   console.info(`[CHAT] run ${agentRunId} requesting wrap-up summary (work done, ${fragmentAnswer ? "fragment closing text" : "no closing answer"})`);
                   try {
-                    const wrap = await runLangdockPrimaryChat({
-                      profile: routeProfile,
-                      history: [
-                        ...history,
-                        ...(result.text ? [{ role: "assistant" as const, text: result.text }] : []),
-                        {
-                          role: "user",
-                          text: (routeProfile === "video"
-                            ? `The work for this task is now complete. Write a concise final summary based on your tool results. State the render's status plainly. Orba reads the finished video's address from your tool results and attaches the video to this conversation automatically, so do NOT include any video URL, video ID or the rendering provider's name in your summary — describe only the video itself: what it shows, its length and its format. If it is still rendering, check its status again with the get-video actions and wait for it to complete before summarizing; never promise that a player will appear or update later.`
-                            : `The work for this task is now complete. Write a concise final summary of what was accomplished, based on the conversation and the current state of the workspace. You may verify the state with the tools, but do not start new work. If any part of the original request could not be delivered — for example a requested video, which needs a separate authorized rendering path — say so plainly in the summary and state what was delivered instead; never let a substitution pass silently.${reviewOutcome === "reviewed" ? " The platform's delivery check has passed, and this version is now the current preview in the user's project panel — describe it as delivered and previewable, not as unpublished." : reviewOutcome?.startsWith("error:") ? ` The platform's delivery check FAILED (${reviewOutcome}), so the changes from this run are NOT published as a new version — say so plainly in the summary, name the reason, and do not describe the work as delivered or previewable.` : ""}`) + toolResultsContext(result),
-                        },
-                      ],
-                      identity: { tenantId: identity.tenantId, userId: identity.userId },
-                      conversationId: followUpConversationId ?? traceId,
-                      runId: agentRunId,
-                      signal: runAbort.signal,
-                      ...primaryCallbacks,
-                    });
+                    // Cycle 117: the wrap-up is summary-only, so a
+                    // transient provider failure on it is retried
+                    // with bounded backoff before the run falls
+                    // back to the last-resort sentence below —
+                    // battery attempt 5 build 3 lost its whole
+                    // closing summary to a single
+                    // LANGDOCK_AGENT_API_UNAVAILABLE_HTTP_503.
+                    const wrap = await retryWrapUpCall(
+                      () =>
+                        runLangdockPrimaryChat({
+                          profile: routeProfile,
+                          history: [
+                            ...history,
+                            ...(result.text ? [{ role: "assistant" as const, text: result.text }] : []),
+                            {
+                              role: "user",
+                              text: (routeProfile === "video"
+                                ? `The work for this task is now complete. Write a concise final summary based on your tool results. State the render's status plainly. Orba reads the finished video's address from your tool results and attaches the video to this conversation automatically, so do NOT include any video URL, video ID or the rendering provider's name in your summary — describe only the video itself: what it shows, its length and its format. If it is still rendering, check its status again with the get-video actions and wait for it to complete before summarizing; never promise that a player will appear or update later.`
+                                : `The work for this task is now complete. Write a concise final summary of what was accomplished, based on the conversation and the current state of the workspace. You may verify the state with the tools, but do not start new work. If any part of the original request could not be delivered — for example a requested video, which needs a separate authorized rendering path — say so plainly in the summary and state what was delivered instead; never let a substitution pass silently.${reviewOutcome === "reviewed" ? " The platform's delivery check has passed, and this version is now the current preview in the user's project panel — describe it as delivered and previewable, not as unpublished." : reviewOutcome?.startsWith("error:") ? ` The platform's delivery check FAILED (${reviewOutcome}), so the changes from this run are NOT published as a new version — say so plainly in the summary, name the reason, and do not describe the work as delivered or previewable.` : ""}`) + toolResultsContext(result),
+                            },
+                          ],
+                          identity: { tenantId: identity.tenantId, userId: identity.userId },
+                          conversationId: followUpConversationId ?? traceId,
+                          runId: agentRunId,
+                          signal: runAbort.signal,
+                          ...primaryCallbacks,
+                        }),
+                      {
+                        signal: runAbort.signal,
+                        onRetry: (retryError, retryNumber) =>
+                          console.info(
+                            `[CHAT] run ${agentRunId} wrap-up attempt failed transiently (${retryError instanceof Error ? retryError.message : String(retryError)}); retry ${retryNumber}`,
+                          ),
+                      },
+                    );
                     const first = result;
                     result = {
                       ...wrap.result,

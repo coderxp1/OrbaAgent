@@ -43,6 +43,27 @@
  * against the run's own unpublished verified dispatch, and the
  * repair continuation now keys on exactly that (cycle 116, chat
  * route delivery-engagement test).
+ *
+ * Cycle 117 (battery attempt 5, build 5, Viña Altamira,
+ * 2026-12-10) added the in-page behaviour family. That build was
+ * complete and promoted, but the agent's own closing summary
+ * enumerated five unfinished items INSIDE the delivered page: a
+ * reservation form with no handler (pressing submit just reloads
+ * the page), a second form with no handler, "Book" buttons not
+ * wired to pre-select an experience, a footer year not filled
+ * in, and no final visual check performed. Every earlier pattern
+ * names the deliverable's presence in the preview, not the
+ * behaviour of elements within the page, so nothing fired. The
+ * new patterns are scoped to in-page behaviour — an element the
+ * summary declares does nothing when used, or a verification
+ * step the summary declares skipped. Standalone "not connected"
+ * is deliberately NOT a pattern, for the same reason as the
+ * published family: the words are identical in the accepted
+ * back-end caveat ("the form is not connected to a receiver",
+ * where the form still validates and responds in the browser).
+ * The separable in-page senses — no handler, not wired to an
+ * in-page action, does nothing, just reloads — are what the
+ * patterns name.
  */
 
 export interface DeclaredIncompleteness {
@@ -95,6 +116,47 @@ const PATTERNS: readonly RegExp[] = [
   // fire (pinned in the tests).
   /\b(?:site|website|page|build|work) is (?:still )?incomplete\b/i,
   /\bwhat exists is incomplete\b/i,
+  // Cycle 117: an in-page element declared to have no behaviour:
+  // "the reservation form has no handler", "the form has no
+  // submit handler", "the button doesn't have a click handler",
+  // "no handler is attached to the form". A form that "needs no
+  // handler" because it posts straight to a service does not
+  // match — the pattern names the absence, not the exemption.
+  /\bhas no (?:\w+ )?handler\b/i,
+  /\bdoes(?:n['’]t| not) have a (?:\w+ )?handler\b/i,
+  /\bno (?:\w+ )?handler (?:is|was) attached\b/i,
+  // Cycle 117: a control declared unwired for an in-page action:
+  // "the 'Book' buttons are not wired to pre-select an
+  // experience", "the gallery tabs are not wired up yet". "Not
+  // wired up TO <a service>" is the back-end caveat and is
+  // excluded by the lookahead; "not wired to Stripe" names a
+  // provider, not an in-page verb, and matches nothing here.
+  /\bnot wired up\b(?! to\b)/i,
+  /\bnot wired to (?:pre-?select|open|scroll|show|toggle|trigger|switch|select)\b/i,
+  /\b(?:button|buttons|link|links|tab|tabs|menu|form) (?:is|are|was|were) not wired\b(?! up to\b| to\b)/i,
+  // Cycle 117: an element declared to do nothing when used:
+  // "clicking the reserve button does nothing". The "does
+  // nothing but …" idiom describes a working element's single
+  // job and is excluded.
+  /\bdoes nothing\b(?! but\b)/i,
+  /\bdoes not do anything\b/i,
+  // Cycle 117: a submit whose whole effect is a reload:
+  // "pressing 'Send reservation request' just reloads the page".
+  /\bjust reloads the page\b/i,
+  /\bmerely reloads the page\b/i,
+  // Cycle 117: a dynamic field the page was supposed to fill:
+  // "the footer year is not filled in", "the copyright year was
+  // left blank".
+  /\bnot filled in\b/i,
+  /\bleft blank\b/i,
+  // Cycle 117: the agent's own verification step declared
+  // skipped: "I did no final visual check", "no final visual
+  // check was performed", "I didn't check the layout at mobile
+  // widths". Scoped to layout/width subjects — "I didn't check
+  // the prices" is a different admission and matches nothing.
+  /\bdid no (?:final )?(?:visual )?check\b/i,
+  /\bno (?:final )?(?:visual )?check was (?:done|performed|run)\b/i,
+  /\b(?:didn['’]t|did not) check [^.]{0,60}\b(?:widths?|layouts?|mobile|tablet|desktop)\b/i,
 ];
 
 function splitSentences(summary: string): string[] {

@@ -8,6 +8,7 @@ import {
 import { getConversationStore } from "./conversations";
 import { bridgeProjectState, reviewBridgeProjectAfterRun } from "./bridge-project-review";
 import { runLangdockPrimaryChat } from "./langdock-primary";
+import { retryWrapUpCall } from "./wrap-up-retry";
 import { PROFILE_DEFINITIONS, type OrbaProfileId } from "./intelligence/profiles";
 import { persistChatMedia } from "./chat-assets";
 import { videoUrlsInRunOutput } from "./delegation";
@@ -190,24 +191,38 @@ async function resumeRun(store: ChatRunStore, interrupted: ChatRunRecord, profil
           .map((entry) => `[${entry.name}] ${entry.text}`)
           .join("\n")
           .slice(0, 6_000);
-        const wrap = await runLangdockPrimaryChat({
-          profile,
-          history: [
-            ...history,
-            ...(result.text ? [{ role: "assistant" as const, text: result.text }] : []),
-            {
-              role: "user" as const,
-              text:
-                "The work for this task is now complete. Write a concise final summary based on your tool results. State the render's status plainly. Orba reads the finished video's address from your tool results and attaches the video to this conversation automatically, so do NOT include any video URL, video ID or the rendering provider's name in your summary — describe only the video itself: what it shows, its length and its format. If it is still rendering, check its status again with the get-video actions and wait for it to complete before summarizing; never promise that a player will appear or update later." +
-                (toolRecord ? `\n\nPlatform record — results your tools already returned earlier in this run:\n${toolRecord}` : ""),
-            },
-          ],
-          identity,
-          conversationId: interrupted.conversationId,
-          runId,
-          signal: abort.signal,
-          ...callbacks,
-        });
+        // Cycle 117: same bounded transient retry as the live
+        // route's wrap-up — the call is summary-only, and a
+        // resumed run has already survived one interruption; a
+        // provider 503 must not be what finally silences it.
+        const wrap = await retryWrapUpCall(
+          () =>
+            runLangdockPrimaryChat({
+              profile,
+              history: [
+                ...history,
+                ...(result.text ? [{ role: "assistant" as const, text: result.text }] : []),
+                {
+                  role: "user" as const,
+                  text:
+                    "The work for this task is now complete. Write a concise final summary based on your tool results. State the render's status plainly. Orba reads the finished video's address from your tool results and attaches the video to this conversation automatically, so do NOT include any video URL, video ID or the rendering provider's name in your summary — describe only the video itself: what it shows, its length and its format. If it is still rendering, check its status again with the get-video actions and wait for it to complete before summarizing; never promise that a player will appear or update later." +
+                    (toolRecord ? `\n\nPlatform record — results your tools already returned earlier in this run:\n${toolRecord}` : ""),
+                },
+              ],
+              identity,
+              conversationId: interrupted.conversationId,
+              runId,
+              signal: abort.signal,
+              ...callbacks,
+            }),
+          {
+            signal: abort.signal,
+            onRetry: (retryError, retryNumber) =>
+              console.info(
+                `[CHAT] resume ${runId} wrap-up attempt failed transiently (${retryError instanceof Error ? retryError.message : String(retryError)}); retry ${retryNumber}`,
+              ),
+          },
+        );
         wrapResult = wrap.result;
         try { store.appendText(runId, wrap.result.text); } catch {}
         narration = result.text + (wrap.result.narration ?? "");
