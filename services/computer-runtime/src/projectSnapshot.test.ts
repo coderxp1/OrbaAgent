@@ -55,6 +55,59 @@ describe("readProjectSnapshot scratch exclusion (cycle 111)", () => {
       expect(files.map((file) => file.path).sort()).toEqual(["docs/qa/notes.txt", "index.html"]);
     });
   });
+
+  it("excludes the agent's root-level scratch scripts and dumps", { timeout: 60_000 }, async () => {
+    await workspaceWith(async (workspace) => {
+      await writeFile(join(workspace, "index.html"), "<h1>Site</h1>");
+      // Every name observed shipping inside published website
+      // downloads during the 2026-12-10 stability battery.
+      for (const name of ["check.py", "chk.py", "chk2.py", "test.py", "t.py", "g.py", "out.json"])
+        await writeFile(join(workspace, name), "scratch\n");
+      const files = await readProjectSnapshot(workspace, new AbortController().signal);
+      expect(files.map((file) => file.path)).toEqual(["index.html"]);
+    });
+  });
+
+  it(
+    "does not price excluded root scratch against the budget",
+    { timeout: 60_000 },
+    async () => {
+      await workspaceWith(async (workspace) => {
+        await writeFile(join(workspace, "index.html"), "<h1>Site</h1>");
+        await writeFile(join(workspace, "check.py"), Buffer.alloc(140 * MiB));
+        const files = await readProjectSnapshot(workspace, new AbortController().signal);
+        expect(files.map((file) => file.path)).toEqual(["index.html"]);
+      });
+    },
+  );
+
+  it("keeps root files whose names merely resemble scratch names", { timeout: 60_000 }, async () => {
+    await workspaceWith(async (workspace) => {
+      await writeFile(join(workspace, "index.html"), "<h1>Site</h1>");
+      // Anchored-stem matching: a real script or data file whose
+      // name contains a scratch word is a deliverable, not scratch.
+      for (const name of ["main.py", "server.py", "checkout.py", "contest.py", "checklist.py", "data.json"])
+        await writeFile(join(workspace, name), "real content\n");
+      const files = await readProjectSnapshot(workspace, new AbortController().signal);
+      expect(files.map((file) => file.path).sort()).toEqual(
+        ["checklist.py", "checkout.py", "contest.py", "data.json", "index.html", "main.py", "server.py"],
+      );
+    });
+  });
+
+  it("keeps scratch-named files below the top level", { timeout: 60_000 }, async () => {
+    await workspaceWith(async (workspace) => {
+      await writeFile(join(workspace, "index.html"), "<h1>Site</h1>");
+      await mkdir(join(workspace, "tools"));
+      await writeFile(join(workspace, "tools", "check.py"), "the site's own checker\n");
+      await mkdir(join(workspace, "assets"));
+      await writeFile(join(workspace, "assets", "out.json"), "{\"real\": \"data\"}\n");
+      const files = await readProjectSnapshot(workspace, new AbortController().signal);
+      expect(files.map((file) => file.path).sort()).toEqual(
+        ["assets/out.json", "index.html", "tools/check.py"],
+      );
+    });
+  });
 });
 
 describe("readProjectSnapshot structured size refusal (cycle 111)", () => {

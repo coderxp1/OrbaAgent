@@ -29,6 +29,25 @@ export class ProjectSnapshotError extends Error {
 }
 
 /**
+ * Throwaway file names the agent leaves at the workspace root while
+ * checking its own work: single-purpose Python checkers it runs
+ * against the site (check.py, chk.py, chk2.py, test.py, t.py, g.py —
+ * every one observed shipping inside published website downloads
+ * across the 2026-12-10 stability battery, none of them referenced
+ * by the sites) and the JSON dump such a script writes (out.json).
+ * The match is anchored to the whole stem, so real files that
+ * merely contain one of these words (checkout.py, contest.py,
+ * data.json) are never caught, and only the top level is in scope:
+ * a nested tools/check.py or assets/out.json is the site's own
+ * business. Worst case, a site that somehow references an excluded
+ * name fails publication closed with a named unresolved-reference
+ * refusal — the same property the `qa/` exclusion below has — so
+ * the repair loop can rename the file; nothing is silently lost.
+ */
+const rootScratchFile =
+  /^(?:(?:check|chk|test|tmp|scratch)\d*|[a-z])\.py$|^out\d*\.json$/i;
+
+/**
  * Top-level workspace entries that are working material, never part
  * of the deliverable, and therefore neither snapshotted nor priced
  * against the size budget: the agent's `qa/` scratch (test scripts
@@ -37,11 +56,14 @@ export class ProjectSnapshotError extends Error {
  * `.orba-*` transfer-staging paths (font transfers and friends,
  * already pruned web-side when a snapshot is verified). In the
  * build-4 incident these two classes were 89% of the workspace
- * weight and vetoed delivery of an 8.8 MB site.
+ * weight and vetoed delivery of an 8.8 MB site. Root-level scratch
+ * files (rootScratchFile above) are the same class in miniature:
+ * working material the agent never meant to publish.
  */
 function isSnapshotScratch(topLevelName: string, isDirectory: boolean): boolean {
   if (topLevelName.startsWith(".orba-")) return true;
-  return isDirectory && topLevelName === "qa";
+  if (isDirectory) return topLevelName === "qa";
+  return rootScratchFile.test(topLevelName);
 }
 
 interface SnapshotEntry {
