@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { UnsafeArtifactPath, containedArtifactPath } from "@/lib/artifact-path";
 import { authorize, authorizeTenant, resolveRequestIdentity } from "@/lib/auth/guard";
-import { inferContentType, uploadBaseDir } from "@/lib/media";
+import { inferContentType, resolveByteRange, uploadBaseDir } from "@/lib/media";
 import { artifactStorageKey, openImageJournal } from "@/lib/projects/image-journal";
 import { PathContainmentError } from "@orbaagent/shared";
 
@@ -91,11 +91,31 @@ export async function GET(
       return new Response("Artifact integrity mismatch", { status: 409 });
     const filename = segments[segments.length - 1] || "file";
 
-    return new Response(new Uint8Array(data), {
-      status: 200,
+    // Range support (desktop video seeking): authentication, tenant
+    // authorization, containment and the integrity check have all passed
+    // above; a Range header only ever slices bytes the caller may read.
+    const range = resolveByteRange(req.headers.get("range"), data.length);
+    if (range.kind === "unsatisfiable") {
+      return new Response("Range Not Satisfiable", {
+        status: 416,
+        headers: {
+          "Content-Range": `bytes */${data.length}`,
+          "Accept-Ranges": "bytes",
+          "Cache-Control": "private, no-store",
+        },
+      });
+    }
+    const body = range.kind === "range" ? data.subarray(range.start, range.end + 1) : data;
+
+    return new Response(new Uint8Array(body), {
+      status: range.kind === "range" ? 206 : 200,
       headers: {
         "Content-Type": inferContentType(filename),
-        "Content-Length": String(data.length),
+        "Content-Length": String(body.length),
+        "Accept-Ranges": "bytes",
+        ...(range.kind === "range"
+          ? { "Content-Range": `bytes ${range.start}-${range.end}/${data.length}` }
+          : {}),
         "Cache-Control": "private, no-store",
         "Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(filename)}`,
         "X-Content-Type-Options": "nosniff",

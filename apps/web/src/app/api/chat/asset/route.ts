@@ -1,5 +1,6 @@
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
 import { readChatAsset } from "@/lib/chat-assets";
+import { resolveByteRange } from "@/lib/media";
 
 /**
  * Serves a generated chat image from Orba's own durable storage
@@ -24,10 +25,32 @@ export async function GET(request: Request) {
     name,
   });
   if (!asset) return Response.json({ error: "Not found" }, { status: 404 });
-  return new Response(new Uint8Array(asset.bytes), {
+  // Range support (desktop video seeking): authorization has already
+  // happened above; a Range header only ever slices the owner's own bytes.
+  const range = resolveByteRange(request.headers.get("range"), asset.bytes.length);
+  if (range.kind === "unsatisfiable") {
+    return Response.json(
+      { error: "Range not satisfiable" },
+      {
+        status: 416,
+        headers: {
+          "Content-Range": `bytes */${asset.bytes.length}`,
+          "Accept-Ranges": "bytes",
+        },
+      },
+    );
+  }
+  const body =
+    range.kind === "range" ? asset.bytes.subarray(range.start, range.end + 1) : asset.bytes;
+  return new Response(new Uint8Array(body), {
+    status: range.kind === "range" ? 206 : 200,
     headers: {
       "Content-Type": asset.contentType,
-      "Content-Length": String(asset.bytes.length),
+      "Content-Length": String(body.length),
+      "Accept-Ranges": "bytes",
+      ...(range.kind === "range"
+        ? { "Content-Range": `bytes ${range.start}-${range.end}/${asset.bytes.length}` }
+        : {}),
       // Private to the owner; the name is content-suffixed when a
       // same-name image differs, so a day of caching is safe.
       "Cache-Control": "private, max-age=86400",
