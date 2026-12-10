@@ -7,6 +7,8 @@ import { PROFILE_DEFINITIONS, resolveIntelligenceRoute } from "@/lib/intelligenc
 import { langdockPrimaryEnabled, runLangdockPrimaryChat } from "@/lib/langdock-primary";
 import { callMcpExecutionTool } from "@/lib/mcp-execution";
 import { bridgeProjectState, reviewBridgeProjectAfterRun } from "@/lib/bridge-project-review";
+import { detectDeclaredIncompleteness } from "@/lib/delivery-incompleteness";
+import { recordProjectDeliveryFailure } from "@/lib/project-worker-artifacts";
 import { chatPluginGrants, parsePluginIds, selectChatPluginGrants } from "@/lib/chat-plugins";
 import { externalMcpJobTool } from "@/lib/mcp-hub/jobs";
 import { formFoldSpecialistTool } from "@/lib/mcp-hub/form-fold-specialist";
@@ -788,6 +790,152 @@ export async function POST(request: Request) {
                   );
                 }
               }
+              // Cycle 112: the delivery check can PASS while the
+              // agent's own closing summary declares the requested
+              // work unfinished — battery restart build 2
+              // (2026-12-09): the project keeps a src/ → site/
+              // structure, the agent edited the source and the
+              // served assets but never regenerated the served
+              // page, so the requested section never reached the
+              // preview. A new version was promoted anyway (the
+              // pipeline had faithfully delivered the workspace)
+              // and the run closed as a success behind a summary
+              // that said the section "isn't in the preview yet"
+              // and listed the steps still needed to finish. When
+              // the closing summary declares incompleteness AND
+              // this run actually went through the delivery review
+              // (a real review outcome over work this run changed),
+              // send the agent back ONCE through the same
+              // continuation shape as the repair loop, quoting its
+              // own declared remaining steps, and re-check. If it
+              // still declares the work unfinished — or the
+              // re-check does not pass — the close gets the
+              // cycle-111 treatment: a recorded delivery failure
+              // and the platform-written note below, so the
+              // agent's partial-success framing is never the last
+              // word. The detector is conservative by design (see
+              // delivery-incompleteness.ts): advisory caveats about
+              // sample content never fire it.
+              let incompleteDeliveryReason: string | null = null;
+              const declaredIncomplete = detectDeclaredIncompleteness(finalAnswerSegment);
+              if (
+                bridgeDbPath &&
+                /^session_[0-9]{13}$/.test(bridgeConversationId) &&
+                !runAbort.signal.aborted &&
+                reviewOutcome !== null &&
+                reviewOutcome !== "skipped" &&
+                reviewOutcome !== "unchanged" &&
+                reviewOutcome !== "not-a-website" &&
+                reviewOutcome !== "unavailable" &&
+                declaredIncomplete &&
+                stateAfterRun !== null &&
+                (stateAfterRun.newestVersionId !== (bridgeBefore?.newestVersionId ?? null) ||
+                  stateAfterRun.publishable !== (bridgeBefore?.publishable ?? null)) &&
+                (routeProfile === "light" || routeProfile === "pro" || routeProfile === "max")
+              ) {
+                console.info(
+                  `[CHAT] run ${agentRunId} agent declared the delivery incomplete ("${declaredIncomplete.phrase}"); asking the agent to finish its declared remaining steps`,
+                );
+                const recordIncompleteClose = (reason: string) => {
+                  incompleteDeliveryReason = reason;
+                  try {
+                    recordProjectDeliveryFailure(
+                      bridgeDbPath,
+                      identity.tenantId,
+                      identity.userId,
+                      bridgeConversationId,
+                      reason,
+                      agentRunId,
+                    );
+                  } catch { /* the record is a courtesy surface; the closing note still stands */ }
+                };
+                try {
+                  const stateBeforeFinish = bridgeProjectState(
+                    bridgeDbPath,
+                    identity.tenantId,
+                    identity.userId,
+                    bridgeConversationId,
+                  );
+                  const finish = await runLangdockPrimaryChat({
+                    profile: routeProfile,
+                    history: [
+                      ...history,
+                      ...(result.text ? [{ role: "assistant" as const, text: result.text }] : []),
+                      {
+                        role: "user",
+                        text: `Your closing summary states that the requested work is not finished yet: "${declaredIncomplete.sentences.join(" ")}" Complete those remaining steps now, with the tools. Verify with the tools that the finished result is actually in the served page the preview shows — if the project keeps a source file and a built or served page, check the served page's own content for the change, not only the source. Then end with a concise summary of the finished site.${toolResultsContext(result)}`,
+                      },
+                    ],
+                    identity: { tenantId: identity.tenantId, userId: identity.userId },
+                    conversationId: followUpConversationId ?? traceId,
+                    runId: agentRunId,
+                    signal: runAbort.signal,
+                    ...primaryCallbacks,
+                  });
+                  const first = result;
+                  result = {
+                    ...finish.result,
+                    text: first.text + finish.result.text,
+                    narration: finish.result.narration
+                      ? first.text + finish.result.narration
+                      : first.text,
+                    images: [...(first.images ?? []), ...(finish.result.images ?? [])],
+                    toolCalls: [...(first.toolCalls ?? []), ...(finish.result.toolCalls ?? [])],
+                    toolResults: [...(first.toolResults ?? []), ...(finish.result.toolResults ?? [])],
+                    skippedStreamLines:
+                      (first.skippedStreamLines ?? 0) + (finish.result.skippedStreamLines ?? 0) || undefined,
+                  };
+                  agent = finish.agent;
+                  finalAnswerSegment = closingSegmentOf(finish.result);
+                  if (result.images?.length) {
+                    for (const image of result.images) {
+                      await ingestGeneratedImage(image);
+                    }
+                  }
+                  const stateAfterFinish = bridgeProjectState(
+                    bridgeDbPath,
+                    identity.tenantId,
+                    identity.userId,
+                    bridgeConversationId,
+                  );
+                  const reviewAfterFinish = await reviewBridgeProjectAfterRun({
+                    tenantId: identity.tenantId,
+                    userId: identity.userId,
+                    conversationId: bridgeConversationId,
+                    runId: agentRunId,
+                    before: stateBeforeFinish,
+                    preferredDispatch: stateAfterFinish?.publishable ?? null,
+                    signal: AbortSignal.timeout(120_000),
+                  });
+                  reviewOutcome = reviewAfterFinish.outcome;
+                  reviewProblems = reviewAfterFinish.problems;
+                  console.info(
+                    `[CHAT] run ${agentRunId} bridge project review after finish continuation outcome=${reviewOutcome}`,
+                  );
+                  const stillDeclared = detectDeclaredIncompleteness(finalAnswerSegment);
+                  if (stillDeclared)
+                    console.info(
+                      `[CHAT] run ${agentRunId} agent still declares the delivery incomplete after the finish continuation ("${stillDeclared.phrase}")`,
+                    );
+                  if (
+                    stillDeclared ||
+                    (reviewOutcome !== "reviewed" && reviewOutcome !== "already-reviewed")
+                  ) {
+                    recordIncompleteClose(
+                      stillDeclared
+                        ? `the agent's own summary reports the requested work as unfinished ("${stillDeclared.phrase}")`
+                        : `the delivery check did not pass after the completion pass (outcome: ${reviewOutcome})`,
+                    );
+                  }
+                } catch (finishError) {
+                  console.info(
+                    `[CHAT] run ${agentRunId} finish continuation failed: ${finishError instanceof Error ? finishError.message : String(finishError)}`,
+                  );
+                  recordIncompleteClose(
+                    `the agent's own summary reports the requested work as unfinished ("${declaredIncomplete.phrase}") and the completion pass could not run`,
+                  );
+                }
+              }
               // Cycle 111: the delivery check still failed after the
               // repair pass AND this run left finished work that never
               // became a version. That state is recorded on the
@@ -922,14 +1070,25 @@ export async function POST(request: Request) {
               // never the last word on a failed delivery. The note
               // joins the closing segment so the client's answer
               // split keeps it visible (not folded into narration).
-              if (deliveryFailureReason) {
-                const note = `${result.text ? "\n\n" : ""}Delivery note from Orba: this run's changes are saved in the project workspace, but they could not be published as a new version (${deliveryFailureReason}). The preview still shows the previous published version, so it does not reflect the latest work.`;
+              // Cycle 112: the same treatment when the work WAS
+              // published but the agent's own summary declares the
+              // requested change unfinished — the note then states
+              // the change could not be completed, and it takes
+              // precedence when both apply (one closing note,
+              // never two).
+              const closingDeliveryNote = incompleteDeliveryReason
+                ? `Delivery note from Orba: the requested change could not be completed in this run — ${incompleteDeliveryReason}. The work is saved in the project workspace, but the preview does not yet show the completed change.`
+                : deliveryFailureReason
+                  ? `Delivery note from Orba: this run's changes are saved in the project workspace, but they could not be published as a new version (${deliveryFailureReason}). The preview still shows the previous published version, so it does not reflect the latest work.`
+                  : null;
+              if (closingDeliveryNote) {
+                const note = `${result.text ? "\n\n" : ""}${closingDeliveryNote}`;
                 const endsWithSegment = !!finalAnswerSegment && result.text.endsWith(finalAnswerSegment);
                 result = { ...result, text: result.text + note };
                 finalAnswerSegment = endsWithSegment ? finalAnswerSegment + note : note;
                 try { chatRunStore?.appendText(agentRunId, note); } catch {}
                 send({ type: "text_delta", traceId, textDelta: note } satisfies NormalizedEvent);
-                console.info(`[CHAT] run ${agentRunId} delivery failure noted at close: ${deliveryFailureReason}`);
+                console.info(`[CHAT] run ${agentRunId} delivery failure noted at close: ${incompleteDeliveryReason ?? deliveryFailureReason}`);
               }
               // Re-derive the merged narration from the tracked
               // closing segment, so the client's fold (and the
