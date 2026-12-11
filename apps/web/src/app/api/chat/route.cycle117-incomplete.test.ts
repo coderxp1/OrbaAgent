@@ -115,7 +115,7 @@ const page = (wired: boolean) => `<!doctype html>
 <main>
 <section id="wines"><h2>Our wines</h2></section>
 <section id="visit"><h2>Visit</h2>
-<form id="reserve"><label>Experience <input name="experience"></label><button type="submit">Send reservation request</button></form>
+<form id="reserve" action="mailto:reserve@altamira.example"><label>Experience <input name="experience"></label><button type="submit">Send reservation request</button></form>
 </section>
 </main>
 <footer><p>© <span id="year">${wired ? "2026" : ""}</span> Viña Altamira</p></footer>
@@ -123,6 +123,16 @@ const page = (wired: boolean) => `<!doctype html>
 </body>
 </html>`;
 
+// Stability backlog fixture note: the reservation form carries a
+// mailto action. The delivery gate now refuses a form with no
+// action and no bound submit handler (validateProjectForms —
+// the attempt 13 build 4 gap), so a bare <form> would be
+// refused at the gate and this scenario's subject — the
+// DETECTOR reading the agent's declared incompleteness — could
+// never be reached. A mailto form is the accepted back-end
+// caveat shape (the form submits somewhere; there is still no
+// in-page handler, which is what the agent's closing declares),
+// so every assertion below is unchanged.
 function siteFiles(phase: "unwired" | "wired"): Array<[string, string]> {
   const wired = phase === "wired";
   return [

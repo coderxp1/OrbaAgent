@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { zipSync, unzipSync } from "fflate";
 import { projectSnapshotMaxBytes } from "@orbaagent/shared/project-worker-protocol";
 import { openProjectWorkerDatabase } from "./project-worker-state";
-import { computeDeliverableClosure, formatProjectProblems, selectSiteEntry, validateProjectAnchors, validateProjectMarkers, validateProjectReferences, type ProjectProblem } from "./project-reference-validation";
+import { computeDeliverableClosure, formatProjectProblems, selectSiteEntry, validateProjectAnchors, validateProjectForms, validateProjectMarkers, validateProjectReferences, type ProjectProblem } from "./project-reference-validation";
 
 interface ProjectOwner {
   tenant: string;
@@ -207,11 +207,14 @@ export function publishProjectSnapshot(
   // and no delivered text asset may carry a leftover build
   // marker. Both judge the closure only, like the references:
   // a dead anchor or a marker in an unreachable working file
-  // refuses nothing.
+  // refuses nothing. Stability backlog: a delivered form must
+  // likewise have an action or a bound submit handler
+  // (validateProjectForms), judged on the same closure.
   const referenceProblems = [
     ...validateProjectReferences(deliverable),
     ...validateProjectAnchors(deliverable),
     ...validateProjectMarkers(deliverable),
+    ...validateProjectForms(deliverable),
   ];
   if (referenceProblems.length)
     throw new ProjectPublicationRefusalError(referenceProblems);

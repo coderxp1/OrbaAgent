@@ -26,6 +26,7 @@ import {
   selectDeliverableFiles,
   selectSiteEntry,
   validateProjectAnchors,
+  validateProjectForms,
   validateProjectHtml,
   validateProjectMarkers,
   validateProjectReferences,
@@ -228,6 +229,16 @@ export function reviewBridgeArtifact(
     ),
     ...validateProjectMarkers(files).map(
       (problem) => `${problem.file}: ${problem.detail}`,
+    ),
+    // Stability backlog: the review applies the publication
+    // gate's form-handling check as well (a delivered form
+    // must have an action or a bound submit handler), so the
+    // standard is the same on every path to the preview.
+    ...validateProjectForms(files).map(
+      (problem) =>
+        problem.reference !== undefined
+          ? `${problem.file}: "${problem.reference}" - ${problem.detail}`
+          : `${problem.file}: ${problem.detail}`,
     ),
     ...validateProjectHtml(files).map(
       (problem) => `${problem.file}: ${problem.detail}`,

@@ -295,6 +295,37 @@ const PATTERNS: readonly RegExp[] = [
   // affirmative report that automated checks ran as part of
   // the work — without "only" — matches nothing.)
   /\bonly automated (?:checks|tests|testing)\b/i,
+  // Stability backlog (battery attempt 9 build 1, watch item):
+  // a change the agent itself says did not save. "My last
+  // small change did not save when I tried to write it. That
+  // script might not have saved." No family could see either
+  // sentence — cycle 121 was expected to widen the detector
+  // for this shape and its landed scope covered the final
+  // completion pass instead. The first-person form is scoped
+  // to a deliverable object within the same clause ("I didn't
+  // save the updated script"), so an aside about something
+  // else ("I did not save any money by self-hosting") stays
+  // silent; the subject form names the write itself; the
+  // modal form requires the deliverable noun or pronoun
+  // directly before the modal, so "your browser might not
+  // have saved your password" (a caveat about the visitor's
+  // browser) matches nothing.
+  /\b(?:i|we) (?:didn['’]t|did not|couldn['’]t|could not) save (?:the |my |that |this |any )?[^.]{0,30}\b(?:file|changes?|edits?|update|script|page|site|version|work)\b/i,
+  /\b(?:the )?(?:change|edit|update|file|script) (?:didn['’]t|did not) save\b/i,
+  /\b(?:script|file|change|edit|update|it|that|this) (?:might|may) not have saved\b/i,
+  // Stability backlog (battery attempt 9 build 1, watch item):
+  // the width check declared not run, in the load/open/render
+  // voice: "I have not loaded the page at multiple widths to
+  // look at the layout." Cycle 117's check family is scoped
+  // to the verb "check" and cycle 118's to visual inspection,
+  // so this phrasing matched nothing and no continuation
+  // fired (Part B, a separate run, ran the widths). Scoped to
+  // width/viewport subjects like the cycle-117 family, and
+  // fenced against the accepted method-substitution caveat:
+  // a sentence that names the substitute measurement ("checked
+  // by measuring") is the accepted family and stays silent —
+  // the guard looks only within the same sentence.
+  /\b(?:didn['’]t|did not|haven['’]t|have not|hadn['’]t|had not|never) (?:load|loaded|open|opened|render|rendered|view|viewed) [^.]{0,60}\b(?:widths?|viewports?|mobile|tablet|desktop)\b(?![^.]*\b(?:by measuring|measured)\b)/i,
 ];
 
 function splitSentences(summary: string): string[] {
@@ -376,24 +407,29 @@ const PLAN_ENDING_PATTERNS: readonly RegExp[] = [
 ];
 
 /**
- * Examine a closing summary for a plan-ending: its final
- * sentence announces, in the first person, work of this run
- * that has not been done yet. Returns the matched opener plus
- * the final sentence (the continuation prompt quotes it back
- * as the remaining-steps list), or null. Judged ONLY on the
- * final sentence — a plan mentioned mid-summary and followed
- * by a delivered closing statement is a summary, not a plan.
+ * The impersonal plan opener (stability backlog, battery
+ * attempt 12 build 1): "The next step is to load the page at
+ * phone, tablet and desktop widths." No first-person verb at
+ * all — the step is announced as the run's own next action.
+ * The verb list is the agent's own build/verification work,
+ * the same discipline as the gerund family: "The next step is
+ * to choose your domain" names the USER's step (and carries
+ * "your", which the caller also guards on) and stays a
+ * negative, as does "the next step is to enjoy the site".
  */
-export function detectPlanEndingClosing(summary: string): DeclaredIncompleteness | null {
-  if (!summary || !summary.trim()) return null;
-  const sentences = splitSentences(summary);
-  const last = sentences.at(-1);
-  if (!last) return null;
-  // A final list item is judged on its text, not its marker.
-  const candidate = last.replace(/^(?:[-*+•]|\d{1,3}[.)])\s+/, "");
+const IMPERSONAL_PLAN_PATTERN =
+  /^(?:the\s+)?next step is to\s+(?:load|open|check|test|render|verify|run|build|assemble|finish|complete|add|fix|write|create|generate|remove|inspect|review|wire|configure)\b/i;
+
+/**
+ * Judge ONE sentence as a plan announcement of this run's own
+ * remaining work; returns the matched opener or null. Used for
+ * the closing's final sentence and — under the follower guard
+ * in detectPlanEndingClosing — for the second-to-last.
+ */
+function matchPlanSentence(candidate: string): string | null {
   for (const pattern of PLAN_ENDING_PATTERNS) {
     const match = pattern.exec(candidate);
-    if (match) return { phrase: match[0], sentences: [last] };
+    if (match) return match[0];
   }
   // Cycle 121: the bare first-person future opener — "I'll
   // inject a measurement script into temporary copies and read
@@ -410,7 +446,80 @@ export function detectPlanEndingClosing(summary: string): DeclaredIncompleteness
   // colours if you'd like changes"), which stays a negative.
   if (!/\bif you\b/i.test(candidate)) {
     const bare = /^(?:i['’]ll|i will)\s+\S+/i.exec(candidate);
-    if (bare) return { phrase: bare[0], sentences: [last] };
+    if (bare) return bare[0];
+  }
+  // The impersonal opener announces the agent's step; a
+  // sentence carrying "you/your" assigns the step to the user
+  // instead and is not this run's outstanding work.
+  if (!/\byou(?:r|rs|rself)?\b/i.test(candidate)) {
+    const impersonal = IMPERSONAL_PLAN_PATTERN.exec(candidate);
+    if (impersonal) return impersonal[0];
+  }
+  return null;
+}
+
+/**
+ * A sentence that REPORTS delivered results. When such a
+ * sentence follows a plan-shaped one, the closing as a whole
+ * is a delivered summary with a plan mentioned on the way —
+ * the pinned negative family — not a plan-ending.
+ */
+const DELIVERED_FOLLOWER_PATTERN =
+  /\b(?:published|promoted|verified|delivered|completed|passed|confirmed|checked|tested|current preview|(?:is|are|was|were) complete)\b/i;
+
+/**
+ * Examine a closing summary for a plan-ending: its final
+ * sentence announces, in the first person, work of this run
+ * that has not been done yet. Returns the matched opener plus
+ * the plan sentence (the continuation prompt quotes it back
+ * as the remaining-steps list), or null.
+ *
+ * The final sentence is judged first, exactly as cycles
+ * 120/121/125 shaped it. Stability backlog (battery attempt
+ * 12 build 1): the incident closing put the plan sentence
+ * SECOND-to-last — "The next step is to load the page at
+ * phone, tablet and desktop widths." — with the final
+ * sentence giving its rationale, and the final-sentence-only
+ * judge saw nothing. So when the final sentence is not itself
+ * a plan, the second-to-last is judged too, under two
+ * guards that keep the pinned negatives pinned: the follower
+ * must be short (a rationale, not a delivered report) and
+ * must not itself report delivered results (see
+ * DELIVERED_FOLLOWER_PATTERN). A plan buried deeper in the
+ * summary is never judged — attempt 12 build 3's mid-summary
+ * plan whose checks were then reported done stays a negative
+ * twice over (position and follower).
+ *
+ * The second-to-last judgment also requires the closing to
+ * END COMPLETE (terminal punctuation). A truncated closing's
+ * final fragment is not a rationale follower — it is a
+ * sentence cut off mid-word (cycle 124's resumed-run shape:
+ * "…Now I'll write the privacy policy in sections. That
+ * command was over th") — and truncated closings belong to
+ * the wrap-up path, not to a finish continuation: the plan
+ * sentence inside them is judged again if the wrap-up's own
+ * closing repeats it.
+ */
+export function detectPlanEndingClosing(summary: string): DeclaredIncompleteness | null {
+  if (!summary || !summary.trim()) return null;
+  const sentences = splitSentences(summary);
+  const last = sentences.at(-1);
+  if (!last) return null;
+  // A final list item is judged on its text, not its marker.
+  const candidate = last.replace(/^(?:[-*+•]|\d{1,3}[.)])\s+/, "");
+  const phrase = matchPlanSentence(candidate);
+  if (phrase) return { phrase, sentences: [last] };
+  if (sentences.length >= 2 && /[.!?…]["'”’)]?\s*$/.test(summary.trim())) {
+    const planRaw = sentences.at(-2)!;
+    const planCandidate = planRaw.replace(/^(?:[-*+•]|\d{1,3}[.)])\s+/, "");
+    const planPhrase = matchPlanSentence(planCandidate);
+    if (
+      planPhrase &&
+      candidate.length <= 200 &&
+      !DELIVERED_FOLLOWER_PATTERN.test(candidate)
+    ) {
+      return { phrase: planPhrase, sentences: [planRaw] };
+    }
   }
   return null;
 }
