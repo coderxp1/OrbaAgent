@@ -332,6 +332,35 @@ describe("detectPlanEndingClosing — plan endings fire", () => {
   ])("fires on bare future opener: %s", (summary) => {
     expect(detectPlanEndingClosing(summary)).not.toBeNull();
   });
+
+  // Cycle 125: the subject-less gerund plan form — battery
+  // attempt 13 build 7 (Fable Sound shape): the run ended on
+  // this sentence with the site unassembled in parts/, and no
+  // pattern in the family could see it, because every opener
+  // required a first-person future verb.
+  it("fires on the gerund plan sentence (attempt 13 build 7 verbatim)", () => {
+    const summary =
+      "The studio site is drafted as page fragments in the workspace, with the hero, sessions and gallery sections written. " +
+      "Now assembling the site and removing the parts/ scratch folder.";
+    const found = detectPlanEndingClosing(summary);
+    expect(found).not.toBeNull();
+    expect(found?.phrase).toContain("Now assembling");
+    expect(found?.sentences).toHaveLength(1);
+    expect(found?.sentences[0]).toBe(
+      "Now assembling the site and removing the parts/ scratch folder.",
+    );
+    // The sentence-scanning detector sees nothing in this
+    // summary — the gerund plan signal is the only trigger.
+    expect(detectDeclaredIncompleteness(summary)).toBeNull();
+  });
+
+  it.each([
+    "The draft is in the workspace. Next, verifying every reference and finishing the gallery.",
+    "Sections are written. Then adding the booking form to the served page.",
+    "The fragments are ready. Now building the entry page from them.",
+  ])("fires on gerund plan form: %s", (summary) => {
+    expect(detectPlanEndingClosing(summary)).not.toBeNull();
+  });
 });
 
 describe("detectPlanEndingClosing — pinned negatives never fire", () => {
@@ -358,6 +387,14 @@ describe("detectPlanEndingClosing — pinned negatives never fire", () => {
     // steps of this run.
     "The site is finished and this version is the current preview. I'll happily adjust the colours if you'd like any changes.",
     "Everything is delivered. I'll be here if you need anything else.",
+    // Cycle 125: the gerund family's pinned boundary. A
+    // present-tense report about the finished site is not
+    // the agent announcing its own next step: "showing" is
+    // deliberately NOT in the pattern's work-verb list, so
+    // this stays a negative even though it opens with "Now"
+    // and an -ing verb.
+    "The site is finished and this version is the current preview. Now showing the finished site in the preview.",
+    "Everything is delivered. Now displaying the completed gallery in the preview.",
   ])("does not fire on: %s", (summary) => {
     expect(detectPlanEndingClosing(summary)).toBeNull();
   });

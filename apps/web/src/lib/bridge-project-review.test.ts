@@ -555,6 +555,59 @@ describe("reviewBridgeProjectAfterRun snapshot fallbacks", () => {
       });
     },
   );
+
+  it(
+    "surfaces a publication refusal's concrete problems and its untruncated reason (cycle 125)",
+    { timeout: 30_000 },
+    async () => {
+      await withDbAsync(async (file) => {
+        publishThenAdvance(file);
+        // The attempt-13 build-7 shape: the run's workspace is
+        // unassembled fragments under parts/ with no entry page
+        // anywhere, so the publication gate refuses the snapshot
+        // outright. Before cycle 125 this returned
+        // `problems: []` — the refusal's problem list existed
+        // only inside the thrown message, truncated to 160
+        // characters in the outcome token — and the repair
+        // prompt quoted an empty list.
+        const fragments = new Map<string, Uint8Array>([
+          [
+            "parts/h06.html",
+            Buffer.from(
+              `<!doctype html>\n<html><body><section><h2>Sessions</h2><img src="hero.jpg" alt="Studio"></section></body></html>`,
+            ),
+          ],
+          [
+            "parts/h03.html",
+            Buffer.from(
+              `<!doctype html>\n<html><body><section><h2>Hero</h2><img src="room.jpg" alt="Room"></section></body></html>`,
+            ),
+          ],
+          ["styles.css", Buffer.from("body { margin: 0; }")],
+        ]);
+        const { outcome, problems, reason } = await runReview(
+          file,
+          async () => ({ files: fragments }),
+        );
+        expect(outcome.startsWith("error:Project publication refused")).toBe(true);
+        // The first named problem, file and reference, in the
+        // same rendering the artifact review uses.
+        expect(problems).toHaveLength(2);
+        expect(problems[0]).toBe(
+          `parts/h06.html: "hero.jpg" - Does not resolve to a file in the project (resolved to "parts/hero.jpg").`,
+        );
+        expect(problems[1]).toContain("parts/h03.html");
+        expect(problems[1]).toContain(`"room.jpg"`);
+        // The outcome token is the truncated log form; the
+        // reason carries the refusal whole, including the
+        // second problem the token cannot fit.
+        expect(outcome).not.toContain("parts/h03.html");
+        expect(reason).toContain("Project publication refused");
+        expect(reason).toContain("parts/h06.html");
+        expect(reason).toContain("parts/h03.html");
+      });
+    },
+  );
 });
 
 describe("reviewBridgeArtifact", () => {

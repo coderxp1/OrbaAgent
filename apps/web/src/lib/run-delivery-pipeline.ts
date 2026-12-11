@@ -331,6 +331,12 @@ export async function runPostStreamDelivery(args: {
   // its record. Review failures never fail the answer.
   let reviewOutcome: string | null = null;
   let reviewProblems: string[] = [];
+  // Cycle 125: the review's full, untruncated error message.
+  // The outcome token is capped at 160 characters for the log
+  // line; the prompt builders below (repair, final completion
+  // pass) receive the refusal whole through this, alongside the
+  // structural problems list.
+  let reviewReason: string | null = null;
   if (
     bridgeDbPath &&
     /^session_[0-9]{13}$/.test(bridgeConversationId) &&
@@ -347,6 +353,7 @@ export async function runPostStreamDelivery(args: {
     });
     reviewOutcome = review.outcome;
     reviewProblems = review.problems;
+    reviewReason = review.reason ?? null;
     if (reviewOutcome !== "unchanged" && reviewOutcome !== "skipped")
       console.info(
         `[CHAT] run ${agentRunId} bridge project review outcome=${reviewOutcome}`,
@@ -413,6 +420,18 @@ export async function runPostStreamDelivery(args: {
   let deliveryContinuationUsed = false;
   let repairContinuationUsed = false;
   let finishContinuationUsed = false;
+  // Cycle 125: the closing segment the run itself ended with,
+  // captured BEFORE the repair continuation below overwrites
+  // finalAnswerSegment with the repair call's own closing.
+  // Closing judgment after a repair ALSO judges this segment
+  // (see the declaredIncomplete computation further down): a
+  // plan or declaration the original run ended on and the
+  // repair's closing silently dropped must still reach the
+  // honest-close record (battery attempt 13 build 7: the run
+  // ended on "Now assembling the site and removing the parts/
+  // scratch folder.", the repair replaced the segment, and the
+  // plan was never judged at all).
+  const segmentBeforeRepair = finalAnswerSegment;
   // Deliverable-driven repair (paul, 2026-12-08:
   // build-inspect-refine): when the agent ended its turn
   // but the delivery check did not pass — an incomplete
@@ -451,7 +470,7 @@ export async function runPostStreamDelivery(args: {
           ...(result.text ? [{ role: "assistant" as const, text: result.text }] : []),
           {
             role: "user",
-            text: `The delivery check for the website you are building did not pass yet (outcome: ${reviewOutcome}).${reviewProblems.length ? ` Problems found: ${reviewProblems.slice(0, 5).join("; ")}.` : ""}${reviewOutcome.includes("too large") ? " The failure is a snapshot size failure: the workspace snapshot exceeds the platform's size budget. Remove scratch material that is not part of the site — the qa/ folder's screenshots and test scripts, and any unreferenced original-resolution images (keep the web-sized files the page actually references) — so the finished site fits the budget, then verify again." : ""}${reviewOutcome.startsWith("error:") ? ` The check could not capture the workspace at all (${reviewOutcome.slice("error:".length)}), so nothing from this run could be published. When the site is finished, make your last tool call a simple command that succeeds (exit code 0 — for example, listing the finished site's files): the platform can only publish the workspace state that a successful final command leaves behind.` : ""} Inspect the current state of the workspace, finish everything that is incomplete — missing files, unfinished sections, unresolved references, scripts that do not parse — and verify with the tools that every local reference in the page resolves to a real file and every script parses. Then end with a concise summary of the finished site.` + toolResultsContext(result),
+            text: `The delivery check for the website you are building did not pass yet (outcome: ${reviewOutcome}).${reviewProblems.length ? ` Problems found: ${reviewProblems.slice(0, 5).join("; ")}.` : ""}${reviewOutcome.includes("too large") ? " The failure is a snapshot size failure: the workspace snapshot exceeds the platform's size budget. Remove scratch material that is not part of the site — the qa/ folder's screenshots and test scripts, and any unreferenced original-resolution images (keep the web-sized files the page actually references) — so the finished site fits the budget, then verify again." : ""}${reviewOutcome.startsWith("error:Project publication refused") ? ` The workspace WAS captured and checked — publication was refused at the publication gate for the reasons listed above (${reviewReason ?? reviewOutcome.slice("error:".length)}). Nothing is wrong with the capture; the fix is to make the snapshot publishable: resolve every reference named above so it points at a real file in the project, and make sure the assembled entry page (index.html) exists in the snapshot — work that exists only as unassembled fragments in the workspace does not publish.` : reviewOutcome.startsWith("error:") ? ` The check could not capture the workspace at all (${reviewOutcome.slice("error:".length)}), so nothing from this run could be published. When the site is finished, make your last tool call a simple command that succeeds (exit code 0 — for example, listing the finished site's files): the platform can only publish the workspace state that a successful final command leaves behind.` : ""} Inspect the current state of the workspace, finish everything that is incomplete — missing files, unfinished sections, unresolved references, scripts that do not parse — and verify with the tools that every local reference in the page resolves to a real file and every script parses. Then end with a concise summary of the finished site.` + toolResultsContext(result),
           },
         ],
         identity: { tenantId: identity.tenantId, userId: identity.userId },
@@ -493,6 +512,7 @@ export async function runPostStreamDelivery(args: {
       });
       reviewOutcome = reviewAfterRepair.outcome;
       reviewProblems = reviewAfterRepair.problems;
+      reviewReason = reviewAfterRepair.reason ?? null;
       console.info(
         `[CHAT] run ${agentRunId} bridge project review after repair outcome=${reviewOutcome}`,
       );
@@ -519,6 +539,25 @@ export async function runPostStreamDelivery(args: {
       // it names the served page as the only thing
       // the check counts and binds the agent to the
       // original request's full deliverable list.
+      //
+      // Cycle 125: the pass also engages on a
+      // publication-REFUSAL outcome after the repair.
+      // A refusal is the more fundamental incompleteness
+      // (nothing was published at all), yet it never
+      // produces the "incomplete" verdict — that verdict
+      // requires a published artifact — so the refusal
+      // shape cycle 121 was written for (unassembled
+      // fragments) was unreachable whenever the fragments
+      // tripped the publication gate first (battery
+      // attempt 13 build 7: parts/ fragments, no entry
+      // page, refusal at both reviews, no pass). Matching
+      // on the refusal prefix rather than every "error:"
+      // keeps genuine capture/transport errors (worker
+      // unreachable, snapshot unavailable) out of an
+      // assembly prompt that cannot help them; the
+      // nothing-promoted precondition below is unchanged
+      // and still separates "no deliverable" from
+      // "deliverable exists but imperfect".
       const deliveryAfterRepair = projectDelivery(
         bridgeDbPath,
         identity.tenantId,
@@ -526,13 +565,14 @@ export async function runPostStreamDelivery(args: {
         bridgeConversationId,
       );
       if (
-        reviewOutcome === "incomplete" &&
+        (reviewOutcome === "incomplete" ||
+          reviewOutcome.startsWith("error:Project publication refused")) &&
         stateAfterRepair !== null &&
         (deliveryAfterRepair?.currentPreview ?? null) === previewBefore &&
         !runAbort.signal.aborted
       ) {
         console.info(
-          `[CHAT] run ${agentRunId} delivery still incomplete after the repair pass with nothing from this run published; asking the agent to assemble the complete site (final completion pass)`,
+          `[CHAT] run ${agentRunId} delivery still ${reviewOutcome === "incomplete" ? "incomplete" : "refused"} after the repair pass with nothing from this run published; asking the agent to assemble the complete site (final completion pass)`,
         );
         const originalRequest =
           [...history].reverse().find((entry) => entry.role === "user")?.text ?? "";
@@ -544,7 +584,7 @@ export async function runPostStreamDelivery(args: {
             {
               role: "user",
               text:
-                `The delivery check for the website you are building still did not pass after a repair pass (outcome: incomplete), and nothing from this run has been published — the preview shows no finished site from this work.${reviewProblems.length ? ` Problems found: ${reviewProblems.slice(0, 5).join("; ")}.` : ""} This is the final completion pass. The delivery check reviews the page the preview serves — the site's entry page and everything it references — and work that exists only as unassembled fragments in the workspace does not count as delivered. Assemble the complete site FIRST: combine the fragments already in the workspace into the served pages, and write any part of the original request that is still missing directly into those pages. The original request was: "${originalRequest.slice(0, 2000)}" — every section and page it asks for must exist in the assembled site. Only after the complete site is assembled, verify with the tools that every local reference in the pages resolves to a real file and every script parses, make your last tool call a simple command that succeeds (exit code 0), and end with a concise summary of the finished site.` +
+                `The delivery check for the website you are building still did not pass after a repair pass (outcome: ${reviewOutcome === "incomplete" ? "incomplete" : (reviewReason ?? reviewOutcome)}), and nothing from this run has been published — the preview shows no finished site from this work.${reviewProblems.length ? ` Problems found: ${reviewProblems.slice(0, 5).join("; ")}.` : ""} This is the final completion pass. The delivery check reviews the page the preview serves — the site's entry page and everything it references — and work that exists only as unassembled fragments in the workspace does not count as delivered. Assemble the complete site FIRST: combine the fragments already in the workspace into the served pages, and write any part of the original request that is still missing directly into those pages. The original request was: "${originalRequest.slice(0, 2000)}" — every section and page it asks for must exist in the assembled site. Only after the complete site is assembled, verify with the tools that every local reference in the pages resolves to a real file and every script parses, make your last tool call a simple command that succeeds (exit code 0), and end with a concise summary of the finished site.` +
                 toolResultsContext(result),
             },
           ],
@@ -587,6 +627,7 @@ export async function runPostStreamDelivery(args: {
         });
         reviewOutcome = reviewAfterCompletion.outcome;
         reviewProblems = reviewAfterCompletion.problems;
+        reviewReason = reviewAfterCompletion.reason ?? null;
         console.info(
           `[CHAT] run ${agentRunId} bridge project review after final completion pass outcome=${reviewOutcome}`,
         );
@@ -640,7 +681,24 @@ export async function runPostStreamDelivery(args: {
   // the honest close.
   const declaredIncomplete =
     detectDeclaredIncompleteness(finalAnswerSegment) ??
-    detectPlanEndingClosing(finalAnswerSegment);
+    detectPlanEndingClosing(finalAnswerSegment) ??
+    // Cycle 125: when the repair continuation ran, the
+    // segment judged above is the REPAIR call's closing —
+    // the original run's closing was overwritten before it
+    // could ever be judged (pipeline line: the repair merge
+    // reassigns finalAnswerSegment). Judge the pre-repair
+    // segment too: a plan or declaration the original run
+    // ended on is this run's own statement about its work,
+    // and the honest-close record below must be able to
+    // name it even when the repair's closing is clean.
+    // With the shared budget spent and the delivery not
+    // passed, a detection here feeds only the honest close
+    // — the finish continuation's budget gate below is
+    // deliberately unchanged.
+    (repairContinuationUsed
+      ? (detectDeclaredIncompleteness(segmentBeforeRepair) ??
+        detectPlanEndingClosing(segmentBeforeRepair))
+      : null);
   if (
     bridgeDbPath &&
     /^session_[0-9]{13}$/.test(bridgeConversationId) &&
@@ -746,6 +804,7 @@ export async function runPostStreamDelivery(args: {
       });
       reviewOutcome = reviewAfterFinish.outcome;
       reviewProblems = reviewAfterFinish.problems;
+      reviewReason = reviewAfterFinish.reason ?? null;
       console.info(
         `[CHAT] run ${agentRunId} bridge project review after finish continuation outcome=${reviewOutcome}`,
       );

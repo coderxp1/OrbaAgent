@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChatRunStore, getChatRunStore } from "@/lib/chat-runs";
 import { getConversationStore } from "@/lib/conversations";
-import { projectDelivery } from "@/lib/project-worker-artifacts";
+import { reviewBridgeArtifact } from "@/lib/bridge-project-review";
+import { projectDelivery, publishProjectSnapshot } from "@/lib/project-worker-artifacts";
 import { dispatchProjectOverSsh } from "@/lib/project-worker-ssh";
 import { startProjectDispatch } from "@/lib/project-worker-state";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -26,11 +27,19 @@ vi.mock("@/lib/project-worker-ssh", () => ({ dispatchProjectOverSsh: vi.fn() }))
 const scenario = vi.hoisted(() => ({
   calls: 0,
   prompts: [] as string[],
-  mode: "repair" as "repair" | "truncated" | "snapshot-fails",
+  mode: "repair" as
+    | "repair"
+    | "truncated"
+    | "snapshot-fails"
+    | "refusal"
+    | "incomplete-then-complete"
+    | "promoted-incomplete"
+    | "promoted-refusal"
+    | "plan-stranded",
 }));
 const worker = vi.hoisted(() => ({
   key: Buffer.alloc(32, 11),
-  phase: "initial" as "initial" | "verified",
+  phase: "initial" as "initial" | "verified" | "refused" | "stub",
   checkpoint: null as string | null,
   snapshotFails: false,
 }));
@@ -43,6 +52,13 @@ const WRAP_SUMMARY =
   "The clinic site is finished and delivered: services, team, price list, FAQ, imprint and " +
   "privacy policy are all in the served pages, and the delivery check passed — this version " +
   "is the current preview.";
+// A repair closing long enough not to read as a fragment
+// answer (the wrap-up fires on worked runs whose closing
+// segment is under 200 characters).
+const REPAIR_SUMMARY =
+  "The repair pass is complete: the fragments are reorganised, every reference in the pages " +
+  "was checked against the workspace files, the stylesheet was tidied, and the site structure " +
+  "is otherwise unchanged — all sections remain in the served pages exactly as they were.";
 // The build-8 incident shape: a long closing that ends mid-word
 // while the provider reports finishReason "stop".
 const TRUNCATED_SEGMENT =
@@ -94,6 +110,33 @@ vi.mock("@/lib/langdock-primary", () => ({
       dispatch.finish("completed", 0);
       worker.checkpoint = dispatchId;
     };
+    // Publish + review a complete version directly against the
+    // store, the way the panel's on-demand collect can while a
+    // run is in flight: the run ends up having promoted a
+    // version (the current preview moved) whatever its own
+    // checkpoint snapshot later reviews as.
+    const promoteCompleteVersion = () => {
+      const db = process.env.ORBA_PROJECT_WORKER_STATE_DB!;
+      const dispatchId = randomUUID();
+      const dispatch = startProjectDispatch(db, {
+        tenant: "a",
+        owner: "alice",
+        conversation: "session_1700000000000",
+        run: "run-test",
+        request: dispatchId,
+      });
+      dispatch.running();
+      dispatch.finish("completed", 0);
+      const deliveryNow = projectDelivery(db, "a", "alice", "session_1700000000000");
+      const scope = { tenant: "a", owner: "alice", project: deliveryNow!.project };
+      const artifact = publishProjectSnapshot(
+        db,
+        scope,
+        dispatchId,
+        new Map(siteFiles("verified").map(([path, content]) => [path, Buffer.from(content)])),
+      );
+      reviewBridgeArtifact(db, scope, { id: artifact.id, dispatch: dispatchId }, "promote-test");
+    };
     if (scenario.mode === "repair") {
       if (call === 1) {
         // Resumed primary: real work, but the site it leaves is
@@ -115,6 +158,94 @@ vi.mock("@/lib/langdock-primary", () => ({
       if (call === 1) return respond("Building the clinic site. ", TRUNCATED_SEGMENT, 10);
       // Wrap-up call.
       return respond("", WRAP_SUMMARY, 0);
+    }
+    if (scenario.mode === "refusal") {
+      if (call === 1) {
+        // Primary: the site is built as fragments in parts/
+        // and never assembled — publication is REFUSED at both
+        // reviews (cycle 125's incident shape).
+        worker.phase = "refused";
+        workDispatch();
+        return respond(
+          "Building the studio site as page fragments. ",
+          "The studio site is drafted as page fragments, ready to assemble.",
+          10,
+        );
+      }
+      if (call === 2) {
+        // Repair continuation: the fragments are tidied but
+        // still not assembled, so the re-review refuses again.
+        workDispatch();
+        return respond(
+          "Reorganising the fragments. ",
+          "The fragments are reorganised and the references tidied.",
+          6,
+        );
+      }
+      // Final completion pass: the site is assembled into the
+      // served page and now publishes and reviews clean.
+      worker.phase = "verified";
+      workDispatch();
+      return respond("Assembling the complete site. ", COMPLETE_SUMMARY, 6);
+    }
+    if (scenario.mode === "incomplete-then-complete") {
+      if (call === 1) {
+        // The stub phase publishes but reviews incomplete at
+        // the artifact gate (comment-only script).
+        worker.phase = "stub";
+        workDispatch();
+        return respond("Building the site. ", "Lessons, instructors and gallery are drafted.", 10);
+      }
+      if (call === 2) {
+        // Repair: work continues but the snapshot still
+        // reviews incomplete (the script is still a stub) and
+        // nothing has been promoted.
+        workDispatch();
+        return respond("Repairing the delivery problems. ", REPAIR_SUMMARY, 6);
+      }
+      worker.phase = "verified";
+      workDispatch();
+      return respond("Assembling the complete site. ", COMPLETE_SUMMARY, 6);
+    }
+    if (scenario.mode === "promoted-incomplete" || scenario.mode === "promoted-refusal") {
+      if (call === 1) {
+        if (scenario.mode === "promoted-refusal") worker.phase = "refused";
+        if (scenario.mode === "promoted-incomplete") worker.phase = "stub";
+        workDispatch();
+        return respond(
+          "Building the site. ",
+          scenario.mode === "promoted-refusal"
+            ? "The studio site is drafted as page fragments, ready to assemble."
+            : "Lessons, instructors and gallery are drafted.",
+          10,
+        );
+      }
+      // Repair call: a complete version is collected and
+      // promoted mid-repair, but this run's own checkpoint
+      // snapshot still fails its review (incomplete, or
+      // refused) — the final completion pass must NOT engage,
+      // because this run DID promote a version.
+      promoteCompleteVersion();
+      workDispatch();
+      return respond("Repairing the delivery problems. ", REPAIR_SUMMARY, 6);
+    }
+    if (scenario.mode === "plan-stranded") {
+      if (call === 1) {
+        // Primary: real work, and a closing that ends on the
+        // gerund plan sentence (attempt 13 build 7 verbatim).
+        // The snapshot can never be fetched (the test sets
+        // worker.snapshotFails), so both reviews error.
+        workDispatch();
+        return respond(
+          "Building the studio site as page fragments. ",
+          "The studio site is drafted as page fragments in the workspace, with the hero, sessions and gallery sections written. Now assembling the site and removing the parts/ scratch folder.",
+          10,
+        );
+      }
+      // Repair continuation: its own closing is clean — the
+      // original plan survives only in the pre-repair segment.
+      workDispatch();
+      return respond("Repairing the delivery problems. ", COMPLETE_SUMMARY, 6);
     }
     // snapshot-fails: both the primary and the repair call do
     // their work, but the workspace snapshot can never be
@@ -138,7 +269,36 @@ const page = `<!doctype html>
 </body>
 </html>`;
 
-function siteFiles(phase: "initial" | "verified"): Array<[string, string]> {
+function siteFiles(phase: "initial" | "verified" | "refused" | "stub"): Array<[string, string]> {
+  // Publishes cleanly (every reference resolves) but reviews
+  // INCOMPLETE at the artifact gate: the only script is a
+  // comment-only stub with no executable code. This is the
+  // genuine cycle-121 outcome kind — distinct from the
+  // "initial" phase, whose missing photograph is refused at
+  // the publication gate before any artifact exists.
+  if (phase === "stub")
+    return [
+      ["site/index.html", page],
+      ["site/styles.css", "body { font-family: Georgia, serif; }"],
+      ["site/assets/main.js", "/*END*/\n"],
+      ["site/assets/hero.jpg", "fake-jpeg-bytes"],
+    ];
+  // The attempt-13 build-7 shape: the site exists only as
+  // unassembled fragments under parts/, with no entry page
+  // anywhere — the publication gate refuses this snapshot
+  // outright (its fragments' references do not resolve).
+  if (phase === "refused")
+    return [
+      [
+        "parts/h03.html",
+        `<!doctype html>\n<html><body><section><h2>Hero</h2><img src="assets/hero.jpg" alt="Hero"></section></body></html>`,
+      ],
+      [
+        "parts/h06.html",
+        `<!doctype html>\n<html><body><section><h2>Sessions</h2><img src="assets/room.jpg" alt="Room"></section></body></html>`,
+      ],
+      ["styles.css", "body { font-family: Georgia, serif; }"],
+    ];
   const files: Array<[string, string]> = [
     ["site/index.html", page],
     ["site/styles.css", "body { font-family: Georgia, serif; }"],
@@ -350,6 +510,16 @@ describe("resumed runs go through the post-stream delivery pipeline (cycle 124)"
       expect(scenario.prompts[1]).toContain(
         "The delivery check for the website you are building did not pass yet",
       );
+      // Cycle 125: a capture error keeps the capture framing
+      // (with its exit-0 checkpoint advice) in the repair
+      // prompt, and it never engages the final completion
+      // pass — that pass is for concrete incompleteness and
+      // publication refusals, not transport failures.
+      expect(scenario.prompts[1]).toContain("could not capture the workspace at all");
+      expect(scenario.prompts[1]).toContain("exit code 0");
+      expect(
+        scenario.prompts.some((prompt) => prompt.includes("final completion pass")),
+      ).toBe(false);
       // The failure is on the project's record, keyed to the
       // resumed run, and the platform's delivery note — not the
       // agent's success summary — closes the run.
@@ -359,6 +529,108 @@ describe("resumed runs go through the post-stream delivery pipeline (cycle 124)"
       expect(resumed.text).toContain(
         "Delivery note from Orba: this run's changes are saved in the project workspace, but they could not be published as a new version",
       );
+    },
+  );
+
+  it(
+    "(d) a publication refusal after the repair engages the final completion pass, which delivers (cycle 125)",
+    { timeout: 60_000 },
+    async () => {
+      scenario.mode = "refusal";
+      const resumed = await driveResume();
+      expect(resumed.status).toBe("completed");
+      // Primary + repair + exactly one final completion pass.
+      expect(scenario.calls).toBe(3);
+      // Fix 2 + 3: the repair prompt names the refusal's
+      // concrete problems and frames the failure truthfully —
+      // the workspace WAS captured; publication was refused.
+      expect(scenario.prompts[1]).toContain(
+        "The delivery check for the website you are building did not pass yet",
+      );
+      expect(scenario.prompts[1]).toContain("Problems found:");
+      expect(scenario.prompts[1]).toContain(`parts/h03.html: "assets/hero.jpg"`);
+      expect(scenario.prompts[1]).toContain("publication was refused at the publication gate");
+      expect(scenario.prompts[1]).not.toContain("could not capture the workspace at all");
+      // Fix 1: the completion pass engages on the refusal
+      // outcome and carries the refusal reason, untruncated.
+      expect(scenario.prompts[2]).toContain("This is the final completion pass");
+      expect(scenario.prompts[2]).toContain("Assemble the complete site FIRST");
+      expect(scenario.prompts[2]).toContain("Project publication refused");
+      // The assembled site published, reviewed and promoted;
+      // no delivery failure stands and no platform note closes
+      // the run.
+      const delivery = projectDelivery(dbFile, "a", "alice", conversation);
+      expect(delivery?.versions[0]?.reviewStatus).toBe("reviewed");
+      expect(delivery?.currentPreview).toBe(delivery?.versions[0]?.id);
+      expect(delivery?.deliveryFailure).toBeNull();
+      expect(resumed.text).toContain("The site is finished and delivered");
+      expect(resumed.text).not.toContain("Delivery note from Orba:");
+    },
+  );
+
+  it(
+    "(e) an incomplete review after the repair still engages the final completion pass (cycle 121 behaviour, unchanged)",
+    { timeout: 60_000 },
+    async () => {
+      scenario.mode = "incomplete-then-complete";
+      const resumed = await driveResume();
+      expect(resumed.status).toBe("completed");
+      expect(scenario.calls).toBe(3);
+      expect(scenario.prompts[2]).toContain("This is the final completion pass");
+      expect(scenario.prompts[2]).toContain("(outcome: incomplete)");
+      const delivery = projectDelivery(dbFile, "a", "alice", conversation);
+      expect(delivery?.versions[0]?.reviewStatus).toBe("reviewed");
+      expect(delivery?.deliveryFailure).toBeNull();
+    },
+  );
+
+  it.each(["promoted-incomplete", "promoted-refusal"] as const)(
+    "(f) a run that promoted a version never engages the final completion pass (%s)",
+    { timeout: 60_000 },
+    async (mode) => {
+      scenario.mode = mode;
+      const resumed = await driveResume();
+      expect(resumed.status).toBe("completed");
+      // Primary + repair only: the completion pass stays
+      // closed on BOTH outcome kinds when the run promoted a
+      // version (the current preview moved).
+      expect(scenario.calls).toBe(2);
+      expect(
+        scenario.prompts.some((prompt) => prompt.includes("final completion pass")),
+      ).toBe(false);
+      const delivery = projectDelivery(dbFile, "a", "alice", conversation);
+      expect(delivery?.currentPreview).not.toBeNull();
+      expect(
+        delivery?.versions.find((version) => version.id === delivery?.currentPreview)
+          ?.reviewStatus,
+      ).toBe("reviewed");
+    },
+  );
+
+  it(
+    "(g) the original run's plan-ending closing reaches the honest-close record even when the repair's closing is clean (cycle 125)",
+    { timeout: 60_000 },
+    async () => {
+      scenario.mode = "plan-stranded";
+      worker.snapshotFails = true;
+      const resumed = await driveResume();
+      expect(resumed.status).toBe("completed");
+      // Primary + repair; no finish continuation (the budget
+      // gate is unchanged and the delivery never passed).
+      expect(scenario.calls).toBe(2);
+      // The honest close names the ORIGINAL run's plan phrase,
+      // judged from the pre-repair segment — before cycle 125
+      // the repair merge overwrote that segment and the plan
+      // was never judged, so the record carried only the
+      // capture error.
+      const delivery = projectDelivery(dbFile, "a", "alice", conversation);
+      expect(delivery?.deliveryFailure).not.toBeNull();
+      expect(delivery?.deliveryFailure?.run).toBe(resumed.runId);
+      expect(delivery?.deliveryFailure?.reason).toContain("Now assembling");
+      expect(resumed.text).toContain(
+        "Delivery note from Orba: the requested change could not be completed in this run",
+      );
+      expect(resumed.text).toContain("Now assembling");
     },
   );
 });

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { zipSync, unzipSync } from "fflate";
 import { projectSnapshotMaxBytes } from "@orbaagent/shared/project-worker-protocol";
 import { openProjectWorkerDatabase } from "./project-worker-state";
-import { formatProjectProblems, selectSiteEntry, validateProjectReferences } from "./project-reference-validation";
+import { formatProjectProblems, selectSiteEntry, validateProjectReferences, type ProjectProblem } from "./project-reference-validation";
 
 interface ProjectOwner {
   tenant: string;
@@ -44,6 +44,23 @@ function artifactDatabase(path: string) {
   }
 }
 
+/** The publication gate's refusal, carrying the concrete problems
+ * structurally (cycle 125): callers — the bridge review, and through
+ * it the delivery pipeline's repair and completion prompts — quote
+ * the named references from `problems` directly instead of parsing
+ * them back out of the message, where the review's log token
+ * truncates them away. The message keeps the exact text it has
+ * always had, so every existing consumer of the string is
+ * unaffected. */
+export class ProjectPublicationRefusalError extends Error {
+  readonly problems: readonly ProjectProblem[];
+  constructor(problems: readonly ProjectProblem[]) {
+    super("Project publication refused: unresolved local references:\n" + formatProjectProblems(problems));
+    this.name = "ProjectPublicationRefusalError";
+    this.problems = problems;
+  }
+}
+
 /** Publish a bounded snapshot received from the authenticated project transfer. */
 export function publishProjectSnapshot(
   databasePath: string,
@@ -67,7 +84,7 @@ export function publishProjectSnapshot(
     : undefined;
   const referenceProblems = validateProjectReferences(files, { fromDir: entryDir });
   if (referenceProblems.length)
-    throw new Error("Project publication refused: unresolved local references:\n" + formatProjectProblems(referenceProblems));
+    throw new ProjectPublicationRefusalError(referenceProblems);
   const input: Record<string, Uint8Array> = Object.create(null);
   const names = new Set<string>();
   let total = 0;

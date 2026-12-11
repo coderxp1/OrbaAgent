@@ -308,6 +308,19 @@ const PLAN_ENDING_PATTERNS: readonly RegExp[] = [
   // "Jetzt sehe ich mir noch … an" — present tense, but in
   // final position it announces work that has not started.
   /^jetzt\s+\S+\s+ich\s+(?:\S+\s+)?noch\b/i,
+  // Cycle 125: the subject-less gerund plan form — "Now
+  // assembling the site and removing the parts/ scratch
+  // folder." (battery attempt 13 build 7). No first-person
+  // future verb at all: a sentence-initial Now/Next/Then
+  // plus a work verb in the -ing form announces the agent's
+  // own next step of this run just as plainly. The verb
+  // list is deliberately NARROW — only verbs naming the
+  // agent's own build work — so a present-tense report
+  // about the finished site ("Now showing the finished
+  // site in the preview.") stays a negative: "showing" is
+  // not the agent announcing its next step, and it is not
+  // in the list (pinned in the tests).
+  /^(?:now|next|then)\s*,?\s+(?:assembling|building|creating|writing|adding|removing|generating|checking|verifying|rendering|finishing|completing)\b/i,
 ];
 
 /**

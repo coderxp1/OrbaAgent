@@ -7,6 +7,7 @@ import {
   projectDelivery,
   projectLatestCompletedDispatch,
   projectUnpublishedVerifiedDispatch,
+  ProjectPublicationRefusalError,
   publishProjectSnapshot,
   readProjectArchive,
   recordArtifactReview,
@@ -23,6 +24,7 @@ import {
   selectSiteEntry,
   validateProjectHtml,
   validateProjectReferences,
+  type ProjectProblem,
 } from "./project-reference-validation";
 
 /**
@@ -88,10 +90,23 @@ export type BridgeReviewOutcome =
  * denied). */
 class PublicationError extends Error {
   readonly cause: unknown;
+  /** The publication gate's concrete problems, when the refusal
+   * carried them structurally (cycle 125: the store's refusal
+   * error carries the ProjectProblem[]); empty for publication
+   * failures of any other kind. The review's catch surfaces them
+   * in its returned problems, so the delivery pipeline's repair
+   * and completion prompts can name the exact references that do
+   * not resolve — before this cycle the catch returned
+   * `problems: []` for every error outcome, and the repair prompt
+   * quoted an empty list for exactly the failures where the list
+   * mattered most. */
+  readonly problems: readonly ProjectProblem[];
   constructor(cause: unknown) {
     super(cause instanceof Error ? cause.message : String(cause));
     this.name = "PublicationError";
     this.cause = cause;
+    this.problems =
+      cause instanceof ProjectPublicationRefusalError ? cause.problems : [];
   }
 }
 
@@ -221,7 +236,7 @@ export async function reviewBridgeProjectAfterRun(args: {
     fetchSnapshot?: typeof fetchProjectSnapshot;
     fetchCheckpoint?: typeof fetchProjectCheckpoint;
   };
-}): Promise<{ outcome: string; problems: string[] }> {
+}): Promise<{ outcome: string; problems: string[]; reason?: string }> {
   const dbPath = process.env.ORBA_PROJECT_WORKER_STATE_DB;
   if (!dbPath) return { outcome: "skipped", problems: [] };
   try {
@@ -377,7 +392,10 @@ export async function reviewBridgeProjectAfterRun(args: {
         }
       };
       let snapshotError: unknown = null;
-      let publicationError: unknown = null;
+      // Cycle 125: the PublicationError itself is kept, not only
+      // its cause — it carries the refusal's concrete problems,
+      // which the catch below surfaces in the returned problems.
+      let publicationError: PublicationError | null = null;
       let snapshotted = false;
       for (const anchor of anchors) {
         try {
@@ -422,7 +440,7 @@ export async function reviewBridgeProjectAfterRun(args: {
               snapshotted = true;
               break;
             }
-            publicationError ??= error.cause;
+            publicationError ??= error;
             continue;
           }
           snapshotError = error;
@@ -534,7 +552,29 @@ export async function reviewBridgeProjectAfterRun(args: {
           dbPath, args.tenantId, args.userId, args.conversationId, message, args.runId,
         );
     } catch { /* the record is a courtesy surface; the outcome still stands */ }
-    return { outcome: `error:${message.replace(/\s+/g, " ").slice(0, 160)}`, problems: [] };
+    // Cycle 125: a publication refusal surfaces its concrete
+    // problems here (capped at the five the prompts quote), in
+    // the same rendering reviewBridgeArtifact uses, and the full
+    // untruncated message travels as `reason`: the outcome token
+    // stays truncated for the log line, but the delivery
+    // pipeline's prompt builders receive the refusal whole.
+    // Before this cycle the refusal's problem list existed only
+    // inside the thrown message, the outcome kept ~160 characters
+    // of it, and the returned problems were always empty for
+    // error outcomes (battery attempt 13 build 7).
+    const refusalProblems =
+      error instanceof PublicationError
+        ? error.problems.slice(0, 5).map((problem) =>
+            problem.reference !== undefined
+              ? `${problem.file}: "${problem.reference}" - ${problem.detail}`
+              : `${problem.file}: ${problem.detail}`,
+          )
+        : [];
+    return {
+      outcome: `error:${message.replace(/\s+/g, " ").slice(0, 160)}`,
+      problems: refusalProblems,
+      reason: message,
+    };
   }
 }
 
