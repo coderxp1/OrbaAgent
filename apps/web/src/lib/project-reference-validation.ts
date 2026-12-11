@@ -10,6 +10,18 @@
  * bare filename only resolves from a referencing file at the project root;
  * both are refused here, at publication time, by the server — the model
  * cannot bypass this check.
+ *
+ * The deliverable model (cycle 126): a published site is the entry
+ * page's reference closure — the files reachable from the entry
+ * through the site's own references (media/link/script references,
+ * <a href> page links, CSS url() targets, inline <style> url()
+ * targets) — computed by computeDeliverableClosure below. Files the
+ * closure does not reach are working files: they are never judged,
+ * stored, previewed or downloaded, whatever directory they sit in;
+ * a file the closure does reach is deliverable even when it lives
+ * in a conventionally-named working folder (parts/, scratch/).
+ * Reachability is the only membership criterion — no directory
+ * name is ever excluded.
  */
 
 export interface ProjectProblem {
@@ -69,6 +81,51 @@ export function extractHtmlReferences(html: string): string[] {
   return references;
 }
 
+const anchorTagPattern = /<a\b[^>]*>/gi;
+const hrefAttributePattern = /(?<![-\w])href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
+
+/**
+ * Page-to-page links: the href of every <a> tag. These are part of
+ * the site's dependency graph — a multi-page site's pages (and the
+ * documents they offer, e.g. a PDF imprint) are reachable only
+ * through them — so the deliverable closure follows them and the
+ * reference gate judges them like any other local reference.
+ * (Before cycle 126 <a> was not scanned at all, and a page could
+ * link to a missing impressum.html or datenschutz.pdf and still
+ * pass the gate: the A11-2 gap.)
+ */
+export function extractHtmlPageLinks(html: string): string[] {
+  const references: string[] = [];
+  for (const tag of html.matchAll(anchorTagPattern)) {
+    for (const attribute of tag[0].matchAll(hrefAttributePattern)) {
+      const value = attribute[1] ?? attribute[2] ?? attribute[3];
+      if (typeof value === "string") references.push(value.replaceAll("&amp;", "&"));
+    }
+  }
+  return references;
+}
+
+const styleBlockPattern = /<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi;
+
+/** Local references carried by url() tokens inside inline <style>
+ * blocks, resolved relative to the document that contains them. */
+export function extractInlineStyleReferences(html: string): string[] {
+  const references: string[] = [];
+  for (const block of html.matchAll(styleBlockPattern))
+    references.push(...extractCssReferences(block[1] ?? ""));
+  return references;
+}
+
+/** Every local reference an HTML document carries: media/link
+ * references, page links and inline-style url() targets. */
+function extractHtmlDocumentReferences(html: string): string[] {
+  return [
+    ...extractHtmlReferences(html),
+    ...extractHtmlPageLinks(html),
+    ...extractInlineStyleReferences(html),
+  ];
+}
+
 /** Local references carried by CSS url() tokens, relative to the stylesheet itself. */
 export function extractCssReferences(css: string): string[] {
   const references: string[] = [];
@@ -100,6 +157,73 @@ export function selectSiteEntry(paths: readonly string[]): string | undefined {
 }
 
 /**
+ * The deliverable set of a snapshot: every file reachable from the
+ * entry page through the site's own references, computed by
+ * breadth-first traversal of the reference graph (HTML documents
+ * contribute their media/link references, page links and
+ * inline-style targets; stylesheets contribute their url()
+ * targets; every other file is a leaf). A reference whose target
+ * is absent from the snapshot adds no member — it is a missing
+ * dependency, which the reference gate reports when it validates
+ * the closure. Root-absolute and root-escaping references yield
+ * no target here either; in a closure member they remain gate
+ * problems, exactly as before.
+ *
+ * Deliberate limit: references constructed by JavaScript at
+ * runtime cannot be followed statically. A script enters the set
+ * through its <script src> and is parse/stub-gated as before, but
+ * a file named only inside script strings is working material
+ * unless some document or stylesheet also references it. The
+ * model fails safe: such a file is excluded from the deliverable
+ * rather than published unexamined.
+ */
+export function computeDeliverableClosure(
+  files: ReadonlyMap<string, Uint8Array>,
+  entry: string,
+): Set<string> {
+  const members = new Set<string>();
+  if (!files.has(entry)) return members;
+  const decoder = new TextDecoder();
+  const queue = [entry];
+  members.add(entry);
+  for (let head = 0; head < queue.length; head++) {
+    const current = queue[head]!;
+    const lower = current.toLowerCase();
+    const isHtml = lower.endsWith(".html") || lower.endsWith(".htm");
+    const isCss = lower.endsWith(".css");
+    if (!isHtml && !isCss) continue;
+    const text = decoder.decode(files.get(current)!);
+    const references = isHtml
+      ? extractHtmlDocumentReferences(text)
+      : extractCssReferences(text);
+    for (const raw of references) {
+      const target = localReferenceTarget(current, raw);
+      if (target === undefined || members.has(target) || !files.has(target)) continue;
+      members.add(target);
+      queue.push(target);
+    }
+  }
+  return members;
+}
+
+/**
+ * The deliverable subset of a snapshot as a file map: the entry
+ * page's reference closure, with the snapshot's own bytes. Returns
+ * undefined when the snapshot has no entry page at all — there is
+ * no deliverable to publish, however many working files exist.
+ */
+export function selectDeliverableFiles(
+  files: ReadonlyMap<string, Uint8Array>,
+): Map<string, Uint8Array> | undefined {
+  const entry = selectSiteEntry([...files.keys()]);
+  if (!entry) return undefined;
+  const closure = computeDeliverableClosure(files, entry);
+  return new Map(
+    [...closure].map((path) => [path, files.get(path)!] as const),
+  );
+}
+
+/**
  * Every local reference in the snapshot's HTML and CSS must resolve to a file
  * in the snapshot. External (scheme or protocol-relative), fragment-only and
  * data references are exempt. `fromDir` limits which files generate
@@ -120,7 +244,7 @@ export function validateProjectReferences(
     const isHtml = lower.endsWith(".html") || lower.endsWith(".htm");
     const isCss = lower.endsWith(".css");
     if (!isHtml && !isCss) continue;
-    const references = isHtml ? extractHtmlReferences(decoder.decode(data)) : extractCssReferences(decoder.decode(data));
+    const references = isHtml ? extractHtmlDocumentReferences(decoder.decode(data)) : extractCssReferences(decoder.decode(data));
     for (const raw of references) {
       const target = referencePath(raw);
       if (target === undefined) continue;

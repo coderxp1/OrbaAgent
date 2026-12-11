@@ -1,12 +1,14 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import {
   projectDelivery,
   publishProjectSnapshot,
 } from "./project-worker-artifacts";
-import { startProjectDispatch } from "./project-worker-state";
+import { openProjectWorkerDatabase, startProjectDispatch } from "./project-worker-state";
 import {
   bridgeProjectState,
   reviewBridgeArtifact,
@@ -557,19 +559,19 @@ describe("reviewBridgeProjectAfterRun snapshot fallbacks", () => {
   );
 
   it(
-    "surfaces a publication refusal's concrete problems and its untruncated reason (cycle 125)",
+    "surfaces a no-entry refusal by name and class when the workspace is only fragments (cycle 126)",
     { timeout: 30_000 },
     async () => {
       await withDbAsync(async (file) => {
         publishThenAdvance(file);
         // The attempt-13 build-7 shape: the run's workspace is
         // unassembled fragments under parts/ with no entry page
-        // anywhere, so the publication gate refuses the snapshot
-        // outright. Before cycle 125 this returned
-        // `problems: []` — the refusal's problem list existed
-        // only inside the thrown message, truncated to 160
-        // characters in the outcome token — and the repair
-        // prompt quoted an empty list.
+        // anywhere. Cycle 125 surfaced this as an
+        // unresolved-references refusal carrying the fragments'
+        // own problems; the cycle-126 deliverable model names
+        // the actual defect — there is no entry page, hence no
+        // deliverable to judge the fragments against — as its
+        // own refusal, class "no-entry", category T.
         const fragments = new Map<string, Uint8Array>([
           [
             "parts/h06.html",
@@ -585,26 +587,88 @@ describe("reviewBridgeProjectAfterRun snapshot fallbacks", () => {
           ],
           ["styles.css", Buffer.from("body { margin: 0; }")],
         ]);
-        const { outcome, problems, reason } = await runReview(
-          file,
-          async () => ({ files: fragments }),
+        const result = await runReview(file, async () => ({ files: fragments }));
+        expect(result.outcome.startsWith("error:Project publication refused")).toBe(true);
+        expect(result.outcome).toContain("no entry page (index.html) found in the snapshot");
+        expect(result.reason).toContain("no entry page (index.html) found in the snapshot");
+        expect(result.problems).toEqual([]);
+        expect(result.refusalClass).toBe("no-entry");
+        expect(result.refusalCategory).toBe("T");
+      });
+    },
+  );
+
+  it(
+    "surfaces a publication refusal's concrete problems and its untruncated reason (cycle 125)",
+    { timeout: 30_000 },
+    async () => {
+      await withDbAsync(async (file) => {
+        publishThenAdvance(file);
+        // An assembled site whose deliverable files carry
+        // unresolved references: the cycle-125 structural
+        // carriage — the refusal's problems and full reason
+        // reach the caller instead of dying inside the
+        // truncated outcome token — now under the
+        // "unresolved-references" class (cycle 126).
+        const site = new Map<string, Uint8Array>([
+          [
+            "index.html",
+            Buffer.from(
+              `<!doctype html>\n<html><body><img src="assets/hero.jpg" alt="Studio"><a href="pages/about.html">About</a></body></html>`,
+            ),
+          ],
+          [
+            "pages/about.html",
+            Buffer.from(
+              `<!doctype html>\n<html><body><img src="../assets/room.jpg" alt="Room"></body></html>`,
+            ),
+          ],
+        ]);
+        const result = await runReview(file, async () => ({ files: site }));
+        expect(result.outcome.startsWith("error:Project publication refused")).toBe(true);
+        expect(result.problems).toHaveLength(2);
+        expect(result.problems[0]).toBe(
+          `index.html: "assets/hero.jpg" - Does not resolve to a file in the project (resolved to "assets/hero.jpg").`,
         );
-        expect(outcome.startsWith("error:Project publication refused")).toBe(true);
-        // The first named problem, file and reference, in the
-        // same rendering the artifact review uses.
-        expect(problems).toHaveLength(2);
-        expect(problems[0]).toBe(
-          `parts/h06.html: "hero.jpg" - Does not resolve to a file in the project (resolved to "parts/hero.jpg").`,
-        );
-        expect(problems[1]).toContain("parts/h03.html");
-        expect(problems[1]).toContain(`"room.jpg"`);
+        expect(result.problems[1]).toContain("pages/about.html");
+        expect(result.problems[1]).toContain(`"../assets/room.jpg"`);
         // The outcome token is the truncated log form; the
         // reason carries the refusal whole, including the
         // second problem the token cannot fit.
-        expect(outcome).not.toContain("parts/h03.html");
-        expect(reason).toContain("Project publication refused");
-        expect(reason).toContain("parts/h06.html");
-        expect(reason).toContain("parts/h03.html");
+        expect(result.outcome).not.toContain("pages/about.html");
+        expect(result.reason).toContain("Project publication refused");
+        expect(result.reason).toContain("index.html");
+        expect(result.reason).toContain("pages/about.html");
+        expect(result.refusalClass).toBe("unresolved-references");
+        expect(result.refusalCategory).toBe("T");
+      });
+    },
+  );
+
+  it(
+    "surfaces a sensitive-member refusal as class S through the review (cycle 126)",
+    { timeout: 30_000 },
+    async () => {
+      await withDbAsync(async (file) => {
+        publishThenAdvance(file);
+        const site = new Map<string, Uint8Array>([
+          [
+            "index.html",
+            Buffer.from(
+              `<!doctype html>\n<html><body><h1>Site</h1><a href=".env">Config</a></body></html>`,
+            ),
+          ],
+          [".env", Buffer.from("API_KEY=not-a-real-secret")],
+        ]);
+        const result = await runReview(file, async () => ({ files: site }));
+        expect(result.outcome.startsWith("error:Project publication refused")).toBe(true);
+        expect(result.refusalClass).toBe("sensitive-file");
+        expect(result.refusalCategory).toBe("S");
+        expect(result.problems).toHaveLength(1);
+        expect(result.problems[0]).toContain(".env");
+        // Nothing was published for the refused snapshot.
+        const delivery = projectDelivery(file, owner.tenant, owner.owner, owner.conversation);
+        expect(delivery?.versions).toHaveLength(1);
       });
     },
   );
@@ -770,18 +834,59 @@ describe("reviewBridgeArtifact", () => {
     });
   });
 
-  it("leaves non-website workspaces unreviewed and unpromoted", () => {
+  it("refuses publication of a non-website workspace by name instead of storing it (cycle 126)", () => {
     withDb((file) => {
-      const { scope, artifact } = publishSite(
-        file,
-        new Map<string, Uint8Array>([
-          ["main.py", Buffer.from("print('hello')\n")],
-        ]),
-      );
+      // Before the deliverable model this snapshot published
+      // silently and the artifact review below declined it as
+      // "not-a-website"; publication now refuses it explicitly
+      // (no entry page), so no version is ever stored.
+      expect(() =>
+        publishSite(
+          file,
+          new Map<string, Uint8Array>([
+            ["main.py", Buffer.from("print('hello')\n")],
+          ]),
+        ),
+      ).toThrow(/no entry page \(index\.html\) found in the snapshot/);
+      const after = projectDelivery(file, owner.tenant, owner.owner, owner.conversation);
+      expect(after?.versions ?? []).toEqual([]);
+      expect(after?.currentPreview ?? null).toBeNull();
+    });
+  });
+
+  it("still declines a legacy pre-gate artifact with no entry page as not-a-website", () => {
+    withDb((file) => {
+      // Artifacts published before the cycle-126 gate (which
+      // refuses no-entry snapshots at publication) can still
+      // exist in the store; the artifact review keeps its
+      // not-a-website verdict for them. Insert one directly,
+      // the way the pre-gate publication path stored it.
+      const dispatch = startProjectDispatch(file, { ...owner, request: "dispatch-1" });
+      const scope = { tenant: owner.tenant, owner: owner.owner, project: dispatch.project };
+      dispatch.running();
+      dispatch.finish("completed", 0);
+      const bytes = zipSync({ "main.py": Buffer.from("print('hello')\n") });
+      // Any artifacts-module read initializes the artifact tables.
+      projectDelivery(file, owner.tenant, owner.owner, owner.conversation);
+      const db = openProjectWorkerDatabase(file);
+      try {
+        db.prepare(
+          "INSERT INTO worker_artifacts(id, project, dispatch, created, sha256, bytes) VALUES (?, ?, ?, ?, ?, ?)",
+        ).run(
+          "legacy-artifact-1",
+          scope.project,
+          "dispatch-1",
+          Date.now(),
+          createHash("sha256").update(bytes).digest("hex"),
+          bytes,
+        );
+      } finally {
+        db.close();
+      }
       const outcome = reviewBridgeArtifact(
         file,
         scope,
-        { id: artifact.id, dispatch: "dispatch-1" },
+        { id: "legacy-artifact-1", dispatch: "dispatch-1" },
         "bridge-run-1",
       );
       expect(outcome).toBe("not-a-website");

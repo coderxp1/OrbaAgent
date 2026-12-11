@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { zipSync, unzipSync } from "fflate";
 import { projectSnapshotMaxBytes } from "@orbaagent/shared/project-worker-protocol";
 import { openProjectWorkerDatabase } from "./project-worker-state";
-import { formatProjectProblems, selectSiteEntry, validateProjectReferences, type ProjectProblem } from "./project-reference-validation";
+import { computeDeliverableClosure, formatProjectProblems, selectSiteEntry, validateProjectReferences, type ProjectProblem } from "./project-reference-validation";
 
 interface ProjectOwner {
   tenant: string;
@@ -44,21 +44,98 @@ function artifactDatabase(path: string) {
   }
 }
 
+/** The specific refusal classes the publication gate can produce
+ * (cycle 126, from the deliverable-model taxonomy): each names WHY
+ * publication was refused, so downstream recovery logic branches
+ * on the class instead of parsing the prose message. */
+export type PublicationRefusalClass =
+  | "unresolved-references"
+  | "no-entry"
+  | "sensitive-file"
+  | "invalid-path"
+  | "too-large"
+  | "integrity"
+  | "denied";
+
+/** The recoverability category of a refusal class: "T" — a
+ * recoverable technical defect the agent (or a bounded corrective
+ * pass) can fix by changing workspace content; "S" — a
+ * security/policy refusal whose boundary must stay enforced (the
+ * corrective pass's only legitimate fix is removing the offending
+ * reference or file, never publishing through it); "I" — an
+ * infrastructure/integrity failure of the platform's own records,
+ * which no agent edit can fix. */
+export type PublicationRefusalCategory = "T" | "S" | "I";
+
+const PUBLICATION_REFUSAL_CATEGORIES: Record<PublicationRefusalClass, PublicationRefusalCategory> = {
+  "unresolved-references": "T",
+  "no-entry": "T",
+  "sensitive-file": "S",
+  "invalid-path": "T",
+  "too-large": "T",
+  "integrity": "I",
+  "denied": "I",
+};
+
+export function publicationRefusalCategory(
+  refusalClass: PublicationRefusalClass,
+): PublicationRefusalCategory {
+  return PUBLICATION_REFUSAL_CATEGORIES[refusalClass];
+}
+
 /** The publication gate's refusal, carrying the concrete problems
  * structurally (cycle 125): callers — the bridge review, and through
  * it the delivery pipeline's repair and completion prompts — quote
  * the named references from `problems` directly instead of parsing
  * them back out of the message, where the review's log token
- * truncates them away. The message keeps the exact text it has
- * always had, so every existing consumer of the string is
- * unaffected. */
+ * truncates them away. Cycle 126: the refusal also carries its
+ * class (and, derived, its recoverability category) structurally,
+ * for the same reason. The message keeps the exact text it has
+ * always had for the classes that predate the taxonomy, so every
+ * existing consumer of the string is unaffected. */
 export class ProjectPublicationRefusalError extends Error {
   readonly problems: readonly ProjectProblem[];
-  constructor(problems: readonly ProjectProblem[]) {
-    super("Project publication refused: unresolved local references:\n" + formatProjectProblems(problems));
+  readonly refusalClass: PublicationRefusalClass;
+  readonly refusalCategory: PublicationRefusalCategory;
+  constructor(
+    problems: readonly ProjectProblem[],
+    options?: { refusalClass?: PublicationRefusalClass; message?: string },
+  ) {
+    super(
+      options?.message ??
+        "Project publication refused: unresolved local references:\n" +
+          formatProjectProblems(problems),
+    );
     this.name = "ProjectPublicationRefusalError";
     this.problems = problems;
+    this.refusalClass = options?.refusalClass ?? "unresolved-references";
+    this.refusalCategory = publicationRefusalCategory(this.refusalClass);
   }
+}
+
+/** Whether a project path names a sensitive file — the platform's
+ * standing secret-shape vocabulary, matched on the basename:
+ * environment files, private keys and credential/secret material.
+ * The publication gate applies this ONLY to deliverable-closure
+ * members (see publishProjectSnapshot): reachability is the
+ * agent's declaration that a file is part of the site, and a
+ * reachable secret is almost certainly an accident (a page linking
+ * a config file). An unreferenced sensitive file is an ordinary
+ * working file and needs no guard — the closure already excludes
+ * it from everything customer-facing. This is the one place a
+ * name-based rule is legitimate: it only ever ADDS a refusal, it
+ * never removes one. */
+export function isSensitiveProjectPath(path: string): boolean {
+  const base = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
+  return (
+    base === ".env" ||
+    base.startsWith(".env.") ||
+    base.endsWith(".pem") ||
+    base.endsWith(".key") ||
+    base.startsWith("id_rsa") ||
+    base.startsWith("credentials") ||
+    base.includes("secret")
+  );
 }
 
 /** Publish a bounded snapshot received from the authenticated project transfer. */
@@ -69,42 +146,96 @@ export function publishProjectSnapshot(
   files: ReadonlyMap<string, Uint8Array>,
   visualManifest?: string,
 ) {
-  if (files.size === 0 || files.size > 256) throw new Error("Invalid project snapshot size");
-  // Publication gate: every local reference in the deliverable site's
-  // HTML and CSS must resolve to a file in the snapshot. This runs
-  // server-side for every publication path, so it cannot be bypassed
-  // by the model. The gate scopes to the deterministic entry page's
-  // folder (selectSiteEntry — the same entry the preview serves):
-  // a root-level site gates the whole snapshot exactly as before,
-  // while a bridge workspace's research downloads or scratch files
-  // outside the site's folder are working material, not deliverable.
+  // Deliverable model (cycle 126): publication judges and stores
+  // the entry page's reference closure — the files the site itself
+  // reaches through its references — never the whole workspace
+  // snapshot. Working files (unassembled fragments, research
+  // downloads, scratch material, unreferenced originals) stay in
+  // the guest workspace for the agent's next run; they are not
+  // gated, not stored in the artifact, not previewed and not in
+  // the customer's download. Membership is reachability only: a
+  // file under parts/ that the site references IS deliverable and
+  // is gated like any other member. This gate runs server-side
+  // for every publication path, so it cannot be bypassed by the
+  // model.
   const entry = selectSiteEntry([...files.keys()]);
-  const entryDir = entry?.includes("/")
-    ? entry.slice(0, entry.lastIndexOf("/") + 1)
-    : undefined;
-  const referenceProblems = validateProjectReferences(files, { fromDir: entryDir });
+  if (!entry)
+    // No entry page: there is no deliverable, however much working
+    // material the workspace holds. Before cycle 126 this snapshot
+    // published silently and the later review declined it as
+    // "not-a-website", clearing the delivery failure as if nothing
+    // had gone wrong; the refusal is now explicit, named, and
+    // class T — the agent can recover by assembling the entry page.
+    throw new ProjectPublicationRefusalError([], {
+      refusalClass: "no-entry",
+      message: "Project publication refused: no entry page (index.html) found in the snapshot",
+    });
+  const closure = computeDeliverableClosure(files, entry);
+  const deliverable = new Map(
+    [...closure].map((path) => [path, files.get(path)!] as const),
+  );
+  if (deliverable.size > 256)
+    throw new ProjectPublicationRefusalError([], {
+      refusalClass: "too-large",
+      message: "Invalid project snapshot size",
+    });
+  // Sensitive-member guard (class S): a closure member whose name
+  // matches the secret-shape vocabulary must never be stored,
+  // previewed or downloaded. The fix available to the agent is
+  // removing the reference (or the file) — never an exception.
+  const sensitiveMember = [...deliverable.keys()]
+    .sort()
+    .find((path) => isSensitiveProjectPath(path));
+  if (sensitiveMember)
+    throw new ProjectPublicationRefusalError(
+      [{
+        file: sensitiveMember,
+        detail: "Sensitive file: a published site must never carry credentials, keys or secrets. Remove the reference to this file (or the file itself) so it is not part of the site.",
+      }],
+      {
+        refusalClass: "sensitive-file",
+        message: `Project publication refused: the site references a sensitive file that must never be published: "${sensitiveMember}"`,
+      },
+    );
+  // Reference gate over the closure: every local reference a
+  // deliverable file carries must resolve to a deliverable file.
+  // (A member's resolvable target is a member by construction, so
+  // validating against the closure is validating against the
+  // snapshot, restricted to exactly the files being published.)
+  const referenceProblems = validateProjectReferences(deliverable);
   if (referenceProblems.length)
     throw new ProjectPublicationRefusalError(referenceProblems);
   const input: Record<string, Uint8Array> = Object.create(null);
   const names = new Set<string>();
   let total = 0;
-  for (const [name, data] of files) {
+  for (const [name, data] of deliverable) {
     if (name.length > 240 ||
         !name.split("/").every((part) => part.length > 0 && !/[\\:<>|"*?\x00-\x1f]/.test(part) &&
           part !== "." && part !== ".." && !/[. ]$/.test(part) &&
           !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)) ||
-        names.has(name.toLowerCase())) throw new Error("Invalid project archive path");
+        names.has(name.toLowerCase()))
+      throw new ProjectPublicationRefusalError([], {
+        refusalClass: "invalid-path",
+        message: "Invalid project archive path",
+      });
     total += data.length;
-    if (total > maxSize) throw new Error("Project snapshot exceeds size limit");
+    if (total > maxSize)
+      throw new ProjectPublicationRefusalError([], {
+        refusalClass: "too-large",
+        message: "Project snapshot exceeds size limit",
+      });
     names.add(name.toLowerCase());
     input[name] = data;
   }
 
   const bytes = zipSync(input);
   const extracted = unzipSync(bytes);
-  if (bytes.length > maxSize || Object.keys(extracted).length !== files.size ||
-      [...files].some(([name, data]) => !extracted[name] || sha256(extracted[name]) !== sha256(data)))
-    throw new Error("Project archive integrity check failed");
+  if (bytes.length > maxSize || Object.keys(extracted).length !== deliverable.size ||
+      [...deliverable].some(([name, data]) => !extracted[name] || sha256(extracted[name]) !== sha256(data)))
+    throw new ProjectPublicationRefusalError([], {
+      refusalClass: "integrity",
+      message: "Project archive integrity check failed",
+    });
 
   const db = artifactDatabase(databasePath);
   try {
@@ -134,7 +265,11 @@ export function publishProjectSnapshot(
         AND d.id = ? AND d.state = 'completed' AND d.exit_code = 0
         AND d.id = (SELECT latest.id FROM worker_dispatches latest WHERE latest.project=p.id AND latest.state='completed' AND latest.exit_code=0 ORDER BY latest.created DESC,latest.rowid DESC LIMIT 1)
     `).run(id, Date.now(), digest, bytes, scope.project, scope.tenant, scope.owner, dispatchId);
-    if (result.changes !== 1) throw new Error("Project artifact publication denied");
+    if (result.changes !== 1)
+      throw new ProjectPublicationRefusalError([], {
+        refusalClass: "denied",
+        message: "Project artifact publication denied",
+      });
     if (visualManifest) db.prepare("INSERT INTO worker_artifact_reviews VALUES (?,?,'pending',NULL)").run(id,visualManifest);
     db.exec("COMMIT");
     return { id, sha256: digest, size: bytes.length };

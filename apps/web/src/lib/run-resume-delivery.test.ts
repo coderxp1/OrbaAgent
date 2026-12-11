@@ -32,6 +32,8 @@ const scenario = vi.hoisted(() => ({
     | "truncated"
     | "snapshot-fails"
     | "refusal"
+    | "refusal-unresolved"
+    | "refusal-sensitive"
     | "incomplete-then-complete"
     | "promoted-incomplete"
     | "promoted-refusal"
@@ -39,7 +41,7 @@ const scenario = vi.hoisted(() => ({
 }));
 const worker = vi.hoisted(() => ({
   key: Buffer.alloc(32, 11),
-  phase: "initial" as "initial" | "verified" | "refused" | "stub",
+  phase: "initial" as "initial" | "verified" | "refused" | "stub" | "sensitive",
   checkpoint: null as string | null,
   snapshotFails: false,
 }));
@@ -188,6 +190,46 @@ vi.mock("@/lib/langdock-primary", () => ({
       workDispatch();
       return respond("Assembling the complete site. ", COMPLETE_SUMMARY, 6);
     }
+    if (scenario.mode === "refusal-unresolved") {
+      if (call === 1) {
+        // Primary: an assembled site whose entry references a
+        // photograph that is not in the workspace — publication
+        // is REFUSED (unresolved references, class T) at both
+        // reviews (cycle 126's taxonomy over cycle 125's shape).
+        worker.phase = "initial";
+        workDispatch();
+        return respond(
+          "Building the studio site. ",
+          "The studio site is assembled, with the hero photograph still to place.",
+          10,
+        );
+      }
+      if (call === 2) {
+        // Repair continuation: work continues but the photograph
+        // is still missing, so the re-review refuses again.
+        workDispatch();
+        return respond(
+          "Reorganising the site files. ",
+          "The site files are reorganised and the references tidied.",
+          6,
+        );
+      }
+      // Final completion pass: the photograph is placed and the
+      // site publishes and reviews clean.
+      worker.phase = "verified";
+      workDispatch();
+      return respond("Assembling the complete site. ", COMPLETE_SUMMARY, 6);
+    }
+    if (scenario.mode === "refusal-sensitive") {
+      // The built site's entry page links a .env file: the
+      // deliverable closure includes it, so publication refuses
+      // with a class S (security) refusal. The pipeline must
+      // engage NO recovery — no repair, no completion pass, no
+      // finish continuation — however the run closes.
+      worker.phase = "sensitive";
+      workDispatch();
+      return respond("Building the site. ", COMPLETE_SUMMARY, 10);
+    }
     if (scenario.mode === "incomplete-then-complete") {
       if (call === 1) {
         // The stub phase publishes but reviews incomplete at
@@ -269,7 +311,19 @@ const page = `<!doctype html>
 </body>
 </html>`;
 
-function siteFiles(phase: "initial" | "verified" | "refused" | "stub"): Array<[string, string]> {
+function siteFiles(phase: "initial" | "verified" | "refused" | "stub" | "sensitive"): Array<[string, string]> {
+  // A complete, otherwise-valid site whose entry page links a
+  // .env file: the closure reaches the sensitive file, so
+  // publication refuses on security grounds (class S).
+  if (phase === "sensitive")
+    return [
+      [
+        "index.html",
+        `<!doctype html>\n<html><head><title>t</title><link rel="stylesheet" href="styles.css"></head><body><h1>Site</h1><a href=".env">Config</a></body></html>`,
+      ],
+      ["styles.css", "body { font-family: Georgia, serif; }"],
+      [".env", "API_KEY=not-a-real-secret"],
+    ];
   // Publishes cleanly (every reference resolves) but reviews
   // INCOMPLETE at the artifact gate: the only script is a
   // comment-only stub with no executable code. This is the
@@ -286,7 +340,8 @@ function siteFiles(phase: "initial" | "verified" | "refused" | "stub"): Array<[s
   // The attempt-13 build-7 shape: the site exists only as
   // unassembled fragments under parts/, with no entry page
   // anywhere — the publication gate refuses this snapshot
-  // outright (its fragments' references do not resolve).
+  // outright (cycle 126: the named no-entry refusal; the
+  // fragments are working files and are never judged).
   if (phase === "refused")
     return [
       [
@@ -533,7 +588,7 @@ describe("resumed runs go through the post-stream delivery pipeline (cycle 124)"
   );
 
   it(
-    "(d) a publication refusal after the repair engages the final completion pass, which delivers (cycle 125)",
+    "(d) a publication refusal after the repair engages the final completion pass, which delivers (cycle 125; no-entry class, cycle 126)",
     { timeout: 60_000 },
     async () => {
       scenario.mode = "refusal";
@@ -541,21 +596,26 @@ describe("resumed runs go through the post-stream delivery pipeline (cycle 124)"
       expect(resumed.status).toBe("completed");
       // Primary + repair + exactly one final completion pass.
       expect(scenario.calls).toBe(3);
-      // Fix 2 + 3: the repair prompt names the refusal's
-      // concrete problems and frames the failure truthfully —
-      // the workspace WAS captured; publication was refused.
+      // Fix 2 + 3: the repair prompt frames the failure
+      // truthfully — the workspace WAS captured; publication
+      // was refused — and quotes the refusal's reason whole.
+      // Cycle 126: the fragments-only workspace is refused for
+      // its actual defect, the missing entry page, so the
+      // refusal carries no problem list (the fragments are
+      // working files and are never judged).
       expect(scenario.prompts[1]).toContain(
         "The delivery check for the website you are building did not pass yet",
       );
-      expect(scenario.prompts[1]).toContain("Problems found:");
-      expect(scenario.prompts[1]).toContain(`parts/h03.html: "assets/hero.jpg"`);
       expect(scenario.prompts[1]).toContain("publication was refused at the publication gate");
+      expect(scenario.prompts[1]).toContain("no entry page (index.html) found in the snapshot");
+      expect(scenario.prompts[1]).not.toContain("Problems found:");
       expect(scenario.prompts[1]).not.toContain("could not capture the workspace at all");
       // Fix 1: the completion pass engages on the refusal
       // outcome and carries the refusal reason, untruncated.
       expect(scenario.prompts[2]).toContain("This is the final completion pass");
       expect(scenario.prompts[2]).toContain("Assemble the complete site FIRST");
       expect(scenario.prompts[2]).toContain("Project publication refused");
+      expect(scenario.prompts[2]).toContain("no entry page (index.html) found in the snapshot");
       // The assembled site published, reviewed and promoted;
       // no delivery failure stands and no platform note closes
       // the run.
@@ -565,6 +625,68 @@ describe("resumed runs go through the post-stream delivery pipeline (cycle 124)"
       expect(delivery?.deliveryFailure).toBeNull();
       expect(resumed.text).toContain("The site is finished and delivered");
       expect(resumed.text).not.toContain("Delivery note from Orba:");
+    },
+  );
+
+  it(
+    "(d2) an unresolved-references refusal keeps the problem-naming repair prompt and the completion pass (cycles 125/126)",
+    { timeout: 60_000 },
+    async () => {
+      scenario.mode = "refusal-unresolved";
+      const resumed = await driveResume();
+      expect(resumed.status).toBe("completed");
+      // Primary + repair + exactly one final completion pass:
+      // a class T refusal keeps the full cycle-125 recovery.
+      expect(scenario.calls).toBe(3);
+      // The repair prompt names the refusal's concrete problem
+      // (file and reference) and frames the failure as a
+      // publication refusal, not a capture failure.
+      expect(scenario.prompts[1]).toContain("Problems found:");
+      expect(scenario.prompts[1]).toContain(`site/index.html: "assets/hero.jpg"`);
+      expect(scenario.prompts[1]).toContain("publication was refused at the publication gate");
+      expect(scenario.prompts[1]).not.toContain("could not capture the workspace at all");
+      expect(scenario.prompts[2]).toContain("This is the final completion pass");
+      expect(scenario.prompts[2]).toContain("Project publication refused");
+      expect(scenario.prompts[2]).toContain("assets/hero.jpg");
+      const delivery = projectDelivery(dbFile, "a", "alice", conversation);
+      expect(delivery?.versions[0]?.reviewStatus).toBe("reviewed");
+      expect(delivery?.deliveryFailure).toBeNull();
+      expect(resumed.text).not.toContain("Delivery note from Orba:");
+    },
+  );
+
+  it(
+    "(h) a class S (sensitive-file) refusal engages no recovery at all and closes honestly with the refusal recorded (cycle 126)",
+    { timeout: 60_000 },
+    async () => {
+      scenario.mode = "refusal-sensitive";
+      const resumed = await driveResume();
+      expect(resumed.status).toBe("completed");
+      // The primary call only: no repair continuation, no final
+      // completion pass, no finish continuation, no wrap-up —
+      // the security boundary is not a defect to repair through.
+      expect(scenario.calls).toBe(1);
+      expect(scenario.prompts).toHaveLength(1);
+      expect(
+        scenario.prompts.some((prompt) => prompt.includes("did not pass yet")),
+      ).toBe(false);
+      expect(
+        scenario.prompts.some((prompt) => prompt.includes("final completion pass")),
+      ).toBe(false);
+      // Nothing was published, and the refusal is on the
+      // project's record, keyed to the resumed run.
+      const delivery = projectDelivery(dbFile, "a", "alice", conversation);
+      expect(delivery?.versions ?? []).toEqual([]);
+      expect(delivery?.currentPreview).toBeNull();
+      expect(delivery?.deliveryFailure).not.toBeNull();
+      expect(delivery?.deliveryFailure?.run).toBe(resumed.runId);
+      expect(delivery?.deliveryFailure?.reason).toContain("sensitive file");
+      // The platform's delivery note — not the agent's success
+      // summary — is the run's last word on delivery.
+      expect(resumed.text).toContain(
+        "Delivery note from Orba: this run's changes are saved in the project workspace, but they could not be published as a new version",
+      );
+      expect(resumed.text).toContain("sensitive file");
     },
   );
 

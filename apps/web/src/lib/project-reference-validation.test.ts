@@ -1,8 +1,12 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
+  computeDeliverableClosure,
   extractCssReferences,
+  extractHtmlPageLinks,
   extractHtmlReferences,
   formatProjectProblems,
+  selectDeliverableFiles,
+  selectSiteEntry,
   validateProjectHtml,
   validateProjectReferences,
 } from "./project-reference-validation";
@@ -129,4 +133,92 @@ it("accepts a video element whose src and poster both resolve", () => {
     "assets/poster.jpg": "x",
   });
   expect(validateProjectReferences(filesMap)).toEqual([]);
+});
+
+describe("page links and the deliverable closure (cycle 126)", () => {
+  it("extracts page links from anchors only", () => {
+    expect(
+      extractHtmlPageLinks(
+        `<a href="impressum.html">Impressum</a><a href='datenschutz.pdf'>Datenschutz</a><a href="https://example.com/x">Ext</a><a href="#top">Top</a><link rel="stylesheet" href="styles.css">`,
+      ),
+    ).toEqual(["impressum.html", "datenschutz.pdf", "https://example.com/x", "#top"]);
+  });
+
+  it("judges page links like any other local reference (the A11-2 gap)", () => {
+    const filesMap = files({
+      "index.html": page(`<a href="impressum.html">Impressum</a><a href="datenschutz.pdf">Datenschutz</a>`),
+      "impressum.html": page(`<p>Legal</p>`),
+    });
+    const problems = validateProjectReferences(filesMap);
+    expect(problems).toEqual([
+      {
+        file: "index.html",
+        reference: "datenschutz.pdf",
+        detail: 'Does not resolve to a file in the project (resolved to "datenschutz.pdf").',
+      },
+    ]);
+  });
+
+  it("computes the closure from the entry over media, link, css and page-link edges", () => {
+    const filesMap = files({
+      "index.html": page(
+        `<link rel="stylesheet" href="styles.css"><img src="assets/hero.jpg"><a href="pages/about.html">About</a>`,
+      ),
+      "styles.css": `body { background: url("assets/bg.png"); }`,
+      "assets/hero.jpg": "x",
+      "assets/bg.png": "x",
+      "pages/about.html": page(`<img src="../assets/team.jpg">`),
+      "assets/team.jpg": "x",
+      "parts/fragment.html": `<img src="missing.jpg">`,
+      "notes.txt": "working notes",
+    });
+    const closure = computeDeliverableClosure(filesMap, "index.html");
+    expect([...closure].sort()).toEqual([
+      "assets/bg.png",
+      "assets/hero.jpg",
+      "assets/team.jpg",
+      "index.html",
+      "pages/about.html",
+      "styles.css",
+    ]);
+  });
+
+  it("follows url() targets of inline <style> blocks", () => {
+    const filesMap = files({
+      "index.html": page(`<style>body { background-image: url("assets/inline.png"); }</style>`),
+      "assets/inline.png": "x",
+      "assets/other.png": "x",
+    });
+    expect([...computeDeliverableClosure(filesMap, "index.html")].sort()).toEqual([
+      "assets/inline.png",
+      "index.html",
+    ]);
+  });
+
+  it("includes a referenced dependency that lives under a working-folder name", () => {
+    const filesMap = files({
+      "index.html": page(`<a href="parts/section.html">Section</a>`),
+      "parts/section.html": page(`<p>Section</p>`),
+      "parts/unused.html": page(`<p>Unused</p>`),
+    });
+    const deliverable = selectDeliverableFiles(filesMap);
+    expect(deliverable).toBeDefined();
+    expect([...deliverable!.keys()].sort()).toEqual(["index.html", "parts/section.html"]);
+  });
+
+  it("has no deliverable when the snapshot has no entry page", () => {
+    const filesMap = files({
+      "parts/h01.html": `<h1>Fragment</h1>`,
+      "styles.css": `body { color: red; }`,
+    });
+    expect(selectSiteEntry([...filesMap.keys()])).toBeUndefined();
+    expect(selectDeliverableFiles(filesMap)).toBeUndefined();
+  });
+
+  it("a missing reference target never joins the closure and never throws", () => {
+    const filesMap = files({
+      "index.html": page(`<img src="assets/missing.jpg"><a href="gone.html">Gone</a>`),
+    });
+    expect([...computeDeliverableClosure(filesMap, "index.html")]).toEqual(["index.html"]);
+  });
 });

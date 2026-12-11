@@ -12,6 +12,8 @@ import {
   readProjectArchive,
   recordArtifactReview,
   recordProjectDeliveryFailure,
+  type PublicationRefusalCategory,
+  type PublicationRefusalClass,
 } from "./project-worker-artifacts";
 import { getChatRunStore } from "./chat-runs";
 import {
@@ -21,6 +23,7 @@ import {
   snapshotDigest,
 } from "./project-worker-snapshot";
 import {
+  selectDeliverableFiles,
   selectSiteEntry,
   validateProjectHtml,
   validateProjectReferences,
@@ -101,12 +104,24 @@ class PublicationError extends Error {
    * quoted an empty list for exactly the failures where the list
    * mattered most. */
   readonly problems: readonly ProjectProblem[];
+  /** The publication gate's refusal class and recoverability
+   * category, carried structurally from the store's refusal
+   * error (cycle 126); undefined for publication failures that
+   * are not gate refusals. The delivery pipeline branches its
+   * recovery on the category — a class S (security) refusal gets
+   * no corrective pass — instead of parsing the message. */
+  readonly refusalClass?: PublicationRefusalClass;
+  readonly refusalCategory?: PublicationRefusalCategory;
   constructor(cause: unknown) {
     super(cause instanceof Error ? cause.message : String(cause));
     this.name = "PublicationError";
     this.cause = cause;
     this.problems =
       cause instanceof ProjectPublicationRefusalError ? cause.problems : [];
+    if (cause instanceof ProjectPublicationRefusalError) {
+      this.refusalClass = cause.refusalClass;
+      this.refusalCategory = cause.refusalCategory;
+    }
   }
 }
 
@@ -174,29 +189,33 @@ export function reviewBridgeArtifact(
   } catch {
     return "unavailable";
   }
-  // Gate only the deliverable site's folder (the deterministic
-  // entry's subtree): a bridge workspace legitimately holds the
-  // agent's research downloads and scratch material (a copied
-  // reference site under ref/ failed a sound portfolio on
-  // 2026-12-08 over its missing favicon).
+  // The artifact IS the deliverable set (cycle 126: publication
+  // stores exactly the entry page's reference closure), so the
+  // gates run over the artifact's files as they stand — what is
+  // reviewed is byte-identical to what is previewed and
+  // downloaded. Before the deliverable model, the artifact held
+  // the whole workspace snapshot and this gate scoped itself to
+  // the entry's folder to keep the agent's research downloads and
+  // scratch material (a copied reference site under ref/ failed a
+  // sound portfolio on 2026-12-08 over its missing favicon) from
+  // vetoing the site; that scoping is now the closure's job, done
+  // once at publication. The no-entry outcome remains reachable
+  // only for artifacts published before the gate refused them.
   const entry = selectSiteEntry([...files.keys()]);
   if (!entry) return "not-a-website";
-  const entryDir = entry.includes("/")
-    ? entry.slice(0, entry.lastIndexOf("/") + 1)
-    : undefined;
   const digest = snapshotDigest(files);
   ensureArtifactReviewRow(dbPath, scope, artifact.id, digest);
   const problems = [
-    ...validateProjectReferences(files, { fromDir: entryDir }).map(
+    ...validateProjectReferences(files).map(
       (problem) =>
         problem.reference !== undefined
           ? `${problem.file}: "${problem.reference}" - ${problem.detail}`
           : `${problem.file}: ${problem.detail}`,
     ),
-    ...validateProjectHtml(files, { fromDir: entryDir }).map(
+    ...validateProjectHtml(files).map(
       (problem) => `${problem.file}: ${problem.detail}`,
     ),
-    ...validateProjectScripts(files, { fromDir: entryDir }),
+    ...validateProjectScripts(files),
   ];
   if (problemsOut) problemsOut.push(...problems);
   if (problems.length) {
@@ -236,7 +255,17 @@ export async function reviewBridgeProjectAfterRun(args: {
     fetchSnapshot?: typeof fetchProjectSnapshot;
     fetchCheckpoint?: typeof fetchProjectCheckpoint;
   };
-}): Promise<{ outcome: string; problems: string[]; reason?: string }> {
+}): Promise<{
+  outcome: string;
+  problems: string[];
+  reason?: string;
+  /** The publication refusal's class and recoverability category
+   * (cycle 126), present when the outcome is a gate refusal: the
+   * delivery pipeline branches its recovery on the category
+   * instead of parsing the outcome token. */
+  refusalClass?: PublicationRefusalClass;
+  refusalCategory?: PublicationRefusalCategory;
+}> {
   const dbPath = process.env.ORBA_PROJECT_WORKER_STATE_DB;
   if (!dbPath) return { outcome: "skipped", problems: [] };
   try {
@@ -372,7 +401,21 @@ export async function reviewBridgeProjectAfterRun(args: {
           const verified = deliveryAtStart.versions.find(
             (version) => version.reviewStatus === "reviewed",
           );
-          if (verified && verified.reviewManifest === snapshotDigest(files))
+          // The verified version's manifest is the digest of its
+          // artifact's files, and the artifact holds the
+          // deliverable closure (cycle 126) — so the unchanged
+          // test compares against the closure of THIS snapshot,
+          // not the whole workspace: a run that only touched
+          // working files has not changed the deliverable, and
+          // no new revision is manufactured for it. A snapshot
+          // with no entry has no deliverable subset; the whole
+          // map stands in, cannot match a reviewed manifest, and
+          // the publication attempt below refuses it by name.
+          if (
+            verified &&
+            verified.reviewManifest ===
+              snapshotDigest(selectDeliverableFiles(files) ?? files)
+          )
             return "unchanged-verified";
           try {
             publishProjectSnapshot(dbPath, scope, anchor, files);
@@ -574,6 +617,15 @@ export async function reviewBridgeProjectAfterRun(args: {
       outcome: `error:${message.replace(/\s+/g, " ").slice(0, 160)}`,
       problems: refusalProblems,
       reason: message,
+      // Cycle 126: the refusal's class travels with the outcome,
+      // so the delivery pipeline's recovery branch reads the
+      // category from here — never from the truncated token.
+      ...(error instanceof PublicationError && error.refusalClass !== undefined
+        ? {
+            refusalClass: error.refusalClass,
+            refusalCategory: error.refusalCategory,
+          }
+        : {}),
     };
   }
 }

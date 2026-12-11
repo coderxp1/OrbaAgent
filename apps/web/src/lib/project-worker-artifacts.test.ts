@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { unzipSync } from "fflate";
-import { expect, it } from "vitest";
-import { ensureArtifactReviewRow, publishProjectSnapshot, readProjectArchive, recordArtifactReview, projectDelivery, projectLatestCompletedDispatch } from "./project-worker-artifacts";
+import { describe, expect, it } from "vitest";
+import { ensureArtifactReviewRow, isSensitiveProjectPath, ProjectPublicationRefusalError, publishProjectSnapshot, readProjectArchive, recordArtifactReview, projectDelivery, projectLatestCompletedDispatch } from "./project-worker-artifacts";
 import { openProjectWorkerDatabase, startProjectDispatch } from "./project-worker-state";
 
 const digest = "c".repeat(64);
@@ -35,14 +35,20 @@ it("refuses publication with an itemized list of unresolved references and publi
     expect(message).toContain("Project publication refused");
     expect(message).toContain(`index.html: "${imagePath}"`);
     expect(message).toContain(`index.html: "/orba-image-${digest}.webp"`);
-    expect(message).toContain(`pages/about.html: "../assets/missing.webp"`);
+    // Cycle 126: pages/about.html is not reachable from the entry
+    // here, so it is a working file — its own broken reference is
+    // not judged and does not appear in the refusal. (Before the
+    // deliverable model the whole snapshot was gated and it did.)
+    expect(message).not.toContain("pages/about.html");
     expect(projectDelivery(file, scope.tenant, scope.owner, owner.conversation)?.versions).toEqual([]);
 
     const second = startProjectDispatch(file, { ...owner, request: "refs-2" });
     second.running();
     second.finish("completed", 0);
+    // The entry now links the about page, so it (and the image it
+    // references) is part of the deliverable closure.
     const fixed = new Map([
-      ["index.html", document(`<img src="${imagePath}">`)],
+      ["index.html", document(`<img src="${imagePath}"><a href="pages/about.html">About</a>`)],
       ["pages/about.html", document(`<img src="../${imagePath}">`)],
       [imagePath, Buffer.from("webp-bytes")],
     ]);
@@ -324,4 +330,231 @@ it("projectLatestCompletedDispatch: newest completed dispatch wins over a traili
   } finally {
     rmSync(root, { force: true, recursive: true });
   }
+});
+
+describe("deliverable closure publication (cycle 126)", () => {
+  const setup = () => {
+    const root = mkdtempSync(join(tmpdir(), "orba-artifact-closure-"));
+    const file = join(root, "state.sqlite");
+    const owner = { tenant: "tenant-a", owner: "owner-a", conversation: "session", run: "run" };
+    let counter = 0;
+    const publish = (filesMap: Map<string, Buffer>) => {
+      counter += 1;
+      const request = `closure-${counter}`;
+      const dispatch = startProjectDispatch(file, { ...owner, request });
+      dispatch.running();
+      dispatch.finish("completed", 0);
+      const scope = { ...owner, project: dispatch.project };
+      return { scope, artifact: publishProjectSnapshot(file, scope, request, filesMap) };
+    };
+    const attempt = (filesMap: Map<string, Buffer>) => {
+      try {
+        const { artifact } = publish(filesMap);
+        return { artifact, refusal: null as ProjectPublicationRefusalError | null };
+      } catch (error) {
+        return { artifact: null, refusal: error as ProjectPublicationRefusalError };
+      }
+    };
+    return { root, file, owner, publish, attempt };
+  };
+
+  it("publishes a site whose unassembled fragments carry unresolved references, and stores only the closure", () => {
+    const { root, file, owner, publish } = setup();
+    try {
+      const { scope, artifact } = publish(new Map([
+        ["index.html", document(`<link rel="stylesheet" href="styles.css"><img src="assets/hero.jpg">`)],
+        ["styles.css", Buffer.from(`body { background: url("assets/bg.png"); }`)],
+        ["assets/hero.jpg", Buffer.from("hero")],
+        ["assets/bg.png", Buffer.from("bg")],
+        // Unassembled fragments with references that do not resolve:
+        // working files, never judged, never stored.
+        ["parts/h03.html", document(`<img src="assets/hero.jpg">`)],
+        ["parts/h06.html", document(`<img src="../assets/missing.jpg">`)],
+        ["scratch/draft.html", document(`<script src="gone.js"></script>`)],
+        ["notes.txt", Buffer.from("working notes")],
+      ]));
+      // The stored artifact — what the download route returns and
+      // the preview serves — contains exactly the closure.
+      const archive = unzipSync(readProjectArchive(file, scope, artifact.id)!);
+      expect(Object.keys(archive).sort()).toEqual([
+        "assets/bg.png",
+        "assets/hero.jpg",
+        "index.html",
+        "styles.css",
+      ]);
+      expect(projectDelivery(file, scope.tenant, scope.owner, owner.conversation)?.versions).toHaveLength(1);
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it("gates a fragment once the entry references it, and refuses on its broken reference (class T)", () => {
+    const { root, attempt } = setup();
+    try {
+      const { refusal } = attempt(new Map([
+        ["index.html", document(`<a href="parts/h06.html">Section</a>`)],
+        ["parts/h06.html", document(`<img src="../assets/missing.jpg">`)],
+      ]));
+      expect(refusal).toBeInstanceOf(ProjectPublicationRefusalError);
+      expect(refusal!.refusalClass).toBe("unresolved-references");
+      expect(refusal!.refusalCategory).toBe("T");
+      expect(refusal!.problems).toEqual([
+        {
+          file: "parts/h06.html",
+          reference: "../assets/missing.jpg",
+          detail: 'Does not resolve to a file in the project (resolved to "assets/missing.jpg").',
+        },
+      ]);
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it("publishes a legitimate dependency that lives under parts/ when the site references it", () => {
+    const { root, file, publish } = setup();
+    try {
+      const { scope, artifact } = publish(new Map([
+        ["index.html", document(`<link rel="stylesheet" href="parts/theme.css"><a href="parts/section.html">Section</a>`)],
+        ["parts/theme.css", Buffer.from(`body { color: #123; }`)],
+        ["parts/section.html", document(`<p>Section</p>`)],
+        ["parts/unused.html", document(`<p>Unused</p>`)],
+      ]));
+      const archive = unzipSync(readProjectArchive(file, scope, artifact.id)!);
+      expect(Object.keys(archive).sort()).toEqual([
+        "index.html",
+        "parts/section.html",
+        "parts/theme.css",
+      ]);
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it("traverses <a href> edges across pages: impressum joins the closure and its broken asset refuses", () => {
+    const { root, file, publish, attempt } = setup();
+    try {
+      const { scope, artifact } = publish(new Map([
+        ["index.html", document(`<a href="impressum.html">Impressum</a>`)],
+        ["impressum.html", document(`<img src="assets/seal.png">`)],
+        ["assets/seal.png", Buffer.from("seal")],
+      ]));
+      const archive = unzipSync(readProjectArchive(file, scope, artifact.id)!);
+      expect(Object.keys(archive).sort()).toEqual([
+        "assets/seal.png",
+        "impressum.html",
+        "index.html",
+      ]);
+
+      const { refusal } = attempt(new Map([
+        ["index.html", document(`<a href="impressum.html">Impressum</a>`)],
+        ["impressum.html", document(`<a href="datenschutz.pdf">Datenschutz</a>`)],
+      ]));
+      expect(refusal).toBeInstanceOf(ProjectPublicationRefusalError);
+      expect(refusal!.refusalClass).toBe("unresolved-references");
+      expect(refusal!.refusalCategory).toBe("T");
+      expect(refusal!.problems.map((p) => `${p.file}: "${p.reference}"`)).toEqual([
+        `impressum.html: "datenschutz.pdf"`,
+      ]);
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it("refuses a missing dependency in the actual output, class T, with the problem named", () => {
+    const { root, attempt } = setup();
+    try {
+      const { refusal } = attempt(new Map([
+        ["index.html", document(`<img src="assets/hero.jpg">`)],
+      ]));
+      expect(refusal).toBeInstanceOf(ProjectPublicationRefusalError);
+      expect(refusal!.refusalClass).toBe("unresolved-references");
+      expect(refusal!.refusalCategory).toBe("T");
+      expect(refusal!.message).toContain(`index.html: "assets/hero.jpg"`);
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it("refuses a workspace with no entry page explicitly, class T, without judging the fragments", () => {
+    const { root, attempt } = setup();
+    try {
+      const { refusal } = attempt(new Map([
+        ["parts/h03.html", document(`<img src="assets/hero.jpg">`)],
+        ["parts/h06.html", document(`<img src="missing.jpg">`)],
+        ["styles.css", Buffer.from(`body { color: red; }`)],
+      ]));
+      expect(refusal).toBeInstanceOf(ProjectPublicationRefusalError);
+      expect(refusal!.refusalClass).toBe("no-entry");
+      expect(refusal!.refusalCategory).toBe("T");
+      expect(refusal!.message).toContain("no entry page (index.html) found in the snapshot");
+      // The fragments' own problems are not the refusal's content:
+      // there is no deliverable to judge them against.
+      expect(refusal!.problems).toEqual([]);
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it("refuses a reachable sensitive file with a class S refusal and stores nothing", () => {
+    const { root, file, owner, attempt } = setup();
+    try {
+      const direct = attempt(new Map([
+        ["index.html", document(`<a href=".env">Config</a>`)],
+        [".env", Buffer.from("API_KEY=not-a-real-secret")],
+      ]));
+      expect(direct.refusal).toBeInstanceOf(ProjectPublicationRefusalError);
+      expect(direct.refusal!.refusalClass).toBe("sensitive-file");
+      expect(direct.refusal!.refusalCategory).toBe("S");
+      expect(direct.refusal!.message).toContain('".env"');
+      expect(direct.refusal!.problems.map((p) => p.file)).toEqual([".env"]);
+
+      const viaPage = attempt(new Map([
+        ["index.html", document(`<a href="pages/about.html">About</a>`)],
+        ["pages/about.html", document(`<a href="../credentials.json">Credentials</a>`)],
+        ["credentials.json", Buffer.from("{}")],
+      ]));
+      expect(viaPage.refusal!.refusalClass).toBe("sensitive-file");
+      expect(viaPage.refusal!.refusalCategory).toBe("S");
+      expect(viaPage.refusal!.problems.map((p) => p.file)).toEqual(["credentials.json"]);
+
+      const scope = { tenant: owner.tenant, owner: owner.owner };
+      expect(projectDelivery(file, scope.tenant, scope.owner, owner.conversation)?.versions ?? []).toEqual([]);
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it("publishes fine with an unreferenced sensitive file in the workspace, and keeps it out of the artifact", () => {
+    const { root, file, publish } = setup();
+    try {
+      const { scope, artifact } = publish(new Map([
+        ["index.html", document(`<h1>Site</h1>`)],
+        [".env", Buffer.from("API_KEY=not-a-real-secret")],
+        ["deploy/server-key.pem", Buffer.from("not-a-real-key")],
+      ]));
+      const archive = unzipSync(readProjectArchive(file, scope, artifact.id)!);
+      expect(Object.keys(archive)).toEqual(["index.html"]);
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it("recognizes the sensitive-name vocabulary on basenames", () => {
+    for (const path of [
+      ".env", "config/.env.local", "certs/server.pem", "keys/id_rsa",
+      "keys/id_rsa.pub", "credentials.json", "app/client-secret.txt",
+      "a/api.key", "deep/nested/.env",
+      // The *secret* glob is a substring match by design: it fails
+      // closed on innocent names that merely contain the word, and
+      // the loud class S refusal (rename the file) is the accepted
+      // cost of never publishing a real secret by accident.
+      "pages/secretary.html", "assets/secret-menu.png",
+    ])
+      expect(isSensitiveProjectPath(path), path).toBe(true);
+    for (const path of [
+      "index.html", "assets/env-map.png", "styles.css", "pages/office.html",
+      "assets/key-visual.jpg", "data/team-guide.html",
+    ])
+      expect(isSensitiveProjectPath(path), path).toBe(false);
+  });
 });

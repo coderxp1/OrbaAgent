@@ -15,6 +15,7 @@ import {
   projectDelivery,
   projectLatestCompletedDispatch,
   recordProjectDeliveryFailure,
+  type PublicationRefusalCategory,
 } from "./project-worker-artifacts";
 import { retryWrapUpCall } from "./wrap-up-retry";
 
@@ -337,6 +338,15 @@ export async function runPostStreamDelivery(args: {
   // pass) receive the refusal whole through this, alongside the
   // structural problems list.
   let reviewReason: string | null = null;
+  // Cycle 126: the publication refusal's recoverability
+  // category, carried structurally from the review. A class S
+  // (security) refusal is non-recoverable for the autonomous
+  // recovery machinery — no repair continuation, no completion
+  // pass, no finish continuation — because the boundary that
+  // produced it must stay enforced; the run closes honestly
+  // with the refusal recorded instead. Class T refusals keep
+  // the cycle-125 behavior.
+  let reviewRefusalCategory: PublicationRefusalCategory | null = null;
   if (
     bridgeDbPath &&
     /^session_[0-9]{13}$/.test(bridgeConversationId) &&
@@ -354,9 +364,14 @@ export async function runPostStreamDelivery(args: {
     reviewOutcome = review.outcome;
     reviewProblems = review.problems;
     reviewReason = review.reason ?? null;
+    reviewRefusalCategory = review.refusalCategory ?? null;
     if (reviewOutcome !== "unchanged" && reviewOutcome !== "skipped")
       console.info(
         `[CHAT] run ${agentRunId} bridge project review outcome=${reviewOutcome}`,
+      );
+    if (reviewRefusalCategory === "S")
+      console.info(
+        `[CHAT] run ${agentRunId} publication refused on security grounds (class ${review.refusalClass ?? "unknown"}); autonomous recovery suppressed — the boundary stays enforced and the run closes with the refusal recorded`,
       );
   }
   // Cycle 116: delivery engagement — did THIS run leave
@@ -453,6 +468,12 @@ export async function runPostStreamDelivery(args: {
     reviewOutcome !== "skipped" &&
     reviewOutcome !== "not-a-website" &&
     reviewOutcome !== "unavailable" &&
+    // Cycle 126: a class S (security) refusal is not a defect
+    // to repair through — the corrective machinery must not
+    // engage against it at all. The agent is not asked to work
+    // around the boundary; the run closes honestly below with
+    // the refusal on the project's record.
+    reviewRefusalCategory !== "S" &&
     stateAfterRun !== null &&
     deliveryEngaged &&
     (routeProfile === "light" || routeProfile === "pro" || routeProfile === "max")
@@ -513,6 +534,7 @@ export async function runPostStreamDelivery(args: {
       reviewOutcome = reviewAfterRepair.outcome;
       reviewProblems = reviewAfterRepair.problems;
       reviewReason = reviewAfterRepair.reason ?? null;
+      reviewRefusalCategory = reviewAfterRepair.refusalCategory ?? null;
       console.info(
         `[CHAT] run ${agentRunId} bridge project review after repair outcome=${reviewOutcome}`,
       );
@@ -567,6 +589,11 @@ export async function runPostStreamDelivery(args: {
       if (
         (reviewOutcome === "incomplete" ||
           reviewOutcome.startsWith("error:Project publication refused")) &&
+        // Cycle 126: a refusal that turned class S at the
+        // re-review (the repair itself introduced a sensitive
+        // reference) stops the recovery here too — no
+        // completion pass against a security boundary.
+        reviewRefusalCategory !== "S" &&
         stateAfterRepair !== null &&
         (deliveryAfterRepair?.currentPreview ?? null) === previewBefore &&
         !runAbort.signal.aborted
@@ -628,6 +655,7 @@ export async function runPostStreamDelivery(args: {
         reviewOutcome = reviewAfterCompletion.outcome;
         reviewProblems = reviewAfterCompletion.problems;
         reviewReason = reviewAfterCompletion.reason ?? null;
+        reviewRefusalCategory = reviewAfterCompletion.refusalCategory ?? null;
         console.info(
           `[CHAT] run ${agentRunId} bridge project review after final completion pass outcome=${reviewOutcome}`,
         );
@@ -708,6 +736,9 @@ export async function runPostStreamDelivery(args: {
     reviewOutcome !== "unchanged" &&
     reviewOutcome !== "not-a-website" &&
     reviewOutcome !== "unavailable" &&
+    // Cycle 126: same security boundary as the repair gate —
+    // a class S refusal never earns a finish continuation.
+    reviewRefusalCategory !== "S" &&
     declaredIncomplete &&
     stateAfterRun !== null &&
     deliveryEngaged &&
@@ -805,6 +836,7 @@ export async function runPostStreamDelivery(args: {
       reviewOutcome = reviewAfterFinish.outcome;
       reviewProblems = reviewAfterFinish.problems;
       reviewReason = reviewAfterFinish.reason ?? null;
+      reviewRefusalCategory = reviewAfterFinish.refusalCategory ?? null;
       console.info(
         `[CHAT] run ${agentRunId} bridge project review after finish continuation outcome=${reviewOutcome}`,
       );
