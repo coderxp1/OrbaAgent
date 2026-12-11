@@ -558,3 +558,80 @@ describe("deliverable closure publication (cycle 126)", () => {
       expect(isSensitiveProjectPath(path), path).toBe(false);
   });
 });
+
+describe("anchor targets and build markers at publication (cycle 129)", () => {
+  const setup = () => {
+    const root = mkdtempSync(join(tmpdir(), "orba-artifact-cycle129-"));
+    const file = join(root, "state.sqlite");
+    const owner = { tenant: "tenant-a", owner: "owner-a", conversation: "session", run: "run" };
+    let counter = 0;
+    const attempt = (filesMap: Map<string, Buffer>) => {
+      counter += 1;
+      const request = `cycle129-${counter}`;
+      const dispatch = startProjectDispatch(file, { ...owner, request });
+      dispatch.running();
+      dispatch.finish("completed", 0);
+      const scope = { ...owner, project: dispatch.project };
+      try {
+        return { artifact: publishProjectSnapshot(file, scope, request, filesMap), refusal: null as ProjectPublicationRefusalError | null };
+      } catch (error) {
+        return { artifact: null, refusal: error as ProjectPublicationRefusalError };
+      }
+    };
+    return { root, attempt };
+  };
+
+  it("refuses a page whose nav anchors to a section that does not exist (class T, anchor named)", () => {
+    const { root, attempt } = setup();
+    try {
+      const { refusal } = attempt(new Map([
+        ["index.html", document(
+          `<nav><a href="#lessons">Lessons</a><a href="#instructors">Instructors</a><a href="#gallery">Gallery</a></nav>` +
+          `<section id="lessons"><h2>Lessons</h2></section>`,
+        )],
+      ]));
+      expect(refusal).toBeInstanceOf(ProjectPublicationRefusalError);
+      expect(refusal!.refusalCategory).toBe("T");
+      const anchorProblems = refusal!.problems.filter((p) => p.reference?.startsWith("#"));
+      expect(anchorProblems.map((p) => p.reference)).toEqual(["#instructors", "#gallery"]);
+      expect(anchorProblems[0]!.file).toBe("index.html");
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it("refuses a delivered stylesheet carrying the leftover @@END@@ marker (class T, file named)", () => {
+    const { root, attempt } = setup();
+    try {
+      const { refusal } = attempt(new Map([
+        ["index.html", document(`<link rel="stylesheet" href="styles.css"><h1>Studio</h1>`)],
+        ["styles.css", Buffer.from(`body { color: #123; }\n.hero { display: grid; }\n/*@@END@@*/`)],
+      ]));
+      expect(refusal).toBeInstanceOf(ProjectPublicationRefusalError);
+      expect(refusal!.refusalCategory).toBe("T");
+      expect(refusal!.problems).toEqual([
+        expect.objectContaining({ file: "styles.css" }),
+      ]);
+      expect(refusal!.problems[0]!.detail).toContain('"@@END@@"');
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it("publishes when the marker and a dead anchor live only in unreachable working files (closure scoping intact)", () => {
+    const { root, attempt } = setup();
+    try {
+      const { artifact, refusal } = attempt(new Map([
+        ["index.html", document(`<nav><a href="#lessons">Lessons</a></nav><section id="lessons"><h2>Lessons</h2></section>`)],
+        // Unassembled draft: a dead anchor AND the marker, but the
+        // site never references it, so neither is judged.
+        ["parts/draft.html", document(`<a href="#nowhere">Nowhere</a><p>@@END@@</p>`)],
+        ["scratch/styles.css", Buffer.from(`body { color: red; }\n@@END@@`)],
+      ]));
+      expect(refusal).toBeNull();
+      expect(artifact).not.toBeNull();
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+});

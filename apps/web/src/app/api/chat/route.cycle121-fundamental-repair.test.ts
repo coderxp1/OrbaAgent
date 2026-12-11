@@ -17,7 +17,7 @@ vi.mock("@/lib/project-worker-ssh", () => ({ dispatchProjectOverSsh: vi.fn() }))
 // a script — and the platform's repair pass wrote five page
 // fragments into src/ but never assembled them into the
 // served page. Both delivery checks found the entry page a
-// stub ("/*@@END@@*/", no doctype, no <html>) and returned
+// stub (a bare placeholder comment, no doctype, no <html>) and returned
 // incomplete; nothing was published, and the run ended there
 // because a run had exactly ONE repair continuation. The very
 // next user message completed the same site from the same
@@ -164,10 +164,16 @@ function siteFiles(phase: "stub" | "fixed"): Array<[string, string]> {
     ],
   ];
   if (phase === "stub") {
-    // The incident's entry page: a marker the agent meant to
-    // replace once the fragments were assembled. Not a
+    // The incident's entry page: a placeholder the agent meant
+    // to replace once the fragments were assembled. Not a
     // document at all — the gate's three document problems.
-    files.push(["site/index.html", "/*@@END@@*/"]);
+    // (The incident's literal stub was the agent's "@@END@@"
+    // chunk marker; since cycle 129 a delivered file carrying
+    // that marker is refused at publication, a different and
+    // separately-tested outcome, so this fixture uses a
+    // marker-free placeholder that exercises the same
+    // incomplete-artifact path this cycle is about.)
+    files.push(["site/index.html", "<!-- assembled page goes here -->"]);
   } else {
     files.push(["site/index.html", page]);
     files.push([

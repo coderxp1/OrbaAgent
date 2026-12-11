@@ -7,7 +7,9 @@ import {
   formatProjectProblems,
   selectDeliverableFiles,
   selectSiteEntry,
+  validateProjectAnchors,
   validateProjectHtml,
+  validateProjectMarkers,
   validateProjectReferences,
 } from "./project-reference-validation";
 
@@ -220,5 +222,103 @@ describe("page links and the deliverable closure (cycle 126)", () => {
       "index.html": page(`<img src="assets/missing.jpg"><a href="gone.html">Gone</a>`),
     });
     expect([...computeDeliverableClosure(filesMap, "index.html")]).toEqual(["index.html"]);
+  });
+});
+
+describe("in-page anchor targets (cycle 129)", () => {
+  it("refuses an anchor whose target id does not exist in the same page", () => {
+    const snapshot = files({
+      "index.html": page(
+        `<nav><a href="#instructors">Instructors</a><a href="#gallery">Gallery</a></nav>` +
+          `<section id="lessons"><h2>Lessons</h2></section>`,
+      ),
+    });
+    const problems = validateProjectAnchors(snapshot);
+    expect(problems).toHaveLength(2);
+    expect(problems[0]).toMatchObject({ file: "index.html", reference: "#instructors" });
+    expect(problems[0]!.detail).toContain('"#instructors"');
+    expect(problems[1]).toMatchObject({ file: "index.html", reference: "#gallery" });
+  });
+
+  it("accepts anchors that resolve to an element id or name in the same page", () => {
+    const snapshot = files({
+      "index.html": page(
+        `<nav><a href="#instructors">Instructors</a><a href="#visit">Visit</a></nav>` +
+          `<section id="instructors"><h2>Instructors</h2></section>` +
+          `<a name="visit"></a><section><h2>Visit</h2></section>`,
+      ),
+    });
+    expect(validateProjectAnchors(snapshot)).toEqual([]);
+  });
+
+  it("judges a cross-page anchor against the linked page's targets", () => {
+    const snapshot = files({
+      "index.html": page(
+        `<a href="legal.html#imprint">Imprint</a><a href="legal.html#privacy">Privacy</a>`,
+      ),
+      "legal.html": page(`<section id="imprint"><h2>Imprint</h2></section>`),
+    });
+    const problems = validateProjectAnchors(snapshot);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatchObject({ file: "index.html", reference: "legal.html#privacy" });
+    expect(problems[0]!.detail).toContain('"legal.html"');
+  });
+
+  it("accepts a cross-page anchor that resolves in the linked page", () => {
+    const snapshot = files({
+      "index.html": page(`<a href="legal.html#imprint">Imprint</a>`),
+      "legal.html": page(`<section id="imprint"><h2>Imprint</h2></section>`),
+    });
+    expect(validateProjectAnchors(snapshot)).toEqual([]);
+  });
+
+  it("exempts placeholder hrefs and the #top fragment, and leaves a missing target page to the reference gate", () => {
+    const snapshot = files({
+      "index.html": page(
+        `<a href="#">Home</a><a href="#top">Back to top</a><a href="gone.html#frag">Gone</a>` +
+          `<a href="https://example.com/page#frag">External</a>`,
+      ),
+    });
+    expect(validateProjectAnchors(snapshot)).toEqual([]);
+  });
+
+  it("reports a repeated dead anchor once per page", () => {
+    const snapshot = files({
+      "index.html": page(
+        `<nav><a href="#gallery">Gallery</a></nav><footer><a href="#gallery">Gallery</a></footer>`,
+      ),
+    });
+    expect(validateProjectAnchors(snapshot)).toHaveLength(1);
+  });
+});
+
+describe("leftover build markers (cycle 129)", () => {
+  it("refuses a stylesheet carrying the @@END@@ marker", () => {
+    const snapshot = files({
+      "index.html": page(`<link rel="stylesheet" href="styles.css">`),
+      "styles.css": `body { color: #123; }\n/*@@END@@*/`,
+    });
+    const problems = validateProjectMarkers(snapshot);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatchObject({ file: "styles.css" });
+    expect(problems[0]!.detail).toContain('"@@END@@"');
+  });
+
+  it("refuses the marker in a script and in the entry page itself", () => {
+    const snapshot = files({
+      "index.html": page(`<script src="main.js"></script>`) + "\n@@END@@",
+      "main.js": `console.log("ready");\n@@END@@`,
+    });
+    const problems = validateProjectMarkers(snapshot);
+    expect(problems.map((problem) => problem.file).sort()).toEqual(["index.html", "main.js"]);
+  });
+
+  it("accepts clean text assets and ignores binary members", () => {
+    const snapshot = new Map<string, Uint8Array>([
+      ["index.html", Buffer.from(page(`<p>Done — no markers here, just a TODO note in copy.</p>`))],
+      ["styles.css", Buffer.from(`body { color: #123; }`)],
+      ["assets/hero.jpg", Buffer.from([0x89, 0x50, 0x40, 0x40, 0x45, 0x4e, 0x44, 0x40, 0x40])],
+    ]);
+    expect(validateProjectMarkers(snapshot)).toEqual([]);
   });
 });

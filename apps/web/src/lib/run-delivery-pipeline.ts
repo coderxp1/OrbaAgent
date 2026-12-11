@@ -693,6 +693,19 @@ export async function runPostStreamDelivery(args: {
   // delivery-incompleteness.ts): advisory caveats about
   // sample content never fire it.
   let incompleteDeliveryReason: string | null = null;
+  // Cycle 129: the closing segment the wrap-up call produced,
+  // captured when the wrap-up merge lands (null when no
+  // wrap-up ran or it failed). The declared-incompleteness
+  // judgment above runs BEFORE the wrap-up exists — on the
+  // segment the run itself left — so a wrap-up that declares
+  // the published work unfinished was never judged by it
+  // (battery attempt 14 build 1). The block after the
+  // wrap-up judges this segment; `publishedIncompleteReason`
+  // is its honest-close record, worded for the case the
+  // cycle-112 record does not cover: the version WAS
+  // published and the preview shows it, unfinished.
+  let wrapUpClosingSegment: string | null = null;
+  let publishedIncompleteReason: string | null = null;
   // Cycle 120: a closing that ends on the agent's own
   // future plan ("Next I'll check that the fonts are
   // wired in, then render the page at three widths…")
@@ -1068,6 +1081,13 @@ export async function runPostStreamDelivery(args: {
         };
         agent = wrap.agent;
         finalAnswerSegment = closingSegmentOf(wrap.result);
+        // Cycle 129: remember that this segment came from the
+        // wrap-up, so the judgment after this block can tell
+        // the wrap-up's own words apart from a closing the run
+        // produced itself (already judged above) and from the
+        // platform note the truncated-closing handling below
+        // may substitute for it.
+        wrapUpClosingSegment = finalAnswerSegment;
         await deliverVideosFromRun(wrap.result);
       } catch (wrapError) {
         console.info(
@@ -1104,6 +1124,183 @@ export async function runPostStreamDelivery(args: {
       console.info(`[CHAT] run ${agentRunId} closing still truncated after the wrap-up; closed with the platform note`);
     }
   }
+  // Cycle 129: judge the wrap-up's own closing. The
+  // declared-incompleteness judgment above ran on the
+  // segment the run itself left; when that segment was
+  // empty, a fragment, or truncated, the wrap-up REPLACED
+  // it — and the replacement was never judged. Battery
+  // attempt 14 build 1 (run_d5ca3c65): the run left no
+  // closing at all, the review passed and promoted the
+  // site, and the wrap-up then stated plainly that the
+  // site was unfinished (sections missing, stylesheet
+  // truncated) — yet no repair, no finish continuation
+  // and no completion pass engaged, because every one of
+  // them keys on the pre-wrap-up segment, and the close
+  // recorded nothing: the run ended as an unqualified
+  // success behind a "Technical review passed". The
+  // mid-stream continuation at the top of this pipeline
+  // is NOT what blocked recovery — it never touches the
+  // delivery budget; the budget was unspent and the
+  // review's "reviewed" outcome kept the repair loop out
+  // by design. The gap was purely ordering.
+  //
+  // So: when the closing came from the wrap-up and the
+  // wrap-up declares incompleteness (the SAME detectors —
+  // no second classifier), and this run promoted the
+  // version the wrap-up is describing, grant ONE
+  // completion pass under its own single allowance. The
+  // shared delivery budget cannot be the gate here: the
+  // machinery that spends it ran before the wrap-up
+  // existed, so this declaration could never have been
+  // judged by any of it — the same reasoning as the
+  // cycle-121 budget exception, applied to the one
+  // closing that is produced last. The pass is bounded
+  // (exactly one), its result is re-reviewed like any
+  // other pass, and publication is never forced: if the
+  // work still stands declared unfinished afterwards —
+  // or the pass cannot run — the close records it and
+  // the note below states plainly that the published
+  // version is unfinished. A run whose honest close is
+  // already recorded (incompleteDeliveryReason set)
+  // keeps that close and takes no second pass.
+  if (
+    wrapUpClosingSegment !== null &&
+    finalAnswerSegment === wrapUpClosingSegment &&
+    incompleteDeliveryReason === null &&
+    bridgeDbPath &&
+    /^session_[0-9]{13}$/.test(bridgeConversationId) &&
+    !runAbort.signal.aborted &&
+    reviewOutcome !== null &&
+    reviewOutcome !== "skipped" &&
+    reviewOutcome !== "unchanged" &&
+    reviewOutcome !== "not-a-website" &&
+    reviewOutcome !== "unavailable" &&
+    // Same security boundary as every other recovery
+    // gate: a class S refusal is never recovered through.
+    reviewRefusalCategory !== "S" &&
+    (routeProfile === "light" || routeProfile === "pro" || routeProfile === "max")
+  ) {
+    const wrapUpDeclared =
+      detectDeclaredIncompleteness(finalAnswerSegment) ??
+      detectPlanEndingClosing(finalAnswerSegment);
+    if (wrapUpDeclared) {
+      // The brief's precondition: the wrap-up must be
+      // describing a version THIS run promoted — the
+      // current preview moved across the run. A wrap-up
+      // declaring an older version's state, or a run
+      // that promoted nothing, is not this case (the
+      // error-outcome close below owns unpublished work).
+      const deliveryNow = projectDelivery(
+        bridgeDbPath,
+        identity.tenantId,
+        identity.userId,
+        bridgeConversationId,
+      );
+      const promotedThisRun =
+        deliveryNow !== null &&
+        deliveryNow !== undefined &&
+        deliveryNow.currentPreview !== null &&
+        deliveryNow.currentPreview !== previewBefore;
+      if (promotedThisRun) {
+        const recordPublishedIncomplete = () => {
+          publishedIncompleteReason = `the agent's own summary reports the published site as unfinished ("${wrapUpDeclared.phrase}")`;
+          try {
+            recordProjectDeliveryFailure(
+              bridgeDbPath,
+              identity.tenantId,
+              identity.userId,
+              bridgeConversationId,
+              publishedIncompleteReason,
+              agentRunId,
+            );
+          } catch { /* the record is a courtesy surface; the closing note still stands */ }
+        };
+        console.info(
+          `[CHAT] run ${agentRunId} wrap-up summary declares the published delivery incomplete ("${wrapUpDeclared.phrase}"); asking the agent to finish the published site (wrap-up completion pass)`,
+        );
+        try {
+          const stateBeforeWrapUpPass = bridgeProjectState(
+            bridgeDbPath,
+            identity.tenantId,
+            identity.userId,
+            bridgeConversationId,
+          );
+          const pass = await runLangdockPrimaryChat({
+            profile: routeProfile,
+            history: [
+              ...history,
+              ...(result.text ? [{ role: "assistant" as const, text: result.text }] : []),
+              {
+                role: "user",
+                text: `Your closing summary states that the site now in the preview is not finished: "${wrapUpDeclared.sentences.join(" ")}" That summary describes the version that is ALREADY published as the current preview — the user is looking at the unfinished state you named. Complete the remaining work now, with the tools, so the published site matches the original request in full: add or finish everything your summary names as missing or incomplete, in the served pages themselves, not only in source or fragment files. Verify with the tools that the finished result is actually in the served page the preview shows, make your last tool call a simple command that succeeds (exit code 0), and end with a concise summary of the finished site.${toolResultsContext(result)}`,
+              },
+            ],
+            identity: { tenantId: identity.tenantId, userId: identity.userId },
+            conversationId: bridgeConversationId,
+            runId: agentRunId,
+            signal: runAbort.signal,
+            ...primaryCallbacks,
+          });
+          const first = result;
+          result = {
+            ...pass.result,
+            text: first.text + pass.result.text,
+            narration: pass.result.narration
+              ? first.text + pass.result.narration
+              : first.text,
+            images: [...(first.images ?? []), ...(pass.result.images ?? [])],
+            toolCalls: [...(first.toolCalls ?? []), ...(pass.result.toolCalls ?? [])],
+            toolResults: [...(first.toolResults ?? []), ...(pass.result.toolResults ?? [])],
+            skippedStreamLines:
+              (first.skippedStreamLines ?? 0) + (pass.result.skippedStreamLines ?? 0) || undefined,
+          };
+          agent = pass.agent;
+          finalAnswerSegment = closingSegmentOf(pass.result);
+          if (ingestResultImages) await ingestResultImages(result);
+          const stateAfterWrapUpPass = bridgeProjectState(
+            bridgeDbPath,
+            identity.tenantId,
+            identity.userId,
+            bridgeConversationId,
+          );
+          const reviewAfterWrapUpPass = await reviewBridgeProjectAfterRun({
+            tenantId: identity.tenantId,
+            userId: identity.userId,
+            conversationId: bridgeConversationId,
+            runId: agentRunId,
+            before: stateBeforeWrapUpPass,
+            preferredDispatch: stateAfterWrapUpPass?.publishable ?? null,
+            signal: AbortSignal.timeout(120_000),
+          });
+          reviewOutcome = reviewAfterWrapUpPass.outcome;
+          reviewProblems = reviewAfterWrapUpPass.problems;
+          reviewReason = reviewAfterWrapUpPass.reason ?? null;
+          reviewRefusalCategory = reviewAfterWrapUpPass.refusalCategory ?? null;
+          console.info(
+            `[CHAT] run ${agentRunId} bridge project review after wrap-up completion pass outcome=${reviewOutcome}`,
+          );
+          const stillDeclared =
+            detectDeclaredIncompleteness(finalAnswerSegment) ??
+            detectPlanEndingClosing(finalAnswerSegment);
+          if (stillDeclared)
+            console.info(
+              `[CHAT] run ${agentRunId} agent still declares the published delivery incomplete after the wrap-up completion pass ("${stillDeclared.phrase}")`,
+            );
+          if (
+            stillDeclared ||
+            (reviewOutcome !== "reviewed" && reviewOutcome !== "already-reviewed")
+          ) {
+            recordPublishedIncomplete();
+          }
+        } catch (passError) {
+          console.info(
+            `[CHAT] run ${agentRunId} wrap-up completion pass failed: ${passError instanceof Error ? passError.message : String(passError)}`,
+          );
+          recordPublishedIncomplete();
+        }
+      }
+    }
+  }
   // Last resort: never end a worked turn blank or as an
   // error. A plain platform sentence, clearly not a
   // fabricated agent summary.
@@ -1138,16 +1335,24 @@ export async function runPostStreamDelivery(args: {
   // never two).
   const closingDeliveryNote = incompleteDeliveryReason
     ? `Delivery note from Orba: the requested change could not be completed in this run — ${incompleteDeliveryReason}. The work is saved in the project workspace, but the preview does not yet show the completed change.`
-    : deliveryFailureReason
-      ? `Delivery note from Orba: this run's changes are saved in the project workspace, but they could not be published as a new version (${deliveryFailureReason}). The preview still shows the previous published version, so it does not reflect the latest work.`
-      : null;
+    : publishedIncompleteReason
+      ? // Cycle 129: the mirror image of the cycle-112 note —
+        // the version WAS published and the preview shows it;
+        // what the note must not do is let that read as a
+        // finished delivery when the agent's own summary says
+        // otherwise (attempt 14 build 1 closed with no note
+        // at all in this state).
+        `Delivery note from Orba: this run's version was published and is the current preview, but ${publishedIncompleteReason}. The preview shows the site in that unfinished state, so it does not yet reflect the completed work.`
+      : deliveryFailureReason
+        ? `Delivery note from Orba: this run's changes are saved in the project workspace, but they could not be published as a new version (${deliveryFailureReason}). The preview still shows the previous published version, so it does not reflect the latest work.`
+        : null;
   if (closingDeliveryNote) {
     const note = `${result.text ? "\n\n" : ""}${closingDeliveryNote}`;
     const endsWithSegment = !!finalAnswerSegment && result.text.endsWith(finalAnswerSegment);
     result = { ...result, text: result.text + note };
     finalAnswerSegment = endsWithSegment ? finalAnswerSegment + note : note;
     emitNote?.(note);
-    console.info(`[CHAT] run ${agentRunId} delivery failure noted at close: ${incompleteDeliveryReason ?? deliveryFailureReason}`);
+    console.info(`[CHAT] run ${agentRunId} delivery failure noted at close: ${incompleteDeliveryReason ?? publishedIncompleteReason ?? deliveryFailureReason}`);
   }
   // Re-derive the merged narration from the tracked
   // closing segment, so the client's fold (and the

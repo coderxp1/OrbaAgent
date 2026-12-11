@@ -276,6 +276,140 @@ export function localReferenceTarget(fromFile: string, raw: string): string | un
   return resolveReference(fromFile, target);
 }
 
+const anchorTargetPattern = /(?<![-\w])(?:id|name)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
+
+/** The fragment targets a document offers: every element id and
+ * every name attribute, matched exactly (fragment identifiers are
+ * case-sensitive). */
+function anchorTargetsOf(html: string): Set<string> {
+  const targets = new Set<string>();
+  for (const match of html.matchAll(anchorTargetPattern)) {
+    const value = match[1] ?? match[2] ?? match[3];
+    if (typeof value === "string" && value) targets.add(value.replaceAll("&amp;", "&"));
+  }
+  return targets;
+}
+
+/**
+ * In-page anchor targets (cycle 129): every `<a href="#name">` with
+ * a non-empty name must resolve to an element carrying that id (or
+ * name) in the target document — the same document for a
+ * fragment-only href, the linked page for `other.html#name` when
+ * that page is part of the judged set. A nav that links to
+ * sections the page never built passes every reference check
+ * (the fragment is not a file reference, so referencePath skips
+ * it) while every such link is dead in the delivered site —
+ * battery attempt 14 build 1 shipped exactly that (nav anchors
+ * #instructors / #gallery, no such sections), and A13-4 / A11-2
+ * are the same family: the gate must exercise what the page
+ * promises. Exemptions, deliberately few: href="#" and
+ * whitespace-only fragments (placeholder links, no target
+ * promised), and the fragment "top", which the HTML standard
+ * defines as the top of the document whether or not an element
+ * carries it. A missing target PAGE is not reported here — the
+ * reference gate already names it; this check judges only
+ * fragments on pages that exist in the set. There is no
+ * data-attribute exemption: nothing in the codebase treats
+ * data-* anchors as platform-controlled, so a JS-driven tab
+ * promising a fragment must still ship the element it names.
+ */
+export function validateProjectAnchors(
+  files: ReadonlyMap<string, Uint8Array>,
+): ProjectProblem[] {
+  const problems: ProjectProblem[] = [];
+  const decoder = new TextDecoder();
+  const targetsByFile = new Map<string, Set<string>>();
+  const targetsOf = (name: string): Set<string> => {
+    let targets = targetsByFile.get(name);
+    if (!targets) {
+      targets = anchorTargetsOf(decoder.decode(files.get(name)!));
+      targetsByFile.set(name, targets);
+    }
+    return targets;
+  };
+  for (const [name, data] of files) {
+    if (!/\.html?$/i.test(name)) continue;
+    const reported = new Set<string>();
+    for (const raw of extractHtmlPageLinks(decoder.decode(data))) {
+      const href = raw.trim();
+      const hashIndex = href.indexOf("#");
+      if (hashIndex < 0) continue;
+      const fragmentRaw = href.slice(hashIndex + 1);
+      if (!fragmentRaw.trim()) continue;
+      let fragment = fragmentRaw;
+      try {
+        fragment = decodeURIComponent(fragmentRaw);
+      } catch { /* an undecodable fragment is judged as written */ }
+      if (!fragment.trim() || fragment.toLowerCase() === "top") continue;
+      const pathPart = href.slice(0, hashIndex).split("?", 1)[0]!;
+      let targetFile = name;
+      if (pathPart) {
+        if (pathPart.startsWith("//") || scheme.test(pathPart)) continue;
+        const resolved = localReferenceTarget(name, pathPart);
+        if (resolved === undefined || !files.has(resolved)) continue;
+        if (!/\.html?$/i.test(resolved)) continue;
+        targetFile = resolved;
+      }
+      if (targetsOf(targetFile).has(fragment)) continue;
+      const key = `${targetFile}#${fragment}`;
+      if (reported.has(key)) continue;
+      reported.add(key);
+      problems.push({
+        file: name,
+        reference: raw,
+        detail:
+          targetFile === name
+            ? `Anchor "#${fragment}" has no target in this page — no element carries that id or name, so the link leads nowhere. Add the section the link promises or remove the link.`
+            : `Anchor "#${fragment}" has no target in "${targetFile}" — no element there carries that id or name, so the link leads nowhere. Add the section the link promises or remove the link.`,
+      });
+    }
+  }
+  return problems;
+}
+
+/**
+ * Leftover agent build markers (cycle 129). The writing agent
+ * assembles long files in chunks and marks chunk boundaries with
+ * sentinel literals; a sentinel that survives into a delivered
+ * file means the file was left unfinished exactly where the
+ * marker stands — battery attempt 13 build 5 (main.js truncated
+ * at the marker, recovered in-run), the cycle-121 incident (the
+ * entry page WAS the bare marker), and battery attempt 14
+ * build 1 (styles.css truncated mid-file at the marker, every
+ * rule below it never written, review passed). The platform's
+ * own writing paths define no chunk markers — the patch
+ * applier takes base64 chunks with no in-band sentinel — so
+ * the list below is the evidenced agent family, kept explicit
+ * and conservative on purpose: exactly the sentinel the
+ * incident record carries, in a list that is the extension
+ * point if a sibling is ever evidenced. Generic patterns
+ * (TODO-style) are deliberately NOT markers: legitimate site
+ * copy may contain them.
+ */
+export const LEFTOVER_BUILD_MARKERS: readonly string[] = ["@@END@@"];
+
+const textAssetPattern = /\.(?:html?|css|m?js|cjs|json|svg|xml|txt|webmanifest)$/i;
+
+/** Delivered text assets must not carry a leftover build marker. */
+export function validateProjectMarkers(
+  files: ReadonlyMap<string, Uint8Array>,
+): ProjectProblem[] {
+  const problems: ProjectProblem[] = [];
+  const decoder = new TextDecoder();
+  for (const [name, data] of files) {
+    if (!textAssetPattern.test(name)) continue;
+    const text = decoder.decode(data);
+    for (const marker of LEFTOVER_BUILD_MARKERS) {
+      if (text.includes(marker))
+        problems.push({
+          file: name,
+          detail: `Leftover build marker "${marker}" — the file was left unfinished where the marker stands. Complete the file and remove the marker.`,
+        });
+    }
+  }
+  return problems;
+}
+
 /** Basic document sanity for the managed website path: every HTML page must be a complete document. */
 export function validateProjectHtml(
   files: ReadonlyMap<string, Uint8Array>,

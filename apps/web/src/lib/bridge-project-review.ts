@@ -25,7 +25,9 @@ import {
 import {
   selectDeliverableFiles,
   selectSiteEntry,
+  validateProjectAnchors,
   validateProjectHtml,
+  validateProjectMarkers,
   validateProjectReferences,
   type ProjectProblem,
 } from "./project-reference-validation";
@@ -211,6 +213,21 @@ export function reviewBridgeArtifact(
         problem.reference !== undefined
           ? `${problem.file}: "${problem.reference}" - ${problem.detail}`
           : `${problem.file}: ${problem.detail}`,
+    ),
+    // Cycle 129: the artifact review applies the same two
+    // promise checks the publication gate applies (anchor
+    // targets, leftover build markers), so an artifact that
+    // predates the gate — or reaches review by any other
+    // path — is judged by the same standard it is previewed
+    // under.
+    ...validateProjectAnchors(files).map(
+      (problem) =>
+        problem.reference !== undefined
+          ? `${problem.file}: "${problem.reference}" - ${problem.detail}`
+          : `${problem.file}: ${problem.detail}`,
+    ),
+    ...validateProjectMarkers(files).map(
+      (problem) => `${problem.file}: ${problem.detail}`,
     ),
     ...validateProjectHtml(files).map(
       (problem) => `${problem.file}: ${problem.detail}`,
