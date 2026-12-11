@@ -709,6 +709,73 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
     setActiveActivity(null);
   }, [cancelGeneration, stopRecovery]);
 
+  // Fold work that finished server-side while no client was
+  // attached into the visible transcript: media jobs completed by
+  // the background reconciler, and background runs (including
+  // platform notes such as a permission dispatch's outcome) that
+  // completed out-of-band. Called by loadMessages when a
+  // conversation is restored, and by refreshHistory when an
+  // already-open page learns the conversation changed underneath
+  // it (stability backlog item 7). The generation is the caller's:
+  // a fold that resolves after the transcript was replaced or a
+  // new turn started lands nowhere.
+  const foldRemoteHistory = (historyConversationId: string, generation: number) => {
+    // Persistent history: a job that completed while no client was polling
+    // (for example finished by the server's background reconciler) is
+    // folded back into its original turn, beyond the resume window, so
+    // Web and Desktop show the same finished video.
+    void fetchMediaJobHistory(historyConversationId)
+      .then((jobs) => {
+        if (generationRef.current !== generation) return;
+        if (jobs && jobs.length > 0) setMessages((prev) => foldHistoryJobs(prev, jobs));
+      })
+      .catch(() => {
+        // History is best-effort; the persisted conversation still renders.
+      });
+    // Background runs that finished while no client was attached are
+    // folded back into the conversation the same way.
+    void fetchChatRuns(historyConversationId)
+      .then((runs) => {
+        if (generationRef.current !== generation) return;
+        if (!runs) return;
+        // Self-heal: a recovered message belongs in this
+        // conversation only when its run is in THIS conversation's
+        // journal. Records written before the generation guard
+        // existed can carry another conversation's recovered runs
+        // (the 2026-12-09 run-9 record held Bean & Leaf's); drop
+        // those, keep this conversation's own.
+        const ownRunIds = new Set(runs.map((run) => run.runId));
+        setMessages((prev) => {
+          const healed = prev.filter(
+            (message) =>
+              !message.id?.startsWith("recovered_") ||
+              ownRunIds.has(message.id.slice("recovered_".length)),
+          );
+          return foldHistoryRuns(healed, runs);
+        });
+      })
+      .catch(() => {});
+  };
+
+  // Stability backlog item 7: an already-open page never re-ran
+  // the history fold, so records written out-of-band (a permission
+  // dispatch's outcome note, a background run that finished while
+  // the tab was away) rendered only after a reload or a new turn.
+  // The page calls this when the user returns to the tab and when
+  // the permission-counts poll shows this conversation's pending
+  // count changed. It folds into the CURRENT transcript without
+  // replacing it: while a turn is generating it does nothing (the
+  // stream owns the transcript then; the next trigger or the next
+  // conversation load folds what completed meanwhile), and the
+  // generation guard keeps a late fold out of a transcript that
+  // advanced after the fetch started. Dedupe is foldHistoryRuns'
+  // own (content + recovered-id set), so a redundant call is a
+  // no-op.
+  const refreshHistory = useCallback(() => {
+    if (isGenerating) return;
+    foldRemoteHistory(conversationId, generationRef.current);
+  }, [conversationId, isGenerating]);
+
   const loadMessages = useCallback(
     (newMessages: ChatMessage[], forConversationId?: string) => {
       // History folds must query the conversation being restored, not
@@ -731,41 +798,7 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
       // job; resume recovery instead of leaving the card stuck or regenerating.
       const pending = pendingRecovery(newMessages);
       if (pending?.message.id) startRecovery(pending.message.id, pending.ids);
-      // Persistent history: a job that completed while no client was polling
-      // (for example finished by the server's background reconciler) is
-      // folded back into its original turn, beyond the resume window, so
-      // Web and Desktop show the same finished video.
-      void fetchMediaJobHistory(historyConversationId)
-        .then((jobs) => {
-          if (generationRef.current !== generation) return;
-          if (jobs && jobs.length > 0) setMessages((prev) => foldHistoryJobs(prev, jobs));
-        })
-        .catch(() => {
-          // History is best-effort; the persisted conversation still renders.
-        });
-      // Background runs that finished while no client was attached are
-      // folded back into the conversation the same way.
-      void fetchChatRuns(historyConversationId)
-        .then((runs) => {
-          if (generationRef.current !== generation) return;
-          if (!runs) return;
-          // Self-heal: a recovered message belongs in this
-          // conversation only when its run is in THIS conversation's
-          // journal. Records written before the generation guard
-          // existed can carry another conversation's recovered runs
-          // (the 2026-12-09 run-9 record held Bean & Leaf's); drop
-          // those, keep this conversation's own.
-          const ownRunIds = new Set(runs.map((run) => run.runId));
-          setMessages((prev) => {
-            const healed = prev.filter(
-              (message) =>
-                !message.id?.startsWith("recovered_") ||
-                ownRunIds.has(message.id.slice("recovered_".length)),
-            );
-            return foldHistoryRuns(healed, runs);
-          });
-        })
-        .catch(() => {});
+      foldRemoteHistory(historyConversationId, generation);
     },
     [cancelGeneration, stopRecovery, startRecovery, conversationId],
   );
@@ -783,6 +816,7 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
     retryLastMessage,
     clearChat,
     loadMessages,
+    refreshHistory,
     reviewFileChange,
     dismissRecovery: stopRecovery,
   };

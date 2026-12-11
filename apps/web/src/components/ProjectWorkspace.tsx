@@ -3,6 +3,8 @@ import {useEffect, useRef, useState} from "react";
 import {unzipSync, strFromU8} from "fflate";
 import {Check, CloudUpload, Code2, Download, ExternalLink, Eye, Film, Monitor, PanelRightClose, Settings} from "lucide-react";
 import {selectSiteEntry} from "@/lib/project-reference-validation";
+import {decidePanelAutoOpen} from "./projectPanelAutoOpen";
+import {subscribeRefetchOnReturn} from "./refetchOnReturn";
 
 type Version = {id:string; sha256:string; created:number; preview:string|null; reviewStatus?: "pending"|"incomplete"|"reviewed"|null; reviewSource?: "technical"|"visual"; current?:boolean};
 type Delivery = {project:string; versions:Version[]; publishable:string|null; currentPreview?:string|null; deliveryFailure?: {reason:string; created:number}|null};
@@ -189,6 +191,16 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
   });
   const [width,setWidth] = useState("100%");
   const [refresh,reload] = useState(0);
+  // Stability backlog item 8: the delivery and media fetches below
+  // run on mount and poll only while busy, so a promotion that
+  // lands while this page is backgrounded, frozen or restored from
+  // cache is invisible to them — after the attempt-13 build-4
+  // disconnect test the panel never auto-opened on reopen because
+  // the component never observed the promoted version. A
+  // refetch-on-return tick (focus / visibility / pageshow) feeds
+  // the fresh state into the unchanged auto-open decision below.
+  const [returnTick,bumpReturnTick] = useState(0);
+  useEffect(() => subscribeRefetchOnReturn(() => bumpReturnTick(v => v + 1)),[]);
   // Panel visibility (paul, 2026-12-08): the workspace stays CLOSED by
   // default. Execution is not preview intent — Q&A, terminal commands,
   // GitHub work, research and builds in progress never open it. It
@@ -218,9 +230,14 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
   useEffect(() => { if (busy) wasBusy.current = true; },[busy]);
   useEffect(() => {
     const current = delivery?.currentPreview ?? null;
-    if (!autoOpen || busy || !current) return;
-    if (readVersionMarks(CLOSED_VERSIONS_KEY).includes(current)) return;
-    if (readVersionMarks(OPENED_VERSIONS_KEY).includes(current)) return;
+    const decision = decidePanelAutoOpen({
+      autoOpen,
+      busy,
+      currentPreview: current,
+      openedVersions: readVersionMarks(OPENED_VERSIONS_KEY),
+      closedVersions: readVersionMarks(CLOSED_VERSIONS_KEY),
+    });
+    if (!decision.open || !current) return;
     markVersion(OPENED_VERSIONS_KEY, current);
     setView("site");
     setUserOpen(true);
@@ -248,7 +265,7 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
     void load();
     const interval = busy ? setInterval(load,2500) : undefined;
     return () => {controller.abort(); clearInterval(interval);};
-  },[conversation,busy,refresh]);
+  },[conversation,busy,refresh,returnTick]);
   const newestMedia = media[0] ?? null;
   useEffect(() => {
     if (autoOpen && !busy && newestMedia && wasBusy.current && openedForMedia.current !== newestMedia.name && closedForMedia.current !== newestMedia.name) {
@@ -280,7 +297,7 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
     void update();
     const interval=busy?setInterval(update,2500):undefined;
     return () => {controller.abort();clearInterval(interval);};
-  },[conversation,busy,refresh]);
+  },[conversation,busy,refresh,returnTick]);
   // Default to the promoted current preview (the latest technically
   // validated revision), not simply the newest published version: a newer
   // revision that failed review stays selectable in the version list but
