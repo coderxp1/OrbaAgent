@@ -110,6 +110,28 @@
  * directive it is never routed to the wrap-up: a plan-ending
  * must not be resolved by asking for a nicer summary of work
  * that was not done.
+ *
+ * Cycle 130 (battery attempt 14, build 1, Costa Azul,
+ * 2026-12-11) added the refusal-to-call-it-finished family.
+ * The A14-1 wrap-up — the closing cycle 129 routes through
+ * these detectors — opened with "I can't call this finished.",
+ * a plain first-person declaration that the delivered work is
+ * not finished, in a form no earlier family names: not a
+ * failure to finish (cycle 116), not the deliverable declared
+ * incomplete, only the agent declining to call it finished.
+ * The new patterns name exactly that refusal, plus the direct
+ * whole-deliverable "is not finished" / "is unfinished" forms
+ * the cycle-116 family left out (its "is incomplete" forms
+ * already covered the sibling declarations). Both new shapes
+ * are fenced by an end-of-predication lookahead: the
+ * adjective must close the clause (sentence end, "yet", or a
+ * subordinate continuation), because with a noun after it the
+ * same words are the praise construction — "I can't call this
+ * finished product anything less than stunning" is a
+ * compliment about delivered work — and because "is not
+ * finished" followed by a verb ("the page is not finished
+ * loading in the screenshot tool") is a runtime caveat, not a
+ * declaration about the deliverable.
  */
 
 export interface DeclaredIncompleteness {
@@ -162,6 +184,36 @@ const PATTERNS: readonly RegExp[] = [
   // fire (pinned in the tests).
   /\b(?:site|website|page|build|work) is (?:still )?incomplete\b/i,
   /\bwhat exists is incomplete\b/i,
+  // Cycle 130: the refusal to call the deliverable finished:
+  // "I can't call this finished", "I cannot call it done",
+  // "I can't call the site finished" (battery attempt 14
+  // build 1's wrap-up opened with the first of these, and no
+  // earlier family could see it). The lookahead requires the
+  // adjective to END the predication — sentence punctuation,
+  // end of text, "yet", or a subordinate continuation
+  // (because/since/as/while/until/when/and) — because the
+  // praise construction puts a noun there instead: "I can't
+  // call this finished product anything less than stunning"
+  // is a compliment about delivered work and must not fire
+  // (pinned in the tests). Third-person subjects do not
+  // match ("the client said they can't call this finished"
+  // is a report about someone else); a first-person
+  // declaration matches wherever it stands in the closing,
+  // the same convention as the cycle-116 finish family.
+  /\b(?:i|we) (?:can['’]t|cannot|can not|couldn['’]t|could not)(?: (?:honestly|really|truly|yet))? call (?:this|it|the site|the website|the page|the work|the build) (?:finished|complete|done)(?=(?:\s*(?:[.!?,;:—–()\]"”']|$))|(?:\s+(?:yet|because|since|as|while|until|when|and)\b))/i,
+  // Cycle 130: the direct whole-deliverable not-finished
+  // forms the cycle-116 family left out (it has only the
+  // "is incomplete" variants): "the site is not finished
+  // yet", "the website is not finished", "the page isn't
+  // finished", "the build is unfinished". Same subjects,
+  // same end-of-predication fence: "the page is not finished
+  // loading" names a runtime still working, not the
+  // deliverable, and matches nothing (pinned in the tests).
+  // "Is not done" is deliberately NOT a form: "done" carries
+  // idiomatic non-deliverable senses ("the work is not done
+  // by hand") that "finished" does not.
+  /\b(?:site|website|page|build|work) is (?:still )?(?:not (?:yet )?(?:finished|complete)|unfinished)(?=(?:\s*(?:[.!?,;:—–()\]"”']|$))|(?:\s+(?:yet|because|since|as|while|until|when|and)\b))/i,
+  /\b(?:site|website|page|build|work) isn['’]t (?:finished|complete)(?=(?:\s*(?:[.!?,;:—–()\]"”']|$))|(?:\s+(?:yet|because|since|as|while|until|when|and)\b))/i,
   // Cycle 117: an in-page element declared to have no behaviour:
   // "the reservation form has no handler", "the form has no
   // submit handler", "the button doesn't have a click handler",

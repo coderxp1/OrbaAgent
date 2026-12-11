@@ -177,6 +177,58 @@ describe("detectDeclaredIncompleteness — incident phrasings fire", () => {
     expect(detectDeclaredIncompleteness(summary)).not.toBeNull();
   });
 
+  it("fires on the cycle-130 incident's wrap-up opening and quotes only that sentence", () => {
+    // Battery attempt 14 build 1 (Costa Azul, 2026-12-11): the
+    // run's own closing was missing, so the platform wrap-up —
+    // the closing cycle 129 routes through these detectors —
+    // described the published site and opened with a plain
+    // refusal to call it finished. No earlier family names
+    // that form: not a failure to finish, not the deliverable
+    // declared incomplete. The rest of the wrap-up declares
+    // nothing and is not quoted.
+    const summary =
+      "I can't call this finished. " +
+      "The Costa Azul site is published and this version is the current preview: lessons with prices, " +
+      "the four instructors, the gallery and the visit and contact sections are all in the served page.";
+    const found = detectDeclaredIncompleteness(summary);
+    expect(found).not.toBeNull();
+    expect(found?.phrase.toLowerCase()).toContain("can't call this finished");
+    expect(found?.sentences).toEqual(["I can't call this finished."]);
+    // The plan-ending detector is not the trigger either —
+    // the sentence-scanning declaration is the only signal.
+    expect(detectPlanEndingClosing(summary)).toBeNull();
+  });
+
+  it.each([
+    // The can't-call family, in its natural variants.
+    "I can't call this finished.",
+    "I can’t call this finished.", // curly apostrophe
+    "I cannot call this finished.",
+    "I can't call it finished.",
+    "I can't call this complete.",
+    "I cannot call this done.",
+    "I cannot call it done yet.",
+    "I can't call the site finished.",
+    "I can't call the website complete.",
+    "We can't call this finished.",
+    "I couldn't call this finished.",
+    "I can't honestly call this finished.",
+    "I can't yet call this finished.",
+    "I can't call this finished, because the gallery captions are still placeholders.",
+    "I can't call this finished yet — the gallery is missing two photos.",
+    // The direct whole-deliverable not-finished forms.
+    "The site is not finished yet.",
+    "The website is not finished.",
+    "The page isn't finished.",
+    "The site is still not finished.",
+    "The site is not yet finished.",
+    "The build is unfinished.",
+    "The site is still unfinished.",
+    "The website is not complete.",
+  ])("fires on: %s", (summary) => {
+    expect(detectDeclaredIncompleteness(summary)).not.toBeNull();
+  });
+
   it("collects only the declaring sentences from a mixed summary", () => {
     const summary =
       "The clinic site is complete: treatments, team, prices and FAQ are all in place. " +
@@ -255,6 +307,33 @@ describe("detectDeclaredIncompleteness — advisory caveats never fire", () => {
     // DO fire, and not itself a declaration.
     "The booking form is not connected to a booking service or email, so guest data is not saved; it validates in the browser instead.",
     "The form does not send on its own — it opens the visitor's email program prefilled and they must press send.",
+    // Cycle 130: the praise construction — the same can't-call
+    // words with a noun after the adjective are a compliment
+    // about the delivered work, not a refusal to call it
+    // finished. The end-of-predication fence is what keeps
+    // these silent.
+    "I can't call this finished product anything less than stunning.",
+    "I can't call this finished work anything short of excellent.",
+    "I cannot call it complete perfection, but the site comes close.",
+    // Cycle 130: a third-person report is not the agent's own
+    // declaration — the family is first-person, like the
+    // cycle-116 finish family.
+    "The client said they can't call this finished until their team has reviewed it.",
+    "You can't call this finished.",
+    // Cycle 130: ordinary "finished" narration and the runtime
+    // sense of not-finished — a page still loading in a test
+    // tool is a caveat about the tool's run, not a declaration
+    // about the deliverable.
+    "Once the upload finished, the gallery went into the preview.",
+    "The page finished loading and every section rendered.",
+    "The page is not finished loading in the screenshot tool, but the site itself is complete and in the preview.",
+    "The site is finished and this version is the current preview.",
+    // Cycle 130: the "not complete without …" shape states a
+    // dependency, not an absence — the named part may be
+    // present (or a later design decision), so the fence
+    // stays silent on it, the same conservative trade-off as
+    // the excluded published family.
+    "The site is not complete without the booking form, which is a design decision for later.",
   ])("does not fire on: %s", (summary) => {
     expect(detectDeclaredIncompleteness(summary)).toBeNull();
   });
