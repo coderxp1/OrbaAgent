@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import {
   consumeOneShotGrant,
   createPermissionRequest,
+  findDispatchedPermissionRequest,
+  findJoinablePermissionRequest,
   getPermissionRequest,
   getToolPolicy,
   markRequestConsumed,
@@ -222,6 +224,20 @@ function sleep(ms: number): Promise<void> {
  * agent's next identical call (one-shot grant), with the claim
  * UPDATE arbitrating between the paths so the operation can
  * never execute twice.
+ *
+ * Cycle 127: a call for an operation that already has a live
+ * request in the same conversation JOINS that request instead of
+ * creating a duplicate. The live-proof defect: a run raised a
+ * request, the web tier restarted, the resumed run re-issued the
+ * identical command, and a second pending row appeared for the
+ * same operation — two cards for one operation, and approving
+ * the duplicate after the original had dispatched would have run
+ * the operation again. Joining covers the row still pending and
+ * the row decided "allow once" but not yet spent; a row the
+ * dispatcher already claimed resolves the call as "pending"
+ * (already handled, outcome reported by the dispatcher) without
+ * a new row and without executing. Denied and expired rows are
+ * never joined.
  */
 export async function authorizeBridgeTool(input: {
   tenantId: string;
@@ -252,6 +268,41 @@ export async function authorizeBridgeTool(input: {
   if (!needsAsk) return { decision: "allow" };
 
   const summaryHash = permissionSummaryHash(input.tool, input.summary);
+  const scope = { conversationId: input.conversationId, tool: input.tool, summaryHash };
+
+  // Cycle 127: join a live request for the identical operation
+  // in this conversation (still pending, or decided "allow once"
+  // but unspent) instead of creating a duplicate row. The joined
+  // call polls the existing row under the same wait semantics
+  // and the same claim arbitration as a call that created it, so
+  // one decision releases every waiter consistently and the
+  // operation still executes exactly once. The existing row's
+  // stored payload stays the execution payload (identical by
+  // hash).
+  const joinable = findJoinablePermissionRequest(identity, scope);
+  if (joinable) {
+    console.info(
+      `[PERMISSIONS] request=${joinable.id} tool=${input.tool} owner=${input.userId} conversation=${input.conversationId} joined by a re-issued identical call`,
+    );
+    return pollPermissionRequest(identity, joinable.id, input.waitMs ?? PERMISSION_WAIT_MS);
+  }
+
+  // The identical operation in this conversation was already
+  // approved AND claimed by the resumption dispatcher: it has
+  // run (or is running) under that approval and its outcome is
+  // reported in the conversation. The call must not execute a
+  // second copy and must not raise a duplicate card whose
+  // approval would re-run it — it resolves exactly like a poll
+  // that lost the claim to the dispatcher: "pending", already
+  // handled.
+  const dispatched = findDispatchedPermissionRequest(identity, scope);
+  if (dispatched) {
+    console.info(
+      `[PERMISSIONS] request=${dispatched.id} tool=${input.tool} conversation=${input.conversationId} already dispatched (dispatch_status=${dispatched.dispatchStatus}); a re-issued identical call will not execute it again`,
+    );
+    return { decision: "pending", requestId: dispatched.id };
+  }
+
   if (consumeOneShotGrant(identity, input.tool, summaryHash)) return { decision: "allow" };
 
   const request = createPermissionRequest({
@@ -266,17 +317,34 @@ export async function authorizeBridgeTool(input: {
   console.info(
     `[PERMISSIONS] request=${request.id} tool=${input.tool} owner=${input.userId} conversation=${input.conversationId} pending`,
   );
-  const deadline = Date.now() + (input.waitMs ?? PERMISSION_WAIT_MS);
+  return pollPermissionRequest(identity, request.id, input.waitMs ?? PERMISSION_WAIT_MS);
+}
+
+/**
+ * Waits on one permission request's decision (the creating
+ * call's wait, and — cycle 127 — a joined re-issued call's wait
+ * on the same row). The claim UPDATE is the arbiter against the
+ * resumption dispatcher and against any other waiter on the row:
+ * exactly one path spends the approval, and a waiter that loses
+ * the claim resolves as "pending" (the operation is being
+ * handled; its outcome is reported in the conversation).
+ */
+async function pollPermissionRequest(
+  identity: { tenantId: string; userId: string },
+  requestId: string,
+  waitMs: number,
+): Promise<BridgeAuthorization> {
+  const deadline = Date.now() + waitMs;
   while (Date.now() < deadline) {
     await sleep(POLL_INTERVAL_MS);
-    const current = getPermissionRequest(identity, request.id);
+    const current = getPermissionRequest(identity, requestId);
     if (!current || current.status === "pending") continue;
     if (current.status === "expired") {
       // The request outlived its 24 h TTL undecided (cycle 126):
       // the card is dead, so the call is refused with the true
       // reason rather than left hanging on a decision that can
       // no longer be taken. Expiry never authorizes anything.
-      console.info(`[PERMISSIONS] request=${request.id} expired before a decision -> denied`);
+      console.info(`[PERMISSIONS] request=${requestId} expired before a decision -> denied`);
       return {
         decision: "deny",
         reason: "the permission request expired before the user decided.",
@@ -288,19 +356,19 @@ export async function authorizeBridgeTool(input: {
       // stored payload and reports the outcome), this call must
       // not execute a second copy — it resolves as "pending",
       // which tells the agent the operation is being handled.
-      if (!markRequestConsumed(request.id)) {
-        console.info(`[PERMISSIONS] request=${request.id} already claimed by the resumption dispatcher`);
-        return { decision: "pending", requestId: request.id };
+      if (!markRequestConsumed(requestId)) {
+        console.info(`[PERMISSIONS] request=${requestId} already claimed by the resumption dispatcher`);
+        return { decision: "pending", requestId };
       }
-      console.info(`[PERMISSIONS] request=${request.id} decision=${current.decision} -> allowed`);
+      console.info(`[PERMISSIONS] request=${requestId} decision=${current.decision} -> allowed`);
       return { decision: "allow" };
     }
-    console.info(`[PERMISSIONS] request=${request.id} decision=${current.decision} -> denied`);
+    console.info(`[PERMISSIONS] request=${requestId} decision=${current.decision} -> denied`);
     return {
       decision: "deny",
       reason: "denied by the user in the conversation's permission card.",
     };
   }
-  console.info(`[PERMISSIONS] request=${request.id} still pending after the wait; the card remains in the conversation`);
-  return { decision: "pending", requestId: request.id };
+  console.info(`[PERMISSIONS] request=${requestId} still pending after the wait; the card remains in the conversation`);
+  return { decision: "pending", requestId };
 }

@@ -470,6 +470,95 @@ export function consumeOneShotGrant(identity: Identity, tool: string, summaryHas
 }
 
 /**
+ * Finds the request a re-issued identical call must JOIN instead
+ * of duplicating (cycle 127). When a run is interrupted (web
+ * restart, disconnect) and resumes, the agent re-issues the
+ * identical gated operation; until this cycle authorizeBridgeTool
+ * created a SECOND pending row for it in the same conversation,
+ * so the user faced two cards for one operation — and approving
+ * the duplicate after the original had been approved and
+ * dispatched would have run the operation a second time.
+ *
+ * Joinable means: same owner, same conversation, same tool, same
+ * operation summary hash, not consumed, and either still pending
+ * or decided "allow once" but not yet spent — a joined caller
+ * polls the row and arbitrates through the same claim UPDATE as
+ * the creating call, so the operation still executes exactly
+ * once overall. Denied and expired rows are NEVER joined: a
+ * fresh call after a denial or an expiry asks again on its own
+ * row, exactly as before. The oldest matching row wins — it is
+ * the original request the user has been looking at.
+ */
+export function findJoinablePermissionRequest(
+  identity: Identity,
+  filter: { conversationId: string; tool: string; summaryHash: string },
+): PermissionRequestRecord | null {
+  const db = open();
+  if (!db) return null;
+  try {
+    expireStaleRows(db, identity, Date.now());
+    const row = db
+      .prepare(
+        `SELECT * FROM permission_requests
+         WHERE tenant_id = ? AND user_id = ? AND conversation_id = ? AND tool = ? AND summary_hash = ?
+           AND consumed = 0
+           AND (status = 'pending' OR (status = 'allowed' AND decision = 'allow_once'))
+         ORDER BY created_at ASC LIMIT 1`,
+      )
+      .get(
+        identity.tenantId,
+        identity.userId,
+        filter.conversationId,
+        filter.tool,
+        filter.summaryHash,
+      ) as Record<string, unknown> | undefined;
+    return row ? rowToRecord(row) : null;
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Finds the most recent request for the identical operation in
+ * this conversation that the resumption dispatcher has already
+ * claimed (cycle 127). The dispatcher's claim stamps
+ * dispatch_status; a grant consumed by an in-band call leaves it
+ * NULL, which is how an already-dispatched operation is told
+ * apart from a spent one-shot grant (whose next identical call
+ * legitimately asks again). A re-issued call that finds a
+ * dispatched row must not create a new request and must not
+ * execute: the operation already ran — or is running — under the
+ * user's recorded approval, and its outcome is reported in the
+ * conversation by the dispatcher.
+ */
+export function findDispatchedPermissionRequest(
+  identity: Identity,
+  filter: { conversationId: string; tool: string; summaryHash: string },
+): PermissionRequestRecord | null {
+  const db = open();
+  if (!db) return null;
+  try {
+    const row = db
+      .prepare(
+        `SELECT * FROM permission_requests
+         WHERE tenant_id = ? AND user_id = ? AND conversation_id = ? AND tool = ? AND summary_hash = ?
+           AND status = 'allowed' AND consumed = 1 AND dispatch_status IS NOT NULL
+         ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get(
+        identity.tenantId,
+        identity.userId,
+        filter.conversationId,
+        filter.tool,
+        filter.summaryHash,
+      ) as Record<string, unknown> | undefined;
+    return row ? rowToRecord(row) : null;
+  } finally {
+    db.close();
+  }
+}
+
+/**
  * Expires every still-pending request of one conversation —
  * an explicit cleanup, and since cycle 126 the ONLY caller-driven
  * expiry besides the TTL sweep. Cycle 115 called this from every
