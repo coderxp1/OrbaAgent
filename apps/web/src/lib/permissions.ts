@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   consumeOneShotGrant,
   createPermissionRequest,
@@ -181,6 +181,230 @@ function forceDeleteLabel(command: string): string | null {
   return risky ? "force-deletes files" : null;
 }
 
+/**
+ * Canonical destructive-core key (cycle 128). Cycle 127 joins a
+ * re-issued call only when the command text is byte-identical
+ * (summary hash). A live re-proof showed the resumed agent
+ * re-issuing the SAME operation with DIFFERENT text — the
+ * original ran
+ *   sh -c rm -rf retest-drafts; echo exit=$?; ls -la; test -e retest-drafts && echo STILL_EXISTS || echo GONE
+ * and the resumed run issued
+ *   sh -c rm -rf retest-drafts && ls -la
+ * — and two pending cards resulted. The side effect is the same;
+ * only the read-only verification segments around it changed.
+ *
+ * The core key names that shared side effect: the tool plus the
+ * sorted, normalized operand set of the command's ONE recursive
+ * rm invocation. It is computed only when the command is exactly
+ * that shape:
+ *  - after unwrapping `sh -c` bodies and splitting the compound
+ *    on ;, && and || (quote-aware), EXACTLY ONE segment is a
+ *    destructive segment — a segment consisting solely of one
+ *    rm invocation carrying a recursive flag (-r/-R/-rf/-fr/…
+ *    or --recursive), judged with the same tokenizer the
+ *    operand classifier uses;
+ *  - EVERY other segment is read-only by the conservative test
+ *    below: it matches no verb-only destructive pattern, names
+ *    no side-effecting or unclassifiable verb (any other rm,
+ *    mv, cp, chmod, chown, dd, tee, kill, mkdir, touch, curl,
+ *    an interpreter, a package runner, …), performs no in-place
+ *    edit, runs no mutating git/find operation, and redirects
+ *    output only to /dev/null or an fd. When in doubt a segment
+ *    is NOT read-only and no key is produced.
+ * Zero or ≥2 destructive segments, or any non-read-only extra
+ * segment, yields null — cycle 127's hash join is then the only
+ * join, exactly as before. project_patch_file never has a core
+ * key: this cycle covers run_command only.
+ */
+
+/** Strips nested `sh -c` / `bash -c` / `zsh -c` / `dash -c`
+ *  wrappers (and one layer of whole-body quoting) so the inner
+ *  compound is what gets segmented. */
+function unwrapShellCommand(command: string): string {
+  let body = command.trim();
+  for (let depth = 0; depth < 3; depth++) {
+    const match = /^(?:[^\s]*\/)?(?:sh|bash|zsh|dash)\s+-c\s+([\s\S]+)$/.exec(body);
+    if (!match) break;
+    body = match[1].trim();
+    if (
+      body.length >= 2 &&
+      (body[0] === '"' || body[0] === "'") &&
+      body[body.length - 1] === body[0]
+    ) {
+      body = body.slice(1, -1).trim();
+    }
+  }
+  return body;
+}
+
+/** Splits a compound command on ;, &&, || and newlines that sit
+ *  outside quotes, so a separator inside a quoted string never
+ *  invents a segment. A single | is NOT a separator (the
+ *  existing classifiers treat a pipe as part of one segment). */
+function splitCompoundCommand(command: string): string[] {
+  const segments: string[] = [];
+  let current = "";
+  let quote: string | null = null;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (quote) {
+      current += ch;
+      if (ch === "\\" && quote === '"' && i + 1 < command.length) {
+        current += command[++i];
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === "\\" && i + 1 < command.length) {
+      current += ch + command[++i];
+      continue;
+    }
+    if (ch === ";" || ch === "\n") {
+      segments.push(current);
+      current = "";
+      continue;
+    }
+    if (ch === "&" && command[i + 1] === "&") {
+      segments.push(current);
+      current = "";
+      i++;
+      continue;
+    }
+    if (ch === "|" && command[i + 1] === "|") {
+      segments.push(current);
+      current = "";
+      i++;
+      continue;
+    }
+    current += ch;
+  }
+  segments.push(current);
+  return segments;
+}
+
+/**
+ * Verbs whose presence anywhere in an extra segment means the
+ * segment can have side effects (or executes something
+ * unclassifiable), so the segment is not read-only. Deliberately
+ * broad: a false "not read-only" verdict only costs a core key
+ * (the call falls back to cycle 127 behaviour), while a false
+ * "read-only" verdict could join two genuinely different
+ * operations onto one approval.
+ */
+const NON_READ_ONLY_SEGMENT_PATTERNS: RegExp[] = [
+  /\brm\b/, /\bmv\b/, /\bcp\b/, /\bchmod\b/, /\bchown\b/, /\bdd\b/, /\btee\b/,
+  /\bkill\b/, /\bpkill\b/, /\bmkdir\b/, /\brmdir\b/, /\btouch\b/, /\bln\b/,
+  /\binstall\b/, /\btruncate\b/, /\bshred\b/, /\bmkfifo\b/,
+  /\bcurl\b/, /\bwget\b/, /\bxargs\b/, /\btar\b/, /\bzip\b/, /\bunzip\b/,
+  /\bpython3?\b/, /\bnode\b/, /\bdeno\b/, /\bbun\b/, /\bperl\b/, /\bruby\b/,
+  /\bphp\b/, /\bbash\b/, /\bzsh\b/, /\bdash\b/, /\bsh\b/, /\beval\b/, /\bexec\b/,
+  /\bsource\b/, /\bnpm\b/, /\bnpx\b/, /\byarn\b/, /\bpnpm\b/, /\bbunx\b/,
+  /\bssh\b/, /\bscp\b/, /\brsync\b/, /\bsudo\b/,
+  /\bgit\s+(?:checkout|switch|restore|clean|commit|stash|pull|merge|rebase|reset|push|add|rm|mv|cherry-pick|revert|apply|am)\b/,
+  /\bfind\b[^|;&]*\s-(?:delete|exec|execdir|ok|okdir|fprintf)\b/,
+  /\b[gm]?awk\b[^|;&]*\binplace\b/,
+];
+
+/** True when the segment redirects output to a real file.
+ *  Redirection to /dev/null, fd duplication (2>&1) and fd
+ *  closure (>&-) are not writes. */
+function segmentWritesToFile(segment: string): boolean {
+  for (const match of segment.matchAll(/>>?\s*([^\s|;&]+)/g)) {
+    const target = match[1];
+    if (target.startsWith("&") || target === "-") continue;
+    if (target !== "/dev/null") return true;
+  }
+  for (const match of segment.matchAll(/&>>?\s*([^\s|;&]+)/g)) {
+    if (match[1] !== "/dev/null") return true;
+  }
+  return false;
+}
+
+/**
+ * The exact read-only rule for extra segments (cycle 128): a
+ * segment is read-only only when it matches NO verb-only
+ * destructive pattern, names NO side-effecting or unclassifiable
+ * verb, performs no in-place sed edit, does not source a file,
+ * and writes output only to /dev/null or an fd. Anything else —
+ * including anything unparseable — is not read-only.
+ */
+function segmentIsReadOnly(segment: string): boolean {
+  for (const { pattern } of DESTRUCTIVE_PATTERNS) {
+    if (pattern.test(segment)) return false;
+  }
+  for (const pattern of NON_READ_ONLY_SEGMENT_PATTERNS) {
+    if (pattern.test(segment)) return false;
+  }
+  const sed = /\bsed\s+([^|;&]*)/.exec(segment);
+  if (
+    sed &&
+    invocationOperands(sed[1]).flags.some(
+      (flag) => flag === "--in-place" || /^-[a-z]*i/.test(flag),
+    )
+  ) {
+    return false;
+  }
+  if (/^\.\s/.test(segment.trim())) return false;
+  if (segmentWritesToFile(segment)) return false;
+  return true;
+}
+
+/**
+ * The operands of a segment that consists SOLELY of one rm
+ * invocation with a recursive flag, or null. A segment with
+ * anything around the invocation (a pipe, a prefix command, a
+ * redirect) is not a clean destructive segment; the read-only
+ * test then rejects it too (it names rm), so the command gets
+ * no core key.
+ */
+function recursiveRmSegmentOperands(segment: string): string[] | null {
+  const match = /^rm\s+([^|;&]*)$/.exec(segment.trim());
+  if (!match) return null;
+  const { flags, operands } = invocationOperands(match[1]);
+  const recursive = flags.some((f) => /^-[a-z]*r/i.test(f) || f === "--recursive");
+  if (!recursive || operands.length === 0) return null;
+  // A shell metacharacter inside an "operand" means the segment
+  // is not a plain invocation after all (a redirect the splitter
+  // left attached, an fd juggling token): not a clean core.
+  if (operands.some((operand) => /[><|&]/.test(operand))) return null;
+  return operands;
+}
+
+/** Operand normalization for the core key: surrounding quotes
+ *  off, leading ./ resolved away, trailing slashes stripped. */
+function normalizeCoreOperand(operand: string): string {
+  let clean = operand.replace(/^["']+|["']+$/g, "");
+  while (clean.startsWith("./")) clean = clean.slice(2);
+  while (clean.length > 1 && clean.endsWith("/")) clean = clean.slice(0, -1);
+  return clean;
+}
+
+export function destructiveCoreKey(tool: string, command: string): string | null {
+  if (tool !== "project_run_command") return null;
+  let coreOperands: string[] | null = null;
+  for (const raw of splitCompoundCommand(unwrapShellCommand(command))) {
+    const segment = raw.trim();
+    if (!segment) continue;
+    const operands = recursiveRmSegmentOperands(segment);
+    if (operands) {
+      if (coreOperands) return null; // a second destructive segment
+      coreOperands = operands;
+      continue;
+    }
+    if (!segmentIsReadOnly(segment)) return null;
+  }
+  if (!coreOperands) return null;
+  const normalized = [...new Set(coreOperands.map(normalizeCoreOperand))].sort();
+  if (normalized.length === 0 || normalized.some((operand) => operand.length === 0)) return null;
+  return `core:${createHash("sha256").update(`${tool}\n${normalized.join("\n")}`).digest("hex")}`;
+}
+
 export function destructiveCommandLabel(argv: string[]): string | null {
   const command = argv.join(" ");
   for (const { pattern, label } of DESTRUCTIVE_PATTERNS) {
@@ -238,6 +462,21 @@ function sleep(ms: number): Promise<void> {
  * (already handled, outcome reported by the dispatcher) without
  * a new row and without executing. Denied and expired rows are
  * never joined.
+ *
+ * Cycle 128: when the hash lookup misses, a call whose command
+ * has a canonical destructive-core key (see destructiveCoreKey)
+ * also joins — or is resolved as already dispatched by — a row
+ * in the same conversation carrying the same core key. The
+ * resumed agent re-issues the same operation with different
+ * read-only segments around the destructive core; the core is
+ * the side effect the user is being asked about, so one card
+ * covers both texts. The ORIGINAL row's stored payload remains
+ * the dispatch payload. One considered consequence: if the
+ * in-band poll on the joined row wins the claim, the agent
+ * proceeds to run its OWN (second) command text — acceptable
+ * because its destructive core is identical to the approved one
+ * and every other segment in it is read-only by the conservative
+ * classification, so the only side effect is the approved one.
  */
 export async function authorizeBridgeTool(input: {
   tenantId: string;
@@ -269,6 +508,14 @@ export async function authorizeBridgeTool(input: {
 
   const summaryHash = permissionSummaryHash(input.tool, input.summary);
   const scope = { conversationId: input.conversationId, tool: input.tool, summaryHash };
+  // Cycle 128: the canonical destructive-core key for this
+  // command, when it has one (run_command only). Computed once:
+  // it drives the core-join lookups below and is stored on a
+  // newly created row so later variant re-issues can find it.
+  const coreKey = destructiveCoreKey(input.tool, input.summary);
+  const coreScope = coreKey
+    ? { conversationId: input.conversationId, tool: input.tool, coreKey }
+    : null;
 
   // Cycle 127: join a live request for the identical operation
   // in this conversation (still pending, or decided "allow once"
@@ -278,11 +525,20 @@ export async function authorizeBridgeTool(input: {
   // one decision releases every waiter consistently and the
   // operation still executes exactly once. The existing row's
   // stored payload stays the execution payload (identical by
-  // hash).
-  const joinable = findJoinablePermissionRequest(identity, scope);
+  // hash). Cycle 128: on a hash miss, the same join is attempted
+  // by core key — the re-issue's text differs, but its
+  // destructive core is the operation the original card asks
+  // about, and the original row's payload stays the dispatch
+  // payload.
+  let joinable = findJoinablePermissionRequest(identity, scope);
+  let joinedByCore = false;
+  if (!joinable && coreScope) {
+    joinable = findJoinablePermissionRequest(identity, coreScope);
+    joinedByCore = joinable !== null;
+  }
   if (joinable) {
     console.info(
-      `[PERMISSIONS] request=${joinable.id} tool=${input.tool} owner=${input.userId} conversation=${input.conversationId} joined by a re-issued identical call`,
+      `[PERMISSIONS] request=${joinable.id} tool=${input.tool} owner=${input.userId} conversation=${input.conversationId} joined by a re-issued ${joinedByCore ? "core-equivalent" : "identical"} call`,
     );
     return pollPermissionRequest(identity, joinable.id, input.waitMs ?? PERMISSION_WAIT_MS);
   }
@@ -294,8 +550,13 @@ export async function authorizeBridgeTool(input: {
   // second copy and must not raise a duplicate card whose
   // approval would re-run it — it resolves exactly like a poll
   // that lost the claim to the dispatcher: "pending", already
-  // handled.
-  const dispatched = findDispatchedPermissionRequest(identity, scope);
+  // handled. Cycle 128: the same guard by core key, so a variant
+  // re-issue of an already-dispatched operation is also resolved
+  // as handled instead of raising a duplicate card.
+  let dispatched = findDispatchedPermissionRequest(identity, scope);
+  if (!dispatched && coreScope) {
+    dispatched = findDispatchedPermissionRequest(identity, coreScope);
+  }
   if (dispatched) {
     console.info(
       `[PERMISSIONS] request=${dispatched.id} tool=${input.tool} conversation=${input.conversationId} already dispatched (dispatch_status=${dispatched.dispatchStatus}); a re-issued identical call will not execute it again`,
@@ -313,6 +574,7 @@ export async function authorizeBridgeTool(input: {
     summary: input.summary,
     payload: input.payload,
     runId: input.runId,
+    coreKey,
   });
   console.info(
     `[PERMISSIONS] request=${request.id} tool=${input.tool} owner=${input.userId} conversation=${input.conversationId} pending`,

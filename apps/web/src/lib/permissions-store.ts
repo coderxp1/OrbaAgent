@@ -73,6 +73,15 @@ export interface PermissionRequestRecord {
   /** The run that created the request, when the caller knew it
    *  (platform run-token calls). Null for direct/internal calls. */
   runId: string | null;
+  /** Canonical destructive-core key (cycle 128): for a
+   *  project_run_command whose text differs from an earlier
+   *  issue of the same operation only in read-only segments,
+   *  this key identifies the shared destructive core so the
+   *  re-issue can join the original request. Null for every
+   *  command that has no canonical core (and always for
+   *  project_patch_file). Rows created before cycle 128 have
+   *  null and can only join by summary hash. */
+  coreKey: string | null;
   /** When a pending request stops being decidable. */
   expiresAt: number;
   /** Resumption dispatch state (R4): null until the dispatcher
@@ -160,6 +169,10 @@ function open(): DatabaseSync | null {
     try { db.exec("ALTER TABLE permission_requests ADD COLUMN dispatch_status TEXT"); } catch {}
     try { db.exec("ALTER TABLE permission_requests ADD COLUMN dispatch_outcome TEXT"); } catch {}
     try { db.exec("ALTER TABLE permission_requests ADD COLUMN dispatch_at INTEGER"); } catch {}
+    // Cycle 128: the canonical destructive-core key, matched by
+    // the core-join lookups when a re-issued command's text
+    // differs from the original's only in read-only segments.
+    try { db.exec("ALTER TABLE permission_requests ADD COLUMN core_key TEXT"); } catch {}
     // Cycle 126 (R5): recorded outcomes for tool calls that carry
     // a caller-supplied identity, so a retried tools/call returns
     // the recorded outcome instead of executing twice.
@@ -297,6 +310,7 @@ function rowToRecord(row: Record<string, unknown>): PermissionRequestRecord {
     decidedAt: row.decided_at === null || row.decided_at === undefined ? null : Number(row.decided_at),
     payloadJson: typeof row.payload_json === "string" ? row.payload_json : null,
     runId: typeof row.run_id === "string" ? row.run_id : null,
+    coreKey: typeof row.core_key === "string" ? row.core_key : null,
     expiresAt: createdAt + PERMISSION_REQUEST_TTL_MS,
     dispatchStatus: (row.dispatch_status as PermissionDispatchStatus | null) ?? null,
     dispatchOutcome: typeof row.dispatch_outcome === "string" ? row.dispatch_outcome : null,
@@ -314,6 +328,9 @@ export function createPermissionRequest(input: {
    *  can be executed after the creating run ends. */
   payload?: PermissionPayload;
   runId?: string;
+  /** Canonical destructive-core key (cycle 128), when the
+   *  creating command has one. */
+  coreKey?: string | null;
 }): PermissionRequestRecord {
   const createdAt = Date.now();
   const record: PermissionRequestRecord = {
@@ -331,6 +348,7 @@ export function createPermissionRequest(input: {
     decidedAt: null,
     payloadJson: input.payload ? JSON.stringify(input.payload) : null,
     runId: input.runId ?? null,
+    coreKey: input.coreKey ?? null,
     expiresAt: createdAt + PERMISSION_REQUEST_TTL_MS,
     dispatchStatus: null,
     dispatchOutcome: null,
@@ -341,12 +359,12 @@ export function createPermissionRequest(input: {
   try {
     db.prepare(
       `INSERT INTO permission_requests
-       (id, tenant_id, user_id, conversation_id, tool, summary, summary_hash, status, decision, consumed, created_at, decided_at, payload_json, run_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NULL, 0, ?, NULL, ?, ?)`,
+       (id, tenant_id, user_id, conversation_id, tool, summary, summary_hash, status, decision, consumed, created_at, decided_at, payload_json, run_id, core_key)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NULL, 0, ?, NULL, ?, ?, ?)`,
     ).run(
       record.id, record.tenantId, record.userId, record.conversationId,
       record.tool, record.summary, record.summaryHash, record.createdAt,
-      record.payloadJson, record.runId,
+      record.payloadJson, record.runId, record.coreKey,
     );
     return record;
   } finally {
@@ -488,19 +506,28 @@ export function consumeOneShotGrant(identity: Identity, tool: string, summaryHas
  * fresh call after a denial or an expiry asks again on its own
  * row, exactly as before. The oldest matching row wins — it is
  * the original request the user has been looking at.
+ *
+ * Cycle 128: the filter may carry a canonical destructive-core
+ * key instead of a summary hash. The match then runs on the
+ * core_key column with the same status rules, so a re-issue
+ * whose command text differs from the original's only in
+ * read-only segments joins the original row even though the
+ * summary hashes differ.
  */
 export function findJoinablePermissionRequest(
   identity: Identity,
-  filter: { conversationId: string; tool: string; summaryHash: string },
+  filter: { conversationId: string; tool: string; summaryHash?: string; coreKey?: string },
 ): PermissionRequestRecord | null {
   const db = open();
   if (!db) return null;
   try {
     expireStaleRows(db, identity, Date.now());
+    const byCore = typeof filter.coreKey === "string" && filter.coreKey.length > 0;
+    const keyValue = byCore ? (filter.coreKey as string) : (filter.summaryHash as string);
     const row = db
       .prepare(
         `SELECT * FROM permission_requests
-         WHERE tenant_id = ? AND user_id = ? AND conversation_id = ? AND tool = ? AND summary_hash = ?
+         WHERE tenant_id = ? AND user_id = ? AND conversation_id = ? AND tool = ? AND ${byCore ? "core_key" : "summary_hash"} = ?
            AND consumed = 0
            AND (status = 'pending' OR (status = 'allowed' AND decision = 'allow_once'))
          ORDER BY created_at ASC LIMIT 1`,
@@ -510,7 +537,7 @@ export function findJoinablePermissionRequest(
         identity.userId,
         filter.conversationId,
         filter.tool,
-        filter.summaryHash,
+        keyValue,
       ) as Record<string, unknown> | undefined;
     return row ? rowToRecord(row) : null;
   } finally {
@@ -530,18 +557,25 @@ export function findJoinablePermissionRequest(
  * execute: the operation already ran — or is running — under the
  * user's recorded approval, and its outcome is reported in the
  * conversation by the dispatcher.
+ *
+ * Cycle 128: as with the join lookup, the filter may carry a
+ * canonical destructive-core key instead of a summary hash, so
+ * a variant re-issue of an already-dispatched operation is also
+ * resolved as already handled.
  */
 export function findDispatchedPermissionRequest(
   identity: Identity,
-  filter: { conversationId: string; tool: string; summaryHash: string },
+  filter: { conversationId: string; tool: string; summaryHash?: string; coreKey?: string },
 ): PermissionRequestRecord | null {
   const db = open();
   if (!db) return null;
   try {
+    const byCore = typeof filter.coreKey === "string" && filter.coreKey.length > 0;
+    const keyValue = byCore ? (filter.coreKey as string) : (filter.summaryHash as string);
     const row = db
       .prepare(
         `SELECT * FROM permission_requests
-         WHERE tenant_id = ? AND user_id = ? AND conversation_id = ? AND tool = ? AND summary_hash = ?
+         WHERE tenant_id = ? AND user_id = ? AND conversation_id = ? AND tool = ? AND ${byCore ? "core_key" : "summary_hash"} = ?
            AND status = 'allowed' AND consumed = 1 AND dispatch_status IS NOT NULL
          ORDER BY created_at DESC LIMIT 1`,
       )
@@ -550,7 +584,7 @@ export function findDispatchedPermissionRequest(
         identity.userId,
         filter.conversationId,
         filter.tool,
-        filter.summaryHash,
+        keyValue,
       ) as Record<string, unknown> | undefined;
     return row ? rowToRecord(row) : null;
   } finally {
