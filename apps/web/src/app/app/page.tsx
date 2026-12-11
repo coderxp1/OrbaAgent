@@ -62,6 +62,7 @@ import {
 import { VideoReviewDialog } from "@/components/VideoReview";
 import {ProjectImportDialog} from "../../components/ProjectImportDialog";
 import {ProjectWorkspace} from "../../components/ProjectWorkspace";
+import {subscribeRefetchOnReturn} from "../../components/refetchOnReturn";
 import {ContextPanel} from "../../components/ContextPanel";
 import {PermissionCard} from "../../components/PermissionCard";
 import { type AttachedFile, AttachmentMenu } from "../../components/AttachmentMenu";
@@ -114,6 +115,7 @@ export default function WorkspacePage() {
     retryLastMessage,
     clearChat,
     loadMessages,
+    refreshHistory,
     reviewFileChange,
     dismissRecovery,
   } = useAgentChat(approvalMode, currentSessionId);
@@ -339,6 +341,39 @@ export default function WorkspacePage() {
       clearInterval(timer);
     };
   }, []);
+
+  // Stability backlog item 7: records written out-of-band (a
+  // permission dispatch's outcome note, a background run that
+  // finished while this tab was away) used to render only after a
+  // reload or a new turn, because an open page never re-ran the
+  // history fold. Two triggers fold them in now: the user
+  // returning to the page (focus / visibility / pageshow), and
+  // this conversation's pending-permission count changing in the
+  // poll above — a decision was made, and the dispatcher posts
+  // its outcome as a journal note. The count-change fold runs
+  // immediately and once more after a short delay, because the
+  // dispatch the decision triggers posts its note a moment after
+  // the count moves; the fold's own dedupe makes the second pass
+  // a no-op when the note already landed.
+  const refreshHistoryRef = useRef(refreshHistory);
+  useEffect(() => {
+    refreshHistoryRef.current = refreshHistory;
+  }, [refreshHistory]);
+  useEffect(
+    () => subscribeRefetchOnReturn(() => refreshHistoryRef.current()),
+    [],
+  );
+  const activeCountRef = useRef<{ session: string; count: number } | null>(null);
+  useEffect(() => {
+    const count = pendingApprovals[currentSessionId] ?? 0;
+    const previous = activeCountRef.current;
+    activeCountRef.current = { session: currentSessionId, count };
+    if (!previous || previous.session !== currentSessionId || previous.count === count)
+      return;
+    refreshHistoryRef.current();
+    const timer = setTimeout(() => refreshHistoryRef.current(), 3_500);
+    return () => clearTimeout(timer);
+  }, [pendingApprovals, currentSessionId]);
 
   // Sync active conversation to sessions history
   useEffect(() => {
