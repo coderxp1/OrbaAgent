@@ -48,6 +48,59 @@ describe("destructiveCommandLabel", () => {
   });
 });
 
+describe("destructiveCommandLabel operand judgement (cycle 126, R1)", () => {
+  it("does not gate housekeeping on /tmp or workspace scratch, wherever it sits in a compound", () => {
+    // The Fable Sound shape: a long sh -c transfer script whose
+    // only pattern hit was cleaning its own /tmp staging dir.
+    expect(
+      destructiveCommandLabel([
+        "sh",
+        "-c",
+        "set -e; mkdir -p /tmp/fs/x && base64 -d /tmp/f1 > /tmp/fs/x/a && base64 -d /tmp/f2 > /tmp/fs/x/b && rm -rf /tmp/fs",
+      ]),
+    ).toBeNull();
+    expect(destructiveCommandLabel(["rm", "-rf", "/tmp/playwright-profile-123"])).toBeNull();
+    expect(destructiveCommandLabel(["rm", "-rf", ".work"])).toBeNull();
+    expect(destructiveCommandLabel(["rm", "-rf", ".orba-scratch/run1"])).toBeNull();
+    expect(destructiveCommandLabel(["rm", "-rf", "qa/artifacts"])).toBeNull();
+    // Playwright-shaped self-test compound: heredoc harness in
+    // /tmp plus profile cleanup.
+    expect(
+      destructiveCommandLabel([
+        "sh",
+        "-c",
+        "cat > /tmp/test.py <<'EOF'\nprint('hi')\nEOF\npython3 /tmp/test.py; rm -rf /tmp/pw-profile",
+      ]),
+    ).toBeNull();
+  });
+
+  it("still gates recursive deletes that destroy non-scratch content or leave the workspace", () => {
+    expect(destructiveCommandLabel(["rm", "-rf", "/home/user/project"])).toContain("recursively");
+    expect(destructiveCommandLabel(["rm", "-rf", "/"])).toContain("recursively");
+    expect(destructiveCommandLabel(["rm", "-rf", "dist"])).toContain("recursively");
+    expect(destructiveCommandLabel(["rm", "-rf", "parts"])).toContain("recursively");
+    expect(destructiveCommandLabel(["rm", "-rf", "."])).toContain("recursively");
+    expect(destructiveCommandLabel(["rm", "-rf", "../outside"])).toContain("recursively");
+    expect(destructiveCommandLabel(["rm", "-rf", "src/*"])).toContain("recursively");
+    expect(destructiveCommandLabel(["rm", "-rf", "*"])).toContain("recursively");
+    // A routine segment does not launder a destructive one in
+    // the same compound.
+    expect(
+      destructiveCommandLabel(["sh", "-c", "rm -rf /tmp/ok && rm -rf /var/data"]),
+    ).toContain("recursively");
+  });
+
+  it("judges chmod -R / chown -R on their operands", () => {
+    expect(destructiveCommandLabel(["chmod", "-R", "755", "/tmp/harness"])).toBeNull();
+    expect(destructiveCommandLabel(["chmod", "-R", "a+rX", "site/assets"])).toBeNull();
+    expect(destructiveCommandLabel(["chown", "-R", "1000:1000", "/tmp/build-out"])).toBeNull();
+    expect(destructiveCommandLabel(["chmod", "-R", "755", "."])).toContain("permissions recursively");
+    expect(destructiveCommandLabel(["chmod", "-R", "755", "/etc"])).toContain("permissions recursively");
+    expect(destructiveCommandLabel(["chown", "-R", "root", "/home/user"])).toContain("ownership recursively");
+    expect(destructiveCommandLabel(["chown", "-R", "root", "../sibling"])).toContain("ownership recursively");
+  });
+});
+
 describe("authorizeBridgeTool", () => {
   it("allows routine commands and read tools without a request", async () => {
     const run = await authorizeBridgeTool({

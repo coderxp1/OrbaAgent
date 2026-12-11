@@ -177,6 +177,81 @@ it("platform connection: tools listed, execution requires a run token bound to t
   vi.unstubAllEnvs();
 });
 
+it("cycle 126 (R5): a retried call with the same tool-call identity replays the recorded outcome", async () => {
+  const keyFile = join(root, "secret");
+  const { readFile } = await import("node:fs/promises");
+  const key = await readFile(keyFile);
+  let commandDispatches = 0;
+  const counting = vi.fn(async (url: URL, init: RequestInit) => {
+    const command = JSON.parse(String(init.body));
+    if (String(url) === "https://worker.example" + projectCapabilitiesEndpoint) {
+      const payload = JSON.stringify({
+        requestId: command.requestId,
+        capabilities: { executables: ["node", "cat"], versions: { node: "v22.11.0" } },
+      });
+      return new Response(payload, {
+        headers: { [projectResultSignatureHeader]: projectWorkerResultSignature(key, projectCapabilitiesEndpoint, payload).toString("hex") },
+      });
+    }
+    commandDispatches += 1;
+    const result = JSON.stringify({
+      requestId: command.requestId,
+      result: {
+        code: command.argv[0] === "cat" ? 0 : 3,
+        signal: null,
+        stdout: { text: command.argv[0] === "cat" ? "file-body" : "" },
+        stderr: { text: "" },
+      },
+    });
+    return new Response(result, {
+      headers: { [projectResultSignatureHeader]: projectResultSignature(key, result).toString("hex") },
+    });
+  });
+  vi.stubGlobal("fetch", counting);
+
+  const scope = { tenantId: "tenant", userId: "owner" };
+  const conversation = { conversation_id: "session_1760000000000" };
+  const first = (await callMcpExecutionTool(
+    scope,
+    "project_run_command",
+    { ...conversation, argv: ["node", "--test"] },
+    { toolCallId: "retry-1" },
+  )) as { content: Array<{ text: string }> };
+  expect(JSON.parse(first.content[0].text).exitCode).toBe(3);
+  expect(commandDispatches).toBe(1);
+
+  // The retry (same caller identity, same operation) returns the
+  // recorded outcome without executing again.
+  const retry = (await callMcpExecutionTool(
+    scope,
+    "project_run_command",
+    { ...conversation, argv: ["node", "--test"] },
+    { toolCallId: "retry-1" },
+  )) as { content: Array<{ text: string }> };
+  expect(JSON.parse(retry.content[0].text).exitCode).toBe(3);
+  expect(commandDispatches).toBe(1);
+
+  // A recycled identity on a DIFFERENT operation never replays
+  // the wrong outcome: the hash must match, so this executes.
+  const different = (await callMcpExecutionTool(
+    scope,
+    "project_run_command",
+    { ...conversation, argv: ["cat", "file.txt"] },
+    { toolCallId: "retry-1" },
+  )) as { content: Array<{ text: string }> };
+  expect(JSON.parse(different.content[0].text).exitCode).toBe(0);
+  expect(commandDispatches).toBe(2);
+
+  // And a call with no identity at all is never deduplicated.
+  const anonymous = (await callMcpExecutionTool(
+    scope,
+    "project_run_command",
+    { ...conversation, argv: ["node", "--test"] },
+  )) as { content: Array<{ text: string }> };
+  expect(JSON.parse(anonymous.content[0].text).exitCode).toBe(3);
+  expect(commandDispatches).toBe(3);
+});
+
 it("delegation: delegated tokens cannot delegate, video returns the limitation only when the workspace disables it", async () => {
   vi.stubEnv("ORBA_MCP_TOKEN_SECRET", "test-only-mcp-signing-secret-at-least-32-characters");
   // Video delegation is open by default (paul, 2026-12-09: every
