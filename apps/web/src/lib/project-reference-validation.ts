@@ -410,6 +410,115 @@ export function validateProjectMarkers(
   return problems;
 }
 
+const formTagPattern = /<form\b[^>]*>/gi;
+const scriptBlockPattern = /<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi;
+
+/** One attribute of a single tag, or null when absent. */
+function tagAttribute(tag: string, name: string): string | null {
+  const pattern = new RegExp(
+    `(?<![-\\w])${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>\`]+))`,
+    "i",
+  );
+  const match = pattern.exec(tag);
+  if (!match) return null;
+  return match[1] ?? match[2] ?? match[3] ?? "";
+}
+
+/**
+ * Submit bindings that wire a form generically, without naming
+ * it: a submit listener on any element, an onsubmit assignment,
+ * or a lookup of the form element itself. A script carrying one
+ * of these is treated as wiring the deliverable's forms — the
+ * static gate cannot prove WHICH form a generic listener
+ * serves, and per-form precision beyond this point belongs to
+ * the runtime review the backlog keeps as a separate item.
+ */
+const GENERIC_SUBMIT_BINDINGS: readonly RegExp[] = [
+  /addEventListener\(\s*["']submit["']/,
+  /\.onsubmit\s*=/,
+  /querySelector(?:All)?\(\s*["']form\b/,
+  /getElementsByTagName\(\s*["']form["']/,
+  /\bdocument\.forms\b/,
+];
+
+/**
+ * Form submit behaviour (stability backlog, battery attempt 13
+ * build 4 watch item): a delivered form must DO something when
+ * used. The incident site's booking form had no handler at all
+ * — the agent's own closing admitted the validation and
+ * confirmation script "was never written", pressing the button
+ * did nothing — and the review gate passed both versions,
+ * because the gate judged references, syntax, anchors and
+ * markers, never behaviour. Attempt 5 build 5 is the same
+ * family (forms declared handler-less in the delivered site).
+ * A form counts as handled when ANY of these holds:
+ *  - it carries an action that is not empty and not "#"
+ *    (a real endpoint, a page, a mailto: — the back-end's
+ *    absence is the accepted caveat family; the form still
+ *    submits somewhere);
+ *  - it carries an inline onsubmit attribute;
+ *  - a script in the judged set binds submit generically
+ *    (GENERIC_SUBMIT_BINDINGS);
+ *  - the form has an id and a script in the judged set
+ *    references that id (quoted or as a #selector).
+ * Anything else is a form whose only effect is reloading the
+ * page — the deliverable promising an interaction it does not
+ * contain, the same standard the anchor gate applies to
+ * links. Scripts are collected from the judged set only
+ * (external members plus inline blocks), so a handler living
+ * in an unreachable working file wires nothing, exactly as
+ * the closure scoping intends. The companion defect from the
+ * same incident — an existing script throwing at interaction
+ * time — is NOT judged here: parse-level checks cannot see
+ * it, and it stays with the runtime-review backlog item.
+ */
+export function validateProjectForms(
+  files: ReadonlyMap<string, Uint8Array>,
+): ProjectProblem[] {
+  const problems: ProjectProblem[] = [];
+  const decoder = new TextDecoder();
+  const scriptTexts: string[] = [];
+  for (const [name, data] of files) {
+    if (/\.(?:m?js|cjs)$/i.test(name)) scriptTexts.push(decoder.decode(data));
+  }
+  const genericBinding = (scripts: string) =>
+    GENERIC_SUBMIT_BINDINGS.some((pattern) => pattern.test(scripts));
+  for (const [name, data] of files) {
+    if (!/\.html?$/i.test(name)) continue;
+    const html = decoder.decode(data);
+    const inline = [...html.matchAll(scriptBlockPattern)]
+      .map((match) => match[1] ?? "")
+      .join("\n");
+    const scripts = [...scriptTexts, inline].join("\n");
+    const anyGeneric = genericBinding(scripts);
+    let formIndex = 0;
+    for (const match of html.matchAll(formTagPattern)) {
+      formIndex += 1;
+      const tag = match[0];
+      const action = tagAttribute(tag, "action");
+      if (action !== null && action.trim() !== "" && action.trim() !== "#") continue;
+      if (tagAttribute(tag, "onsubmit") !== null) continue;
+      if (anyGeneric) continue;
+      const id = tagAttribute(tag, "id");
+      if (
+        id &&
+        (scripts.includes(`"${id}"`) ||
+          scripts.includes(`'${id}'`) ||
+          scripts.includes(`#${id}`))
+      ) {
+        continue;
+      }
+      problems.push({
+        file: name,
+        reference: id ? `#${id}` : `form ${formIndex}`,
+        detail:
+          "Form has no handler: it carries no action and no script in the deliverable binds a submit handler for it, so using it would only reload the page. Give the form an action, or wire a submit handler that validates and confirms in the page.",
+      });
+    }
+  }
+  return problems;
+}
+
 /** Basic document sanity for the managed website path: every HTML page must be a complete document. */
 export function validateProjectHtml(
   files: ReadonlyMap<string, Uint8Array>,

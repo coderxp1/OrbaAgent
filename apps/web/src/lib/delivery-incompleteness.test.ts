@@ -483,3 +483,123 @@ describe("detectPlanEndingClosing — pinned negatives never fire", () => {
     expect(detectPlanEndingClosing("   ")).toBeNull();
   });
 });
+
+// Stability backlog (battery attempt 9 build 1, watch item #1):
+// the closing declared (1) it had not loaded the page at
+// multiple widths to look at the layout, and (2) its last small
+// change "did not save when I tried to write it. That script
+// might not have saved." Neither detector family matched, so no
+// continuation fired; Part B (a separate run) resolved both.
+// Cycle 121 was expected to widen the detector for these
+// phrasings and landed a different scope. These tests pin the
+// two families and their caveat boundaries.
+
+describe("detectDeclaredIncompleteness — unsaved change and unloaded widths fire (backlog)", () => {
+  it.each([
+    "My last small change did not save when I tried to write it.",
+    "That script might not have saved.",
+    "The final edit did not save, so the served page still shows the old heading.",
+    "I didn't save the updated script, so the change is not in the preview.",
+    "We could not save the changes to the gallery page.",
+    "The update may not have saved.",
+  ])("fires on unsaved declaration: %s", (summary) => {
+    expect(detectDeclaredIncompleteness(summary)).not.toBeNull();
+  });
+
+  it("fires on the attempt 9 build 1 composite closing", () => {
+    const summary =
+      "The site is published and the preview is current. I have not loaded the page at multiple widths to look at the layout, and my last small change did not save when I tried to write it — that script might not have saved.";
+    const found = detectDeclaredIncompleteness(summary);
+    expect(found).not.toBeNull();
+    expect(found?.sentences.length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    "I have not loaded the page at multiple widths to look at the layout.",
+    "I had not loaded the page at multiple widths to look at the layout.",
+    "I didn't render the page at mobile and tablet widths.",
+    "I never opened the site at a desktop viewport.",
+  ])("fires on unloaded-widths declaration: %s", (summary) => {
+    expect(detectDeclaredIncompleteness(summary)).not.toBeNull();
+  });
+
+  it.each([
+    // Back-end caveat family: a form that does not persist
+    // server-side is a statement about the missing back end,
+    // not about an unsaved deliverable change.
+    "The contact form does not save anything to a database; it opens your email client instead.",
+    // A caveat about the VISITOR's browser, not the agent's
+    // own write.
+    "Your browser might not have saved the password you typed into the form.",
+    // An aside with a non-deliverable object.
+    "I did not save any money by self-hosting the fonts; the licence cost the same.",
+    // The accepted method-substitution caveat: the width
+    // check ran by measurement instead of by loading.
+    "I did not load the page at multiple widths; the layout was checked by measuring every section instead.",
+    "I have not loaded the page at tablet widths, but every box was measured against the grid.",
+    // A runtime still loading is not a width check skipped.
+    "The page had not loaded when the screenshot fired, so the harness retried it and the render completed.",
+  ])("does not fire on caveat: %s", (summary) => {
+    expect(detectDeclaredIncompleteness(summary)).toBeNull();
+  });
+});
+
+// Stability backlog (battery attempt 12 build 1, watch item #1):
+// the plan sentence sat second-to-last — "The next step is to
+// load the page at phone, tablet and desktop widths." — with
+// the final sentence giving its rationale, and the
+// final-sentence-only judge (plus the missing impersonal
+// opener) saw nothing. Part B then ran exactly those checks.
+
+describe("detectPlanEndingClosing — second-to-last plan and impersonal opener (backlog)", () => {
+  it("fires on the attempt 12 build 1 shape: plan second-to-last, rationale last", () => {
+    const summary =
+      "The surf school site is complete in the preview, with lessons, instructors and the gallery in place. " +
+      "The next step is to load the page at phone, tablet and desktop widths. " +
+      "That will show whether the layout holds on every screen.";
+    const found = detectPlanEndingClosing(summary);
+    expect(found).not.toBeNull();
+    expect(found?.phrase).toContain("next step is to load");
+    expect(found?.sentences).toHaveLength(1);
+    expect(found?.sentences[0]).toContain("The next step is to load the page");
+  });
+
+  it("fires on the impersonal opener in final position", () => {
+    expect(
+      detectPlanEndingClosing(
+        "Everything is published. The next step is to load the page at phone, tablet and desktop widths.",
+      ),
+    ).not.toBeNull();
+  });
+
+  it("fires on a first-person plan second-to-last with a rationale follower", () => {
+    const found = detectPlanEndingClosing(
+      "The site is built and published. Next I'll check the fonts are wired in. That is the one check still outstanding.",
+    );
+    expect(found).not.toBeNull();
+    expect(found?.sentences[0]).toContain("Next I'll check the fonts");
+  });
+
+  it.each([
+    // The pinned negative family, one position deeper: a plan
+    // followed by a delivered report is a summary, not a
+    // plan-ending.
+    "Next I'll run the width checks. I checked the page at phone, tablet and desktop widths and everything passed.",
+    "The next step is to load the page at three widths. The site is published and this version is the current preview.",
+    // A plan buried mid-summary whose work is then reported
+    // done (attempt 12 build 3 shape) never fires.
+    "Next I'll test the booking form. I tested the form at three widths and the confirmation showed. The site is finished and the preview is current.",
+    // The impersonal opener assigning the step to the user.
+    "The site is finished and this version is the current preview. The next step is to choose your domain and connect it.",
+    "Everything is delivered. The next step is to open your hosting panel and point the DNS at the preview.",
+    // A verb outside the agent's own work list.
+    "The site is finished. The next step is to enjoy the new homepage.",
+    // A TRUNCATED closing (cycle 124's resumed-run shape): the
+    // final fragment is a sentence cut off mid-word, not a
+    // rationale follower, so the plan sentence inside is not
+    // judged here — truncated closings take the wrap-up path.
+    "The clinic site is assembled and the imprint page is written and linked from the footer. Now I'll write the privacy policy in sections. That command was over th",
+  ])("does not fire on: %s", (summary) => {
+    expect(detectPlanEndingClosing(summary)).toBeNull();
+  });
+});

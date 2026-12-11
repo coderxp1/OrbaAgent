@@ -8,6 +8,7 @@ import {
   selectDeliverableFiles,
   selectSiteEntry,
   validateProjectAnchors,
+  validateProjectForms,
   validateProjectHtml,
   validateProjectMarkers,
   validateProjectReferences,
@@ -320,5 +321,94 @@ describe("leftover build markers (cycle 129)", () => {
       ["assets/hero.jpg", Buffer.from([0x89, 0x50, 0x40, 0x40, 0x45, 0x4e, 0x44, 0x40, 0x40])],
     ]);
     expect(validateProjectMarkers(snapshot)).toEqual([]);
+  });
+});
+
+describe("form submit behaviour (stability backlog)", () => {
+  it("refuses the attempt 13 build 4 shape: a form with no action and no script at all", () => {
+    const snapshot = files({
+      "index.html": page(
+        `<form id="booking"><label>Date <input type="date" name="date"></label><button type="submit">Request</button></form>`,
+      ),
+    });
+    const problems = validateProjectForms(snapshot);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatchObject({ file: "index.html", reference: "#booking" });
+    expect(problems[0]!.detail).toContain("no handler");
+  });
+
+  it("refuses a form whose only script is unrelated (menu toggle)", () => {
+    const snapshot = files({
+      "index.html": page(
+        `<form id="booking"><button type="submit">Request</button></form><script src="main.js"></script>`,
+      ),
+      "main.js": `document.getElementById('menu').addEventListener('click', () => {});`,
+    });
+    expect(validateProjectForms(snapshot)).toHaveLength(1);
+  });
+
+  it("refuses action=\"#\" with no script binding", () => {
+    const snapshot = files({
+      "index.html": page(`<form action="#"><button type="submit">Send</button></form>`),
+    });
+    const problems = validateProjectForms(snapshot);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]!.reference).toBe("form 1");
+  });
+
+  it("accepts a form with a real action (page, endpoint, mailto)", () => {
+    for (const action of ["thanks.html", "/api/request", "mailto:book@example.com"]) {
+      const snapshot = files({
+        "index.html": page(`<form action="${action}"><button type="submit">Send</button></form>`),
+      });
+      expect(validateProjectForms(snapshot)).toEqual([]);
+    }
+  });
+
+  it("accepts an inline onsubmit attribute", () => {
+    const snapshot = files({
+      "index.html": page(
+        `<form onsubmit="return confirmRequest(event)"><button type="submit">Send</button></form>`,
+      ),
+    });
+    expect(validateProjectForms(snapshot)).toEqual([]);
+  });
+
+  it("accepts a submit listener bound by id in an external script", () => {
+    const snapshot = files({
+      "index.html": page(
+        `<form id="booking"><button type="submit">Request</button></form><script src="main.js"></script>`,
+      ),
+      "main.js": `document.getElementById('booking').addEventListener('submit', (event) => { event.preventDefault(); });`,
+    });
+    expect(validateProjectForms(snapshot)).toEqual([]);
+  });
+
+  it("accepts a generic submit binding and an inline script binding", () => {
+    const generic = files({
+      "index.html": page(
+        `<form><button type="submit">Send</button></form><script src="main.js"></script>`,
+      ),
+      "main.js": `document.querySelector('form').addEventListener('submit', (event) => event.preventDefault());`,
+    });
+    expect(validateProjectForms(generic)).toEqual([]);
+    const inline = files({
+      "index.html": page(
+        `<form id="news"><button type="submit">Join</button></form><script>document.getElementById("news").addEventListener("submit", () => {});</script>`,
+      ),
+    });
+    expect(validateProjectForms(inline)).toEqual([]);
+  });
+
+  it("reports only the dead form when a page carries a wired and a dead form", () => {
+    const snapshot = files({
+      "index.html": page(
+        `<form id="wired" action="/api/wired"><button type="submit">A</button></form>` +
+          `<form id="dead"><button type="submit">B</button></form>`,
+      ),
+    });
+    const problems = validateProjectForms(snapshot);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]!.reference).toBe("#dead");
   });
 });

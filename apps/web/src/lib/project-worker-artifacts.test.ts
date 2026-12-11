@@ -635,3 +635,75 @@ describe("anchor targets and build markers at publication (cycle 129)", () => {
     }
   });
 });
+
+describe("form submit behaviour at publication (stability backlog)", () => {
+  const setup = () => {
+    const root = mkdtempSync(join(tmpdir(), "orba-artifact-forms-"));
+    const file = join(root, "state.sqlite");
+    const owner = { tenant: "tenant-a", owner: "owner-a", conversation: "session", run: "run" };
+    let counter = 0;
+    const attempt = (filesMap: Map<string, Buffer>) => {
+      counter += 1;
+      const request = `forms-${counter}`;
+      const dispatch = startProjectDispatch(file, { ...owner, request });
+      dispatch.running();
+      dispatch.finish("completed", 0);
+      const scope = { ...owner, project: dispatch.project };
+      try {
+        return { artifact: publishProjectSnapshot(file, scope, request, filesMap), refusal: null as ProjectPublicationRefusalError | null };
+      } catch (error) {
+        return { artifact: null, refusal: error as ProjectPublicationRefusalError };
+      }
+    };
+    return { root, attempt };
+  };
+
+  it("refuses a delivered booking form with no action and no handler (class T, form named)", () => {
+    const { root, attempt } = setup();
+    try {
+      const { refusal } = attempt(new Map([
+        ["index.html", document(
+          `<h1>Bark and Bloom</h1><form id="booking"><label>Date <input type="date" name="date"></label><button type="submit">Request appointment</button></form>`,
+        )],
+      ]));
+      expect(refusal).toBeInstanceOf(ProjectPublicationRefusalError);
+      expect(refusal!.refusalCategory).toBe("T");
+      expect(refusal!.problems).toEqual([
+        expect.objectContaining({ file: "index.html", reference: "#booking" }),
+      ]);
+      expect(refusal!.problems[0]!.detail).toContain("no handler");
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it("publishes the same form once a script in the deliverable binds its submit", () => {
+    const { root, attempt } = setup();
+    try {
+      const { artifact, refusal } = attempt(new Map([
+        ["index.html", document(
+          `<form id="booking"><button type="submit">Request appointment</button></form><script src="main.js"></script>`,
+        )],
+        ["main.js", Buffer.from(`document.getElementById('booking').addEventListener('submit', (event) => { event.preventDefault(); });`)],
+      ]));
+      expect(refusal).toBeNull();
+      expect(artifact).not.toBeNull();
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it("publishes when the handler-less form lives only in an unreachable working file (closure scoping intact)", () => {
+    const { root, attempt } = setup();
+    try {
+      const { artifact, refusal } = attempt(new Map([
+        ["index.html", document(`<h1>Studio</h1><p>No forms on the delivered page.</p>`)],
+        ["parts/draft.html", document(`<form id="booking"><button type="submit">Request</button></form>`)],
+      ]));
+      expect(refusal).toBeNull();
+      expect(artifact).not.toBeNull();
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+});
