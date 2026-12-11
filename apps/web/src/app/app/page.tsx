@@ -314,6 +314,32 @@ export default function WorkspacePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Pending permission approvals per conversation (cycle 126,
+  // R6): a card created while the user is in another conversation
+  // — or away entirely — shows as a badge on the list entry for
+  // as long as it stays decidable (24 h), instead of being
+  // discoverable only inside the open conversation.
+  const [pendingApprovals, setPendingApprovals] = useState<Record<string, number>>({});
+  useEffect(() => {
+    let cancelled = false;
+    const loadCounts = async () => {
+      try {
+        const res = await fetch("/api/chat/permissions?counts=1", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = (await res.json()) as { counts?: Record<string, number> };
+        if (!cancelled && data.counts) setPendingApprovals(data.counts);
+      } catch {
+        // Best-effort UI; enforcement and the cards live server-side.
+      }
+    };
+    void loadCounts();
+    const timer = setInterval(() => void loadCounts(), 15_000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, []);
+
   // Sync active conversation to sessions history
   useEffect(() => {
     if (messages.length === 0) return;
@@ -985,6 +1011,15 @@ export default function WorkspacePage() {
                         ) : (
                           <span className="truncate text-[12px]">{sessionTitle(s)}</span>
                         )}
+                        {pendingApprovals[s.id] ? (
+                          <span
+                            className="shrink-0 rounded-full bg-amber-500/20 px-1.5 py-px text-[10px] font-semibold text-amber-300"
+                            title="Permission waiting for your decision"
+                            aria-label={`${pendingApprovals[s.id]} permission request(s) waiting for your decision`}
+                          >
+                            {pendingApprovals[s.id]}
+                          </span>
+                        ) : null}
                       </div>
                       <div className="flex items-center shrink-0">
                         {copiedId === s.id && (

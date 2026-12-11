@@ -193,7 +193,17 @@ export async function POST(request: Request) {
         const toolArgs = body.params.arguments;
         if (!toolArgs || typeof toolArgs !== "object" || Array.isArray(toolArgs))
           return error(-32602, "Invalid tool arguments");
-        return reply(await callMcpExecutionTool(scope, body.params.name, toolArgs as Record<string, unknown>));
+        // Cycle 126 (R5): thread the request's own identity into
+        // the call so a retried tools/call replays the recorded
+        // outcome instead of executing twice. Callers whose ids
+        // are not stable across retries get no dedupe — the
+        // outcome is keyed on (tool, id, operation hash), so a
+        // recycled id on a different operation never replays.
+        return reply(
+          await callMcpExecutionTool(scope, body.params.name, toolArgs as Record<string, unknown>, {
+            toolCallId: id === null || id === undefined ? undefined : String(id),
+          }),
+        );
       }
       if (body.params?.name !== "list_projects") return error(-32602, "Unknown tool");
       const args = body.params.arguments ?? {};

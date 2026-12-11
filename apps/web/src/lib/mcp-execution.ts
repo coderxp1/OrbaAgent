@@ -2,6 +2,13 @@ import { randomUUID } from "node:crypto";
 import { verifyRunToken, type RunTokenScope } from "./auth/run-token";
 import { executeDelegation } from "./delegation";
 import { authorizeBridgeTool } from "./permissions";
+import {
+  getToolCallOutcome,
+  permissionRequestPayload,
+  permissionSummaryHash,
+  recordToolCallOutcome,
+  type PermissionRequestRecord,
+} from "./permissions-store";
 import { projectPatchTool, projectWorkerTool } from "./project-worker-tool";
 
 /**
@@ -197,6 +204,7 @@ async function runWorker(
   scope: McpScope,
   conversationId: string,
   argv: string[],
+  toolCallId?: string,
 ): Promise<WorkerRun> {
   const runId = `mcp_${randomUUID()}`;
   const signal = AbortSignal.timeout(560_000);
@@ -204,7 +212,7 @@ async function runWorker(
   const tool = projectWorkerTool(identity, runId, conversationId, signal);
   if (!tool) return { exitCode: null, stdout: "", stderr: "", success: false, error: "Execution is not available for this account." };
   const result = await tool.execute(
-    { argv, _toolCallId: randomUUID() },
+    { argv, _toolCallId: toolCallId ?? randomUUID() },
     { ...identity, agentRunId: runId, workspaceDir: "/unused" },
   );
   let parsed: { code?: number | null; stdout?: { text?: string }; stderr?: { text?: string } } = {};
@@ -218,10 +226,30 @@ async function runWorker(
   };
 }
 
+/**
+ * Internal call context (cycle 126). `toolCallId` is the caller's
+ * own identity for this call (the MCP request id, threaded by the
+ * route): when present, an executed call's outcome is recorded
+ * under it and a retry with the same id and the same operation
+ * returns the recorded outcome instead of executing twice (R5).
+ * Callers that provide no stable id get today's behaviour —
+ * stated plainly: their retries cannot be deduplicated.
+ * `authorizedRequestId` is set ONLY by the permission resumption
+ * dispatcher (lib/permission-resumption), for the one stored
+ * operation the user approved on that request; it skips
+ * authorization because the decision IS the authorization, and
+ * the dispatcher's claim is what guarantees it happens once.
+ */
+export interface McpCallInternal {
+  toolCallId?: string;
+  authorizedRequestId?: string;
+}
+
 export async function callMcpExecutionTool(
   scope: McpScope,
   name: McpExecutionToolName,
   args: Record<string, unknown>,
+  internal?: McpCallInternal,
 ): Promise<object> {
   const conversationId = args.conversation_id;
   if (typeof conversationId !== "string" || !CONVERSATION_PATTERN.test(conversationId))
@@ -258,28 +286,68 @@ export async function callMcpExecutionTool(
     console.info(`[MCP] tool=delegate_task owner=${scope.userId} conversation=${conversationId} target=${String(args.profile)} status=${outcome.status}`);
     return textResult(JSON.stringify(outcome, null, 1), outcome.status === "failed");
   }
+  const identity = { tenantId: scope.tenantId, userId: scope.userId };
+  // R5: a retried call carrying the caller's tool-call identity
+  // replays the recorded outcome of the first execution instead
+  // of running the operation a second time. The summary hash
+  // must also match, so a recycled id on a different operation
+  // never replays the wrong outcome.
+  const replayRecordedOutcome = (tool: string, summary: string): object | null => {
+    if (!internal?.toolCallId) return null;
+    const recorded = getToolCallOutcome(identity, tool, internal.toolCallId);
+    if (!recorded || recorded.summaryHash !== permissionSummaryHash(tool, summary)) return null;
+    try {
+      return JSON.parse(recorded.outcomeJson) as object;
+    } catch {
+      return null;
+    }
+  };
+  const recordOutcome = (tool: string, summary: string, outcome: object): void => {
+    if (!internal?.toolCallId) return;
+    recordToolCallOutcome(
+      identity,
+      tool,
+      internal.toolCallId,
+      permissionSummaryHash(tool, summary),
+      JSON.stringify(outcome),
+    );
+  };
   try {
     if (name === "project_run_command") {
       const argv = args.argv;
       if (!Array.isArray(argv) || !argv.length || argv.some((a) => typeof a !== "string"))
         return textResult("Invalid argv: a non-empty array of strings is required.", true);
+      const summary = (argv as string[]).join(" ");
+      const replayed = replayRecordedOutcome(name, summary);
+      if (replayed) {
+        console.info(`[MCP] tool=project_run_command owner=${scope.userId} conversation=${conversationId} replayed recorded outcome for toolCallId=${internal?.toolCallId}`);
+        return replayed;
+      }
       // Permission enforcement (paul, 2026-12-08): destructive
       // commands ask the user in the conversation before anything
-      // runs; the user's stored policy decides the rest.
-      const authorization = await authorizeBridgeTool({
-        tenantId: scope.tenantId,
-        userId: scope.userId,
-        conversationId,
-        tool: name,
-        summary: (argv as string[]).join(" "),
-      });
-      if (authorization.decision === "deny")
-        return textResult(`Permission denied: this command was not run. Reason: ${authorization.reason} Do not retry it or work around the refusal; tell the user what was blocked and continue with the rest of the assignment if you can.`, true);
-      if (authorization.decision === "pending")
-        return textResult("This command needs the user's permission first. A permission card is now showing in the user's conversation; the command has NOT run. Do not retry it in this run — tell the user the card is waiting for their decision, and continue with any work that does not need this command. The card expires when this run ends: a decision only counts while this run is still going, so never promise the user you will run the command after they approve it once this run is over. If the user allows it in time, the same command will go through on a later attempt.", true);
-      const run = await runWorker(scope, conversationId, argv as string[]);
+      // runs; the user's stored policy decides the rest. The
+      // resumption dispatcher's call skips this — the user's
+      // recorded decision on the request is its authorization.
+      if (!internal?.authorizedRequestId) {
+        const authorization = await authorizeBridgeTool({
+          tenantId: scope.tenantId,
+          userId: scope.userId,
+          conversationId,
+          tool: name,
+          summary,
+          payload: { kind: "command", argv: argv as string[] },
+          runId: verifiedToken?.runId,
+        });
+        if (authorization.decision === "deny")
+          return textResult(`Permission denied: this command was not run. Reason: ${authorization.reason} Do not retry it or work around the refusal; tell the user what was blocked and continue with the rest of the assignment if you can.`, true);
+        if (authorization.decision === "pending")
+          return textResult("This command needs the user's permission first. A permission card is now showing in the user's conversation; the command has NOT run. Do not retry it in this run — tell the user the card is waiting for their decision, and continue with any work that does not need this command. The card stays valid for 24 hours, even after this run ends: if the user allows it, Orba will run the command once and post the result in the conversation. If they deny it or let it expire, it will not run.", true);
+      }
+      const run = await runWorker(scope, conversationId, argv as string[], internal?.toolCallId);
       console.info(`[MCP] tool=project_run_command owner=${scope.userId} conversation=${conversationId} exit=${run.exitCode} ok=${run.success}`);
-      return textResult(JSON.stringify(run, null, 1), !run.success);
+      const outcome = textResult(JSON.stringify(run, null, 1), !run.success);
+      recordOutcome(name, summary, outcome);
+      return outcome;
     }
     if (name === "project_patch_file") {
       const path = safeRelativePath(args.path);
@@ -288,30 +356,48 @@ export async function callMcpExecutionTool(
       if (!Array.isArray(replacements) || !replacements.length ||
           replacements.some((r) => !r || typeof r !== "object" || typeof (r as { find?: unknown }).find !== "string" || typeof (r as { replace?: unknown }).replace !== "string"))
         return textResult("Invalid replacements: a non-empty array of {find, replace} string pairs is required.", true);
+      const summary = `Edit ${path} (${replacements.length} replacement${replacements.length === 1 ? "" : "s"})`;
+      const replayed = replayRecordedOutcome(name, summary);
+      if (replayed) {
+        console.info(`[MCP] tool=project_patch_file owner=${scope.userId} conversation=${conversationId} replayed recorded outcome for toolCallId=${internal?.toolCallId}`);
+        return replayed;
+      }
       // Same permission enforcement as commands; the default
       // policy allows workspace edits, a tightened policy asks.
-      const authorization = await authorizeBridgeTool({
-        tenantId: scope.tenantId,
-        userId: scope.userId,
-        conversationId,
-        tool: name,
-        summary: `Edit ${path} (${replacements.length} replacement${replacements.length === 1 ? "" : "s"})`,
-      });
-      if (authorization.decision === "deny")
-        return textResult(`Permission denied: this edit was not applied. Reason: ${authorization.reason} Do not retry it or work around the refusal; tell the user what was blocked and continue with the rest of the assignment if you can.`, true);
-      if (authorization.decision === "pending")
-        return textResult("This edit needs the user's permission first. A permission card is now showing in the user's conversation; the edit has NOT been applied. Do not retry it in this run — tell the user the card is waiting for their decision, and continue with any work that does not need this edit. The card expires when this run ends: a decision only counts while this run is still going, so never promise the user you will apply the edit after they approve it once this run is over.", true);
+      // The resumption dispatcher skips this for the reason given
+      // in the command branch.
+      if (!internal?.authorizedRequestId) {
+        const authorization = await authorizeBridgeTool({
+          tenantId: scope.tenantId,
+          userId: scope.userId,
+          conversationId,
+          tool: name,
+          summary,
+          payload: {
+            kind: "patch",
+            path,
+            replacements: replacements as Array<{ find: string; replace: string }>,
+          },
+          runId: verifiedToken?.runId,
+        });
+        if (authorization.decision === "deny")
+          return textResult(`Permission denied: this edit was not applied. Reason: ${authorization.reason} Do not retry it or work around the refusal; tell the user what was blocked and continue with the rest of the assignment if you can.`, true);
+        if (authorization.decision === "pending")
+          return textResult("This edit needs the user's permission first. A permission card is now showing in the user's conversation; the edit has NOT been applied. Do not retry it in this run — tell the user the card is waiting for their decision, and continue with any work that does not need this edit. The card stays valid for 24 hours, even after this run ends: if the user allows it, Orba will apply the edit once and post the result in the conversation. If they deny it or let it expire, it will not be applied.", true);
+      }
       const runId = `mcp_${randomUUID()}`;
       const signal = AbortSignal.timeout(560_000);
-      const identity = { tenantId: scope.tenantId, userId: scope.userId, authenticated: true };
-      const tool = projectPatchTool(identity, runId, conversationId, signal);
+      const workerIdentity = { tenantId: scope.tenantId, userId: scope.userId, authenticated: true };
+      const tool = projectPatchTool(workerIdentity, runId, conversationId, signal);
       if (!tool) return textResult("Execution is not available for this account.", true);
       const result = await tool.execute(
-        { path, replacements, _toolCallId: randomUUID() },
-        { ...identity, agentRunId: runId, workspaceDir: "/unused" },
+        { path, replacements, _toolCallId: internal?.toolCallId ?? randomUUID() },
+        { ...workerIdentity, agentRunId: runId, workspaceDir: "/unused" },
       );
       console.info(`[MCP] tool=project_patch_file owner=${scope.userId} conversation=${conversationId} path=${path} ok=${result.success}`);
-      return textResult(result.success ? result.output || "Patch applied." : result.error ?? "Patch failed.", !result.success);
+      const outcome = textResult(result.success ? result.output || "Patch applied." : result.error ?? "Patch failed.", !result.success);
+      recordOutcome(name, summary, outcome);
+      return outcome;
     }
     if (name === "project_list_files") {
       const path = args.path === undefined ? "." : safeRelativePath(args.path);
@@ -330,4 +416,54 @@ export async function callMcpExecutionTool(
     console.warn(`[MCP] tool=${name} owner=${scope.userId} conversation=${conversationId} outcome=unavailable`);
     return textResult("The execution outcome is unavailable. Inspect the workspace state before retrying.", true);
   }
+}
+
+/**
+ * Executes the stored payload of an approved permission request
+ * (cycle 126, R4) — the resumption dispatcher's execution path.
+ * The call goes through callMcpExecutionTool with the request id
+ * as both the authorization reference and the tool-call identity,
+ * so the operation runs through the normal bridge path (worker
+ * gate, journaling, output shaping) exactly once: the
+ * dispatcher's claim is the exactly-once arbiter, and the
+ * recorded outcome under the request id makes any later replay
+ * return this result instead of re-executing. Returns a concise
+ * human outcome for the conversation note and the card; throws
+ * only when the outcome itself is unknowable, which the
+ * dispatcher records as "unknown" rather than retrying.
+ */
+export async function executePermissionPayload(input: {
+  scope: McpScope;
+  record: PermissionRequestRecord;
+}): Promise<{ ok: boolean; text: string }> {
+  const { record } = input;
+  const payload = permissionRequestPayload(record);
+  if (!payload) throw new Error("The stored operation could not be read.");
+  const args: Record<string, unknown> =
+    payload.kind === "command"
+      ? { conversation_id: record.conversationId, argv: payload.argv }
+      : { conversation_id: record.conversationId, path: payload.path, replacements: payload.replacements };
+  const result = (await callMcpExecutionTool(
+    input.scope,
+    record.tool as McpExecutionToolName,
+    args,
+    { authorizedRequestId: record.id, toolCallId: record.id },
+  )) as { content?: Array<{ text?: string }>; isError?: boolean };
+  const text = result.content?.[0]?.text ?? "";
+  if (payload.kind === "command") {
+    let parsed: { exitCode?: number | null } = {};
+    try { parsed = JSON.parse(text) as { exitCode?: number | null }; } catch { /* fall through */ }
+    return {
+      ok: !result.isError,
+      text: result.isError
+        ? `The command you approved ran and failed (exit ${parsed.exitCode ?? "unknown"}).`
+        : `The command you approved has run (exit ${parsed.exitCode ?? 0}).`,
+    };
+  }
+  return {
+    ok: !result.isError,
+    text: result.isError
+      ? "The edit you approved could not be applied."
+      : "The edit you approved has been applied.",
+  };
 }

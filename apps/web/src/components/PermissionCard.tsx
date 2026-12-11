@@ -22,6 +22,13 @@ interface PermissionRequestView {
   decision: string | null;
   createdAt: number;
   decidedAt: number | null;
+  // Cycle 126: whether the creating run is still active, and the
+  // resumption dispatch outcome once an approval has been acted
+  // on. The card renders both truthfully instead of assuming the
+  // agent is always paused on a pending card.
+  runState?: "active" | "ended" | "unknown";
+  dispatchStatus?: "claimed" | "executed" | "failed" | "unknown" | null;
+  dispatchOutcome?: string | null;
 }
 
 const TOOL_LABELS: Record<string, string> = {
@@ -113,11 +120,17 @@ export function PermissionCard({ conversationId }: { conversationId: string }) {
   const decidedNotes = requests.filter(
     (request) => request.status !== "pending" && request.status !== "expired" && justDecided[request.id],
   );
+  // Approvals the resumption dispatcher has acted on (cycle 126)
+  // render their stored outcome persistently — after a reload
+  // too, not only in the session that clicked.
+  const dispatchNotes = requests.filter(
+    (request) => request.status === "allowed" && request.dispatchOutcome && !justDecided[request.id],
+  );
   // Expired requests render from the stored record (cycle 115), so
-  // a card whose run ended shows its true state after a reload too
-  // — never as a still-actionable prompt.
+  // a card whose request lapsed shows its true state after a
+  // reload too — never as a still-actionable prompt.
   const expired = requests.filter((request) => request.status === "expired");
-  if (!pending.length && !decidedNotes.length && !expired.length) return null;
+  if (!pending.length && !decidedNotes.length && !dispatchNotes.length && !expired.length) return null;
 
   return (
     <div className="px-4 pb-2">
@@ -139,7 +152,11 @@ export function PermissionCard({ conversationId }: { conversationId: string }) {
                   {request.summary}
                 </p>
                 <p className="mt-1 text-[11px] text-zinc-500">
-                  The agent is paused on this step. Nothing runs until you decide.
+                  {request.runState === "active"
+                    ? "The agent is paused on this step. Nothing runs until you decide."
+                    : request.runState === "ended"
+                      ? "This run has ended. If you allow it, Orba will run this once and report the result here."
+                      : "Nothing runs until you decide. If the run that asked has ended, allowing will run this once and Orba will report the result here."}
                 </p>
                 {decisionErrors[request.id] ? (
                   <p className="mt-1 text-[11px] font-medium text-red-300">
@@ -192,12 +209,21 @@ export function PermissionCard({ conversationId }: { conversationId: string }) {
             {justDecided[request.id]}: <span className="font-mono text-zinc-500">{request.summary.slice(0, 120)}</span>
           </div>
         ))}
+        {dispatchNotes.map((request) => (
+          <div
+            key={request.id}
+            className="rounded-xl border border-zinc-800 bg-[#18181b] px-4 py-2 text-xs text-zinc-400"
+          >
+            {request.dispatchOutcome}{" "}
+            <span className="font-mono text-zinc-500">{request.summary.slice(0, 120)}</span>
+          </div>
+        ))}
         {expired.map((request) => (
           <div
             key={request.id}
             className="rounded-xl border border-zinc-800 bg-[#18181b] px-4 py-2 text-xs text-zinc-400"
           >
-            Expired — the run ended before this was decided:{" "}
+            Expired — this was not decided in time, so it did not run:{" "}
             <span className="font-mono text-zinc-500">{request.summary.slice(0, 120)}</span>
           </div>
         ))}

@@ -1,5 +1,6 @@
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
 import { cancelRegisteredRun, getChatRunStore } from "@/lib/chat-runs";
+import { sweepConversationPermissions } from "@/lib/permission-resumption";
 import { maybeResumeInterruptedRuns } from "@/lib/run-resume";
 
 /**
@@ -20,6 +21,14 @@ export async function GET(request: Request) {
   if (!store) return Response.json({ runs: [] });
   const runs = store.listForConversation(conversationId, identity.tenantId, identity.userId);
   console.info(`[CHAT] run journal query conversation=${conversationId} found=${runs.length}`);
+  // Cycle 126: opening a conversation is also the permission
+  // resumption trigger — approvals decided while the user was
+  // away dispatch, and stale pending requests are reported
+  // expired. Fire-and-forget; the claim makes it idempotent.
+  void sweepConversationPermissions(
+    { tenantId: identity.tenantId, userId: identity.userId },
+    conversationId,
+  ).catch(() => {});
   // Cycle 103: reading a conversation's journal is also the resume
   // trigger — an interrupted run in this conversation is re-driven
   // (once) in the background, and the client's polling follows the
