@@ -8,6 +8,7 @@ import { closingTextEndsAbnormally } from "./closing-text";
 import { videoUrlsInRunOutput } from "./delegation";
 import {
   detectDeclaredIncompleteness,
+  detectLostWriteDeclarations,
   detectPlanEndingClosing,
 } from "./delivery-incompleteness";
 import { runLangdockPrimaryChat } from "./langdock-primary";
@@ -739,7 +740,27 @@ export async function runPostStreamDelivery(args: {
     (repairContinuationUsed
       ? (detectDeclaredIncompleteness(segmentBeforeRepair) ??
         detectPlanEndingClosing(segmentBeforeRepair))
-      : null);
+      : null) ??
+    // Cycle 131: a lost-write admission in the run's WORKING
+    // NARRATION. Every judgment above reads a closing segment;
+    // the Costa Azul re-proof's agent stated mid-run that its
+    // stylesheet patches were lost and one write had clobbered
+    // the others, then produced a closing that never mentioned
+    // it — while the delivered stylesheet proved the loss real
+    // (zero @media rules where the run believed it had written
+    // five). Narration before the closing segment is everything
+    // the merged text carries ahead of finalAnswerSegment; only
+    // the lost-write family is judged there (see
+    // detectLostWriteDeclarations for why this one family is
+    // narration-safe), and it takes the same finish
+    // continuation and honest close as a closing declaration:
+    // the agent is sent back to verify the content it reported
+    // lost is in the served files and restore it where not.
+    detectLostWriteDeclarations(
+      finalAnswerSegment && result.text.endsWith(finalAnswerSegment)
+        ? result.text.slice(0, result.text.length - finalAnswerSegment.length)
+        : "",
+    );
   if (
     bridgeDbPath &&
     /^session_[0-9]{13}$/.test(bridgeConversationId) &&

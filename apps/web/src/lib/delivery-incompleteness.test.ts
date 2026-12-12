@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectDeclaredIncompleteness, detectPlanEndingClosing } from "./delivery-incompleteness";
+import { detectDeclaredIncompleteness, detectLostWriteDeclarations, detectPlanEndingClosing } from "./delivery-incompleteness";
 
 // Cycle 112: a run must not close as an unqualified success when
 // the agent's own closing summary declares the requested work
@@ -601,5 +601,47 @@ describe("detectPlanEndingClosing — second-to-last plan and impersonal opener 
     "The clinic site is assembled and the imprint page is written and linked from the footer. Now I'll write the privacy policy in sections. That command was over th",
   ])("does not fire on: %s", (summary) => {
     expect(detectPlanEndingClosing(summary)).toBeNull();
+  });
+});
+
+describe("lost-write family — cycle 131 (Costa Azul re-proof)", () => {
+  it.each([
+    // The re-proof run's own narration phrasings.
+    "The stylesheet patches were lost because I edited in parallel and one write clobbered the others.",
+    "One write clobbered the others.",
+    "Most of the stylesheet had never saved.",
+    "The changes never saved, so the responsive rules are missing.",
+    "I lost the updated stylesheet and had to rebuild it.",
+    "The edits got clobbered when the writes raced.",
+  ])("fires on: %s", (text) => {
+    expect(detectLostWriteDeclarations(text)).not.toBeNull();
+    expect(detectDeclaredIncompleteness(text)).not.toBeNull();
+  });
+
+  it("quotes the declaring sentences from working narration", () => {
+    const narration =
+      "I applied the responsive patches in a burst. The stylesheet patches were lost because I edited in parallel and one write clobbered the others. I'll re-apply each one and confirm it before moving on.";
+    const found = detectLostWriteDeclarations(narration);
+    expect(found).not.toBeNull();
+    expect(found?.sentences).toEqual([
+      "The stylesheet patches were lost because I edited in parallel and one write clobbered the others.",
+    ]);
+  });
+
+  it.each([
+    // Routine build vocabulary: overwriting an output is a
+    // deliberate step, not a loss — "overwritten" is not a
+    // lost-write verb.
+    "The build overwrote the output stylesheet with the new version.",
+    "I overwrote the placeholder file with the finished page.",
+    // The visitor-side caveat family stays silent.
+    "Your browser might not have saved your password on the booking form.",
+    // Affirmative save reports.
+    "I saved every change and verified the stylesheet on disk.",
+    "Nothing was lost: every patch applied and the file checks passed.",
+    // A loss about something outside the deliverable writes.
+    "The hotel lost the booking email, so I noted the phone number instead.",
+  ])("does not fire on: %s", (text) => {
+    expect(detectLostWriteDeclarations(text)).toBeNull();
   });
 });
