@@ -5,6 +5,7 @@ import {
   clearProjectDeliveryFailure,
   ensureArtifactReviewRow,
   projectDelivery,
+  projectInFlightDispatches,
   projectLatestCompletedDispatch,
   projectUnpublishedVerifiedDispatch,
   ProjectPublicationRefusalError,
@@ -290,6 +291,11 @@ export async function reviewBridgeProjectAfterRun(args: {
   deps?: {
     fetchSnapshot?: typeof fetchProjectSnapshot;
     fetchCheckpoint?: typeof fetchProjectCheckpoint;
+    /** Test seams for the cycle-132 settle wait below: how long
+     *  to poll the dispatch journal for, and the total budget.
+     *  Production uses the defaults beside the wait. */
+    settlePollMs?: number;
+    settleTimeoutMs?: number;
   };
 }): Promise<{
   outcome: string;
@@ -351,6 +357,63 @@ export async function reviewBridgeProjectAfterRun(args: {
         if (!unpublished) clearDeliveryFailure();
       } catch { /* as above */ }
     };
+    // Cycle 132: wait for this project's in-flight dispatches to
+    // settle before asking the worker for anything. The worker is
+    // single-flight: while it executes a command it refuses every
+    // other request (429 worker_busy), and the command deletes the
+    // replay checkpoint at start and rewrites it only when it
+    // settles — so a review that begins while a dispatch of the
+    // very run it reviews is still executing (the run's final tool
+    // execution can outlive the agent segment in a detached MCP
+    // execution: Costa Azul re-proof #2, 2026-12-12, where the
+    // completion pass's last command settled ~a minute after the
+    // pass closed) can neither query the checkpoint nor snapshot
+    // any anchor, and the bounded retries below are far shorter
+    // than a legitimate command's remaining runtime. Worse, once
+    // that dispatch settles, the checkpoint advances past the
+    // stranded anchor and no later reconciliation can ever
+    // snapshot it. The dispatch journal knows exactly what is in
+    // flight, so poll it — bounded, and never past the caller's
+    // signal: a dispatch that does not settle inside the budget
+    // leaves the review to fail exactly as honestly as before.
+    {
+      const settleTimeoutMs = args.deps?.settleTimeoutMs ?? 75_000;
+      const settlePollMs = args.deps?.settlePollMs ?? 2_000;
+      let inFlight = projectInFlightDispatches(
+        dbPath, args.tenantId, args.userId, args.conversationId,
+      );
+      if (inFlight.length) {
+        console.info(
+          `[BRIDGE-REVIEW] run ${args.runId} waiting for ${inFlight.length} in-flight dispatch(es) to settle before review (${inFlight.join(",")})`,
+        );
+        const settleDeadline = Date.now() + settleTimeoutMs;
+        while (inFlight.length && !args.signal.aborted && Date.now() < settleDeadline) {
+          await new Promise((resolve) => {
+            const timer = setTimeout(resolve, settlePollMs);
+            args.signal.addEventListener(
+              "abort",
+              () => { clearTimeout(timer); resolve(undefined); },
+              { once: true },
+            );
+          });
+          inFlight = projectInFlightDispatches(
+            dbPath, args.tenantId, args.userId, args.conversationId,
+          );
+        }
+        if (inFlight.length)
+          console.info(
+            `[BRIDGE-REVIEW] run ${args.runId} ${args.signal.aborted ? "review signal aborted" : "settle budget exhausted"} with ${inFlight.length} dispatch(es) still in flight (${inFlight.join(",")}); proceeding — the worker may refuse the snapshot`,
+          );
+        // The wait may have changed the delivery state the anchor
+        // selection and the store fallback judge against (the
+        // publishable pointer was held at null by the in-flight
+        // row); re-read it, as the post-publication read below
+        // already does for its own transition.
+        delivery =
+          projectDelivery(dbPath, args.tenantId, args.userId, args.conversationId) ??
+          delivery;
+      }
+    }
     // Snapshot anchors, in the order they are attempted. The worker
     // can only snapshot the dispatch its replay checkpoint names,
     // so the FIRST anchor is the checkpoint itself, asked from the

@@ -895,4 +895,205 @@ describe("reviewBridgeArtifact", () => {
       expect(after?.currentPreview).toBeNull();
     });
   });
+
+  /** Local twin of the snapshot-fallbacks describe's siteFiles
+   *  (that one is scoped to its own describe block). */
+  const siteFiles132 = () =>
+    new Map<string, Uint8Array>([
+      ["index.html", page("<h1>Hello</h1>")],
+      ["styles.css", Buffer.from("body { margin: 0; }")],
+    ]);
+
+  /** Async twin of withDb for the cycle-132 tests below (they
+   *  live in this describe block, not the snapshot-fallbacks one
+   *  that defines withDbAsync). */
+  async function withDbAsync132(run: (file: string) => Promise<void>) {
+    const root = mkdtempSync(join(tmpdir(), "orba-bridge-review-132-"));
+    try {
+      await run(join(root, "state.sqlite"));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  /** A review invocation with the cycle-132 settle-wait seams
+   *  shortened for tests; the production defaults are 2s polls
+   *  inside a 75s budget. */
+  async function runReviewWithSettle(
+    file: string,
+    opts: {
+      fetchSnapshot: (scope: unknown, dispatch: string) => Promise<{ files: Map<string, Uint8Array> }>;
+      fetchCheckpoint: (scope: unknown) => Promise<string | null>;
+      before: { newestVersionId: string | null; publishable: string | null } | null;
+      settleTimeoutMs: number;
+    },
+  ) {
+    process.env.ORBA_PROJECT_WORKER_STATE_DB = file;
+    try {
+      return await reviewBridgeProjectAfterRun({
+        tenantId: owner.tenant,
+        userId: owner.owner,
+        conversationId: owner.conversation,
+        runId: "run-1",
+        before: opts.before,
+        preferredDispatch: null,
+        signal: new AbortController().signal,
+        deps: {
+          fetchSnapshot: opts.fetchSnapshot as never,
+          fetchCheckpoint: opts.fetchCheckpoint as never,
+          settlePollMs: 25,
+          settleTimeoutMs: opts.settleTimeoutMs,
+        },
+      });
+    } finally {
+      delete process.env.ORBA_PROJECT_WORKER_STATE_DB;
+    }
+  }
+
+  it(
+    "waits for the run's own in-flight dispatch to settle, then reviews the checkpoint it names (cycle 132)",
+    { timeout: 60_000 },
+    async () => {
+      await withDbAsync132(async (file) => {
+        // The Costa Azul re-proof #2 incident (2026-12-12,
+        // run_0498c95c): dispatch-1 was published and reviewed by
+        // the run's first review; dispatch-2 completed verified
+        // work; dispatch-3 — the wrap-up completion pass's final
+        // command — was still executing in a detached MCP
+        // execution when the post-pass review began. The
+        // single-flight worker refused the checkpoint query and
+        // every snapshot for as long as it ran, the review closed
+        // as a delivery failure, and the later reconciliation hit
+        // the same refusals; by the time dispatch-3 settled, the
+        // checkpoint had advanced past dispatch-2 and its state
+        // could never be snapshotted again.
+        const { scope, artifact } = publishSite(file, siteFiles132());
+        expect(
+          reviewBridgeArtifact(file, scope, { id: artifact.id, dispatch: "dispatch-1" }, "bridge-run-0"),
+        ).toBe("reviewed");
+        const verified = startProjectDispatch(file, { ...owner, request: "dispatch-2" });
+        verified.running();
+        verified.finish("completed", 0);
+        const tail = startProjectDispatch(file, { ...owner, request: "dispatch-3" });
+        tail.running();
+        // The detached execution settles ~12s in — beyond every
+        // retry the pre-fix review makes (checkpoint query at +3s,
+        // snapshot fetch at +3s more), as in the incident, where
+        // the command completed about a minute after the pass
+        // closed, during the reconciliation's window.
+        let tailSettled = false;
+        const settleTimer = setTimeout(() => {
+          tailSettled = true;
+          try { tail.finish("completed", 0); } catch { /* the row is the assertion's subject, not the timer's */ }
+        }, 12_000);
+        const changed = siteFiles132();
+        changed.set("index.html", page("<h1>Finished site</h1>"));
+        try {
+          const { outcome } = await runReviewWithSettle(file, {
+            fetchCheckpoint: async () => {
+              if (!tailSettled) throw new Error("Worker checkpoint unavailable");
+              return "dispatch-3";
+            },
+            fetchSnapshot: async (_scope, dispatch) => {
+              if (!tailSettled || dispatch !== "dispatch-3")
+                throw new Error("Snapshot unavailable for this dispatch");
+              return { files: changed };
+            },
+            before: { newestVersionId: artifact.id, publishable: null },
+            settleTimeoutMs: 25_000,
+          });
+          expect(outcome).toBe("reviewed");
+        } finally {
+          clearTimeout(settleTimer);
+        }
+        const after = projectDelivery(file, owner.tenant, owner.owner, owner.conversation);
+        expect(after?.versions[0]?.dispatch).toBe("dispatch-3");
+        expect(after?.versions[0]?.reviewStatus).toBe("reviewed");
+        expect(after?.currentPreview).toBe(after?.versions[0]?.id);
+        expect(after?.deliveryFailure).toBeNull();
+      });
+    },
+  );
+
+  it(
+    "proceeds honestly when an in-flight dispatch never settles inside the budget (cycle 132)",
+    { timeout: 30_000 },
+    async () => {
+      await withDbAsync132(async (file) => {
+        // The wait is bounded: a dispatch that never settles (its
+        // execution is genuinely stuck) leaves the review to fail
+        // with the same refusal as before the wait existed — the
+        // wait must never hang the review or manufacture a pass.
+        const { scope, artifact } = publishSite(file, siteFiles132());
+        expect(
+          reviewBridgeArtifact(file, scope, { id: artifact.id, dispatch: "dispatch-1" }, "bridge-run-0"),
+        ).toBe("reviewed");
+        const verified = startProjectDispatch(file, { ...owner, request: "dispatch-2" });
+        verified.running();
+        verified.finish("completed", 0);
+        const stuck = startProjectDispatch(file, { ...owner, request: "dispatch-3" });
+        stuck.running();
+        const started = Date.now();
+        const { outcome } = await runReviewWithSettle(file, {
+          fetchCheckpoint: async () => {
+            throw new Error("Worker checkpoint unavailable");
+          },
+          fetchSnapshot: async () => {
+            throw new Error("Snapshot unavailable for this dispatch");
+          },
+          before: { newestVersionId: artifact.id, publishable: null },
+          settleTimeoutMs: 400,
+        });
+        expect(outcome).toBe("error:Snapshot unavailable for this dispatch");
+        expect(Date.now() - started).toBeLessThan(25_000);
+      });
+    },
+  );
+
+  it(
+    "does not wait on a stale in-flight row an orphan sweep would already call interrupted (cycle 132)",
+    { timeout: 30_000 },
+    async () => {
+      await withDbAsync132(async (file) => {
+        // A 'running' row untouched beyond the 660s stale horizon
+        // belongs to a dead web process, not to work the worker is
+        // executing; the review must not burn its settle budget
+        // on it.
+        const { scope, artifact } = publishSite(file, siteFiles132());
+        expect(
+          reviewBridgeArtifact(file, scope, { id: artifact.id, dispatch: "dispatch-1" }, "bridge-run-0"),
+        ).toBe("reviewed");
+        const verified = startProjectDispatch(file, { ...owner, request: "dispatch-2" });
+        verified.running();
+        verified.finish("completed", 0);
+        const stale = startProjectDispatch(file, { ...owner, request: "dispatch-stale" });
+        stale.running();
+        const db = openProjectWorkerDatabase(file);
+        try {
+          db.prepare("UPDATE worker_dispatches SET updated = ? WHERE id = ?")
+            .run(Date.now() - 700_000, "dispatch-stale");
+        } finally {
+          db.close();
+        }
+        const changed = siteFiles132();
+        changed.set("index.html", page("<h1>Finished site</h1>"));
+        const started = Date.now();
+        const { outcome } = await runReviewWithSettle(file, {
+          fetchCheckpoint: async () => "dispatch-2",
+          fetchSnapshot: async (_scope, dispatch) => {
+            if (dispatch !== "dispatch-2")
+              throw new Error("Snapshot unavailable for this dispatch");
+            return { files: changed };
+          },
+          before: { newestVersionId: artifact.id, publishable: null },
+          settleTimeoutMs: 20_000,
+        });
+        expect(outcome).toBe("reviewed");
+        expect(Date.now() - started).toBeLessThan(10_000);
+        const after = projectDelivery(file, owner.tenant, owner.owner, owner.conversation);
+        expect(after?.versions[0]?.dispatch).toBe("dispatch-2");
+        expect(after?.versions[0]?.reviewStatus).toBe("reviewed");
+      });
+    },
+  );
 });

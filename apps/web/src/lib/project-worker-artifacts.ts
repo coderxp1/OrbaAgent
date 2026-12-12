@@ -452,6 +452,40 @@ export function projectLatestCompletedDispatch(path: string, tenant: string, own
   } finally { db.close(); }
 }
 
+/** The dispatches for a conversation's project that are still in
+ * flight (state 'queued' or 'running') and recent enough to be
+ * genuinely executing. The horizon mirrors the stale-dispatch
+ * sweep in project-worker-state.ts: a row untouched for 660s is
+ * orphaned (its web process died mid-command; the longest
+ * legitimate command lifetime, the vm-direct deadline, is below
+ * it) and the sweep marks it 'interrupted' at the next dispatch —
+ * it must not be waited on here. A live row means the worker is
+ * executing that command right now (or its result is in transit):
+ * the worker is single-flight and refuses every other request
+ * while it executes, and its replay checkpoint is deleted at the
+ * start of the command and rewritten only when it settles, so no
+ * snapshot can be taken until the row reaches a terminal state
+ * (cycle 132: the Costa Azul re-proof #2 completion pass's final
+ * command outlived the pass in a detached execution; the delivery
+ * review and the later reconciliation both died on the busy
+ * worker's refusals, and by the time the command settled the
+ * checkpoint had advanced past every anchor the review held). */
+export function projectInFlightDispatches(path: string, tenant: string, owner: string, conversation: string) {
+  const db = artifactDatabase(path);
+  try {
+    const rows = db.prepare(`
+      SELECT d.id AS dispatch
+      FROM worker_projects p JOIN worker_dispatches d ON d.project = p.id
+      WHERE p.tenant = ? AND p.owner = ? AND p.conversation = ?
+        AND d.state IN ('queued', 'running') AND d.updated >= ?
+      ORDER BY d.created ASC, d.rowid ASC
+    `).all(tenant, owner, conversation, Date.now() - 660_000) as Array<{ dispatch?: unknown }>;
+    return rows
+      .map((row) => row.dispatch)
+      .filter((dispatch): dispatch is string => typeof dispatch === "string");
+  } finally { db.close(); }
+}
+
 /** The newest VERIFIED dispatch (state 'completed', exit_code 0 —
  * the currency the publication gate and the worker's replay
  * checkpoint both attest) whose work has no artifact version yet,
