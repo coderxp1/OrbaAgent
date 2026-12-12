@@ -30,6 +30,7 @@ import {
   validateProjectHtml,
   validateProjectMarkers,
   validateProjectReferences,
+  validateProjectResponsiveStyles,
   type ProjectProblem,
 } from "./project-reference-validation";
 
@@ -239,6 +240,13 @@ export function reviewBridgeArtifact(
         problem.reference !== undefined
           ? `${problem.file}: "${problem.reference}" - ${problem.detail}`
           : `${problem.file}: ${problem.detail}`,
+    ),
+    // Cycle 131: the review applies the publication gate's
+    // responsive-stylesheet check as well, so a version whose
+    // CSS lost its width-based @media rules before delivery
+    // is judged incomplete on this path too.
+    ...validateProjectResponsiveStyles(files).map(
+      (problem) => `${problem.file}: ${problem.detail}`,
     ),
     ...validateProjectHtml(files).map(
       (problem) => `${problem.file}: ${problem.detail}`,

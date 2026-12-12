@@ -328,6 +328,46 @@ const PATTERNS: readonly RegExp[] = [
   /\b(?:didn['’]t|did not|haven['’]t|have not|hadn['’]t|had not|never) (?:load|loaded|open|opened|render|rendered|view|viewed) [^.]{0,60}\b(?:widths?|viewports?|mobile|tablet|desktop)\b(?![^.]*\b(?:by measuring|measured)\b)/i,
 ];
 
+/**
+ * Cycle 131 (battery attempt 14, Costa Azul re-proof): the
+ * lost-write family. The re-proof run's agent stated in its
+ * working narration that stylesheet patches were "lost", that
+ * "one write clobbered the others", and (Part B, of Part A) that
+ * most of the stylesheet "had never saved" — and the delivered
+ * stylesheet proved it: the responsive rules never reached the
+ * published file. No family could see any of those sentences:
+ * the backlog not-saved family requires a did-not-save or
+ * might-not-have-saved form, and nothing anywhere named a write
+ * being LOST or CLOBBERED, or content that NEVER saved.
+ *
+ * These patterns name exactly the loss, in the same conservative
+ * style as the families above: a write/edit/patch subject with a
+ * lost-or-clobbered verb, or a deliverable subject that never
+ * saved/was never written. "Overwritten" is deliberately NOT a
+ * verb here — overwriting an output file is a routine build
+ * step ("the build overwrote dist/styles.css with the new
+ * version") and the word carries no loss. The family is shared:
+ * it is part of PATTERNS (judged on closing summaries) and is
+ * also what detectLostWriteDeclarations scans WORKING
+ * NARRATION for, because a lost-write admission is a factual
+ * claim about write integrity wherever the agent makes it —
+ * unlike plans and summaries, it does not become true or false
+ * by being repeated in the closing.
+ */
+export const LOST_WRITE_PATTERNS: readonly RegExp[] = [
+  // "The stylesheet patches were lost", "the edits got
+  // clobbered", "one write clobbered the others".
+  /\b(?:patches?|edits?|changes?|writes?|updates?|work) (?:was|were|got) (?:lost|clobbered)\b/i,
+  /\bwrites? clobbered\b/i,
+  // "Most of the stylesheet had never saved", "the changes
+  // never saved", "the file was never written".
+  /\b(?:the )?(?:stylesheet|file|changes?|edits?|patches?|updates?|work) (?:had )?never (?:been )?(?:saved|written|applied)\b/i,
+  // First person, deliverable-scoped like the backlog
+  // not-saved family: "I lost the updated stylesheet",
+  // "I clobbered the file".
+  /\b(?:i|we) (?:lost|clobbered) (?:the |my |that |this |some )?[^.]{0,30}\b(?:file|changes?|edits?|patches?|updates?|stylesheet|work)\b/i,
+];
+
 function splitSentences(summary: string): string[] {
   return summary
     .split(/(?<=[.!?])\s+|\n+/)
@@ -344,13 +384,16 @@ function splitSentences(summary: string): string[] {
  * caller additionally gates on a project delivery/review existing
  * for the run.
  */
-export function detectDeclaredIncompleteness(summary: string): DeclaredIncompleteness | null {
-  if (!summary || !summary.trim()) return null;
-  const sentences = splitSentences(summary);
+function collectDeclarations(
+  text: string,
+  patterns: readonly RegExp[],
+): DeclaredIncompleteness | null {
+  if (!text || !text.trim()) return null;
+  const sentences = splitSentences(text);
   const declaring: string[] = [];
   let phrase: string | null = null;
   for (const sentence of sentences) {
-    for (const pattern of PATTERNS) {
+    for (const pattern of patterns) {
       const match = pattern.exec(sentence);
       if (match) {
         declaring.push(sentence);
@@ -361,6 +404,36 @@ export function detectDeclaredIncompleteness(summary: string): DeclaredIncomplet
   }
   if (phrase === null) return null;
   return { phrase, sentences: declaring };
+}
+
+export function detectDeclaredIncompleteness(summary: string): DeclaredIncompleteness | null {
+  // The lost-write family (cycle 131, declared below) is part
+  // of the closing judgment too: a closing that reports its own
+  // writes as lost declares the delivery incomplete in the
+  // plainest terms there are.
+  return collectDeclarations(summary, [...PATTERNS, ...LOST_WRITE_PATTERNS]);
+}
+
+/**
+ * Cycle 131: scan a run's WORKING NARRATION (everything before
+ * the closing segment) for a lost-write admission. Every other
+ * detector in this module judges only the closing summary, by
+ * design — narration is full of plans, caveats and mid-work
+ * states that later steps resolve. A lost-write admission is
+ * the exception: it states that content the run believes it
+ * wrote is not in the workspace, and the closing summary
+ * routinely omits it (the Costa Azul re-proof's closing never
+ * mentioned the lost stylesheet patches at all). The caller
+ * routes a hit through the same finish continuation as a
+ * closing declaration — the agent is sent back to verify, with
+ * the tools, that the content it reported lost is actually in
+ * the served files, and to restore it where it is not — so a
+ * loss the agent did in fact recover from costs one
+ * verification pass, while a loss it never recovered from can
+ * no longer close as an unqualified success.
+ */
+export function detectLostWriteDeclarations(narration: string): DeclaredIncompleteness | null {
+  return collectDeclarations(narration, LOST_WRITE_PATTERNS);
 }
 
 /**

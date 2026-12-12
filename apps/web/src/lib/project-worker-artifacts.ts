@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { zipSync, unzipSync } from "fflate";
 import { projectSnapshotMaxBytes } from "@orbaagent/shared/project-worker-protocol";
 import { openProjectWorkerDatabase } from "./project-worker-state";
-import { computeDeliverableClosure, formatProjectProblems, selectSiteEntry, validateProjectAnchors, validateProjectForms, validateProjectMarkers, validateProjectReferences, type ProjectProblem } from "./project-reference-validation";
+import { computeDeliverableClosure, formatProjectProblems, selectSiteEntry, validateProjectAnchors, validateProjectForms, validateProjectMarkers, validateProjectReferences, validateProjectResponsiveStyles, type ProjectProblem } from "./project-reference-validation";
 
 interface ProjectOwner {
   tenant: string;
@@ -215,6 +215,12 @@ export function publishProjectSnapshot(
     ...validateProjectAnchors(deliverable),
     ...validateProjectMarkers(deliverable),
     ...validateProjectForms(deliverable),
+    // Cycle 131: a viewport-declaring site whose delivered CSS
+    // carries no width-based @media/@container rule cannot
+    // adapt to phone widths — the Costa Azul re-proof shipped
+    // exactly that (responsive rules lost from the stylesheet
+    // before publication, every other gate silent).
+    ...validateProjectResponsiveStyles(deliverable),
   ];
   if (referenceProblems.length)
     throw new ProjectPublicationRefusalError(referenceProblems);
