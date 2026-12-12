@@ -276,6 +276,24 @@ const PATTERNS: readonly RegExp[] = [
   // two senses.
   /\b(?:form submission|submission|confirmation|navigation|checkout|sign[- ]?up|booking form|contact form|the form|the booking flow|the final version) (?:was|were|has been|have been|is|are) not tested\b/i,
   /\b(?:form submission|submission|confirmation|navigation|checkout|sign[- ]?up|booking form|contact form|the form|the booking flow|the final version) (?:wasn['’]t|weren['’]t) tested\b/i,
+  // Cycle 133 (Costa Azul re-proof #3, 2026-12-12): the same
+  // cycle-118 senses in the perfect aspect, which the family
+  // missed. The re-proof's closing claimed the site complete
+  // and admitted, in the same breath, "I haven't tested it in a
+  // browser" — and nothing fired: the first-person forms above
+  // enumerate only the simple past and the modal (didn't /
+  // did not / couldn't / could not test), the emphatic form
+  // requires "never tested", and the passive forms require a
+  // named subject in the simple past. The perfect forms below
+  // mirror the family's two separable scopes exactly: the
+  // agent's own test step in the first person (any subject, as
+  // above), and the named in-deliverable subjects in the
+  // passive. A subject-free third-person perfect ("the site
+  // hasn't been tested") stays out, for the cycle-118 reason:
+  // the bare third-person form cannot be separated from the
+  // accepted caveat about things outside the deliverable.
+  /\b(?:i|we) (?:haven['’]t|have not) tested\b/i,
+  /\b(?:form submission|submission|confirmation|navigation|checkout|sign[- ]?up|booking form|contact form|the form|the booking flow|the final version) (?:hasn['’]t|haven['’]t|has not|have not) been tested\b/i,
   // Cycle 118: the verification run itself declared broken:
   // "the final test run stopped with an error after the
   // time-slot step", "the test run errored", "the verification

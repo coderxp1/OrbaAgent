@@ -5,6 +5,7 @@ import {
   extractHtmlPageLinks,
   extractHtmlReferences,
   formatProjectProblems,
+  parseSrcsetCandidates,
   selectDeliverableFiles,
   selectSiteEntry,
   validateProjectAnchors,
@@ -93,8 +94,11 @@ it("exempts external, protocol-relative, fragment and query-bearing references",
     [image]: "webp-bytes",
   });
   expect(validateProjectReferences(snapshot)).toEqual([]);
+  // Cycle 133: the srcset candidate "b.png" IS a reference now
+  // (it was the blind spot this test originally pinned as a
+  // decoy); data-src remains a non-reference.
   expect(extractHtmlReferences(`<img src="a.png" srcset="b.png"><source src='c.mp4'><img data-src="skip.png">`))
-    .toEqual(["a.png", "c.mp4"]);
+    .toEqual(["a.png", "b.png", "c.mp4"]);
 });
 
 it("flags incomplete HTML documents for the managed website path", () => {
@@ -467,5 +471,81 @@ describe("validateProjectResponsiveStyles — cycle 131 (Costa Azul re-proof)", 
       "styles.css": `nav { display: flex; } @media print { nav { display: none; } }`,
     });
     expect(validateProjectResponsiveStyles(snapshot)).toHaveLength(1);
+  });
+});
+
+describe("srcset candidates — cycle 133 (Costa Azul re-proof #3)", () => {
+  // The incident shape, reduced: every photograph sits behind a
+  // <picture> element whose <source srcset> names .webp variants;
+  // the <img src> JPEG fallback exists and is valid, but the
+  // instructor's two webp candidates were never produced. A
+  // browser commits to the candidate it selects from the srcset;
+  // the missing file 404s and the fallback is never fetched, so
+  // the published preview showed all three portraits broken while
+  // every gate passed. Before cycle 133 the extractor never read
+  // srcset, so this snapshot validated clean.
+  const picturePage = `
+    <picture class="coach-media">
+      <source srcset="assets/img/instructor-ines-sm.webp 900w, assets/img/instructor-ines.webp 1024w" type="image/webp" sizes="(min-width:960px) 30vw, 100vw">
+      <img src="assets/img/instructor-ines.jpg" alt="Portrait of the head coach" width="1024" height="1536" loading="lazy">
+    </picture>`;
+
+  it("refuses a snapshot whose srcset candidates are missing even though the img fallback resolves (incident reproduction)", () => {
+    const snapshot = files({
+      "index.html": page(picturePage),
+      "assets/img/instructor-ines.jpg": "jpeg-bytes",
+    });
+    const problems = validateProjectReferences(snapshot);
+    const refs = problems.map((p) => p.reference);
+    expect(refs).toContain("assets/img/instructor-ines-sm.webp");
+    expect(refs).toContain("assets/img/instructor-ines.webp");
+    expect(refs).not.toContain("assets/img/instructor-ines.jpg");
+    expect(problems).toHaveLength(2);
+  });
+
+  it("accepts the same page once every srcset candidate is in the snapshot", () => {
+    const snapshot = files({
+      "index.html": page(picturePage),
+      "assets/img/instructor-ines.jpg": "jpeg-bytes",
+      "assets/img/instructor-ines-sm.webp": "webp-bytes",
+      "assets/img/instructor-ines.webp": "webp-bytes",
+    });
+    expect(validateProjectReferences(snapshot)).toEqual([]);
+  });
+
+  it("extracts srcset candidates from <img> as well as <source>, with descriptors stripped", () => {
+    expect(
+      extractHtmlReferences(
+        `<img src="a.jpg" srcset="a-sm.webp 900w, a.webp 1536w"><source srcset='b.webp 1x, b@2x.webp 2x'>`,
+      ),
+    ).toEqual(["a.jpg", "a-sm.webp", "a.webp", "b.webp", "b@2x.webp"]);
+  });
+
+  it("parses candidates the way the standard does: data URLs stay whole, trailing commas separate descriptor-less candidates", () => {
+    expect(parseSrcsetCandidates("data:image/png;base64,iVBORw0KGgo= 1x, b.png 2x"))
+      .toEqual(["data:image/png;base64,iVBORw0KGgo=", "b.png"]);
+    expect(parseSrcsetCandidates("a.png, b.png 2x")).toEqual(["a.png", "b.png"]);
+    expect(parseSrcsetCandidates("")).toEqual([]);
+    // A data: candidate is scheme-bearing, so the reference gate
+    // exempts it exactly like a data: src.
+    const snapshot = files({
+      "index.html": page(`<img src="a.jpg" srcset="data:image/png;base64,iVBORw0KGgo= 1x">`),
+      "a.jpg": "jpeg-bytes",
+    });
+    expect(validateProjectReferences(snapshot)).toEqual([]);
+  });
+
+  it("a file reachable only through a srcset candidate joins the deliverable closure", () => {
+    const snapshot = files({
+      "index.html": page(picturePage),
+      "assets/img/instructor-ines.jpg": "jpeg-bytes",
+      "assets/img/instructor-ines-sm.webp": "webp-bytes",
+      "assets/img/instructor-ines.webp": "webp-bytes",
+      "assets/img/unused.jpg": "jpeg-bytes",
+    });
+    const closure = computeDeliverableClosure(snapshot, "index.html");
+    expect(closure.has("assets/img/instructor-ines-sm.webp")).toBe(true);
+    expect(closure.has("assets/img/instructor-ines.webp")).toBe(true);
+    expect(closure.has("assets/img/unused.jpg")).toBe(false);
   });
 });

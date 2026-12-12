@@ -14,8 +14,9 @@
  * The deliverable model (cycle 126): a published site is the entry
  * page's reference closure — the files reachable from the entry
  * through the site's own references (media/link/script references,
- * <a href> page links, CSS url() targets, inline <style> url()
- * targets) — computed by computeDeliverableClosure below. Files the
+ * srcset candidates since cycle 133, <a href> page links, CSS
+ * url() targets, inline <style> url() targets) — computed by
+ * computeDeliverableClosure below. Files the
  * closure does not reach are working files: they are never judged,
  * stored, previewed or downloaded, whatever directory they sit in;
  * a file the closure does reach is deliverable even when it lives
@@ -59,6 +60,41 @@ function resolveReference(fromFile: string, reference: string): string | undefin
 
 const tagPattern = /<(img|script|link|source|video|audio|track|embed)\b[^>]*>/gi;
 const attributePattern = /(?<![-\w])(src|href|poster)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
+const srcsetAttributePattern = /(?<![-\w])srcset\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+
+/**
+ * The candidate URLs of a srcset attribute value, in document
+ * order. Candidates are parsed the way the HTML standard parses
+ * them: a URL is a run of non-space characters (so a data: URL,
+ * commas included, stays one candidate and is scheme-filtered
+ * downstream like any other absolute reference), trailing commas
+ * on the URL token are separators, and the descriptor run that
+ * follows (width/density) is skipped up to the next comma.
+ */
+export function parseSrcsetCandidates(value: string): string[] {
+  const candidates: string[] = [];
+  let rest = value;
+  for (;;) {
+    rest = rest.replace(/^[\s,]+/, "");
+    if (!rest) break;
+    const urlMatch = /^\S+/.exec(rest)!;
+    let url = urlMatch[0];
+    rest = rest.slice(url.length);
+    // A URL token ending in commas carried the separators with
+    // it; those candidates have no descriptors.
+    let hadTrailingComma = false;
+    while (url.endsWith(",")) {
+      url = url.slice(0, -1);
+      hadTrailingComma = true;
+    }
+    if (url) candidates.push(url);
+    if (hadTrailingComma) continue;
+    const comma = rest.indexOf(",");
+    if (comma === -1) break;
+    rest = rest.slice(comma + 1);
+  }
+  return candidates;
+}
 
 /**
  * Local references carried by media/link tags. Every src/href/poster
@@ -69,6 +105,18 @@ const attributePattern = /(?<![-\w])(src|href|poster)\s*=\s*(?:"([^"]*)"|'([^']*
  * itself and validation passed, because only img/script/link/source
  * tags were scanned.) Attribute values containing ">" are out of
  * scope for this scanner.
+ *
+ * Cycle 133 (Costa Azul re-proof #3, 2026-12-12): srcset candidates
+ * are collected too, from the same tags (<img> and <source> carry
+ * them). They were invisible before: the re-proof's page put every
+ * photograph behind a <picture> element whose <source srcset>
+ * named .webp variants, the agent never produced the three
+ * instructor variants, and publication passed because only the
+ * <img src> fallbacks — which existed — were ever extracted. A
+ * browser commits to the srcset candidate it selects; when that
+ * file is absent the image is broken and the valid fallback is
+ * never fetched, so a missing candidate is an unresolved local
+ * reference exactly like a missing src.
  */
 export function extractHtmlReferences(html: string): string[] {
   const references: string[] = [];
@@ -76,6 +124,14 @@ export function extractHtmlReferences(html: string): string[] {
     for (const attribute of tag[0].matchAll(attributePattern)) {
       const value = attribute[2] ?? attribute[3] ?? attribute[4];
       if (typeof value === "string") references.push(value.replaceAll("&amp;", "&"));
+    }
+    for (const attribute of tag[0].matchAll(srcsetAttributePattern)) {
+      const value = attribute[1] ?? attribute[2];
+      if (typeof value === "string") {
+        references.push(
+          ...parseSrcsetCandidates(value.replaceAll("&amp;", "&")),
+        );
+      }
     }
   }
   return references;

@@ -645,3 +645,48 @@ describe("lost-write family — cycle 131 (Costa Azul re-proof)", () => {
     expect(detectLostWriteDeclarations(text)).toBeNull();
   });
 });
+
+describe("cycle 133 — the perfect-aspect test negations (Costa Azul re-proof #3)", () => {
+  it("fires on the incident closing: a completion claim paired with 'I haven't tested it in a browser'", () => {
+    // Re-proof #3's Part A closing (run_4a9fb26c): the agent
+    // declared the site complete while admitting it had not
+    // tested it in a browser. Before cycle 133 no family could
+    // see the sentence: the first-person test family knew only
+    // "didn't test" and "couldn't test", the emphatic form
+    // required "never tested", and the passive forms required a
+    // named subject — so the run closed reviewed with no
+    // continuation and no note.
+    const summary =
+      "The Costa Azul Surf School site is complete and published as the current preview: lessons with prices, the three instructors, the gallery and the visit and contact sections are all in place. " +
+      "I haven't tested it in a browser, so the layout is verified only from the stylesheet.";
+    const found = detectDeclaredIncompleteness(summary);
+    expect(found).not.toBeNull();
+    expect(found?.phrase.toLowerCase()).toContain("haven't tested");
+    expect(found?.sentences).toEqual([
+      "I haven't tested it in a browser, so the layout is verified only from the stylesheet.",
+    ]);
+  });
+
+  it.each([
+    "We have not tested the booking flow against the final version.",
+    "I haven't tested the menu since the last patch.",
+    "The confirmation hasn't been tested against the served page.",
+    "Navigation has not been tested in a browser.",
+    "The final version hasn't been tested since the repair.",
+  ])("fires on: %s", (summary) => {
+    expect(detectDeclaredIncompleteness(summary)).not.toBeNull();
+  });
+
+  it.each([
+    // The cycle-118 boundary, kept: the subject-free
+    // third-person form is identical in the accepted caveat
+    // about a service outside the deliverable.
+    "The live booking service hasn't been tested because it doesn't exist yet; the form validates in the browser instead.",
+    "The site hasn't been tested by the client yet; their review is the next step.",
+    // Affirmative perfect forms declare nothing.
+    "I have tested it in a browser at phone and desktop widths, and the layout held.",
+    "The form submission has been tested against the final version.",
+  ])("stays silent on: %s", (summary) => {
+    expect(detectDeclaredIncompleteness(summary)).toBeNull();
+  });
+});
