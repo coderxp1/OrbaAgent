@@ -91,3 +91,85 @@ it("signs a command from the scoped Chat tool and preserves failed exit status",
     await rm(root, { force: true, recursive: true });
   }
 });
+
+// Cycle 131: the patch applier's base-hash check, exercised
+// against the real Python applier (the exact script the worker
+// runs). The incident shape: two patches composed against the
+// same base in parallel; the first lands, and the second —
+// validated against content that no longer exists — must refuse
+// visibly and write nothing, instead of applying onto unknown
+// content and letting the run believe both writes survived.
+import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { promisify } from "node:util";
+import { createHash } from "node:crypto";
+import { PATCH_APPLIER, acquirePatchFileLock } from "./project-worker-tool.js";
+
+const execFileAsync = promisify(execFile);
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+
+async function runApplier(path: string, base: string, replacements: Array<{ find: string; replace: string }>) {
+  const job = Buffer.from(JSON.stringify({ path, replacements, base }), "utf8").toString("base64");
+  const chunks: string[] = [];
+  for (let i = 0; i < job.length; i += 3800) chunks.push(job.slice(i, i + 3800));
+  try {
+    const { stdout } = await execFileAsync("python3", ["-c", PATCH_APPLIER, ...chunks]);
+    return { code: 0, stdout: stdout.trim() };
+  } catch (error) {
+    const failure = error as { code?: number; stdout?: string };
+    return { code: failure.code ?? -1, stdout: (failure.stdout ?? "").trim() };
+  }
+}
+
+it("patch applier refuses a stale base and writes nothing (parallel same-file patches cannot silently lose updates)", async () => {
+  const root = await mkdtemp(join(tmpdir(), "orba-patch-applier-"));
+  try {
+    const file = join(root, "styles.css");
+    const base = "nav { display: flex; }\n.grid { display: grid; }\n";
+    await writeFile(file, base);
+    // Patch A, composed against the base, lands first.
+    const a = await runApplier(file, sha256(base), [
+      { find: ".grid { display: grid; }", replace: ".grid { display: grid; gap: 1rem; }" },
+    ]);
+    expect(a.code).toBe(0);
+    expect(a.stdout).toBe(`PATCH_OK ${sha256(await readFile(file, "utf8"))}`);
+    // Patch B was composed against the SAME base in parallel.
+    // Its find text still occurs exactly once in the new
+    // content, so the pre-cycle-131 applier would have applied
+    // it and reported a hash the web side never validated;
+    // the base check refuses it, visibly, writing nothing.
+    const afterA = await readFile(file, "utf8");
+    const b = await runApplier(file, sha256(base), [
+      { find: "nav { display: flex; }", replace: "nav { display: flex; width: 100%; }" },
+    ]);
+    expect(b.code).toBe(3);
+    expect(b.stdout).toBe("PATCH_MISMATCH");
+    expect(await readFile(file, "utf8")).toBe(afterA);
+    // Retried sequentially against the fresh base, B applies.
+    const retry = await runApplier(file, sha256(afterA), [
+      { find: "nav { display: flex; }", replace: "nav { display: flex; width: 100%; }" },
+    ]);
+    expect(retry.code).toBe(0);
+    expect(await readFile(file, "utf8")).toContain("width: 100%");
+    expect(await readFile(file, "utf8")).toContain("gap: 1rem");
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+it("acquirePatchFileLock serializes holders of the same key and not different keys", async () => {
+  const release1 = await acquirePatchFileLock("same-file");
+  let secondEntered = false;
+  const second = (async () => {
+    const release2 = await acquirePatchFileLock("same-file");
+    secondEntered = true;
+    release2();
+  })();
+  const releaseOther = await acquirePatchFileLock("other-file");
+  releaseOther();
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  expect(secondEntered).toBe(false);
+  release1();
+  await second;
+  expect(secondEntered).toBe(true);
+});

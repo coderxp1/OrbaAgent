@@ -12,6 +12,7 @@ import {
   validateProjectHtml,
   validateProjectMarkers,
   validateProjectReferences,
+  validateProjectResponsiveStyles,
 } from "./project-reference-validation";
 
 const digest = "a".repeat(64);
@@ -410,5 +411,61 @@ describe("form submit behaviour (stability backlog)", () => {
     const problems = validateProjectForms(snapshot);
     expect(problems).toHaveLength(1);
     expect(problems[0]!.reference).toBe("#dead");
+  });
+});
+
+describe("validateProjectResponsiveStyles — cycle 131 (Costa Azul re-proof)", () => {
+  const viewportPage = (head: string, body = "") =>
+    `<!doctype html>\n<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${head}</head><body>${body}</body></html>`;
+
+  it("refuses a viewport-declaring site whose delivered stylesheet has no width-based @media rule (the re-proof's Part A shape)", () => {
+    const snapshot = files({
+      "index.html": viewportPage(`<link rel="stylesheet" href="styles.css">`),
+      // 9,332-char incident stylesheet shape: complete, valid,
+      // desktop-only CSS with zero @media blocks.
+      "styles.css": `body { margin: 0; font-family: serif; } nav { display: flex; width: 1200px; } .grid { display: grid; grid-template-columns: repeat(3, 1fr); }`,
+    });
+    const problems = validateProjectResponsiveStyles(snapshot);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]!.file).toBe("styles.css");
+    expect(problems[0]!.detail).toContain("@media");
+  });
+
+  it("accepts the same site once the stylesheet carries a width-based @media rule (the Part B shape)", () => {
+    const snapshot = files({
+      "index.html": viewportPage(`<link rel="stylesheet" href="styles.css">`),
+      "styles.css": `nav { display: flex; } @media (max-width: 700px) { nav { flex-direction: column; } .grid { grid-template-columns: 1fr; } }`,
+    });
+    expect(validateProjectResponsiveStyles(snapshot)).toEqual([]);
+  });
+
+  it("accepts a width-based @container rule and an inline <style> @media block", () => {
+    const container = files({
+      "index.html": viewportPage(`<link rel="stylesheet" href="styles.css">`),
+      "styles.css": `.wrap { container-type: inline-size; } @container (max-width: 500px) { .card { width: 100%; } }`,
+    });
+    expect(validateProjectResponsiveStyles(container)).toEqual([]);
+    const inline = files({
+      "index.html": viewportPage(`<style>nav { display: flex; } @media (min-width: 900px) { nav { gap: 2rem; } }</style>`),
+    });
+    expect(validateProjectResponsiveStyles(inline)).toEqual([]);
+  });
+
+  it("does not judge a site that declares no viewport, and does not judge a viewport site with no CSS", () => {
+    const noViewport = files({
+      "index.html": page(`<link rel="stylesheet" href="styles.css">`),
+      "styles.css": `nav { display: flex; width: 1200px; }`,
+    });
+    expect(validateProjectResponsiveStyles(noViewport)).toEqual([]);
+    const noCss = files({ "index.html": viewportPage("") });
+    expect(validateProjectResponsiveStyles(noCss)).toEqual([]);
+  });
+
+  it("a print-only @media block does not satisfy the gate", () => {
+    const snapshot = files({
+      "index.html": viewportPage(`<link rel="stylesheet" href="styles.css">`),
+      "styles.css": `nav { display: flex; } @media print { nav { display: none; } }`,
+    });
+    expect(validateProjectResponsiveStyles(snapshot)).toHaveLength(1);
   });
 });

@@ -519,6 +519,65 @@ export function validateProjectForms(
   return problems;
 }
 
+/**
+ * Responsive stylesheet gate (cycle 131, battery attempt 14
+ * Costa Azul re-proof). The re-proof's Part A version published
+ * and passed review with a 9,332-char stylesheet containing ZERO
+ * @media blocks — the responsive rules the run believed it had
+ * written never reached the delivered file — so the navigation
+ * overflowed at phone widths while every existing gate stayed
+ * silent: references, anchors, markers, forms, HTML and scripts
+ * all judge presence and syntax, never whether the delivered CSS
+ * can adapt layout at all.
+ *
+ * The trigger is the site's own claim: a page that declares
+ * `<meta name="viewport" content="width=device-width…">` states
+ * that the layout targets device widths. When such a page ships
+ * and the deliverable's CSS (linked stylesheets in the closure
+ * plus inline <style> blocks) contains no width-based @media or
+ * @container rule anywhere, the layout cannot respond to a
+ * narrow viewport — fixed desktop rules apply at every width.
+ * A deliverable with no viewport declaration makes no such
+ * claim and is not judged here; a deliverable with no CSS at
+ * all has nothing to judge (its pages are unstyled for other
+ * gates' reasons, not this one's).
+ */
+export function validateProjectResponsiveStyles(
+  files: ReadonlyMap<string, Uint8Array>,
+): ProjectProblem[] {
+  const decoder = new TextDecoder();
+  let declaresViewport = false;
+  const cssTexts: string[] = [];
+  const styleBlockPattern = /<style\b[^>]*>([\s\S]*?)<\/style>/gi;
+  for (const [name, data] of files) {
+    if (/\.css$/i.test(name)) {
+      cssTexts.push(decoder.decode(data));
+      continue;
+    }
+    if (!/\.html?$/i.test(name)) continue;
+    const html = decoder.decode(data);
+    if (
+      /<meta\b[^>]*\bname\s*=\s*["']viewport["'][^>]*>/i.test(html) &&
+      /width\s*=\s*device-width/i.test(html)
+    )
+      declaresViewport = true;
+    for (const match of html.matchAll(styleBlockPattern))
+      if (match[1]) cssTexts.push(match[1]);
+  }
+  if (!declaresViewport || !cssTexts.length) return [];
+  const css = cssTexts.join("\n");
+  if (/@media[^{]*\(\s*(?:max|min)-width\s*:/i.test(css)) return [];
+  if (/@container[^{]*\(\s*(?:max|min)-width\s*:/i.test(css)) return [];
+  const firstCss = [...files.keys()].find((name) => /\.css$/i.test(name));
+  return [
+    {
+      file: firstCss ?? "index.html",
+      detail:
+        "The pages declare a mobile viewport (width=device-width) but no delivered stylesheet contains a width-based @media or @container rule, so the layout cannot adapt to phone or tablet widths and desktop-width rules (navigation, grids, hero type) apply unchanged at 375px. Add responsive rules — for example @media (max-width: 700px) — that adapt the navigation, grids and typography to narrow widths, in the stylesheet the pages actually load.",
+    },
+  ];
+}
+
 /** Basic document sanity for the managed website path: every HTML page must be a complete document. */
 export function validateProjectHtml(
   files: ReadonlyMap<string, Uint8Array>,

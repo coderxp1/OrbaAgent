@@ -296,11 +296,27 @@ export function projectWorkerTool(
 // the web side read it can never be half-patched. The job arrives as
 // base64 JSON split across argv entries (each within the protocol's
 // per-argument limit) and is reassembled before decoding.
-const PATCH_APPLIER = [
+//
+// Cycle 131 (Costa Azul re-proof forensics): the job also carries
+// the SHA-256 of the exact base content the web side validated
+// the replacements against, and the applier refuses (PATCH_MISMATCH,
+// nothing written) when the live file's hash differs. Before this,
+// the applier validated find-counts against whatever content was
+// live when it ran: two patches issued in parallel against the
+// same base could both "succeed" — the second applying onto the
+// first's result and reporting a hash the web side flagged only
+// as a confusing content difference, while the agent, composing
+// further writes from its stale copy, clobbered accepted work
+// with no error anywhere. A patch now applies onto exactly the
+// base it was validated against, or it does not apply at all and
+// the caller gets the same retryable mismatch as a stale find.
+export const PATCH_APPLIER = [
   "import sys,base64,json,hashlib",
   "job=json.loads(base64.b64decode(''.join(sys.argv[1:])))",
   "p=job['path']",
   "c=open(p,encoding='utf-8').read()",
+  "if hashlib.sha256(c.encode()).hexdigest()!=job['base']:",
+  "    print('PATCH_MISMATCH');sys.exit(3)",
   "for r in job['replacements']:",
   "    if c.count(r['find'])!=1:",
   "        print('PATCH_MISMATCH');sys.exit(3)",
@@ -308,6 +324,36 @@ const PATCH_APPLIER = [
   "open(p,'w',encoding='utf-8').write(c)",
   "print('PATCH_OK '+hashlib.sha256(c.encode()).hexdigest())",
 ].join("\n");
+
+/**
+ * Per-file write locks for the patch tool (cycle 131). The worker
+ * serializes individual dispatches, but a patch is TWO dispatches
+ * (read the base, then apply) — without a lock held across both,
+ * a parallel patch to the same file interleaves between them.
+ * The base-hash check above turns that interleave into a visible
+ * mismatch; this lock removes it for callers in this process
+ * (the MCP endpoint and the chat route both run here), so
+ * sequential-in-effect patches to one file compose instead of
+ * racing. Keyed by tenant, user, conversation and path: patches
+ * to different files, projects or owners never wait on each
+ * other. Returns the release function; callers must release in a
+ * finally block.
+ */
+const patchFileLocks = new Map<string, Promise<void>>();
+export async function acquirePatchFileLock(key: string): Promise<() => void> {
+  const prior = patchFileLocks.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = prior.then(() => gate);
+  patchFileLocks.set(key, tail);
+  await prior;
+  return () => {
+    release();
+    if (patchFileLocks.get(key) === tail) patchFileLocks.delete(key);
+  };
+}
 
 const PATCH_PATH_PATTERN = /^[A-Za-z0-9._][A-Za-z0-9._\-/]*$/;
 
@@ -406,6 +452,13 @@ export function projectPatchTool(
           };
       }
 
+      // Cycle 131: hold the per-file lock across the whole
+      // read-validate-apply sequence below, so a parallel patch
+      // to the same file in this process cannot interleave
+      // between this patch's base read and its apply dispatch.
+      const releasePatchLock = await acquirePatchFileLock(
+        `${shared.tenantId}\0${shared.userId}\0${shared.conversationId}\0${path}`,
+      );
       try {
         signal.throwIfAborted();
         // Read the live file (base64 so any content survives the
@@ -435,7 +488,12 @@ export function projectPatchTool(
         }
         const expectedHash = createHash("sha256").update(next).digest("hex");
 
-        const job = Buffer.from(JSON.stringify({ path, replacements: pairs }), "utf8").toString("base64");
+        // Cycle 131: the applier re-checks this base hash against
+        // the live file before writing; a file that moved since
+        // the read above refuses the patch instead of absorbing
+        // it onto unknown content.
+        const baseHash = createHash("sha256").update(current).digest("hex");
+        const job = Buffer.from(JSON.stringify({ path, replacements: pairs, base: baseHash }), "utf8").toString("base64");
         const chunks: string[] = [];
         for (let i = 0; i < job.length; i += 3800) chunks.push(job.slice(i, i + 3800));
         const { result: applied } = await dispatchWorkerCommand(shared, ["python3", "-c", PATCH_APPLIER, ...chunks], signal);
@@ -473,6 +531,8 @@ export function projectPatchTool(
           success: false,
           error: "Patch outcome unavailable. Re-read the file to check its state before retrying.",
         };
+      } finally {
+        releasePatchLock();
       }
     },
   };
