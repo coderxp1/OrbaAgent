@@ -659,3 +659,1198 @@ export function formatProjectProblems(problems: readonly ProjectProblem[]): stri
   if (problems.length > shown.length) shown.push(`- ... and ${problems.length - shown.length} more`);
   return shown.join("\n");
 }
+
+/* ------------------------------------------------------------------ */
+/* Fixed-overlay composition — backlog item 12 (cycle 135).           */
+/*                                                                    */
+/* The defect class: a viewport-covering fixed overlay (the mobile   */
+/* menu: position:fixed with inset:0) sits inside an ancestor that   */
+/* acquires filter, backdrop-filter, transform or perspective in     */
+/* some state (classically a header that gains backdrop-filter when  */
+/* the page scrolls). Per the CSS specifications, any of those       */
+/* properties makes the ancestor the containing block for ALL its    */
+/* descendants, fixed-position ones included — so the moment the     */
+/* state applies, the overlay's inset:0 resolves against the         */
+/* ancestor's box instead of the viewport and the open menu          */
+/* collapses into the header strip: white links overflowing onto     */
+/* light page content, first items clipped above the viewport.       */
+/* Costa Azul re-proof #3 (the open-state rule repainted the header  */
+/* but never declared backdrop-filter, so the blur stayed in force)  */
+/* and re-proof #5 (no neutralizing rule at all) shipped it;         */
+/* re-proof #4 carried an effective open-state reset               */
+/* (body.menu-open .site-header { backdrop-filter: none }) and       */
+/* rendered correctly. Every other gate judges text — references,    */
+/* anchors, markers, forms, responsive-rule presence — and none     */
+/* computes this composition, so this gate computes it statically:   */
+/*                                                                    */
+/*  - the deliverable's HTML is parsed into an element tree, so an   */
+/*    overlay's ancestor chain is the document's own;                */
+/*  - the deliverable's CSS is parsed into rules (selectors,         */
+/*    declarations, @media width intervals, source order), and an    */
+/*    element is a viewport-covering fixed overlay when the          */
+/*    cascaded geometry of the rules matching it is position:fixed   */
+/*    with all four inset edges at zero (or the equivalent           */
+/*    top/left + 100% width/height form);                            */
+/*  - the deliverable's JS is the evidence for where state classes   */
+/*    land: classList add/toggle/remove calls whose receiver         */
+/*    resolves statically (document.body, document.documentElement,  */
+/*    or a variable bound to querySelector / querySelectorAll /      */
+/*    getElementById with a single-compound selector) place their    */
+/*    class on the resolved elements. An element's judged class set  */
+/*    is its static classes plus every class the JS places on it,    */
+/*    minus classes the menu-opening handler itself removes (a       */
+/*    removal credited only from the handler group that places a     */
+/*    class the overlay's show rule needs — a scroll handler's       */
+/*    conditional toggle is an addition, never a removal, because    */
+/*    it does not run when the menu opens);                          */
+/*  - for each ancestor and each containing-block property, the      */
+/*    cascaded value under that judged assignment decides: a         */
+/*    winning value that creates a containing block, with no         */
+/*    neutralization that actually wins the cascade in the open      */
+/*    state, is a problem naming the composition. A neutralization   */
+/*    is credited only when its selector can match in the open       */
+/*    state under the JS placement evidence (a reset whose state     */
+/*    class the JS puts on the ancestor itself, where the selector   */
+/*    needs it on a strict ancestor, can never match) and it wins    */
+/*    the cascade (specificity, !important, source order) over the   */
+/*    hazard declaration.                                            */
+/*                                                                    */
+/* Deliberate limits, in the open:                                   */
+/*  - states are modelled as the union of JS-evidenced placements    */
+/*    per element; two state classes that can never coexist in the   */
+/*    running site are still judged together, so a neutralization    */
+/*    keyed on a state mutually exclusive with the open state        */
+/*    would be credited wrongly. The evidenced builds key their      */
+/*    resets on the open state itself, which the union models        */
+/*    exactly.                                                       */
+/*  - a hazard class whose placement the JS does not resolve         */
+/*    (event targets, loop variables, closest() results) is treated  */
+/*    as able to land on the ancestor — the gate refuses rather      */
+/*    than clears a composition it cannot prove safe — while a       */
+/*    neutralization is never credited on unresolved placement.      */
+/*  - inline style attributes, classes set through className or      */
+/*    setAttribute('class', …), runtime-constructed selectors, and   */
+/*    layout the CSS expresses only through calc()/var() geometry    */
+/*    are not traced; a var()-valued declaration of a containing-    */
+/*    block property is treated as creating the block, because its   */
+/*    resolved value cannot be proven neutral statically.            */
+/*  - rules whose final compound carries a pseudo-element style      */
+/*    the pseudo box, not the element, and are ignored for the       */
+/*    element's own properties on both sides. A rule whose           */
+/*    selector carries a dynamic pseudo-class (:hover, :focus, …)   */
+/*    can declare a hazard (the state can occur while the menu is    */
+/*    open) but is never credited as a neutralization, because the   */
+/*    open state does not guarantee it.                              */
+/* ------------------------------------------------------------------ */
+
+/** Properties that make an element the containing block for its
+ * fixed-position descendants when their value is not neutral.
+ * Vendor-prefixed spellings are aliases of the same property in
+ * every current engine and are normalized onto these names. */
+const CONTAINING_BLOCK_PROPERTIES: readonly string[] = [
+  "filter",
+  "backdrop-filter",
+  "transform",
+  "translate",
+  "rotate",
+  "scale",
+  "perspective",
+  "will-change",
+];
+
+interface OverlayDeclaration {
+  property: string;
+  value: string;
+  important: boolean;
+}
+
+interface OverlayCompound {
+  tag?: string;
+  id?: string;
+  classes: string[];
+  attributes: { name: string; value?: string }[];
+  nots: OverlayCompound[];
+  /** Structural pseudo-classes that can be evaluated against the tree. */
+  structural: { kind: string; a: number; b: number }[];
+  /** A dynamic or unmodelled pseudo-class is present: the rule may
+   * declare a hazard but can never be credited as a neutralization. */
+  blocksCredit: boolean;
+  /** The compound carries a pseudo-element (::before, …): a rule
+   * whose final compound does styles the pseudo box, not the
+   * element itself. */
+  pseudoElement: boolean;
+  specificity: [number, number, number];
+}
+
+interface OverlaySelector {
+  text: string;
+  compounds: OverlayCompound[];
+  /** combinators[i] joins compounds[i] (left) to compounds[i + 1]. */
+  combinators: string[];
+  pseudoElement: boolean;
+  blocksCredit: boolean;
+  specificity: [number, number, number];
+}
+
+interface OverlayCssRule {
+  selectors: OverlaySelector[];
+  declarations: OverlayDeclaration[];
+  order: number;
+  minWidth: number;
+  maxWidth: number;
+  file: string;
+}
+
+interface OverlayElement {
+  tag: string;
+  id?: string;
+  attributes: Map<string, string>;
+  staticClasses: Set<string>;
+  parent?: OverlayElement;
+  children: OverlayElement[];
+}
+
+const OVERLAY_VOID_TAGS = new Set([
+  "area", "base", "br", "col", "embed", "hr", "img", "input",
+  "link", "meta", "param", "source", "track", "wbr",
+]);
+const OVERLAY_RAW_TEXT_TAGS = new Set(["script", "style", "textarea", "title"]);
+
+/** Parse one HTML document into an element tree, collecting its
+ * inline styles, stylesheet links and scripts in document order. */
+function parseOverlayDocument(html: string): {
+  root: OverlayElement;
+  parts: { kind: "link" | "style" | "script"; href?: string; text?: string; position: number }[];
+} {
+  const root: OverlayElement = {
+    tag: "#document",
+    attributes: new Map(),
+    staticClasses: new Set(),
+    children: [],
+  };
+  const parts: { kind: "link" | "style" | "script"; href?: string; text?: string; position: number }[] = [];
+  const stack: OverlayElement[] = [root];
+  let i = 0;
+  while (i < html.length) {
+    const lt = html.indexOf("<", i);
+    if (lt === -1) break;
+    if (html.startsWith("<!--", lt)) {
+      const end = html.indexOf("-->", lt + 4);
+      i = end === -1 ? html.length : end + 3;
+      continue;
+    }
+    if (html.startsWith("<!", lt) || html.startsWith("<?", lt)) {
+      const end = html.indexOf(">", lt + 2);
+      i = end === -1 ? html.length : end + 1;
+      continue;
+    }
+    const tagMatch = /^<(\/?)([a-zA-Z][a-zA-Z0-9-]*)/.exec(html.slice(lt, lt + 80));
+    if (!tagMatch) {
+      i = lt + 1;
+      continue;
+    }
+    const closing = tagMatch[1] === "/";
+    const tag = tagMatch[2]!.toLowerCase();
+    // Find the tag's closing ">", respecting quoted attribute values.
+    let j = lt + tagMatch[0].length;
+    let quote = "";
+    while (j < html.length) {
+      const ch = html[j]!;
+      if (quote) {
+        if (ch === quote) quote = "";
+      } else if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === ">") break;
+      j += 1;
+    }
+    const inner = html.slice(lt + tagMatch[0].length, j);
+    i = j + 1;
+    if (closing) {
+      for (let k = stack.length - 1; k >= 1; k--) {
+        if (stack[k]!.tag === tag) {
+          stack.length = k;
+          break;
+        }
+      }
+      continue;
+    }
+    const attributes = new Map<string, string>();
+    for (const attr of inner.matchAll(/([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)) {
+      attributes.set(attr[1]!.toLowerCase(), (attr[2] ?? attr[3] ?? attr[4] ?? "").replaceAll("&amp;", "&"));
+    }
+    const element: OverlayElement = {
+      tag,
+      id: attributes.get("id") || undefined,
+      attributes,
+      staticClasses: new Set((attributes.get("class") ?? "").split(/\s+/).filter(Boolean)),
+      parent: stack[stack.length - 1],
+      children: [],
+    };
+    stack[stack.length - 1]!.children.push(element);
+    if (tag === "link" && /stylesheet/i.test(attributes.get("rel") ?? "") && attributes.get("href"))
+      parts.push({ kind: "link", href: attributes.get("href")!, position: lt });
+    if (OVERLAY_RAW_TEXT_TAGS.has(tag)) {
+      const closeStart = html.toLowerCase().indexOf(`</${tag}`, i);
+      const content = closeStart === -1 ? html.slice(i) : html.slice(i, closeStart);
+      if (tag === "style") parts.push({ kind: "style", text: content, position: lt });
+      if (tag === "script") {
+        const src = attributes.get("src");
+        parts.push({ kind: "script", href: src || undefined, text: src ? undefined : content, position: lt });
+      }
+      if (closeStart === -1) break;
+      const closeEnd = html.indexOf(">", closeStart);
+      i = closeEnd === -1 ? html.length : closeEnd + 1;
+      continue;
+    }
+    if (!OVERLAY_VOID_TAGS.has(tag) && !/\/\s*$/.test(inner)) stack.push(element);
+  }
+  return { root, parts };
+}
+
+function overlayElementsIn(root: OverlayElement): OverlayElement[] {
+  const elements: OverlayElement[] = [];
+  const walk = (element: OverlayElement) => {
+    for (const child of element.children) {
+      elements.push(child);
+      walk(child);
+    }
+  };
+  walk(root);
+  return elements;
+}
+
+/* ---------------- CSS parsing ---------------- */
+
+function normalizeOverlayProperty(property: string): string {
+  return property.trim().toLowerCase().replace(/^-(?:webkit|moz|ms|o)-/, "");
+}
+
+/** The width interval a @media prelude allows, from its min/max
+ * width features (em/rem at the 16px reference size). Features the
+ * parser does not model leave the interval unbounded on their side:
+ * the rule is treated as able to apply at some width. */
+function overlayMediaInterval(prelude: string, base: { min: number; max: number }): { min: number; max: number } {
+  let { min, max } = base;
+  for (const match of prelude.matchAll(/\(\s*(min|max)-width\s*:\s*([0-9.]+)\s*(px|em|rem)\s*\)/gi)) {
+    const value = Number.parseFloat(match[2]!) * (match[3]!.toLowerCase() === "px" ? 1 : 16);
+    if (match[1]!.toLowerCase() === "min") min = Math.max(min, value);
+    else max = Math.min(max, value);
+  }
+  return { min, max };
+}
+
+function parseOverlayDeclarations(block: string): OverlayDeclaration[] {
+  const declarations: OverlayDeclaration[] = [];
+  let depth = 0;
+  let quote = "";
+  let start = 0;
+  const flush = (end: number) => {
+    const part = block.slice(start, end);
+    const colon = part.indexOf(":");
+    if (colon === -1) return;
+    const property = normalizeOverlayProperty(part.slice(0, colon));
+    if (!property) return;
+    let value = part.slice(colon + 1).trim();
+    let important = false;
+    if (/!important\s*$/i.test(value)) {
+      important = true;
+      value = value.replace(/!important\s*$/i, "").trim();
+    }
+    value = value.replace(/\s+/g, " ").toLowerCase();
+    if (property === "inset" && !value.includes("(")) {
+      // Expand the shorthand so geometry is judged on longhands:
+      // 1 value → all edges; 2 → vertical/horizontal; 3 → top,
+      // horizontal, bottom; 4 → top/right/bottom/left.
+      const edges = value.split(" ");
+      if (edges.length >= 1 && edges.length <= 4) {
+        const [top, right, bottom, left] =
+          edges.length === 1 ? [edges[0], edges[0], edges[0], edges[0]] :
+          edges.length === 2 ? [edges[0], edges[1], edges[0], edges[1]] :
+          edges.length === 3 ? [edges[0], edges[1], edges[2], edges[1]] :
+          edges;
+        declarations.push(
+          { property: "top", value: top!, important },
+          { property: "right", value: right!, important },
+          { property: "bottom", value: bottom!, important },
+          { property: "left", value: left!, important },
+        );
+        return;
+      }
+    }
+    declarations.push({ property, value, important });
+  };
+  for (let k = 0; k < block.length; k++) {
+    const ch = block[k]!;
+    if (quote) {
+      if (ch === quote && block[k - 1] !== "\\") quote = "";
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "(") depth += 1;
+    else if (ch === ")") depth -= 1;
+    else if (ch === ";" && depth === 0) {
+      flush(k);
+      start = k + 1;
+    }
+  }
+  flush(block.length);
+  return declarations;
+}
+
+/** Parse an An+B micro-syntax (odd / even / integer / n forms). */
+function parseNth(raw: string): { a: number; b: number } | undefined {
+  const value = raw.replace(/\s+/g, "").toLowerCase();
+  if (value === "odd") return { a: 2, b: 1 };
+  if (value === "even") return { a: 2, b: 0 };
+  if (/^[+-]?\d+$/.test(value)) return { a: 0, b: Number.parseInt(value, 10) };
+  const match = /^([+-]?\d*)n(?:([+-]\d+))?$/.exec(value);
+  if (!match) return undefined;
+  const a = match[1] === "" || match[1] === "+" ? 1 : match[1] === "-" ? -1 : Number.parseInt(match[1]!, 10);
+  return { a, b: match[2] ? Number.parseInt(match[2], 10) : 0 };
+}
+
+function parseOverlayCompound(text: string): OverlayCompound {
+  const compound: OverlayCompound = {
+    classes: [],
+    attributes: [],
+    nots: [],
+    structural: [],
+    blocksCredit: false,
+    pseudoElement: false,
+    specificity: [0, 0, 0],
+  };
+  let i = 0;
+  const tagMatch = /^(\*|[a-zA-Z][\w-]*)/.exec(text);
+  if (tagMatch) {
+    if (tagMatch[1] !== "*") {
+      compound.tag = tagMatch[1]!.toLowerCase();
+      compound.specificity[2] += 1;
+    }
+    i = tagMatch[0].length;
+  }
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (ch === "." || ch === "#") {
+      const name = /^[\w-]+/.exec(text.slice(i + 1))?.[0];
+      if (!name) break;
+      if (ch === ".") {
+        compound.classes.push(name);
+        compound.specificity[1] += 1;
+      } else {
+        compound.id = name;
+        compound.specificity[0] += 1;
+      }
+      i += 1 + name.length;
+      continue;
+    }
+    if (ch === "[") {
+      const close = text.indexOf("]", i);
+      if (close === -1) break;
+      const inside = text.slice(i + 1, close).trim();
+      const attrMatch = /^([^\s~|^$*=\]]+)\s*(?:(~=|\|=|\^=|\$=|\*=|=)\s*(?:"([^"]*)"|'([^']*)'|([^\s\]]+)))?/.exec(inside);
+      if (attrMatch) {
+        compound.attributes.push({
+          name: attrMatch[1]!.toLowerCase(),
+          value: attrMatch[2] === "=" ? (attrMatch[3] ?? attrMatch[4] ?? attrMatch[5]) : undefined,
+        });
+        compound.specificity[1] += 1;
+      }
+      i = close + 1;
+      continue;
+    }
+    if (ch === ":") {
+      const pseudoElement = text[i + 1] === ":";
+      const nameMatch = /^[a-zA-Z-]+/.exec(text.slice(i + (pseudoElement ? 2 : 1)));
+      if (!nameMatch) break;
+      const name = nameMatch[0].toLowerCase();
+      i += (pseudoElement ? 2 : 1) + nameMatch[0].length;
+      let args: string | undefined;
+      if (text[i] === "(") {
+        let depth = 0;
+        let k = i;
+        for (; k < text.length; k++) {
+          if (text[k] === "(") depth += 1;
+          else if (text[k] === ")") {
+            depth -= 1;
+            if (depth === 0) break;
+          }
+        }
+        args = text.slice(i + 1, k);
+        i = k + 1;
+      }
+      if (pseudoElement) {
+        compound.specificity[2] += 1;
+        compound.pseudoElement = true;
+        continue;
+      }
+      compound.specificity[1] += 1;
+      if (name === "not" && args !== undefined) {
+        const inner = parseOverlayCompound(args.trim());
+        compound.nots.push(inner);
+        compound.specificity[0] += inner.specificity[0];
+        compound.specificity[1] += inner.specificity[1];
+        compound.specificity[2] += inner.specificity[2];
+        if (inner.blocksCredit) compound.blocksCredit = true;
+      } else if (name === "root") {
+        compound.structural.push({ kind: "root", a: 0, b: 0 });
+      } else if (name === "first-child" || name === "last-child" || name === "only-child") {
+        compound.structural.push({ kind: name, a: 0, b: 0 });
+      } else if ((name === "nth-child" || name === "nth-last-child") && args !== undefined) {
+        const nth = parseNth(args);
+        if (nth) compound.structural.push({ kind: name, a: nth.a, b: nth.b });
+        else compound.blocksCredit = true;
+      } else {
+        // Dynamic or unmodelled pseudo-class (:hover, :focus,
+        // :checked, …): the state can occur while an overlay is
+        // open, so it never suppresses a hazard — and it is never
+        // credited as a neutralization.
+        compound.blocksCredit = true;
+      }
+      continue;
+    }
+    i += 1;
+  }
+  return compound;
+}
+
+function parseOverlaySelector(text: string): OverlaySelector {
+  const compounds: OverlayCompound[] = [];
+  const combinators: string[] = [];
+  let depth = 0;
+  let quote = "";
+  let current = "";
+  let pendingCombinator = "";
+  const flushCompound = () => {
+    const trimmed = current.trim();
+    current = "";
+    if (!trimmed) return;
+    if (compounds.length) combinators.push(pendingCombinator || " ");
+    compounds.push(parseOverlayCompound(trimmed));
+    pendingCombinator = "";
+  };
+  for (let k = 0; k < text.length; k++) {
+    const ch = text[k]!;
+    if (quote) {
+      current += ch;
+      if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === "[" || ch === "(") depth += 1;
+    if (ch === "]" || ch === ")") depth -= 1;
+    if (depth === 0 && (ch === ">" || ch === "+" || ch === "~")) {
+      flushCompound();
+      pendingCombinator = ch;
+      continue;
+    }
+    if (depth === 0 && /\s/.test(ch)) {
+      flushCompound();
+      if (compounds.length && !pendingCombinator) pendingCombinator = " ";
+      continue;
+    }
+    current += ch;
+  }
+  flushCompound();
+  const specificity: [number, number, number] = [0, 0, 0];
+  let pseudoElement = false;
+  let blocksCredit = false;
+  compounds.forEach((compound, index) => {
+    specificity[0] += compound.specificity[0];
+    specificity[1] += compound.specificity[1];
+    specificity[2] += compound.specificity[2];
+    if (compound.blocksCredit) blocksCredit = true;
+    if (index === compounds.length - 1 && compound.pseudoElement)
+      pseudoElement = true;
+  });
+  return { text: text.trim().replace(/\s+/g, " "), compounds, combinators, pseudoElement, blocksCredit, specificity };
+}
+
+/** Split a selector list on top-level commas. */
+function splitOverlaySelectorList(prelude: string): string[] {
+  const selectors: string[] = [];
+  let depth = 0;
+  let quote = "";
+  let start = 0;
+  for (let k = 0; k < prelude.length; k++) {
+    const ch = prelude[k]!;
+    if (quote) {
+      if (ch === quote) quote = "";
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "[" || ch === "(") depth += 1;
+    else if (ch === "]" || ch === ")") depth -= 1;
+    else if (ch === "," && depth === 0) {
+      selectors.push(prelude.slice(start, k));
+      start = k + 1;
+    }
+  }
+  selectors.push(prelude.slice(start));
+  return selectors.map((s) => s.trim()).filter(Boolean);
+}
+
+interface OverlayParseState {
+  rules: OverlayCssRule[];
+  order: number;
+}
+
+function parseOverlayCssInto(css: string, file: string, minWidth: number, maxWidth: number, state: OverlayParseState): void {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  let i = 0;
+  while (i < text.length) {
+    // Read the prelude up to the next "{" or ";" at depth zero.
+    let depth = 0;
+    let quote = "";
+    let j = i;
+    for (; j < text.length; j++) {
+      const ch = text[j]!;
+      if (quote) {
+        if (ch === quote) quote = "";
+      } else if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === "(" || ch === "[") depth += 1;
+      else if (ch === ")" || ch === "]") depth -= 1;
+      else if (depth === 0 && (ch === "{" || ch === ";")) break;
+    }
+    if (j >= text.length) break;
+    const prelude = text.slice(i, j).trim();
+    if (text[j] === ";") {
+      i = j + 1;
+      continue;
+    }
+    // Find the block's matching close brace.
+    let braces = 0;
+    let k = j;
+    quote = "";
+    for (; k < text.length; k++) {
+      const ch = text[k]!;
+      if (quote) {
+        if (ch === quote && text[k - 1] !== "\\") quote = "";
+      } else if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === "{") braces += 1;
+      else if (ch === "}") {
+        braces -= 1;
+        if (braces === 0) break;
+      }
+    }
+    const block = text.slice(j + 1, k);
+    i = k + 1;
+    if (!prelude) continue;
+    if (/^@media\b/i.test(prelude)) {
+      const interval = overlayMediaInterval(prelude, { min: minWidth, max: maxWidth });
+      parseOverlayCssInto(block, file, interval.min, interval.max, state);
+    } else if (/^@(?:-[a-z]+-)?keyframes\b/i.test(prelude)) {
+      continue; // keyframe steps are not element rules
+    } else if (/^@(supports|layer|container)\b/i.test(prelude)) {
+      parseOverlayCssInto(block, file, minWidth, maxWidth, state);
+    } else if (prelude.startsWith("@")) {
+      continue; // @font-face, @page, … declare no element properties
+    } else {
+      const selectors = splitOverlaySelectorList(prelude).map(parseOverlaySelector);
+      if (!selectors.length) continue;
+      state.rules.push({
+        selectors,
+        declarations: parseOverlayDeclarations(block),
+        order: state.order++,
+        minWidth,
+        maxWidth,
+        file,
+      });
+    }
+  }
+}
+
+/* ---------------- Selector matching and cascade ---------------- */
+
+type OverlayAssignment = Map<OverlayElement, ReadonlySet<string>>;
+
+function overlayClassesOf(element: OverlayElement, assignment: OverlayAssignment): ReadonlySet<string> {
+  return assignment.get(element) ?? element.staticClasses;
+}
+
+function nthMatches(position: number, a: number, b: number): boolean {
+  if (a === 0) return position === b;
+  const d = position - b;
+  return d % a === 0 && d / a >= 0;
+}
+
+function matchesOverlayCompound(
+  element: OverlayElement,
+  compound: OverlayCompound,
+  assignment: OverlayAssignment,
+  lenientUnknown: ReadonlySet<string> | undefined,
+): boolean {
+  if (element.tag === "#document") return false;
+  if (compound.tag && element.tag !== compound.tag) return false;
+  if (compound.id !== undefined && element.id !== compound.id) return false;
+  const classes = overlayClassesOf(element, assignment);
+  for (const name of compound.classes)
+    if (!classes.has(name) && !(lenientUnknown?.has(name))) return false;
+  for (const attribute of compound.attributes) {
+    const value = element.attributes.get(attribute.name);
+    if (value === undefined) return false;
+    if (attribute.value !== undefined && value !== attribute.value) return false;
+  }
+  for (const inner of compound.nots)
+    if (matchesOverlayCompound(element, inner, assignment, lenientUnknown)) return false;
+  for (const pseudo of compound.structural) {
+    const siblings = element.parent?.children ?? [element];
+    const index = siblings.indexOf(element);
+    if (pseudo.kind === "root") {
+      if (!(element.tag === "html" && element.parent?.tag === "#document")) return false;
+    } else if (pseudo.kind === "first-child") {
+      if (index !== 0) return false;
+    } else if (pseudo.kind === "last-child") {
+      if (index !== siblings.length - 1) return false;
+    } else if (pseudo.kind === "only-child") {
+      if (siblings.length !== 1) return false;
+    } else if (pseudo.kind === "nth-child") {
+      if (!nthMatches(index + 1, pseudo.a, pseudo.b)) return false;
+    } else if (pseudo.kind === "nth-last-child") {
+      if (!nthMatches(siblings.length - index, pseudo.a, pseudo.b)) return false;
+    }
+  }
+  return true;
+}
+
+function previousOverlaySibling(element: OverlayElement): OverlayElement | undefined {
+  const siblings = element.parent?.children;
+  if (!siblings) return undefined;
+  const index = siblings.indexOf(element);
+  return index > 0 ? siblings[index - 1] : undefined;
+}
+
+function matchesOverlaySelectorFrom(
+  element: OverlayElement,
+  selector: OverlaySelector,
+  compoundIndex: number,
+  assignment: OverlayAssignment,
+  lenientUnknown: ReadonlySet<string> | undefined,
+): boolean {
+  if (!matchesOverlayCompound(element, selector.compounds[compoundIndex]!, assignment, lenientUnknown)) return false;
+  if (compoundIndex === 0) return true;
+  const combinator = selector.combinators[compoundIndex - 1] ?? " ";
+  if (combinator === ">") {
+    const parent = element.parent;
+    return parent !== undefined && parent.tag !== "#document"
+      ? matchesOverlaySelectorFrom(parent, selector, compoundIndex - 1, assignment, lenientUnknown)
+      : false;
+  }
+  if (combinator === "+") {
+    const previous = previousOverlaySibling(element);
+    return previous ? matchesOverlaySelectorFrom(previous, selector, compoundIndex - 1, assignment, lenientUnknown) : false;
+  }
+  if (combinator === "~") {
+    let sibling = previousOverlaySibling(element);
+    while (sibling) {
+      if (matchesOverlaySelectorFrom(sibling, selector, compoundIndex - 1, assignment, lenientUnknown)) return true;
+      sibling = previousOverlaySibling(sibling);
+    }
+    return false;
+  }
+  let ancestor = element.parent;
+  while (ancestor && ancestor.tag !== "#document") {
+    if (matchesOverlaySelectorFrom(ancestor, selector, compoundIndex - 1, assignment, lenientUnknown)) return true;
+    ancestor = ancestor.parent;
+  }
+  return false;
+}
+
+function matchesOverlaySelector(
+  element: OverlayElement,
+  selector: OverlaySelector,
+  assignment: OverlayAssignment,
+  lenientUnknown?: ReadonlySet<string>,
+): boolean {
+  if (!selector.compounds.length) return false;
+  return matchesOverlaySelectorFrom(element, selector, selector.compounds.length - 1, assignment, lenientUnknown);
+}
+
+interface OverlayCandidate {
+  value: string;
+  important: boolean;
+  specificity: [number, number, number];
+  order: number;
+  rule: OverlayCssRule;
+  selector: OverlaySelector;
+}
+
+/** True when candidate `a` beats candidate `b` in the cascade. */
+function overlayOutranks(a: OverlayCandidate, b: OverlayCandidate): boolean {
+  if (a.important !== b.important) return a.important;
+  for (let k = 0; k < 3; k++) {
+    if (a.specificity[k] !== b.specificity[k]) return a.specificity[k]! > b.specificity[k]!;
+  }
+  return a.order > b.order;
+}
+
+function overlayCascadeWinner(candidates: OverlayCandidate[]): OverlayCandidate | undefined {
+  let winner: OverlayCandidate | undefined;
+  for (const candidate of candidates)
+    if (!winner || overlayOutranks(candidate, winner)) winner = candidate;
+  return winner;
+}
+
+/** Declarations of one property that apply to an element under an
+ * assignment, restricted to rules whose width interval overlaps
+ * [minWidth, maxWidth] and whose selector carries no pseudo-element
+ * (those style the pseudo box, not the element). With `lenient`,
+ * compounds may also match on classes whose JS placement could not
+ * be resolved; with `strictOnly`, rules that match only leniently
+ * are returned separately. */
+function overlayDeclarationsFor(
+  element: OverlayElement,
+  property: string,
+  rules: readonly OverlayCssRule[],
+  assignment: OverlayAssignment,
+  minWidth: number,
+  maxWidth: number,
+  lenientUnknown: ReadonlySet<string>,
+): { strict: OverlayCandidate[]; lenientOnly: OverlayCandidate[] } {
+  const strict: OverlayCandidate[] = [];
+  const lenientOnly: OverlayCandidate[] = [];
+  for (const rule of rules) {
+    if (rule.maxWidth < minWidth || rule.minWidth > maxWidth) continue;
+    for (const selector of rule.selectors) {
+      if (selector.pseudoElement) continue;
+      const strictMatch = matchesOverlaySelector(element, selector, assignment);
+      const lenientMatch = strictMatch || matchesOverlaySelector(element, selector, assignment, lenientUnknown);
+      if (!lenientMatch) continue;
+      for (const declaration of rule.declarations) {
+        if (declaration.property !== property) continue;
+        const candidate: OverlayCandidate = {
+          value: declaration.value,
+          important: declaration.important,
+          specificity: selector.specificity,
+          order: rule.order,
+          rule,
+          selector,
+        };
+        (strictMatch ? strict : lenientOnly).push(candidate);
+      }
+    }
+  }
+  return { strict, lenientOnly };
+}
+
+/** Whether a cascaded value creates a containing block for fixed
+ * descendants. A value the gate cannot resolve statically (var(),
+ * inherit, …) is treated as creating the block: it cannot be
+ * proven neutral. */
+function containingBlockValueCreates(property: string, rawValue: string): boolean {
+  const value = rawValue.trim().toLowerCase();
+  if (property === "will-change") {
+    if (value === "auto") return false;
+    return value.split(",").some((ident) => {
+      const name = ident.trim();
+      return ["transform", "translate", "rotate", "scale", "filter", "backdrop-filter", "perspective"].includes(name);
+    });
+  }
+  return !(value === "none" || value === "initial" || value === "unset");
+}
+
+/* ---------------- JS state-class evidence ---------------- */
+
+interface OverlayPlacement {
+  className: string;
+  kind: "add" | "remove";
+  /** Resolved target elements, or undefined when the receiver
+   * could not be resolved statically. */
+  targets?: OverlayElement[];
+  /** The enclosing function scope, unique per script: a removal is
+   * credited only from the scope that opens the overlay. */
+  group: string;
+}
+
+/** Brace-match from the "{" at openIndex, skipping strings and
+ * comments; returns the index of the matching "}". */
+function overlayBraceEnd(text: string, openIndex: number): number {
+  let depth = 0;
+  let quote = "";
+  let lineComment = false;
+  let blockComment = false;
+  for (let k = openIndex; k < text.length; k++) {
+    const ch = text[k]!;
+    const next = text[k + 1] ?? "";
+    if (lineComment) {
+      if (ch === "\n") lineComment = false;
+      continue;
+    }
+    if (blockComment) {
+      if (ch === "*" && next === "/") {
+        blockComment = false;
+        k += 1;
+      }
+      continue;
+    }
+    if (quote) {
+      if (ch === quote && text[k - 1] !== "\\") quote = "";
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      lineComment = true;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      blockComment = true;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) return k;
+    }
+  }
+  return text.length - 1;
+}
+
+/** The function scopes of a script: [start, end] ranges opened by
+ * a function declaration/expression or an arrow body. */
+function overlayFunctionScopes(script: string): { start: number; end: number }[] {
+  const scopes: { start: number; end: number }[] = [];
+  const pattern = /(?:\bfunction\s*[A-Za-z_$]*\s*\([^)]*\)|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)\s*\{/g;
+  for (const match of script.matchAll(pattern)) {
+    const open = match.index + match[0].length - 1;
+    scopes.push({ start: open, end: overlayBraceEnd(script, open) });
+  }
+  return scopes;
+}
+
+function overlayScopeAt(scopes: { start: number; end: number }[], position: number, scriptIndex: number): string {
+  let best: { start: number; end: number } | undefined;
+  for (const scope of scopes)
+    if (position > scope.start && position < scope.end && (!best || scope.start > best.start)) best = scope;
+  return `${scriptIndex}:${best ? best.start : -1}`;
+}
+
+type OverlayReceiver =
+  | { kind: "body" }
+  | { kind: "root" }
+  | { kind: "compound"; compound: OverlayCompound }
+  | { kind: "alias"; name: string }
+  | { kind: "unknown" };
+
+function classifyOverlayReceiver(rhs: string): OverlayReceiver {
+  const value = rhs.trim();
+  if (value === "document.body") return { kind: "body" };
+  if (value === "document.documentElement") return { kind: "root" };
+  const byId = /^document\.getElementById\(\s*(['"])((?:(?!\1).)*)\1\s*\)$/.exec(value);
+  if (byId) {
+    const compound = parseOverlayCompound("");
+    compound.id = byId[2]!;
+    return { kind: "compound", compound };
+  }
+  const byQuery = /^(?:document\.)?querySelector(?:All)?\(\s*(['"])((?:(?!\1).)*)\1\s*\)$/.exec(value)
+    ?? /^\$\$?\(\s*(['"])((?:(?!\1).)*)\1\s*\)$/.exec(value);
+  if (byQuery) {
+    const selector = parseOverlaySelector(byQuery[2]!);
+    if (selector.compounds.length === 1 && !selector.pseudoElement)
+      return { kind: "compound", compound: selector.compounds[0]! };
+    return { kind: "unknown" };
+  }
+  if (/^[A-Za-z_$][\w$]*$/.test(value)) return { kind: "alias", name: value };
+  return { kind: "unknown" };
+}
+
+function resolveOverlayReceiver(
+  receiver: OverlayReceiver,
+  bindings: Map<string, OverlayReceiver>,
+  elements: readonly OverlayElement[],
+  depth = 0,
+): OverlayElement[] | undefined {
+  if (receiver.kind === "body") return elements.filter((el) => el.tag === "body");
+  if (receiver.kind === "root") return elements.filter((el) => el.tag === "html");
+  if (receiver.kind === "compound") {
+    const assignment: OverlayAssignment = new Map();
+    return elements.filter((el) => matchesOverlayCompound(el, receiver.compound, assignment, undefined));
+  }
+  if (receiver.kind === "alias" && depth < 5) {
+    const target = bindings.get(receiver.name);
+    return target ? resolveOverlayReceiver(target, bindings, elements, depth + 1) : undefined;
+  }
+  return undefined;
+}
+
+function overlayStringLiterals(args: string): string[] {
+  const literals: string[] = [];
+  for (const match of args.matchAll(/'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"/g))
+    literals.push((match[1] ?? match[2]!).replace(/\\(.)/g, "$1"));
+  return literals;
+}
+
+/** Extract classList placements from one script. `covered` tracks
+ * the call sites the specific patterns resolved, so the broad
+ * fallback pass can attribute the remaining calls' classes to
+ * unresolved placement. */
+function extractOverlayPlacements(
+  script: string,
+  scriptIndex: number,
+  elements: readonly OverlayElement[],
+): { placements: OverlayPlacement[]; unresolvedClasses: Set<string> } {
+  const placements: OverlayPlacement[] = [];
+  const unresolvedClasses = new Set<string>();
+  const scopes = overlayFunctionScopes(script);
+  const bindings = new Map<string, OverlayReceiver>();
+  for (const match of script.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([^;]+)/g))
+    bindings.set(match[1]!, classifyOverlayReceiver(match[2]!));
+  const covered: { start: number; end: number }[] = [];
+  const record = (
+    receiver: OverlayReceiver | undefined,
+    method: string,
+    args: string,
+    position: number,
+  ) => {
+    const literals = overlayStringLiterals(args);
+    if (!literals.length) return;
+    const targets = receiver ? resolveOverlayReceiver(receiver, bindings, elements) : undefined;
+    const group = overlayScopeAt(scopes, position, scriptIndex);
+    const emit = (className: string, kind: "add" | "remove") => {
+      if (targets) placements.push({ className, kind, targets, group });
+      else {
+        placements.push({ className, kind, group });
+        if (kind === "add") unresolvedClasses.add(className);
+      }
+    };
+    if (method === "add") {
+      for (const className of literals) emit(className, "add");
+    } else if (method === "remove") {
+      for (const className of literals) emit(className, "remove");
+    } else {
+      // toggle: a literal false second argument is a removal,
+      // anything else can add the class.
+      const rest = args.slice(args.indexOf(literals[0]!) + literals[0]!.length + 2);
+      emit(literals[0]!, /^\s*,\s*false\b/.test(rest) ? "remove" : "add");
+    }
+  };
+  for (const match of script.matchAll(/(document\.body|document\.documentElement)\.classList\.(add|toggle|remove)\s*\(([^()]*(?:\([^()]*\))?[^()]*)\)/g)) {
+    covered.push({ start: match.index, end: match.index + match[0].length });
+    record(match[1] === "document.body" ? { kind: "body" } : { kind: "root" }, match[2]!, match[3]!, match.index);
+  }
+  for (const match of script.matchAll(/\b([A-Za-z_$][\w$]*)\.classList\.(add|toggle|remove)\s*\(([^()]*(?:\([^()]*\))?[^()]*)\)/g)) {
+    if (covered.some((span) => match.index >= span.start && match.index < span.end)) continue;
+    covered.push({ start: match.index, end: match.index + match[0].length });
+    const binding = bindings.get(match[1]!);
+    record(binding ?? { kind: "unknown" }, match[2]!, match[3]!, match.index);
+  }
+  // Broad fallback: any classList call the specific patterns did
+  // not resolve (event targets, loop variables, closest() results,
+  // chained calls) — its classes are placed somewhere the gate
+  // cannot see.
+  for (const match of script.matchAll(/\.classList\.(add|toggle|remove)\s*\(([^()]*(?:\([^()]*\))?[^()]*)\)/g)) {
+    if (covered.some((span) => match.index >= span.start - 24 && match.index < span.end)) continue;
+    if (match[1] !== "remove") {
+      const literals = overlayStringLiterals(match[2]!);
+      if (literals.length) unresolvedClasses.add(literals[0]!);
+    }
+  }
+  return { placements, unresolvedClasses };
+}
+
+/* ---------------- The gate ---------------- */
+
+function describeOverlayElement(element: OverlayElement): string {
+  const classes = [...element.staticClasses].map((name) => `.${name}`).join("");
+  return `${element.tag}${element.id ? `#${element.id}` : ""}${classes}`;
+}
+
+function overlayZeroLength(value: string | undefined): boolean {
+  return value !== undefined && /^0(?:\.0+)?(?:[a-z%]+)?$/i.test(value.trim());
+}
+
+/**
+ * Fixed-overlay composition (backlog item 12, cycle 135): a
+ * viewport-covering fixed overlay must not sit inside an ancestor
+ * that holds a containing-block property (filter, backdrop-filter,
+ * transform, perspective, will-change of those) in the overlay's
+ * open state, unless a rule that can actually match in that state
+ * neutralizes the property on the ancestor and wins the cascade.
+ * Judged on the deliverable closure like every other gate here;
+ * see the design comment above for the model and its limits.
+ */
+export function validateProjectFixedOverlayComposition(
+  files: ReadonlyMap<string, Uint8Array>,
+): ProjectProblem[] {
+  const decoder = new TextDecoder();
+  const pageNames = [...files.keys()].filter((name) => /\.html?$/i.test(name));
+  if (!pageNames.length) return [];
+  const entry = selectSiteEntry(pageNames);
+  const orderedPages = entry
+    ? [entry, ...pageNames.filter((name) => name !== entry)]
+    : pageNames;
+  const pages: { name: string; root: OverlayElement; parts: ReturnType<typeof parseOverlayDocument>["parts"] }[] = [];
+  const allElements: OverlayElement[] = [];
+  for (const name of orderedPages) {
+    const parsed = parseOverlayDocument(decoder.decode(files.get(name)!));
+    pages.push({ name, root: parsed.root, parts: parsed.parts });
+    allElements.push(...overlayElementsIn(parsed.root));
+  }
+  if (!allElements.length) return [];
+
+  // Stylesheets in cascade order: each page's <link> and <style>
+  // parts in document order (first reference wins the position),
+  // then any remaining delivered stylesheet.
+  const parseState: OverlayParseState = { rules: [], order: 0 };
+  const includedCss = new Set<string>();
+  const scriptTexts: string[] = [];
+  const includeCss = (name: string, text: string) => {
+    if (includedCss.has(name)) return;
+    includedCss.add(name);
+    parseOverlayCssInto(text, name, 0, Number.POSITIVE_INFINITY, parseState);
+  };
+  for (const page of pages) {
+    for (const part of page.parts) {
+      if (part.kind === "link" && part.href) {
+        const target = localReferenceTarget(page.name, part.href);
+        if (target && files.has(target) && /\.css$/i.test(target))
+          includeCss(target, decoder.decode(files.get(target)!));
+      } else if (part.kind === "style" && part.text !== undefined) {
+        parseOverlayCssInto(part.text, page.name, 0, Number.POSITIVE_INFINITY, parseState);
+      } else if (part.kind === "script") {
+        if (part.href) {
+          const target = localReferenceTarget(page.name, part.href);
+          if (target && files.has(target)) scriptTexts.push(decoder.decode(files.get(target)!));
+        } else if (part.text !== undefined) scriptTexts.push(part.text);
+      }
+    }
+  }
+  for (const [name, data] of files)
+    if (/\.css$/i.test(name)) includeCss(name, decoder.decode(data));
+  for (const [name, data] of files)
+    if (/\.(?:m?js|cjs)$/i.test(name)) scriptTexts.push(decoder.decode(data));
+  const rules = parseState.rules;
+  if (!rules.length) return [];
+
+  const placements: OverlayPlacement[] = [];
+  const unresolvedClasses = new Set<string>();
+  scriptTexts.forEach((script, index) => {
+    const extracted = extractOverlayPlacements(script, index, allElements);
+    placements.push(...extracted.placements);
+    for (const name of extracted.unresolvedClasses) unresolvedClasses.add(name);
+  });
+  const placedClassNames = new Set(placements.filter((p) => p.kind === "add").map((p) => p.className));
+
+  // The union assignment: static classes plus every class the JS
+  // places on the element. Open-state removal credit is applied
+  // per overlay below, once its opening handler scope is known.
+  const buildAssignment = (removedGroups: ReadonlySet<string>): OverlayAssignment => {
+    const assignment = new Map<OverlayElement, Set<string>>();
+    for (const element of allElements) assignment.set(element, new Set(element.staticClasses));
+    for (const placement of placements) {
+      if (!placement.targets) continue;
+      for (const target of placement.targets) {
+        if (placement.kind === "add") assignment.get(target)?.add(placement.className);
+        else if (removedGroups.has(placement.group)) assignment.get(target)?.delete(placement.className);
+      }
+    }
+    return assignment;
+  };
+  const unionAssignment = buildAssignment(new Set());
+
+  const problems: ProjectProblem[] = [];
+  const reported = new Set<string>();
+
+  for (const page of pages) {
+    for (const element of overlayElementsIn(page.root)) {
+      // Show rules: rules that match the element only once JS
+      // state classes are in play (not under the static classes)
+      // and set it visible. Their JS-placed classes identify the
+      // opening handler's scope.
+      const openClasses = new Set<string>();
+      const staticAssignment: OverlayAssignment = new Map();
+      for (const rule of rules) {
+        for (const selector of rule.selectors) {
+          if (selector.pseudoElement) continue;
+          if (matchesOverlaySelector(element, selector, staticAssignment)) continue;
+          if (!matchesOverlaySelector(element, selector, unionAssignment)) continue;
+          const shows = rule.declarations.some((declaration) =>
+            (declaration.property === "visibility" && declaration.value === "visible") ||
+            (declaration.property === "display" && declaration.value !== "none") ||
+            (declaration.property === "opacity" && Number.parseFloat(declaration.value) > 0));
+          if (!shows) continue;
+          for (const compound of selector.compounds)
+            for (const name of compound.classes)
+              if (placedClassNames.has(name)) openClasses.add(name);
+        }
+      }
+      const openGroups = new Set(
+        placements
+          .filter((p) => p.kind === "add" && openClasses.has(p.className))
+          .map((p) => p.group),
+      );
+      const assignment = openGroups.size ? buildAssignment(openGroups) : unionAssignment;
+
+      // Geometry: the cascaded position and inset edges under
+      // the judged assignment. The contributing rules must share
+      // a width — the composition is judged where the overlay
+      // actually covers the viewport.
+      const geometryFor = (property: string) =>
+        overlayDeclarationsFor(element, property, rules, assignment, 0, Number.POSITIVE_INFINITY, unresolvedClasses).strict;
+      const positionWinner = overlayCascadeWinner(geometryFor("position"));
+      if (!positionWinner || positionWinner.value !== "fixed") continue;
+      const edgeWinner = (property: string) => overlayCascadeWinner(geometryFor(property));
+      const top = edgeWinner("top");
+      const right = edgeWinner("right");
+      const bottom = edgeWinner("bottom");
+      const left = edgeWinner("left");
+      const width = edgeWinner("width");
+      const height = edgeWinner("height");
+      const coveringByInset =
+        overlayZeroLength(top?.value) && overlayZeroLength(right?.value) &&
+        overlayZeroLength(bottom?.value) && overlayZeroLength(left?.value);
+      const coveringBySize =
+        overlayZeroLength(top?.value) && overlayZeroLength(left?.value) &&
+        ["100%", "100vw", "100svw", "100dvw"].includes(width?.value ?? "") &&
+        ["100%", "100vh", "100svh", "100dvh"].includes(height?.value ?? "");
+      if (!coveringByInset && !coveringBySize) continue;
+      let minWidth = positionWinner.rule.minWidth;
+      let maxWidth = positionWinner.rule.maxWidth;
+      for (const winner of [top, right, bottom, left, width, height]) {
+        if (!winner) continue;
+        minWidth = Math.max(minWidth, winner.rule.minWidth);
+        maxWidth = Math.min(maxWidth, winner.rule.maxWidth);
+      }
+      if (minWidth > maxWidth) continue;
+
+      const overlayDescription = describeOverlayElement(element);
+      let ancestor = element.parent;
+      while (ancestor && ancestor.tag !== "#document") {
+        const ancestorDescription = describeOverlayElement(ancestor);
+        for (const property of CONTAINING_BLOCK_PROPERTIES) {
+          const { strict, lenientOnly } = overlayDeclarationsFor(
+            ancestor, property, rules, assignment, minWidth, maxWidth, unresolvedClasses,
+          );
+          const creditable = strict.filter((candidate) => !candidate.selector.blocksCredit);
+          const winner = overlayCascadeWinner(creditable);
+          let hazard: OverlayCandidate | undefined;
+          if (winner && containingBlockValueCreates(property, winner.value)) {
+            hazard = winner;
+          } else {
+            const uncredited = [
+              ...strict.filter(
+                (candidate) => candidate.selector.blocksCredit && containingBlockValueCreates(property, candidate.value),
+              ),
+              ...lenientOnly.filter((candidate) => containingBlockValueCreates(property, candidate.value)),
+            ];
+            hazard = uncredited.find(
+              (candidate) => !winner || overlayOutranks(candidate, winner),
+            );
+          }
+          if (!hazard) continue;
+          const key = `${overlayDescription}|${ancestorDescription}|${property}`;
+          if (reported.has(key)) continue;
+          reported.add(key);
+          problems.push({
+            file: hazard.rule.file,
+            reference: `${positionWinner.selector.text} inside ${ancestorDescription} (${property})`,
+            detail:
+              `The rule "${positionWinner.selector.text}" makes ${overlayDescription} a viewport-covering fixed overlay, but it sits inside ${ancestorDescription}, and the rule "${hazard.selector.text}" gives that ancestor ${property}: ${hazard.value}. A non-none ${property} makes the ancestor the containing block for its fixed-position descendants, so the overlay's inset: 0 resolves against the ancestor's box instead of the viewport and the open overlay collapses into it. No rule that can actually match while the overlay is open neutralizes ${property} on the ancestor. Move the overlay outside the ancestor, remove the ${property} from the ancestor, or set ${property}: none on the ancestor under the overlay's open state with a selector that matches in that state.`,
+          });
+        }
+        ancestor = ancestor.parent;
+      }
+    }
+  }
+  return problems;
+}

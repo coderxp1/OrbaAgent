@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { zipSync, unzipSync } from "fflate";
 import { projectSnapshotMaxBytes } from "@orbaagent/shared/project-worker-protocol";
 import { openProjectWorkerDatabase } from "./project-worker-state";
-import { computeDeliverableClosure, formatProjectProblems, selectSiteEntry, validateProjectAnchors, validateProjectForms, validateProjectMarkers, validateProjectReferences, validateProjectResponsiveStyles, type ProjectProblem } from "./project-reference-validation";
+import { computeDeliverableClosure, formatProjectProblems, selectSiteEntry, validateProjectAnchors, validateProjectFixedOverlayComposition, validateProjectForms, validateProjectMarkers, validateProjectReferences, validateProjectResponsiveStyles, type ProjectProblem } from "./project-reference-validation";
 
 interface ProjectOwner {
   tenant: string;
@@ -221,6 +221,13 @@ export function publishProjectSnapshot(
     // exactly that (responsive rules lost from the stylesheet
     // before publication, every other gate silent).
     ...validateProjectResponsiveStyles(deliverable),
+    // Backlog item 12 (cycle 135): a viewport-covering fixed
+    // overlay inside an ancestor holding a containing-block
+    // property (backdrop-filter on the scrolled header, in the
+    // evidenced builds) collapses into that ancestor's box when
+    // the state applies — re-proofs #3 and #5 shipped exactly
+    // that composition while every textual gate stayed silent.
+    ...validateProjectFixedOverlayComposition(deliverable),
   ];
   if (referenceProblems.length)
     throw new ProjectPublicationRefusalError(referenceProblems);

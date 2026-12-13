@@ -29,6 +29,7 @@ import {
   selectDeliverableFiles,
   selectSiteEntry,
   validateProjectAnchors,
+  validateProjectFixedOverlayComposition,
   validateProjectForms,
   validateProjectHtml,
   validateProjectMarkers,
@@ -270,6 +271,17 @@ export function reviewBridgeArtifact(
     // is judged incomplete on this path too.
     ...validateProjectResponsiveStyles(files).map(
       (problem) => `${problem.file}: ${problem.detail}`,
+    ),
+    // Backlog item 12 (cycle 135): the review applies the
+    // publication gate's fixed-overlay composition check as
+    // well, so a version whose menu overlay sits inside a
+    // backdrop-filtered header is judged incomplete on this
+    // path too.
+    ...validateProjectFixedOverlayComposition(files).map(
+      (problem) =>
+        problem.reference !== undefined
+          ? `${problem.file}: "${problem.reference}" - ${problem.detail}`
+          : `${problem.file}: ${problem.detail}`,
     ),
     ...validateProjectHtml(files).map(
       (problem) => `${problem.file}: ${problem.detail}`,

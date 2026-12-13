@@ -9,6 +9,7 @@ import {
   selectDeliverableFiles,
   selectSiteEntry,
   validateProjectAnchors,
+  validateProjectFixedOverlayComposition,
   validateProjectForms,
   validateProjectHtml,
   validateProjectMarkers,
@@ -547,5 +548,286 @@ describe("srcset candidates — cycle 133 (Costa Azul re-proof #3)", () => {
     expect(closure.has("assets/img/instructor-ines-sm.webp")).toBe(true);
     expect(closure.has("assets/img/instructor-ines.webp")).toBe(true);
     expect(closure.has("assets/img/unused.jpg")).toBe(false);
+  });
+});
+
+describe("fixed-overlay composition — backlog item 12 (Costa Azul re-proofs #3/#4/#5)", () => {
+  // Fixtures derived from the three real builds' delivered
+  // HTML/CSS/JS, trimmed to the composition: in every build the
+  // mobile menu is a viewport-covering fixed overlay inside the
+  // site header, and the header gains backdrop-filter in a
+  // scroll state. The builds differ only in the open-state
+  // treatment of that backdrop-filter.
+  const menuPage = (head: string, script: string) =>
+    `<!doctype html>\n<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${head}</head><body>` +
+    `<header class="site-header" id="top"><div class="wrap header-inner">` +
+    `<a class="brand" href="#top">Costa Azul</a>` +
+    `<nav class="nav" id="nav" aria-label="Main"><ul><li><a href="#lessons">Lessons</a></li></ul></nav>` +
+    `<button class="menu-toggle" aria-expanded="false" aria-controls="nav"><span></span><span></span></button>` +
+    `</div></header><main id="main"><section id="lessons"><h2>Lessons</h2></section></main>` +
+    `<script src="${script}"></script></body></html>`;
+  const linkedPage = menuPage(`<link rel="stylesheet" href="styles.css">`, "main.js");
+
+  it("refuses the re-proof #3 shape: the open-state rule repaints the header but never declares backdrop-filter, so the scroll-state blur stays in force", () => {
+    const snapshot = files({
+      "index.html": linkedPage,
+      "styles.css": `
+        .site-header{position:fixed;inset:0 0 auto;z-index:50;color:var(--salt)}
+        .site-header.is-solid{background:rgba(251,247,240,.94);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:var(--ink)}
+        .nav{display:flex;align-items:center;gap:36px}
+        @media(max-width:959px){
+          .nav{position:fixed;inset:0;background:var(--ink);opacity:0;visibility:hidden}
+          body.menu-open .nav{opacity:1;visibility:visible}
+          body.menu-open .site-header{color:var(--salt);background:transparent;box-shadow:none}
+        }`,
+      "main.js": `
+        (function () {
+          var body = document.body;
+          var header = document.querySelector('.site-header');
+          function setMenu(open) { body.classList.toggle('menu-open', open); }
+          function onScroll() { header.classList.toggle('is-solid', window.scrollY > 40); }
+        })();`,
+    });
+    const problems = validateProjectFixedOverlayComposition(snapshot);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]!.file).toBe("styles.css");
+    expect(problems[0]!.reference).toBe(".nav inside header#top.site-header (backdrop-filter)");
+    expect(problems[0]!.detail).toContain(".site-header.is-solid");
+    expect(problems[0]!.detail).toContain("containing block");
+  });
+
+  it("refuses the re-proof #5 shape: no rule neutralizes the header's backdrop-filter in the open state (the header's own menu-state rule sets only color)", () => {
+    const snapshot = files({
+      "site/index.html": menuPage(`<link rel="stylesheet" href="styles.css">`, "script.js"),
+      "site/styles.css": `
+        .site-header{position:fixed;inset:0 0 auto;z-index:50}
+        .site-header.scrolled{background:rgba(251,247,240,.95);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+        .nav{display:flex}
+        body.menu-open{overflow:hidden}
+        @media (max-width:900px){
+          .nav{position:fixed;inset:0;background:var(--ink);opacity:0;visibility:hidden}
+          .nav.open{opacity:1;visibility:visible}
+          .site-header.menu{color:#fff}
+          .site-header.menu .brand{position:relative;z-index:60}
+        }`,
+      "site/script.js": `
+        (function () {
+          var header = document.querySelector('.site-header');
+          var nav = document.getElementById('nav');
+          function onScroll() { header.classList.toggle('scrolled', window.scrollY > 40); }
+          function setMenu(open) {
+            nav.classList.toggle('open', open);
+            header.classList.toggle('menu', open);
+            document.body.classList.toggle('menu-open', open);
+          }
+        })();`,
+    });
+    const problems = validateProjectFixedOverlayComposition(snapshot);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]!.file).toBe("site/styles.css");
+    expect(problems[0]!.reference).toBe(".nav inside header#top.site-header (backdrop-filter)");
+    expect(problems[0]!.detail).toContain(".site-header.scrolled");
+  });
+
+  it("accepts the re-proof #4 shape: body.menu-open .site-header sets backdrop-filter: none (both spellings) and wins the cascade over the scroll-state rule", () => {
+    const snapshot = files({
+      "index.html": linkedPage,
+      "styles.css": `
+        .site-header{position:fixed;inset:0 0 auto;z-index:50;color:#fff}
+        .site-header.scrolled{background:rgba(251,247,240,.94);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:var(--ink)}
+        .nav{display:flex;align-items:center}
+        @media (max-width:900px){
+          .nav{position:fixed;inset:0;background:var(--ocean);opacity:0;visibility:hidden}
+          .nav.open{opacity:1;visibility:visible}
+          body.menu-open{overflow:hidden}
+          body.menu-open .site-header{color:#fff;background:transparent;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+        }`,
+      "main.js": `
+        (function () {
+          var header = document.querySelector('.site-header');
+          var nav = document.getElementById('nav');
+          var body = document.body;
+          function onScroll() { header.classList.toggle('scrolled', window.scrollY > 40 && !body.classList.contains('menu-open')); }
+          function setMenu(open) {
+            nav.classList.toggle('open', open);
+            body.classList.toggle('menu-open', open);
+          }
+        })();`,
+    });
+    expect(validateProjectFixedOverlayComposition(snapshot)).toEqual([]);
+  });
+
+  it("accepts the re-proof #2 shape: an unanchored .menu-open reset at equal specificity wins on source order (the cascade, not the selector's shape, is judged)", () => {
+    const snapshot = files({
+      "index.html": linkedPage,
+      "styles.css": `
+        .site-header{position:fixed;inset:0 0 auto;z-index:50;height:76px}
+        .site-header.is-solid{background:rgba(251,245,234,.94);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+        .nav{display:flex;align-items:center;gap:28px}
+        @media (max-width:920px){
+          .nav{position:fixed;inset:0;background:var(--ink);opacity:0;visibility:hidden}
+          .menu-open .nav{opacity:1;visibility:visible}
+          .menu-open .site-header{color:var(--paper);background:transparent;box-shadow:none;backdrop-filter:none}
+        }`,
+      "main.js": `
+        (function () {
+          var body = document.body;
+          var header = document.querySelector('.site-header');
+          var setMenu = function (open) { body.classList.toggle('menu-open', open); };
+          var setHeader = function () { header.classList.toggle('is-solid', window.scrollY > 40); };
+        })();`,
+    });
+    expect(validateProjectFixedOverlayComposition(snapshot)).toEqual([]);
+  });
+
+  it("refuses when the reset's state class is placed on the ancestor itself, where the reset selector needs it on a strict ancestor", () => {
+    const snapshot = files({
+      "index.html": linkedPage,
+      "styles.css": `
+        .site-header{position:fixed;inset:0 0 auto;z-index:50}
+        .site-header.is-solid{backdrop-filter:blur(10px)}
+        @media (max-width:920px){
+          .nav{position:fixed;inset:0;opacity:0;visibility:hidden}
+          .menu-open .nav{opacity:1;visibility:visible}
+          .menu-open .site-header{backdrop-filter:none}
+        }`,
+      // The JS puts menu-open on the header itself: the show rule
+      // (.menu-open .nav) still matches — the header is the nav's
+      // ancestor — but .menu-open .site-header needs menu-open on
+      // an ancestor OF the header, where it never lands.
+      "main.js": `
+        (function () {
+          var header = document.querySelector('.site-header');
+          function setMenu(open) { header.classList.toggle('menu-open', open); }
+          function onScroll() { header.classList.toggle('is-solid', window.scrollY > 40); }
+        })();`,
+    });
+    const problems = validateProjectFixedOverlayComposition(snapshot);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]!.reference).toContain("(backdrop-filter)");
+  });
+
+  it("refuses when a neutralization exists but loses the cascade to a higher-specificity hazard rule", () => {
+    const snapshot = files({
+      "index.html": linkedPage,
+      "styles.css": `
+        .site-header{position:fixed;inset:0 0 auto;z-index:50}
+        #top.site-header.is-solid{backdrop-filter:blur(10px)}
+        @media (max-width:920px){
+          .nav{position:fixed;inset:0;opacity:0;visibility:hidden}
+          body.menu-open .nav{opacity:1;visibility:visible}
+          body.menu-open .site-header{backdrop-filter:none}
+        }`,
+      "main.js": `
+        (function () {
+          var body = document.body;
+          var header = document.querySelector('.site-header');
+          function setMenu(open) { body.classList.toggle('menu-open', open); }
+          function onScroll() { header.classList.toggle('is-solid', window.scrollY > 40); }
+        })();`,
+    });
+    const problems = validateProjectFixedOverlayComposition(snapshot);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]!.detail).toContain("#top.site-header.is-solid");
+  });
+
+  it("accepts a viewport-covering overlay that does not sit inside the filtered ancestor", () => {
+    const snapshot = files({
+      "index.html": `<!doctype html>\n<html><head><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="styles.css"></head><body>` +
+        `<header class="site-header" id="top"><nav class="nav" id="nav"><ul><li><a href="#lessons">Lessons</a></li></ul></nav></header>` +
+        `<div class="lightbox" id="lightbox"><img src="hero.jpg" alt="Hero"></div>` +
+        `<main id="main"><section id="lessons"><h2>Lessons</h2></section></main><script src="main.js"></script></body></html>`,
+      "styles.css": `
+        .site-header{position:fixed;inset:0 0 auto;z-index:50}
+        .site-header.scrolled{backdrop-filter:blur(10px)}
+        .lightbox{position:fixed;inset:0;background:#000}`,
+      "main.js": `
+        (function () {
+          var header = document.querySelector('.site-header');
+          function onScroll() { header.classList.toggle('scrolled', window.scrollY > 40); }
+        })();`,
+      "hero.jpg": "jpeg-bytes",
+    });
+    expect(validateProjectFixedOverlayComposition(snapshot)).toEqual([]);
+  });
+
+  it("does not judge a fixed element that is not viewport-covering, even inside a transformed ancestor (out of scope by construction)", () => {
+    const snapshot = files({
+      "index.html": `<!doctype html>\n<html><head><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="styles.css"></head><body>` +
+        `<div class="shell"><div class="toolbar">Toolbar</div></div>` +
+        `<main id="main"><h1>Studio</h1></main></body></html>`,
+      "styles.css": `
+        .shell{transform:translateZ(0)}
+        .toolbar{position:fixed;inset:0 0 auto;height:56px}`,
+    });
+    expect(validateProjectFixedOverlayComposition(snapshot)).toEqual([]);
+  });
+
+  it("refuses a viewport-covering overlay inside a transformed ancestor, and accepts it once the open state neutralizes the transform", () => {
+    const page = `<!doctype html>\n<html><head><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="styles.css"></head><body>` +
+      `<div class="shell"><header class="bar"><nav class="nav" id="nav"><ul><li><a href="#lessons">Lessons</a></li></ul></nav></header></div>` +
+      `<main id="main"><section id="lessons"><h2>Lessons</h2></section></main><script src="main.js"></script></body></html>`;
+    const script = `
+      (function () {
+        var nav = document.getElementById('nav');
+        var body = document.body;
+        function setMenu(open) {
+          nav.classList.toggle('open', open);
+          body.classList.toggle('menu-open', open);
+        }
+      })();`;
+    const broken = files({
+      "index.html": page,
+      "styles.css": `
+        .shell{transform:translateZ(0)}
+        @media (max-width:900px){
+          .nav{position:fixed;inset:0;opacity:0;visibility:hidden}
+          .nav.open{opacity:1;visibility:visible}
+        }`,
+      "main.js": script,
+    });
+    const problems = validateProjectFixedOverlayComposition(broken);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]!.reference).toBe(".nav inside div.shell (transform)");
+    const fixed = files({
+      "index.html": page,
+      "styles.css": `
+        .shell{transform:translateZ(0)}
+        @media (max-width:900px){
+          .nav{position:fixed;inset:0;opacity:0;visibility:hidden}
+          .nav.open{opacity:1;visibility:visible}
+          body.menu-open .shell{transform:none}
+        }`,
+      "main.js": script,
+    });
+    expect(validateProjectFixedOverlayComposition(fixed)).toEqual([]);
+  });
+
+  it("refuses an overlay inside an ancestor with will-change naming a containing-block property", () => {
+    const snapshot = files({
+      "index.html": linkedPage,
+      "styles.css": `
+        .site-header{position:fixed;inset:0 0 auto;z-index:50;will-change:backdrop-filter}
+        @media (max-width:900px){
+          .nav{position:fixed;inset:0;opacity:0;visibility:hidden}
+          body.menu-open .nav{opacity:1;visibility:visible}
+        }`,
+      "main.js": `
+        (function () {
+          var body = document.body;
+          function setMenu(open) { body.classList.toggle('menu-open', open); }
+        })();`,
+    });
+    const problems = validateProjectFixedOverlayComposition(snapshot);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]!.reference).toContain("(will-change)");
+  });
+
+  it("judges nothing when the site has no viewport-covering fixed overlay", () => {
+    const snapshot = files({
+      "index.html": page(`<link rel="stylesheet" href="styles.css"><header class="site-header"><p>Hi</p></header>`),
+      "styles.css": `.site-header{backdrop-filter:blur(10px)}`,
+    });
+    expect(validateProjectFixedOverlayComposition(snapshot)).toEqual([]);
   });
 });

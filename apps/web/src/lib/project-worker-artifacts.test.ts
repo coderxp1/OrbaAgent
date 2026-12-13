@@ -707,3 +707,104 @@ describe("form submit behaviour at publication (stability backlog)", () => {
     }
   });
 });
+
+describe("fixed-overlay composition at publication (backlog item 12)", () => {
+  const setup = () => {
+    const root = mkdtempSync(join(tmpdir(), "orba-artifact-overlay-"));
+    const file = join(root, "state.sqlite");
+    const owner = { tenant: "tenant-a", owner: "owner-a", conversation: "session", run: "run" };
+    let counter = 0;
+    const attempt = (filesMap: Map<string, Buffer>) => {
+      counter += 1;
+      const request = `overlay-${counter}`;
+      const dispatch = startProjectDispatch(file, { ...owner, request });
+      dispatch.running();
+      dispatch.finish("completed", 0);
+      const scope = { ...owner, project: dispatch.project };
+      try {
+        return { artifact: publishProjectSnapshot(file, scope, request, filesMap), refusal: null as ProjectPublicationRefusalError | null };
+      } catch (error) {
+        return { artifact: null, refusal: error as ProjectPublicationRefusalError };
+      }
+    };
+    return { root, attempt };
+  };
+  const sitePage = `<!doctype html>\n<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="styles.css"></head><body>` +
+    `<header class="site-header" id="top"><div class="wrap header-inner"><a class="brand" href="#top">Costa Azul</a>` +
+    `<nav class="nav" id="nav" aria-label="Main"><ul><li><a href="#lessons">Lessons</a></li></ul></nav>` +
+    `<button class="menu-toggle" aria-expanded="false" aria-controls="nav"><span></span><span></span></button></div></header>` +
+    `<main id="main"><section id="lessons"><h2>Lessons</h2></section></main><script src="main.js"></script></body></html>`;
+
+  it("refuses the re-proof #5 composition (menu overlay inside the backdrop-filtered header, no open-state neutralization)", () => {
+    const { root, attempt } = setup();
+    try {
+      const { refusal } = attempt(new Map([
+        ["index.html", Buffer.from(sitePage)],
+        ["styles.css", Buffer.from(`
+          .site-header{position:fixed;inset:0 0 auto;z-index:50}
+          .site-header.scrolled{background:rgba(251,247,240,.95);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+          .nav{display:flex}
+          @media (max-width:900px){
+            .nav{position:fixed;inset:0;background:var(--ink);opacity:0;visibility:hidden}
+            .nav.open{opacity:1;visibility:visible}
+            .site-header.menu{color:#fff}
+          }`)],
+        ["main.js", Buffer.from(`
+          (function () {
+            var header = document.querySelector('.site-header');
+            var nav = document.getElementById('nav');
+            function onScroll() { header.classList.toggle('scrolled', window.scrollY > 40); }
+            function setMenu(open) {
+              nav.classList.toggle('open', open);
+              header.classList.toggle('menu', open);
+              document.body.classList.toggle('menu-open', open);
+            }
+          })();`)],
+      ]));
+      expect(refusal).toBeInstanceOf(ProjectPublicationRefusalError);
+      expect(refusal!.problems).toEqual([
+        expect.objectContaining({
+          file: "styles.css",
+          reference: ".nav inside header#top.site-header (backdrop-filter)",
+        }),
+      ]);
+      expect(refusal!.problems[0]!.detail).toContain("containing block");
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it("publishes the re-proof #4 composition (the open state neutralizes the header's backdrop-filter)", () => {
+    const { root, attempt } = setup();
+    try {
+      const { artifact, refusal } = attempt(new Map([
+        ["index.html", Buffer.from(sitePage)],
+        ["styles.css", Buffer.from(`
+          .site-header{position:fixed;inset:0 0 auto;z-index:50;color:#fff}
+          .site-header.scrolled{background:rgba(251,247,240,.94);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:var(--ink)}
+          .nav{display:flex;align-items:center}
+          @media (max-width:900px){
+            .nav{position:fixed;inset:0;background:var(--ocean);opacity:0;visibility:hidden}
+            .nav.open{opacity:1;visibility:visible}
+            body.menu-open{overflow:hidden}
+            body.menu-open .site-header{color:#fff;background:transparent;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+          }`)],
+        ["main.js", Buffer.from(`
+          (function () {
+            var header = document.querySelector('.site-header');
+            var nav = document.getElementById('nav');
+            var body = document.body;
+            function onScroll() { header.classList.toggle('scrolled', window.scrollY > 40 && !body.classList.contains('menu-open')); }
+            function setMenu(open) {
+              nav.classList.toggle('open', open);
+              body.classList.toggle('menu-open', open);
+            }
+          })();`)],
+      ]));
+      expect(refusal).toBeNull();
+      expect(artifact).not.toBeNull();
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+});
