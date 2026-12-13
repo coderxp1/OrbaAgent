@@ -452,6 +452,33 @@ export function projectLatestCompletedDispatch(path: string, tenant: string, own
   } finally { db.close(); }
 }
 
+/** One dispatch row's recorded state for a conversation's
+ * project, or undefined when the project or dispatch is unknown.
+ * The bridge review reads the worker checkpoint anchor's row
+ * through this to distinguish the two currencies the publication
+ * guard and the worker checkpoint speak (cycle 134): the
+ * checkpoint names the last SETTLED dispatch regardless of exit
+ * code (cycle 123), while the guard publishes only the newest
+ * VERIFIED one (state 'completed', exit_code 0). A checkpoint
+ * anchor whose row is terminal but not verified is the sealable
+ * shape; a verified anchor the guard denied is its legitimate
+ * veto (a newer verified dispatch exists) and must stand. */
+export function projectDispatchRecord(path: string, tenant: string, owner: string, conversation: string, dispatchId: string) {
+  const db = artifactDatabase(path);
+  try {
+    const row = db.prepare(`
+      SELECT d.state AS state, d.exit_code AS exitCode
+      FROM worker_projects p JOIN worker_dispatches d ON d.project = p.id
+      WHERE p.tenant = ? AND p.owner = ? AND p.conversation = ? AND d.id = ?
+    `).get(tenant, owner, conversation, dispatchId) as { state?: unknown; exitCode?: unknown } | undefined;
+    if (typeof row?.state !== "string") return undefined;
+    return {
+      state: row.state,
+      exitCode: typeof row.exitCode === "number" ? row.exitCode : null,
+    };
+  } finally { db.close(); }
+}
+
 /** The dispatches for a conversation's project that are still in
  * flight (state 'queued' or 'running') and recent enough to be
  * genuinely executing. The horizon mirrors the stale-dispatch

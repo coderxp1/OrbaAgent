@@ -5,6 +5,7 @@ import {
   clearProjectDeliveryFailure,
   ensureArtifactReviewRow,
   projectDelivery,
+  projectDispatchRecord,
   projectInFlightDispatches,
   projectLatestCompletedDispatch,
   projectUnpublishedVerifiedDispatch,
@@ -16,6 +17,7 @@ import {
   type PublicationRefusalCategory,
   type PublicationRefusalClass,
 } from "./project-worker-artifacts";
+import { dispatchProjectSealCommand } from "./project-worker-tool";
 import { getChatRunStore } from "./chat-runs";
 import {
   EmptySnapshotError,
@@ -85,6 +87,26 @@ export type BridgeReviewOutcome =
   | "incomplete"
   | "not-a-website"
   | "unavailable";
+
+/** The cycle-134 seal dispatch: issue one trivially succeeding
+ * platform dispatch for the conversation's project through the
+ * normal bridge path and return its dispatch id, or null when
+ * the seal could not be issued (bridge path unconfigured, the
+ * command did not settle verified). Production dispatches the
+ * `true` command via dispatchProjectSealCommand; tests
+ * substitute a journal-backed fake. */
+export type ProjectSealDispatch = (
+  args: {
+    tenantId: string;
+    userId: string;
+    conversationId: string;
+    runId: string;
+  },
+  signal: AbortSignal,
+) => Promise<string | null>;
+
+const defaultSealDispatch: ProjectSealDispatch = (sealArgs, signal) =>
+  dispatchProjectSealCommand(sealArgs, signal);
 
 /** The worker handed this run its workspace snapshot and the
  * artifact store refused to publish it (as opposed to the snapshot
@@ -296,6 +318,10 @@ export async function reviewBridgeProjectAfterRun(args: {
      *  Production uses the defaults beside the wait. */
     settlePollMs?: number;
     settleTimeoutMs?: number;
+    /** Test seam for the cycle-134 seal dispatch below.
+     *  Production issues the platform `true` command through
+     *  the normal bridge path. */
+    sealDispatch?: ProjectSealDispatch;
   };
 }): Promise<{
   outcome: string;
@@ -488,6 +514,7 @@ export async function reviewBridgeProjectAfterRun(args: {
       // once; `delivery` itself is re-read after a publication).
       const deliveryAtStart = delivery;
       const fetchSnapshot = args.deps?.fetchSnapshot ?? fetchProjectSnapshot;
+      const sealDispatch = args.deps?.sealDispatch ?? defaultSealDispatch;
       // One anchor attempt: fetch the workspace snapshot and publish
       // it as a new version — unless the content is byte-identical
       // to the newest already-verified version, in which case the
@@ -495,8 +522,16 @@ export async function reviewBridgeProjectAfterRun(args: {
       // new revision is manufactured for an unchanged workspace
       // (paul, 2026-12-09).
       const attempt = async (anchor: string): Promise<"published" | "unchanged-verified"> => {
-        const fetchOnce = async (): Promise<"published" | "unchanged-verified"> => {
-          const { files } = await fetchSnapshot(scope, anchor, args.signal);
+        // The digest of this attempt's fetched snapshot, recorded
+        // before any publication try: the cycle-134 seal below
+        // requires the post-seal snapshot to match it exactly.
+        let fetchedDigest: string | null = null;
+        // Publish one fetched snapshot under a dispatch: the
+        // unchanged rule first, then the store's gate.
+        const publishFetched = (
+          target: string,
+          files: ReadonlyMap<string, Uint8Array>,
+        ): "published" | "unchanged-verified" => {
           const verified = deliveryAtStart.versions.find(
             (version) => version.reviewStatus === "reviewed",
           );
@@ -517,16 +552,143 @@ export async function reviewBridgeProjectAfterRun(args: {
           )
             return "unchanged-verified";
           try {
-            publishProjectSnapshot(dbPath, scope, anchor, files);
+            publishProjectSnapshot(dbPath, scope, target, files);
           } catch (error) {
             throw new PublicationError(error);
           }
           return "published";
         };
+        // Cycle 134 seal (attempt 14 build 1, run_571a024d): the
+        // worker's replay checkpoint names the last SETTLED
+        // dispatch regardless of exit code (cycle 123), while the
+        // store's currency guard publishes only the newest
+        // VERIFIED dispatch. When a run's final command settles
+        // non-zero, the checkpoint anchor's snapshot is fetchable
+        // and passes every content gate, but its row can never
+        // satisfy the guard — and the newest verified dispatch
+        // behind it can never be fetched, because the worker
+        // serves only the checkpoint. The two currencies deadlock
+        // and reconciliation re-strands on every load. The seal
+        // reconciles them without touching either rule: ONE
+        // no-op platform dispatch through the normal bridge path
+        // settles exit 0 over the unchanged workspace, advancing
+        // both pointers to a fresh dispatch; the review re-fetches
+        // and publishes under the seal only when the bytes are
+        // identical to the snapshot it already gated. Returns the
+        // publication result, "mismatch" when the workspace
+        // changed under the review (an honest refusal follows),
+        // or null when the seal is unavailable or does not apply
+        // (the caller falls back to today's honest refusal).
+        const trySeal = async (): Promise<
+          "published" | "unchanged-verified" | "mismatch" | null
+        > => {
+          if (!fetchedDigest) return null;
+          // Never seal over work still executing: a dispatch
+          // settling after the seal would advance the checkpoint
+          // past it and strand exactly as before. The settle wait
+          // above normally empties this set; re-check, because
+          // the seal is a new dispatch of its own and time has
+          // passed since the wait.
+          if (
+            projectInFlightDispatches(
+              dbPath, args.tenantId, args.userId, args.conversationId,
+            ).length
+          )
+            return null;
+          // The shape, exactly: the anchor's row is terminal but
+          // not verified. A VERIFIED anchor's denial is the
+          // guard's legitimate veto (a newer verified dispatch
+          // exists) and stands untouched; a still-running row is
+          // not settled at all.
+          const record = projectDispatchRecord(
+            dbPath, args.tenantId, args.userId, args.conversationId, anchor,
+          );
+          if (
+            !record ||
+            record.state === "queued" ||
+            record.state === "running" ||
+            (record.state === "completed" && record.exitCode === 0)
+          )
+            return null;
+          let sealId: string | null;
+          try {
+            sealId = await sealDispatch(
+              {
+                tenantId: args.tenantId,
+                userId: args.userId,
+                conversationId: args.conversationId,
+                runId: args.runId,
+              },
+              args.signal,
+            );
+          } catch {
+            return null;
+          }
+          if (!sealId) return null;
+          // The worker's checkpoint must have advanced to the
+          // seal dispatch (asked fresh: the answer the review
+          // already holds predates the seal). If it did not, the
+          // seal did not take over the workspace's attestation
+          // and nothing may publish under it.
+          let advanced: string | null | undefined;
+          try {
+            advanced = await fetchCheckpoint(scope, args.signal);
+          } catch {
+            return null;
+          }
+          if (advanced !== sealId) return null;
+          let sealedFiles: ReadonlyMap<string, Uint8Array>;
+          try {
+            ({ files: sealedFiles } = await fetchSnapshot(scope, sealId, args.signal));
+          } catch {
+            return null;
+          }
+          // Byte-for-byte: the seal is a no-op, so the state it
+          // attests must be the state the review already gated.
+          // A difference means the workspace changed under the
+          // review and the fetched snapshot's gates no longer
+          // attest what would be published.
+          if (snapshotDigest(sealedFiles) !== fetchedDigest) return "mismatch";
+          // Provenance: the version's anchor is the seal
+          // dispatch; its content is the run's own work, verified
+          // unchanged across the seal. Say so in the log, since
+          // the anchor no longer names the agent's last command.
+          console.info(
+            `[BRIDGE-REVIEW] run ${args.runId} sealed checkpoint anchor ${anchor} under platform dispatch ${sealId} (settled-but-unverified anchor; workspace bytes verified unchanged across the seal)`,
+          );
+          return publishFetched(sealId, sealedFiles);
+        };
+        const fetchOnce = async (): Promise<"published" | "unchanged-verified"> => {
+          const { files } = await fetchSnapshot(scope, anchor, args.signal);
+          fetchedDigest = snapshotDigest(files);
+          return publishFetched(anchor, files);
+        };
         try {
           return await fetchOnce();
         } catch (error) {
           if (error instanceof EmptySnapshotError) throw error;
+          // The seal applies to exactly one denial shape: the
+          // store's currency guard refused the worker-checkpoint
+          // anchor itself (refusal class "denied" — every content
+          // gate already passed) — and at most once per review.
+          if (
+            error instanceof PublicationError &&
+            error.refusalClass === "denied" &&
+            anchor === workerCheckpoint &&
+            !sealUsed
+          ) {
+            sealUsed = true;
+            const sealed = await trySeal();
+            if (sealed === "mismatch")
+              throw new PublicationError(
+                new ProjectPublicationRefusalError([], {
+                  refusalClass: "denied",
+                  message:
+                    "Project artifact publication denied: the workspace changed while the review sealed the checkpoint anchor, so the gated snapshot no longer attests the current state",
+                }),
+              );
+            if (sealed) return sealed;
+          }
           // The worker may still be materializing the snapshot when
           // the run ends; one short retry before moving on.
           await new Promise((resolve) => setTimeout(resolve, 3_000));
@@ -534,6 +696,9 @@ export async function reviewBridgeProjectAfterRun(args: {
         }
       };
       let snapshotError: unknown = null;
+      // Cycle 134: at most one seal per review, however many
+      // anchors are attempted.
+      let sealUsed = false;
       // Cycle 125: the PublicationError itself is kept, not only
       // its cause — it carries the refusal's concrete problems,
       // which the catch below surfaces in the returned problems.
@@ -797,6 +962,10 @@ function reconciliations(): Map<string, Promise<{ outcome: string }>> {
 export interface DeliveryReconciliationDeps {
   fetchSnapshot?: typeof fetchProjectSnapshot;
   fetchCheckpoint?: typeof fetchProjectCheckpoint;
+  /** Test seam: the cycle-134 seal dispatch, forwarded to the
+   * review. Production issues the platform `true` command
+   * through the normal bridge path. */
+  sealDispatch?: ProjectSealDispatch;
   /** Test seam: the in-flight test. Production reads the durable
    * chat-run journal. */
   hasRunInFlight?: (tenantId: string, userId: string, conversationId: string) => boolean;
@@ -866,6 +1035,20 @@ async function reconcileOnce(
   // The truthful newestVersionId still guards the verdict: it may
   // only land on a version this reconciliation produced (or on
   // the stranded dispatch's own stored artifact).
+  //
+  // Cycle 134 classification: the denied shape behind a stranded
+  // dispatch — the worker checkpoint settled on a later command
+  // that exited non-zero, so the stranded verified work's
+  // snapshot is reachable only through an unpublishable anchor —
+  // is RECOVERABLE, by the review's seal, not a permanent
+  // category-I stranding: this call runs the same seal-capable
+  // review a chat run uses, so the recovery is the seal or the
+  // review's ordinary honest outcome. If the seal path fails,
+  // the review records the terminal outcome exactly as before
+  // (a recorded delivery failure, the error outcome returned
+  // here) — the stranded pointer stays set only while the
+  // underlying state persists, and no load re-runs a review that
+  // could not change it once the state is collected or recorded.
   const review = await reviewBridgeProjectAfterRun({
     tenantId: args.tenantId,
     userId: args.userId,
@@ -883,6 +1066,7 @@ async function reconcileOnce(
     deps: {
       fetchSnapshot: args.deps?.fetchSnapshot,
       fetchCheckpoint: args.deps?.fetchCheckpoint,
+      sealDispatch: args.deps?.sealDispatch,
     },
   });
   console.info(

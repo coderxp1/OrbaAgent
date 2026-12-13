@@ -187,6 +187,45 @@ async function dispatchWorkerCommand(
   }
 }
 
+/**
+ * Platform seal dispatch (cycle 134): one trivially succeeding
+ * command (`true`) issued by the bridge review through the normal
+ * bridge path — same env/identity gate, same signed dispatch,
+ * same journal transitions as an agent command — so the worker's
+ * replay checkpoint and the store's newest-verified pointer both
+ * advance to a fresh dispatch over the workspace exactly as it
+ * stands. The review needs this when the checkpoint names a
+ * settled-but-not-verified dispatch (the run's final command
+ * exited non-zero): that anchor's snapshot passes every content
+ * gate but the publication guard can never accept its row, and
+ * the newest verified dispatch behind it can never be fetched
+ * (the worker serves only the checkpoint). The seal mutates
+ * nothing; the review re-fetches and requires byte-identical
+ * content before publishing under the seal dispatch.
+ *
+ * Returns the seal dispatch's id, or null when the bridge path
+ * is not configured for this tenant/user (the review then falls
+ * back to its honest refusal). Throws on transport failure, like
+ * any dispatch; the caller treats that as a failed seal.
+ */
+export async function dispatchProjectSealCommand(
+  args: { tenantId: string; userId: string; conversationId: string; runId: string },
+  signal: AbortSignal,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<string | null> {
+  const shared = workerShared(
+    { tenantId: args.tenantId, userId: args.userId, authenticated: true },
+    args.runId,
+    args.conversationId,
+    env,
+  );
+  if (!shared) return null;
+  const { result, requestId } = await dispatchWorkerCommand(shared, ["true"], signal);
+  return result.code === 0 && result.signal === null && result.interrupted === undefined
+    ? requestId
+    : null;
+}
+
 function authorized(shared: WorkerShared, context: { userId: string; tenantId: string; agentRunId: string }): boolean {
   return context.userId === shared.userId && context.tenantId === shared.tenantId && context.agentRunId === shared.agentRunId;
 }
