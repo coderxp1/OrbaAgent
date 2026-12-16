@@ -44,7 +44,9 @@ import { retryWrapUpCall } from "./wrap-up-retry";
  * Caller-specific presentation stays with the caller through the
  * optional hooks: the live route streams SSE and appends durable
  * image markdown (`presentPrimaryImages`, `ingestResultImages`,
- * `emitNote`); the resume driver only journals (`emitNote`).
+ * `emitNote`); the resume driver journals (`emitNote`) and, with
+ * persistence opted in, retains generated images durably through
+ * the same hooks (WS19 FU-1).
  */
 
 export type PrimaryRunAgent = Awaited<ReturnType<typeof runLangdockPrimaryChat>>["agent"];
@@ -125,11 +127,14 @@ export async function runPostStreamDelivery(args: {
   /** Platform-written closing notes (journal append in both
    *  callers; the live route also streams them to the client). */
   emitNote?: (note: string) => void;
-  /** Live-route image presentation after the primary work:
-   *  durable markdown append + workspace ingest backstop. */
+  /** Caller image presentation after the primary work:
+   *  the live route appends durable markdown + runs the
+   *  workspace ingest backstop; the resume driver runs
+   *  durable image retention (WS19 FU-1). */
   presentPrimaryImages?: (result: PrimaryRunResult) => Promise<void>;
-  /** Live-route workspace ingest for images a continuation
-   *  merge added to the run's result. */
+  /** Caller per-image handling for images a continuation
+   *  merge added to the run's result (live route: retention
+   *  + workspace ingest; resume driver: retention only). */
   ingestResultImages?: (result: PrimaryRunResult) => Promise<void>;
 }): Promise<{ agent: PrimaryRunAgent; result: PrimaryRunResult }> {
   const { profile, history, identity, runId, signal, baseline, callbacks } = args;
@@ -280,7 +285,8 @@ export async function runPostStreamDelivery(args: {
   // Caller-specific image presentation: the live route
   // appends the durable markdown and runs the workspace
   // ingest backstop here; the resume driver has no client
-  // surface for it and passes no hook.
+  // surface for that, so its hook carries durable image
+  // retention only (WS19 FU-1).
   if (presentPrimaryImages) await presentPrimaryImages(result);
   // Direct video delivery (paul, 2026-12-09): a
   // finished HeyGen render must land IN the

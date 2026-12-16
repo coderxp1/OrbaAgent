@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { downloadPublicHttpsFollowingRedirects } from "./media-jobs/langdock-video-ingest";
 
 /**
  * Durable chat image storage (paul, 2026-12-09): images an agent
@@ -18,6 +19,16 @@ import { dirname, join } from "node:path";
 
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
+
+/**
+ * Redirect bound for the default media download. Provider media URLs
+ * (signed storage/CDN links) legitimately answer with a redirect to an
+ * edge host, so the pinned downloader follows a short chain — but
+ * every hop is re-validated as a public HTTPS destination before it
+ * is connected to (see downloadPublicHttpsFollowingRedirects), and a
+ * chain longer than this is refused.
+ */
+const MAX_MEDIA_REDIRECTS = 3;
 
 const MIME_BY_EXTENSION: Record<string, string> = {
   png: "image/png",
@@ -135,12 +146,41 @@ export async function persistChatMedia(input: {
     ? orbaVideoFileName(input.url, sourceName.split(".").pop()?.toLowerCase() ?? "mp4")
     : sourceName;
   try {
-    const response = await (input.fetchImpl ?? fetch)(input.url, {
-      signal: AbortSignal.timeout(isVideo ? 240_000 : 60_000),
-      redirect: "follow",
-    });
-    if (!response.ok) return undefined;
-    const contentType = response.headers.get("content-type") ?? "";
+    let bytes: Buffer;
+    let contentType = "";
+    if (input.fetchImpl) {
+      // Caller-supplied transport. Production callers never pass one;
+      // it exists so tests can drive the storage behaviour without a
+      // network. The default path below is the hardened one.
+      const response = await input.fetchImpl(input.url, {
+        signal: AbortSignal.timeout(isVideo ? 240_000 : 60_000),
+        redirect: "follow",
+      });
+      if (!response.ok) return undefined;
+      contentType = response.headers.get("content-type") ?? "";
+      bytes = Buffer.from(await response.arrayBuffer());
+    } else {
+      // The URLs persisted here are agent-supplied (image tool output,
+      // or video URLs scanned from agent text), so the default
+      // download is the pinned public-HTTPS downloader shared with
+      // the Langdock ingests: HTTPS/443 only, every DNS answer must
+      // be public IPv4, the connection is pinned to the validated
+      // address, and redirects are followed only as a short chain of
+      // re-validated public hops. A destination that is private,
+      // loopback, link-local (incl. the cloud metadata address) or
+      // plain HTTP is refused before any connection, and the refusal
+      // lands in the same catch as every other download failure:
+      // undefined, with the caller falling back as it always has.
+      const download = await downloadPublicHttpsFollowingRedirects(
+        input.url,
+        isVideo ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES,
+        isVideo ? 240_000 : 60_000,
+        "*/*",
+        MAX_MEDIA_REDIRECTS,
+      );
+      contentType = download.contentType ?? "";
+      bytes = download.bytes;
+    }
     if (
       contentType &&
       !contentType.startsWith("image/") &&
@@ -148,7 +188,6 @@ export async function persistChatMedia(input: {
       !contentType.includes("octet-stream")
     )
       return undefined;
-    const bytes = Buffer.from(await response.arrayBuffer());
     if (!bytes.length || bytes.length > (isVideo ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES)) return undefined;
     await mkdir(directory, { recursive: true });
     const target = join(directory, name);

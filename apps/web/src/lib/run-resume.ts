@@ -7,6 +7,8 @@ import {
 } from "./chat-runs";
 import { getConversationStore } from "./conversations";
 import { runLangdockPrimaryChat } from "./langdock-primary";
+import { retainLangdockImageOutcome } from "./media-jobs/langdock-image-ingest";
+import { openImageJournal } from "./projects/image-journal";
 import { PROFILE_DEFINITIONS, type OrbaProfileId } from "./intelligence/profiles";
 import { captureRunDeliveryBaseline, runPostStreamDelivery } from "./run-delivery-pipeline";
 
@@ -51,6 +53,20 @@ import { captureRunDeliveryBaseline, runPostStreamDelivery } from "./run-deliver
  * (run-delivery-pipeline.ts): closing judgment, repair and
  * finish continuations under the shared budget, delivery
  * failure recording, wrap-up and platform closing notes.
+ *
+ * Durable outcome capture (WS19 FU-1): with project
+ * persistence opted in, the resumed leg's generated images go
+ * through the same verified retention a live turn performs —
+ * the resume driver opens the image journal for the run's
+ * owner scope, captures through the onImage callback and the
+ * delivery pipeline's image hooks, and closes the journal
+ * when the run settles. Unlike a fresh turn, a journal that
+ * cannot be opened does not refuse the run: the run was
+ * already admitted before the interruption, and admission is
+ * what the persistence gate governs, so capture degrades to
+ * best-effort logging and the resumed work proceeds. With
+ * the flag off the journal is undefined and every capture
+ * call below is a no-op, exactly as before.
  */
 
 const RESUME_NOTE =
@@ -159,6 +175,47 @@ async function resumeRun(store: ChatRunStore, interrupted: ChatRunRecord, profil
   console.info(
     `[CHAT] resuming interrupted run ${interrupted.runId} as ${runId} profile=${profile} conversation=${interrupted.conversationId}`,
   );
+  // Durable outcome capture for the resumed leg (WS19 FU-1):
+  // open the image journal for the interrupted run's owner
+  // scope, the same journal a live turn opens at admission.
+  // Best-effort here, not a gate (see the header note): an
+  // open failure is logged and the run proceeds without
+  // retention rather than losing the resumed work.
+  let resumeJournal: ReturnType<typeof openImageJournal>;
+  try {
+    resumeJournal = openImageJournal(identity);
+  } catch (error) {
+    console.info(
+      `[CHAT] resume of run ${interrupted.runId}: durable image capture unavailable (${error instanceof Error ? error.message : String(error)}); continuing without retention`,
+    );
+    resumeJournal = undefined;
+  }
+  const retainedResumeImages = new Set<string>();
+  const retentionPromises: Array<Promise<void>> = [];
+  const retainResumeImage = (image: { url: string; name?: string; mimeType?: string }) => {
+    if (!resumeJournal || retainedResumeImages.has(image.url)) return;
+    retainedResumeImages.add(image.url);
+    retentionPromises.push(
+      retainLangdockImageOutcome(resumeJournal, identity, image).then(
+        () => undefined,
+        (error) => {
+          console.info(
+            `[CHAT] resumed run ${runId} durable image retention failed for ${image.name ?? "image"}: ${error instanceof Error ? error.message.slice(0, 160) : "unknown"}`,
+          );
+        },
+      ),
+    );
+  };
+  // Bounded settle, the live route's bound: retention may
+  // never stall the resumed run's close, and the journal is
+  // only closed once in-flight captures have settled.
+  const settleRetention = async () => {
+    if (!retentionPromises.length) return;
+    await Promise.race([
+      Promise.allSettled(retentionPromises),
+      new Promise((resolve) => setTimeout(resolve, 20_000)),
+    ]);
+  };
   try {
     const toolNamesById = new Map<string, string>();
     const toolSuccessById = new Map<string, boolean>();
@@ -171,6 +228,14 @@ async function resumeRun(store: ChatRunStore, interrupted: ChatRunRecord, profil
       },
       onToolResult: ({ toolCallId, success }: { toolCallId: string; success: boolean }) => {
         toolSuccessById.set(toolCallId, success);
+      },
+      // WS19 FU-1: images the resumed leg generates are
+      // captured for durable retention as they stream, the
+      // same hook a live turn's onImage feeds. The pipeline
+      // spreads these callbacks into its continuation calls,
+      // so repair/wrap-up images are captured too.
+      onImage: (image: { url: string; name?: string; mimeType?: string }) => {
+        retainResumeImage(image);
       },
     };
     let { agent, result } = await runLangdockPrimaryChat({
@@ -206,6 +271,24 @@ async function resumeRun(store: ChatRunStore, interrupted: ChatRunRecord, profil
       emitNote: (note) => {
         try { store.appendText(runId, note); } catch {}
       },
+      // WS19 FU-1: the delivery pipeline's image hooks carry
+      // retention only — the resume driver has no client
+      // surface for the live route's markdown presentation or
+      // workspace ingest. Result images are captured here as
+      // the backstop for any the onImage stream missed, and
+      // the presentation point settles in-flight captures
+      // before the run closes.
+      presentPrimaryImages: async (current) => {
+        if (current.images?.length) {
+          for (const image of current.images) retainResumeImage(image);
+          await settleRetention();
+        }
+      },
+      ingestResultImages: async (current) => {
+        if (current.images?.length) {
+          for (const image of current.images) retainResumeImage(image);
+        }
+      },
     });
     agent = delivered.agent;
     result = delivered.result;
@@ -230,5 +313,11 @@ async function resumeRun(store: ChatRunStore, interrupted: ChatRunRecord, profil
   } finally {
     clearTimeout(timeout);
     unregisterRunController(runId);
+    // Settle any capture the delivery hooks did not already
+    // settle (a run that failed before its presentation
+    // point), then close the journal — the same close a live
+    // turn performs when its stream settles.
+    await settleRetention();
+    try { resumeJournal?.close(); } catch {}
   }
 }
