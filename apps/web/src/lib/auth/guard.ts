@@ -194,8 +194,10 @@ export function forbiddenResponse(): Response {
 /**
  * Apply the deployment's authentication policy.
  *
- * When the caller was authenticated by a session cookie, a state-changing
- * request must also come from a trusted origin. A request authenticated by an
+ * When the caller was authenticated by a cookie-based session - the Orba
+ * session cookie or the Supabase session cookies - a state-changing request
+ * must also come from a trusted origin: the browser attaches those cookies
+ * on its own, so the request is CSRF-able. A request authenticated by an
  * API key is not CSRF-able - the browser never attaches an Authorization
  * header on its own - so the origin check does not apply to it.
  *
@@ -210,7 +212,11 @@ export function authorize(
   if ((env.NODE_ENV === "production" || mode === "required") && !identity.authenticated) {
     return unauthorizedResponse();
   }
-  if (request && identity.source === "session" && !isTrustedOrigin(request, env)) {
+  if (
+    request &&
+    (identity.source === "session" || identity.source === "supabase") &&
+    !isTrustedOrigin(request, env)
+  ) {
     return forbiddenResponse();
   }
   return null;

@@ -741,6 +741,39 @@ export function formatProjectProblems(problems: readonly ProjectProblem[]): stri
 /*    can declare a hazard (the state can occur while the menu is    */
 /*    open) but is never credited as a neutralization, because the   */
 /*    open state does not guarantee it.                              */
+/*                                                                    */
+/* Cycle 136 (slice 8) generalizes the judged geometry. Attempt 15,  */
+/* build 2 (Zahnarztpraxis Isar) shipped a menu this gate never      */
+/* evaluated: at phone widths the nav is position:fixed with         */
+/* inset:68px 0 0 0 — offset below the header, not viewport-         */
+/* covering — inside a sticky header that carries backdrop-filter    */
+/* in every state, with no open-state neutralization. The header     */
+/* is therefore the nav's containing block: the nav's top edge       */
+/* lands 68px below the header's top and its bottom edge at the      */
+/* header's bottom edge (the header box is 68px tall at that         */
+/* width), so its height computes to zero and the open menu is       */
+/* invisible. The rule the incident exposes: an element whose        */
+/* height is derived from opposing insets (top and bottom both       */
+/* anchored to non-auto values, and no cascaded height of its own)   */
+/* is sized by inset resolution exactly as a covering overlay is,    */
+/* so the gate judges it by the same ancestor test. A cascaded       */
+/* non-auto height exempts the element: with top, bottom and         */
+/* height all set the box is over-constrained, the bottom edge is    */
+/* ignored, and the height cannot collapse.                          */
+/*                                                                    */
+/* Scope left out, deliberately: a fixed element anchored on a       */
+/* single vertical edge, or opposed only horizontally, whose         */
+/* height comes from a rule or from its content (the fixed toolbar   */
+/* of cycle 135, a bottom bar, a floating action button) is also     */
+/* positioned against a containing-block ancestor in a real          */
+/* browser, but its size cannot collapse, and the evidenced builds   */
+/* place such bars against full-width ancestors, where the           */
+/* composition renders as intended; cycle 135 scoped the toolbar     */
+/* out by construction and this cycle does not relitigate that.      */
+/* Horizontal opposition inside a narrow ancestor can still          */
+/* mis-size a width the same way; no evidenced build ships it,       */
+/* and it is recorded here as a known uncovered shape rather than    */
+/* claimed covered.                                                  */
 /* ------------------------------------------------------------------ */
 
 /** Properties that make an element the containing block for its
@@ -1660,14 +1693,16 @@ function overlayZeroLength(value: string | undefined): boolean {
 }
 
 /**
- * Fixed-overlay composition (backlog item 12, cycle 135): a
- * viewport-covering fixed overlay must not sit inside an ancestor
- * that holds a containing-block property (filter, backdrop-filter,
- * transform, perspective, will-change of those) in the overlay's
- * open state, unless a rule that can actually match in that state
- * neutralizes the property on the ancestor and wins the cascade.
- * Judged on the deliverable closure like every other gate here;
- * see the design comment above for the model and its limits.
+ * Fixed-overlay composition (backlog item 12, cycle 135; geometry
+ * generalized in cycle 136): a viewport-covering fixed overlay —
+ * or a fixed element whose height is derived from opposing
+ * vertical insets — must not sit inside an ancestor that holds a
+ * containing-block property (filter, backdrop-filter, transform,
+ * perspective, will-change of those) in the overlay's open state,
+ * unless a rule that can actually match in that state neutralizes
+ * the property on the ancestor and wins the cascade. Judged on
+ * the deliverable closure like every other gate here; see the
+ * design comment above for the model and its limits.
  */
 export function validateProjectFixedOverlayComposition(
   files: ReadonlyMap<string, Uint8Array>,
@@ -1803,7 +1838,27 @@ export function validateProjectFixedOverlayComposition(
         overlayZeroLength(top?.value) && overlayZeroLength(left?.value) &&
         ["100%", "100vw", "100svw", "100dvw"].includes(width?.value ?? "") &&
         ["100%", "100vh", "100svh", "100dvh"].includes(height?.value ?? "");
-      if (!coveringByInset && !coveringBySize) continue;
+      // Cycle 136 (slice 8): top and bottom both anchored, with
+      // no cascaded height of its own — the element's height is
+      // derived from inset resolution, so a containing-block
+      // ancestor re-sizes it exactly as it re-sizes a covering
+      // overlay (attempt-15 build 2: the offset mobile nav inside
+      // the backdrop-filtered header computed to height zero).
+      // A non-auto height exempts the element: the box is then
+      // over-constrained and the bottom edge is ignored, so the
+      // height cannot collapse. Single-edge anchoring and
+      // horizontal opposition alone stay out of scope — see the
+      // design comment.
+      const insetSizedHeight =
+        top !== undefined && top.value !== "auto" &&
+        bottom !== undefined && bottom.value !== "auto" &&
+        (height === undefined || height.value === "auto");
+      if (!coveringByInset && !coveringBySize && !insetSizedHeight) continue;
+      const geometryDescription = coveringByInset
+        ? "a viewport-covering fixed overlay, with all four inset edges at zero"
+        : coveringBySize
+          ? "a viewport-covering fixed overlay, anchored at the top and left at 100% width and height"
+          : `a fixed element whose height is derived from opposing insets (top: ${top!.value}, bottom: ${bottom!.value})`;
       let minWidth = positionWinner.rule.minWidth;
       let maxWidth = positionWinner.rule.maxWidth;
       for (const winner of [top, right, bottom, left, width, height]) {
@@ -1845,7 +1900,7 @@ export function validateProjectFixedOverlayComposition(
             file: hazard.rule.file,
             reference: `${positionWinner.selector.text} inside ${ancestorDescription} (${property})`,
             detail:
-              `The rule "${positionWinner.selector.text}" makes ${overlayDescription} a viewport-covering fixed overlay, but it sits inside ${ancestorDescription}, and the rule "${hazard.selector.text}" gives that ancestor ${property}: ${hazard.value}. A non-none ${property} makes the ancestor the containing block for its fixed-position descendants, so the overlay's inset: 0 resolves against the ancestor's box instead of the viewport and the open overlay collapses into it. No rule that can actually match while the overlay is open neutralizes ${property} on the ancestor. Move the overlay outside the ancestor, remove the ${property} from the ancestor, or set ${property}: none on the ancestor under the overlay's open state with a selector that matches in that state.`,
+              `The rule "${positionWinner.selector.text}" makes ${overlayDescription} ${geometryDescription}, but it sits inside ${ancestorDescription}, and the rule "${hazard.selector.text}" gives that ancestor ${property}: ${hazard.value}. A non-none ${property} makes the ancestor the containing block for its fixed-position descendants, so the element's inset edges resolve against the ancestor's box instead of the viewport and the open overlay collapses into it. No rule that can actually match while the overlay is open neutralizes ${property} on the ancestor. Move the overlay outside the ancestor, remove the ${property} from the ancestor, or set ${property}: none on the ancestor under the overlay's open state with a selector that matches in that state.`,
           });
         }
         ancestor = ancestor.parent;

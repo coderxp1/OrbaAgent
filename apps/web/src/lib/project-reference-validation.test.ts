@@ -831,3 +831,125 @@ describe("fixed-overlay composition — backlog item 12 (Costa Azul re-proofs #3
     expect(validateProjectFixedOverlayComposition(snapshot)).toEqual([]);
   });
 });
+
+describe("fixed-overlay composition — cycle 136 (attempt 15 build 2: offset nav in a backdrop-filtered sticky header)", () => {
+  // Fixtures derived from the delivered Zahnarztpraxis Isar build,
+  // trimmed to the composition: at <=960px the nav is a fixed
+  // element offset below the header (inset:68px 0 0 0), not
+  // viewport-covering, inside a sticky header that carries
+  // backdrop-filter in every state. The header is the nav's
+  // containing block, the nav's height computes to zero against
+  // the 68px header box, and the open menu is invisible. Cycle 135
+  // never evaluated the shape because the overlay is offset.
+  const dentalPage =
+    `<!doctype html>\n<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="styles.css"></head><body>` +
+    `<header class="header" id="top"><div class="wrap">` +
+    `<a class="brand" href="#top">Zahnarztpraxis Isar</a>` +
+    `<nav class="nav" id="nav" aria-label="Hauptnavigation"><ul><li><a href="#services">Leistungen</a></li></ul></nav>` +
+    `<button class="menu-btn" type="button" aria-expanded="false" aria-controls="nav"><span></span><span></span></button>` +
+    `</div></header><main id="main"><section id="services"><h2>Leistungen</h2></section></main>` +
+    `<script src="main.js"></script></body></html>`;
+  const dentalScript = `
+    (function () {
+      var doc = document.documentElement;
+      var header = document.querySelector('.header');
+      var menuBtn = document.querySelector('.menu-btn');
+      var nav = document.getElementById('nav');
+      function onScroll() { header.classList.toggle('scrolled', window.scrollY > 12); }
+      function setMenu(open) {
+        doc.classList.toggle('menu-open', open);
+        document.body.classList.toggle('menu-open', open);
+        menuBtn.setAttribute('aria-expanded', String(open));
+      }
+    })();`;
+  const dentalCss = (extraMediaRules: string) => `
+    .header{position:sticky;top:0;z-index:50;background:rgba(251,249,245,.86);backdrop-filter:saturate(1.4) blur(14px);-webkit-backdrop-filter:saturate(1.4) blur(14px)}
+    .header .wrap{display:flex;align-items:center;justify-content:space-between;height:76px}
+    .nav{display:flex;align-items:center;gap:28px}
+    .menu-btn{display:none}
+    body.menu-open{overflow:hidden}
+    @media (max-width:960px){
+      .header .wrap{height:68px}
+      .menu-btn{display:block}
+      .nav{position:fixed;inset:68px 0 0 0;flex-direction:column;align-items:stretch;background:var(--paper);visibility:hidden;opacity:0;transform:translateY(-8px)}
+      .menu-open .nav{visibility:visible;opacity:1;transform:none}
+      ${extraMediaRules}
+    }`;
+
+  it("refuses the build-2 shape: the offset nav's height is derived from opposing insets inside the always-filtered header, with no neutralization", () => {
+    const snapshot = files({
+      "index.html": dentalPage,
+      "styles.css": dentalCss(""),
+      "main.js": dentalScript,
+    });
+    const problems = validateProjectFixedOverlayComposition(snapshot);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]!.file).toBe("styles.css");
+    expect(problems[0]!.reference).toBe(".nav inside header#top.header (backdrop-filter)");
+    expect(problems[0]!.detail).toContain("opposing insets (top: 68px, bottom: 0)");
+    expect(problems[0]!.detail).toContain("containing block");
+  });
+
+  it("accepts the build-2 shape once the open state neutralizes the header's backdrop-filter with a selector that matches in that state", () => {
+    const snapshot = files({
+      "index.html": dentalPage,
+      "styles.css": dentalCss(`body.menu-open .header{backdrop-filter:none;-webkit-backdrop-filter:none}`),
+      "main.js": dentalScript,
+    });
+    expect(validateProjectFixedOverlayComposition(snapshot)).toEqual([]);
+  });
+
+  it("accepts the same offset nav when it does not sit inside the filtered ancestor", () => {
+    const snapshot = files({
+      "index.html":
+        `<!doctype html>\n<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="styles.css"></head><body>` +
+        `<header class="header" id="top"><div class="wrap"><a class="brand" href="#top">Zahnarztpraxis Isar</a></div></header>` +
+        `<nav class="nav" id="nav" aria-label="Hauptnavigation"><ul><li><a href="#services">Leistungen</a></li></ul></nav>` +
+        `<main id="main"><section id="services"><h2>Leistungen</h2></section></main>` +
+        `<script src="main.js"></script></body></html>`,
+      "styles.css": dentalCss(""),
+      "main.js": dentalScript,
+    });
+    expect(validateProjectFixedOverlayComposition(snapshot)).toEqual([]);
+  });
+
+  it("refuses a full-height drawer sized by the vertical insets alone (horizontal opposition is not required) inside a transformed ancestor", () => {
+    const snapshot = files({
+      "index.html": `<!doctype html>\n<html><head><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="styles.css"></head><body>` +
+        `<div class="shell"><aside class="drawer"><p>Menu</p></aside></div>` +
+        `<main id="main"><h1>Studio</h1></main></body></html>`,
+      "styles.css": `
+        .shell{transform:translateZ(0)}
+        .drawer{position:fixed;top:0;bottom:0;left:0;width:300px}`,
+    });
+    const problems = validateProjectFixedOverlayComposition(snapshot);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]!.reference).toBe(".drawer inside div.shell (transform)");
+    expect(problems[0]!.detail).toContain("opposing insets (top: 0, bottom: 0)");
+  });
+
+  it("accepts the build-2 geometry once the nav carries its own height (the box is over-constrained and the bottom edge is ignored)", () => {
+    const snapshot = files({
+      "index.html": dentalPage,
+      "styles.css": dentalCss("").replace(
+        ".nav{position:fixed;inset:68px 0 0 0;",
+        ".nav{position:fixed;inset:68px 0 0 0;height:calc(100dvh - 68px);",
+      ),
+      "main.js": dentalScript,
+    });
+    expect(validateProjectFixedOverlayComposition(snapshot)).toEqual([]);
+  });
+
+  it("does not judge single-edge or horizontal-only fixed elements inside a containing-block ancestor (documented scope exclusion)", () => {
+    const snapshot = files({
+      "index.html": `<!doctype html>\n<html><head><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="styles.css"></head><body>` +
+        `<div class="shell"><div class="bar">Bar</div><button class="fab" type="button">Top</button></div>` +
+        `<main id="main"><h1>Studio</h1></main></body></html>`,
+      "styles.css": `
+        .shell{transform:translateZ(0)}
+        .bar{position:fixed;left:0;right:0;bottom:0;height:56px}
+        .fab{position:fixed;right:20px;bottom:20px;width:56px;height:56px}`,
+    });
+    expect(validateProjectFixedOverlayComposition(snapshot)).toEqual([]);
+  });
+});

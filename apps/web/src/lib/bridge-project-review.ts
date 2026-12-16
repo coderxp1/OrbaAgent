@@ -4,6 +4,7 @@ import * as ts from "typescript";
 import {
   clearProjectDeliveryFailure,
   ensureArtifactReviewRow,
+  isSensitiveProjectPath,
   projectDelivery,
   projectDispatchRecord,
   projectInFlightDispatches,
@@ -26,6 +27,7 @@ import {
   snapshotDigest,
 } from "./project-worker-snapshot";
 import {
+  formatProjectProblems,
   selectDeliverableFiles,
   selectSiteEntry,
   validateProjectAnchors,
@@ -37,6 +39,10 @@ import {
   validateProjectResponsiveStyles,
   type ProjectProblem,
 } from "./project-reference-validation";
+import {
+  runRenderedReview,
+  type RenderedReviewResult,
+} from "./project-rendered-review";
 
 /**
  * Technical review for agent-built projects (paul, 2026-12-08).
@@ -334,6 +340,14 @@ export async function reviewBridgeProjectAfterRun(args: {
      *  Production issues the platform `true` command through
      *  the normal bridge path. */
     sealDispatch?: ProjectSealDispatch;
+    /** Test seam for the WS13 rendered browser review below.
+     *  Production runs the real headless-Chromium review, and
+     *  only when ORBA_RENDERED_REVIEW=1 (the prototype ships
+     *  dark; see docs/rendered-browser-gate.md). */
+    renderedReview?: (
+      files: ReadonlyMap<string, Uint8Array>,
+      signal: AbortSignal,
+    ) => Promise<RenderedReviewResult>;
   };
 }): Promise<{
   outcome: string;
@@ -527,6 +541,20 @@ export async function reviewBridgeProjectAfterRun(args: {
       const deliveryAtStart = delivery;
       const fetchSnapshot = args.deps?.fetchSnapshot ?? fetchProjectSnapshot;
       const sealDispatch = args.deps?.sealDispatch ?? defaultSealDispatch;
+      // WS13 rendered browser review (prototype, ships dark):
+      // production runs the real headless-Chromium review only
+      // when ORBA_RENDERED_REVIEW=1; tests inject it through the
+      // deps seam. See docs/rendered-browser-gate.md.
+      const renderedReview =
+        args.deps?.renderedReview ??
+        (process.env.ORBA_RENDERED_REVIEW === "1"
+          ? (files: ReadonlyMap<string, Uint8Array>, signal: AbortSignal) =>
+              runRenderedReview(files, { signal })
+          : undefined);
+      // One rendered verdict per distinct deliverable per review:
+      // the seal below re-publishes byte-identical files, and
+      // identical bytes render identically.
+      const renderedVerdicts = new Map<string, RenderedReviewResult>();
       // One anchor attempt: fetch the workspace snapshot and publish
       // it as a new version — unless the content is byte-identical
       // to the newest already-verified version, in which case the
@@ -538,12 +566,84 @@ export async function reviewBridgeProjectAfterRun(args: {
         // before any publication try: the cycle-134 seal below
         // requires the post-seal snapshot to match it exactly.
         let fetchedDigest: string | null = null;
+        // WS13: the rendered browser gate, run over the fetched
+        // snapshot's deliverable closure after the static gates
+        // pass and before the store commits anything. The static
+        // pre-check mirrors publishProjectSnapshot's own gate
+        // order (sensitive member, then the reference validators
+        // over the closure) so the browser only ever renders a
+        // deliverable the store would accept statically — and a
+        // static refusal surfaces from here with exactly the
+        // problems and class the store would have produced. The
+        // store remains the backstop for every other caller.
+        const renderedGate = async (
+          files: ReadonlyMap<string, Uint8Array>,
+        ): Promise<void> => {
+          if (!renderedReview) return;
+          const deliverable = selectDeliverableFiles(files);
+          if (!deliverable) return; // the store refuses no-entry by name
+          const sensitiveMember = [...deliverable.keys()]
+            .sort()
+            .find((path) => isSensitiveProjectPath(path));
+          if (sensitiveMember)
+            throw new PublicationError(
+              new ProjectPublicationRefusalError(
+                [{
+                  file: sensitiveMember,
+                  detail: "Sensitive file: a published site must never carry credentials, keys or secrets. Remove the reference to this file (or the file itself) so it is not part of the site.",
+                }],
+                {
+                  refusalClass: "sensitive-file",
+                  message: `Project publication refused: the site references a sensitive file that must never be published: "${sensitiveMember}"`,
+                },
+              ),
+            );
+          const staticProblems = [
+            ...validateProjectReferences(deliverable),
+            ...validateProjectAnchors(deliverable),
+            ...validateProjectMarkers(deliverable),
+            ...validateProjectForms(deliverable),
+            ...validateProjectResponsiveStyles(deliverable),
+            ...validateProjectFixedOverlayComposition(deliverable),
+          ];
+          if (staticProblems.length)
+            throw new PublicationError(
+              new ProjectPublicationRefusalError(staticProblems),
+            );
+          const digest = snapshotDigest(deliverable);
+          let result = renderedVerdicts.get(digest);
+          if (!result) {
+            result = await renderedReview(deliverable, args.signal);
+            renderedVerdicts.set(digest, result);
+          }
+          if (result.status === "failed")
+            throw new PublicationError(
+              new ProjectPublicationRefusalError(result.problems, {
+                refusalClass: "rendered-review",
+                message:
+                  "Project publication refused: the rendered browser review found problems:\n" +
+                  formatProjectProblems(result.problems),
+              }),
+            );
+          if (result.status === "unavailable")
+            // Fail closed, and say so: a review that could not
+            // run is an infrastructure failure (class I), never a
+            // silent pass and never the agent's to repair.
+            throw new PublicationError(
+              new ProjectPublicationRefusalError([], {
+                refusalClass: "integrity",
+                message:
+                  `Project publication refused: the rendered browser review could not run (${result.reason}). ` +
+                  "A publication cannot proceed on an unrun review.",
+              }),
+            );
+        };
         // Publish one fetched snapshot under a dispatch: the
         // unchanged rule first, then the store's gate.
-        const publishFetched = (
+        const publishFetched = async (
           target: string,
           files: ReadonlyMap<string, Uint8Array>,
-        ): "published" | "unchanged-verified" => {
+        ): Promise<"published" | "unchanged-verified"> => {
           const verified = deliveryAtStart.versions.find(
             (version) => version.reviewStatus === "reviewed",
           );
@@ -563,6 +663,7 @@ export async function reviewBridgeProjectAfterRun(args: {
               snapshotDigest(selectDeliverableFiles(files) ?? files)
           )
             return "unchanged-verified";
+          await renderedGate(files);
           try {
             publishProjectSnapshot(dbPath, scope, target, files);
           } catch (error) {
@@ -679,6 +780,16 @@ export async function reviewBridgeProjectAfterRun(args: {
           return await fetchOnce();
         } catch (error) {
           if (error instanceof EmptySnapshotError) throw error;
+          // A rendered-review refusal is a verdict on the exact
+          // bytes just fetched: re-fetching and re-rendering the
+          // same snapshot cannot change it, and a second render
+          // would only spend the review's budget. It stands as
+          // this anchor's outcome without the retry below.
+          if (
+            error instanceof PublicationError &&
+            error.refusalClass === "rendered-review"
+          )
+            throw error;
           // The seal applies to exactly one denial shape: the
           // store's currency guard refused the worker-checkpoint
           // anchor itself (refusal class "denied" — every content

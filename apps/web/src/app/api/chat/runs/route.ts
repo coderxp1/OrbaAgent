@@ -1,5 +1,5 @@
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
-import { cancelRegisteredRun, getChatRunStore } from "@/lib/chat-runs";
+import { cancelRegisteredRun, getChatRunStore, hasRegisteredRun } from "@/lib/chat-runs";
 import { sweepConversationPermissions } from "@/lib/permission-resumption";
 import { maybeResumeInterruptedRuns } from "@/lib/run-resume";
 
@@ -62,6 +62,26 @@ export async function POST(request: Request) {
     runId = store.getByTrace(body.traceId, identity.tenantId, identity.userId)?.runId;
   }
   if (!runId) return Response.json({ error: "Run not found" }, { status: 404 });
+  // Security register Entry 20 (RUN-CANCEL-UNSCOPED): a runId taken
+  // from the request body is an identifier, not an authorization.
+  // The traceId branch above resolves through the journal scoped to
+  // the caller; the runId branch used to skip that entirely and go
+  // straight to the live registry, so any authenticated caller who
+  // learned another tenant's runId could abort that run (and have
+  // the victim's journal row marked cancelled). Verify ownership
+  // against the journal before touching the registry: a journaled
+  // run that belongs to someone else is "not found" for this
+  // caller, and so is a live controller with no journal record
+  // backing it (every registration path journals the run first, so
+  // an unjournaled live run has no verifiable owner). A runId with
+  // neither a journal record nor a live controller keeps the
+  // legacy response below (cancelled: false).
+  const record = store.getByRunId(runId);
+  const ownedByCaller =
+    record !== undefined && record.tenantId === identity.tenantId && record.userId === identity.userId;
+  if ((record !== undefined || hasRegisteredRun(runId)) && !ownedByCaller) {
+    return Response.json({ error: "Run not found" }, { status: 404 });
+  }
   const cancelled = cancelRegisteredRun(runId);
   if (cancelled) store.finish(runId, "cancelled");
   return Response.json({ runId, cancelled });

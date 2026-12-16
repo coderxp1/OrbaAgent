@@ -807,4 +807,50 @@ describe("fixed-overlay composition at publication (backlog item 12)", () => {
       rmSync(root, { force: true, recursive: true });
     }
   });
+  it("refuses the attempt-15 build-2 composition (cycle 136: offset nav sized by opposing insets inside the backdrop-filtered sticky header)", () => {
+    const { root, attempt } = setup();
+    try {
+      const dentalPage = `<!doctype html>\n<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="styles.css"></head><body>` +
+        `<header class="header" id="top"><div class="wrap"><a class="brand" href="#top">Zahnarztpraxis Isar</a>` +
+        `<nav class="nav" id="nav" aria-label="Hauptnavigation"><ul><li><a href="#services">Leistungen</a></li></ul></nav>` +
+        `<button class="menu-btn" type="button" aria-expanded="false" aria-controls="nav"><span></span><span></span></button></div></header>` +
+        `<main id="main"><section id="services"><h2>Leistungen</h2></section></main><script src="main.js"></script></body></html>`;
+      const { refusal } = attempt(new Map([
+        ["index.html", Buffer.from(dentalPage)],
+        ["styles.css", Buffer.from(`
+          .header{position:sticky;top:0;z-index:50;background:rgba(251,249,245,.86);backdrop-filter:saturate(1.4) blur(14px);-webkit-backdrop-filter:saturate(1.4) blur(14px)}
+          .header .wrap{display:flex;align-items:center;justify-content:space-between;height:76px}
+          .nav{display:flex;align-items:center;gap:28px}
+          .menu-btn{display:none}
+          body.menu-open{overflow:hidden}
+          @media (max-width:960px){
+            .header .wrap{height:68px}
+            .menu-btn{display:block}
+            .nav{position:fixed;inset:68px 0 0 0;flex-direction:column;align-items:stretch;background:var(--paper);visibility:hidden;opacity:0;transform:translateY(-8px)}
+            .menu-open .nav{visibility:visible;opacity:1;transform:none}
+          }`)],
+        ["main.js", Buffer.from(`
+          (function () {
+            var header = document.querySelector('.header');
+            var menuBtn = document.querySelector('.menu-btn');
+            var nav = document.getElementById('nav');
+            function setMenu(open) {
+              document.body.classList.toggle('menu-open', open);
+              menuBtn.setAttribute('aria-expanded', String(open));
+            }
+          })();`)],
+      ]));
+      expect(refusal).toBeInstanceOf(ProjectPublicationRefusalError);
+      expect(refusal!.problems).toEqual([
+        expect.objectContaining({
+          file: "styles.css",
+          reference: ".nav inside header#top.header (backdrop-filter)",
+        }),
+      ]);
+      expect(refusal!.problems[0]!.detail).toContain("containing block");
+      expect(refusal!.problems[0]!.detail).toContain("opposing insets");
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
 });

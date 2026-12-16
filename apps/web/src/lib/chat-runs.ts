@@ -258,6 +258,21 @@ export class ChatRunStore {
       .run(runId, JSON.stringify(bounded), Date.now());
   }
 
+  /**
+   * Unscoped lookup by run id — internal use only. This exists for
+   * the cancel endpoint's ownership check (security register
+   * Entry 20): the endpoint must learn who a runId belongs to
+   * before it may act on it. Every other reader uses the
+   * tenant-scoped queries, and this record must never be returned
+   * to a caller who has not been verified as its owner.
+   */
+  getByRunId(runId: string): ChatRunRecord | undefined {
+    const row = this.db
+      .prepare("SELECT * FROM chat_runs WHERE run_id = ?")
+      .get(runId) as Record<string, unknown> | undefined;
+    return row ? toRecord(row) : undefined;
+  }
+
   getByTrace(traceId: string, tenantId: string, userId: string): ChatRunRecord | undefined {
     const row = this.db
       .prepare("SELECT * FROM chat_runs WHERE trace_id = ? AND tenant_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 1")
@@ -424,6 +439,10 @@ export function registerRunController(runId: string, controller: AbortController
 
 export function unregisterRunController(runId: string): void {
   registry().delete(runId);
+}
+
+export function hasRegisteredRun(runId: string): boolean {
+  return registry().has(runId);
 }
 
 export function cancelRegisteredRun(runId: string): boolean {

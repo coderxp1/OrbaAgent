@@ -55,7 +55,12 @@ export type PublicationRefusalClass =
   | "invalid-path"
   | "too-large"
   | "integrity"
-  | "denied";
+  | "denied"
+  // WS13: the rendered browser review's verdict on a deliverable
+  // that passed every static gate — a customer-facing behavior
+  // (navigation, image decoding, script errors) measured in a real
+  // browser. Category T: the agent can fix what the browser found.
+  | "rendered-review";
 
 /** The recoverability category of a refusal class: "T" — a
  * recoverable technical defect the agent (or a bounded corrective
@@ -75,6 +80,7 @@ const PUBLICATION_REFUSAL_CATEGORIES: Record<PublicationRefusalClass, Publicatio
   "too-large": "T",
   "integrity": "I",
   "denied": "I",
+  "rendered-review": "T",
 };
 
 export function publicationRefusalCategory(
