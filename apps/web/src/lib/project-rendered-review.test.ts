@@ -10,8 +10,10 @@ import {
   type RenderedNavEvidence,
   type RenderedReviewResult,
   type RenderedViewportEvidence,
+  computeRenderedReviewBudget,
   createPlaywrightDriver,
   judgeViewportEvidence,
+  judgeViewportReview,
   runRenderedReview,
   serveProjectFiles,
 } from "./project-rendered-review";
@@ -163,6 +165,231 @@ describe("rendered review judgment", () => {
     );
     expect(problems).toEqual([]);
   });
+
+  it("F2: an image failure the page recovered from (fallback rendered) is an observation, not a refusal", () => {
+    const judgment = judgeViewportReview(
+      cleanEvidence({
+        images: [{ src: "/assets/hero-fallback.webp", loaded: true }],
+        failedLocalRequests: [
+          {
+            url: "/assets/hero.webp",
+            status: 404,
+            resourceType: "image",
+            selectedByImage: false,
+          },
+        ],
+      }),
+      entry,
+    );
+    expect(judgment.problems).toEqual([]);
+    expect(judgment.observations).toHaveLength(1);
+    expect(judgment.observations[0]).toContain("/assets/hero.webp");
+    expect(judgment.observations[0]).toContain("Not held against the site");
+    expect(judgment.observations[0]).toContain("fallback");
+  });
+
+  it("F2: a failed optional fetch the page handles is an observation, not a refusal", () => {
+    const judgment = judgeViewportReview(
+      cleanEvidence({
+        failedLocalRequests: [{ url: "/api/probe", status: "failed", resourceType: "fetch" }],
+      }),
+      entry,
+    );
+    expect(judgment.problems).toEqual([]);
+    expect(judgment.observations).toHaveLength(1);
+    expect(judgment.observations[0]).toContain("/api/probe");
+  });
+
+  it("F2: required-resource failures still refuse, each with its reason", () => {
+    const stylesheet = judgeViewportReview(
+      cleanEvidence({
+        failedLocalRequests: [
+          { url: "/assets/site.css", status: 404, resourceType: "stylesheet" },
+        ],
+      }),
+      entry,
+    );
+    expect(stylesheet.problems).toHaveLength(1);
+    expect(stylesheet.problems[0]!.detail).toContain("answers 404");
+    expect(stylesheet.problems[0]!.detail).toContain("stylesheet the page declares");
+
+    const selectedImage = judgeViewportReview(
+      cleanEvidence({
+        images: [{ src: "/assets/team.webp", loaded: false }],
+        failedLocalRequests: [
+          {
+            url: "/assets/team.webp",
+            status: 404,
+            resourceType: "image",
+            selectedByImage: true,
+          },
+        ],
+      }),
+      entry,
+    );
+    const details = selectedImage.problems.map((problem) => problem.detail).join("\n");
+    expect(details).toContain("the image source the browser selected failed to load");
+
+    const unexplainedImage = judgeViewportReview(
+      cleanEvidence({
+        images: [{ src: "/assets/team.webp", loaded: false }],
+        failedLocalRequests: [
+          {
+            url: "/assets/other.webp",
+            status: 404,
+            resourceType: "image",
+            selectedByImage: false,
+          },
+        ],
+      }),
+      entry,
+    );
+    expect(
+      unexplainedImage.problems.some((problem) => problem.detail.includes("unexplained")),
+    ).toBe(true);
+
+    const unclassified = judgeViewportReview(
+      cleanEvidence({ failedLocalRequests: [{ url: "/assets/x.bin", status: 500 }] }),
+      entry,
+    );
+    expect(unclassified.problems).toHaveLength(1);
+    expect(unclassified.problems[0]!.detail).toContain("could not classify");
+  });
+
+  it("F3: an end-of-page anchor target that becomes fully visible passes, though it can never reach the upper half", () => {
+    const problems = judgeViewportEvidence(
+      cleanEvidence({
+        nav: cleanNav({
+          clickedHref: "#contact",
+          scrollVerified: true,
+          anchorTarget: {
+            targetFound: true,
+            visibleFraction: 1,
+            obscured: false,
+            settleMs: 900,
+          },
+        }),
+      }),
+      entry,
+    );
+    expect(problems).toEqual([]);
+  });
+
+  it("F3: a genuinely broken anchor still fails, named by what the settled state showed", () => {
+    const missing = judgeViewportEvidence(
+      cleanEvidence({
+        nav: cleanNav({
+          clickedHref: "#contact",
+          scrollVerified: false,
+          anchorTarget: {
+            targetFound: false,
+            visibleFraction: null,
+            obscured: false,
+            settleMs: 300,
+          },
+        }),
+      }),
+      entry,
+    );
+    expect(missing).toHaveLength(1);
+    expect(missing[0]!.detail).toContain("does not exist");
+
+    const covered = judgeViewportEvidence(
+      cleanEvidence({
+        nav: cleanNav({
+          clickedHref: "#contact",
+          scrollVerified: false,
+          anchorTarget: {
+            targetFound: true,
+            visibleFraction: 0.8,
+            obscured: true,
+            settleMs: 300,
+          },
+        }),
+      }),
+      entry,
+    );
+    expect(covered).toHaveLength(1);
+    expect(covered[0]!.detail).toContain("covers its section");
+  });
+
+  it("F4: a visibly present but unidentifiable menu control is verification-incomplete, not a functional failure and not a pass", () => {
+    const judgment = judgeViewportReview(
+      cleanEvidence({
+        nav: cleanNav({
+          menuButtonFound: false,
+          navVisible: false,
+          navHeightPx: null,
+          items: [],
+          clickedHref: null,
+          scrollVerified: null,
+          menuControlUnidentified: true,
+          accessibilityObservations: [
+            "Rendered review observation: a clickable div element at this width appears to act as a navigation control but is not a button, a [role=\"button\"], or a link — recorded as an accessibility observation, separate from functional defects.",
+          ],
+        }),
+      }),
+      entry,
+    );
+    expect(judgment.problems).toHaveLength(1);
+    expect(judgment.problems[0]!.kind).toBe("verification-incomplete");
+    expect(judgment.problems[0]!.detail).toContain("could not be verified");
+    expect(judgment.problems[0]!.detail).toContain("not a finding that the navigation is broken");
+    // The accessibility note rides in the observations, separate
+    // from the defect stream.
+    expect(judgment.observations).toHaveLength(1);
+    expect(judgment.observations[0]).toContain("accessibility observation");
+  });
+
+  it("F4: an unidentifiable control next to a usable navigation is only an observation", () => {
+    const judgment = judgeViewportReview(
+      cleanEvidence({
+        nav: cleanNav({
+          menuControlUnidentified: true,
+          accessibilityObservations: ["Rendered review observation: clickable div note."],
+        }),
+      }),
+      entry,
+    );
+    expect(judgment.problems).toEqual([]);
+    expect(judgment.observations).toHaveLength(1);
+  });
+});
+
+describe("rendered review budget composition (WS13 budget ruling)", () => {
+  it("caps the rendered budget at the default when the caller clock is fresh", () => {
+    const budget = computeRenderedReviewBudget({ callerBudgetMs: 150_000, elapsedMs: 0 });
+    expect(budget.availableMs).toBe(140_000);
+    expect(budget.budgetMs).toBe(60_000);
+  });
+
+  it("passes the remaining budget through once the settle wait has spent part of the clock", () => {
+    const budget = computeRenderedReviewBudget({ callerBudgetMs: 150_000, elapsedMs: 95_000 });
+    expect(budget.availableMs).toBe(45_000);
+    expect(budget.budgetMs).toBe(45_000);
+  });
+
+  it("admits exactly the floor and refuses fast below it", () => {
+    const atFloor = computeRenderedReviewBudget({ callerBudgetMs: 150_000, elapsedMs: 120_000 });
+    expect(atFloor.availableMs).toBe(20_000);
+    expect(atFloor.budgetMs).toBe(20_000);
+    const belowFloor = computeRenderedReviewBudget({
+      callerBudgetMs: 150_000,
+      elapsedMs: 120_001,
+    });
+    expect(belowFloor.availableMs).toBe(19_999);
+    expect(belowFloor.budgetMs).toBeNull();
+  });
+
+  it("holds the 10s reserve back even when almost nothing has elapsed", () => {
+    const budget = computeRenderedReviewBudget({
+      callerBudgetMs: 150_000,
+      elapsedMs: 79_999,
+      capMs: 1_000_000,
+    });
+    expect(budget.availableMs).toBe(60_001);
+    expect(budget.budgetMs).toBe(60_001);
+  });
 });
 
 /** A scripted driver: the harness around it (server, budget,
@@ -199,8 +426,17 @@ function fakeDriver(script: {
             async openMenuAndMeasureNav() {
               return scripted.nav ?? cleanNav();
             },
-            async clickAnchorAndVerifyScroll() {
-              return scripted.nav?.scrollVerified ?? true;
+            async clickAnchorAndVerify() {
+              const nav = scripted.nav ?? cleanNav();
+              return {
+                verified: nav.scrollVerified ?? true,
+                target: nav.anchorTarget ?? {
+                  targetFound: true,
+                  visibleFraction: nav.scrollVerified === false ? 0 : 1,
+                  obscured: false,
+                  settleMs: 0,
+                },
+              };
             },
             async close() {},
           };
@@ -303,6 +539,55 @@ describe("rendered review harness (scripted driver)", () => {
     });
     expect(result.status).toBe("failed");
   });
+
+  it("F4: a viewport whose control cannot be exercised makes the review incomplete, never passed", async () => {
+    const result = await runRenderedReview(siteFiles(), {
+      driver: fakeDriver({
+        evidence: (viewport) =>
+          viewport.width === 390
+            ? {
+                nav: cleanNav({
+                  menuButtonFound: false,
+                  navVisible: false,
+                  navHeightPx: null,
+                  items: [],
+                  clickedHref: null,
+                  scrollVerified: null,
+                  menuControlUnidentified: true,
+                }),
+              }
+            : {},
+      }),
+    });
+    expect(result.status).toBe("incomplete");
+    if (result.status === "incomplete") {
+      expect(result.reason).toContain("could not be verified");
+      expect(result.problems).toHaveLength(1);
+      expect(result.problems[0]!.detail).toContain("verification limit");
+    }
+  });
+
+  it("F2: a tolerated request failure leaves the scripted review passed, with the observation recorded", async () => {
+    const result = await runRenderedReview(siteFiles(), {
+      driver: fakeDriver({
+        evidence: () => ({
+          failedLocalRequests: [
+            {
+              url: "/assets/hero-first.png",
+              status: 404,
+              resourceType: "image",
+              selectedByImage: false,
+            },
+          ],
+        }),
+      }),
+    });
+    expect(result.status).toBe("passed");
+    if (result.status === "passed") {
+      expect(result.observations?.join("\n")).toContain("/assets/hero-first.png");
+      expect(result.observations?.join("\n")).toContain("Not held against the site");
+    }
+  });
 });
 
 describe("bridge review integration (scripted rendered review)", () => {
@@ -397,6 +682,30 @@ describe("bridge review integration (scripted rendered review)", () => {
     });
   });
 
+  it("refuses publication as verification-incomplete (integrity, not a repair item) when the review cannot verify the site", async () => {
+    await withDb(async (file) => {
+      const result = await runReview(file, async () => ({
+        status: "incomplete",
+        problems: [
+          {
+            file: entry,
+            detail:
+              "Rendered review: the navigation at phone width (390px) could not be verified — a navigation control is visibly present, but it is not an element the review can identify or activate.",
+          },
+        ],
+        evidence: [],
+        reason:
+          "Rendered review: the navigation at phone width (390px) could not be verified — a navigation control is visibly present, but it is not an element the review can identify or activate.",
+      }));
+      expect(result.outcome.startsWith("error:")).toBe(true);
+      expect(result.refusalClass).toBe("integrity");
+      expect(result.refusalCategory).toBe("I");
+      expect(result.reason).toContain("could not verify the site");
+      const after = projectDelivery(file, owner.tenant, owner.owner, owner.conversation);
+      expect(after?.versions).toHaveLength(0);
+    });
+  });
+
   it("fails closed with an infrastructure refusal when the rendered review cannot run", async () => {
     await withDb(async (file) => {
       const result = await runReview(file, async () => ({
@@ -433,6 +742,29 @@ function discoverChromium(): string | undefined {
   return undefined;
 }
 
+const passingSiteCss = `
+body{margin:0;font-family:sans-serif}
+.site-header{position:sticky;top:0;background:#fff;display:flex;gap:16px;align-items:center;padding:12px 16px}
+.nav{display:flex;gap:16px}
+.menu-btn{display:none}
+.hero img{width:100%;max-width:600px}
+@media (max-width:700px){
+  .menu-btn{display:block}
+  .nav{position:fixed;inset:0;background:#123;color:#fff;flex-direction:column;padding:80px 24px;visibility:hidden;opacity:0}
+  body.menu-open .nav{visibility:visible;opacity:1}
+  .nav a{color:#fff;font-size:24px}
+}`;
+
+const passingSiteJs = `
+var btn = document.querySelector('.menu-btn');
+btn.addEventListener('click', function () {
+  var open = document.body.classList.toggle('menu-open');
+  btn.setAttribute('aria-expanded', String(open));
+});
+document.querySelectorAll('.nav a').forEach(function (a) {
+  a.addEventListener('click', function () { document.body.classList.remove('menu-open'); });
+});`;
+
 const passingSite = (): Map<string, Uint8Array> =>
   new Map<string, Uint8Array>([
     [
@@ -448,33 +780,8 @@ const passingSite = (): Map<string, Uint8Array> =>
 <section id="faq" style="min-height:60vh"><h2>FAQ</h2></section>
 </main><script src="main.js"></script></body></html>`),
     ],
-    [
-      "styles.css",
-      Buffer.from(`
-body{margin:0;font-family:sans-serif}
-.site-header{position:sticky;top:0;background:#fff;display:flex;gap:16px;align-items:center;padding:12px 16px}
-.nav{display:flex;gap:16px}
-.menu-btn{display:none}
-.hero img{width:100%;max-width:600px}
-@media (max-width:700px){
-  .menu-btn{display:block}
-  .nav{position:fixed;inset:0;background:#123;color:#fff;flex-direction:column;padding:80px 24px;visibility:hidden;opacity:0}
-  body.menu-open .nav{visibility:visible;opacity:1}
-  .nav a{color:#fff;font-size:24px}
-}`),
-    ],
-    [
-      "main.js",
-      Buffer.from(`
-var btn = document.querySelector('.menu-btn');
-btn.addEventListener('click', function () {
-  var open = document.body.classList.toggle('menu-open');
-  btn.setAttribute('aria-expanded', String(open));
-});
-document.querySelectorAll('.nav a').forEach(function (a) {
-  a.addEventListener('click', function () { document.body.classList.remove('menu-open'); });
-});`),
-    ],
+    ["styles.css", Buffer.from(passingSiteCss)],
+    ["main.js", Buffer.from(passingSiteJs)],
     ["assets/hero.png", tinyPng],
   ]);
 
@@ -559,6 +866,128 @@ describe("rendered review with a real browser (synthetic sites)", () => {
       if (result.status === "failed") {
         const details = result.problems.map((problem) => problem.detail).join("\n");
         expect(details).toContain("mobile menu");
+      }
+    },
+  );
+
+  it(
+    "F2: passes a site whose image recovers through an onerror fallback, and records the tolerated 404",
+    { timeout: 240_000 },
+    async (ctx) => {
+      if (!browserAvailable) return ctx.skip();
+      const files = passingSite();
+      files.set(
+        "index.html",
+        Buffer.from(
+          new TextDecoder()
+            .decode(files.get("index.html")!)
+            .replace(
+              '<img src="assets/hero.png" alt="Hero">',
+              '<img src="assets/hero-first.png" onerror="this.onerror=null;this.src=\'assets/hero.png\'" alt="Hero">',
+            ),
+        ),
+      );
+      const result = await runRenderedReview(files, {
+        driver: createPlaywrightDriver({ executablePath: executablePath! }),
+        budgetMs: 120_000,
+      });
+      expect(result.status).toBe("passed");
+      if (result.status === "passed") {
+        const observations = result.observations?.join("\n") ?? "";
+        expect(observations).toContain("/assets/hero-first.png");
+        expect(observations).toContain("Not held against the site");
+      }
+      const phone = result.evidence.find((item) => item.viewport === "phone");
+      expect(phone?.images.every((image) => image.loaded)).toBe(true);
+      expect(
+        phone?.failedLocalRequests.some((failed) => failed.url === "/assets/hero-first.png"),
+      ).toBe(true);
+    },
+  );
+
+  it(
+    "F3: passes an anchor whose short end-of-page target can never reach the viewport's upper half",
+    { timeout: 240_000 },
+    async (ctx) => {
+      if (!browserAvailable) return ctx.skip();
+      const files = new Map<string, Uint8Array>([
+        [
+          "index.html",
+          Buffer.from(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>End anchor</title><link rel="stylesheet" href="styles.css"></head>
+<body><header class="site-header"><span class="brand">EndAnchor</span>
+<nav class="nav" id="nav"><a href="#end">Contact</a></nav>
+<button class="menu-btn" type="button" aria-expanded="false" aria-controls="nav" aria-label="Menu">Menu</button></header>
+<main>
+<div style="height:120vh"><h1>A long page</h1><img src="assets/hero.png" alt="Hero"></div>
+<section id="end" style="height:30vh"><h2>Contact</h2><p>Write to us.</p></section>
+<footer style="height:10vh">End</footer>
+</main><script src="main.js"></script></body></html>`),
+        ],
+        ["styles.css", Buffer.from(passingSiteCss)],
+        ["main.js", Buffer.from(passingSiteJs)],
+        ["assets/hero.png", tinyPng],
+      ]);
+      const result = await runRenderedReview(files, {
+        driver: createPlaywrightDriver({ executablePath: executablePath! }),
+        budgetMs: 120_000,
+      });
+      expect(result.status).toBe("passed");
+      const phone = result.evidence.find((item) => item.viewport === "phone");
+      expect(phone?.nav.clickedHref).toBe("#end");
+      expect(phone?.nav.scrollVerified).toBe(true);
+      expect(phone?.nav.anchorTarget?.visibleFraction).toBeGreaterThanOrEqual(0.5);
+    },
+  );
+
+  it(
+    "F4: a working hamburger built as a plain clickable div is incomplete, not passed and not a functional failure",
+    { timeout: 240_000 },
+    async (ctx) => {
+      if (!browserAvailable) return ctx.skip();
+      const files = new Map<string, Uint8Array>([
+        [
+          "index.html",
+          Buffer.from(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Div burger</title><link rel="stylesheet" href="styles.css"></head>
+<body><header class="site-header"><span class="brand">DivBurger</span>
+<nav class="nav" id="nav"><a href="#lessons">Lessons</a><a href="#faq">FAQ</a></nav>
+<div class="burger" onclick="document.body.classList.toggle('menu-open')">&#9776;</div></header>
+<main>
+<section class="hero"><h1>Div burger site</h1><img src="assets/hero.png" alt="Hero"></section>
+<section id="lessons" style="min-height:120vh"><h2>Lessons</h2></section>
+<section id="faq" style="min-height:60vh"><h2>FAQ</h2></section>
+</main></body></html>`),
+        ],
+        [
+          "styles.css",
+          Buffer.from(`
+body{margin:0;font-family:sans-serif}
+.site-header{position:sticky;top:0;background:#fff;display:flex;gap:16px;align-items:center;padding:12px 16px}
+.nav{display:flex;gap:16px}
+.burger{display:none;font-size:24px;cursor:pointer}
+.hero img{width:100%;max-width:600px}
+@media (max-width:700px){
+  .burger{display:block}
+  .nav{position:fixed;inset:0;background:#123;color:#fff;flex-direction:column;padding:80px 24px;visibility:hidden;opacity:0}
+  body.menu-open .nav{visibility:visible;opacity:1}
+  .nav a{color:#fff;font-size:24px}
+}`),
+        ],
+        ["assets/hero.png", tinyPng],
+      ]);
+      const result = await runRenderedReview(files, {
+        driver: createPlaywrightDriver({ executablePath: executablePath! }),
+        budgetMs: 120_000,
+      });
+      expect(result.status).toBe("incomplete");
+      if (result.status === "incomplete") {
+        expect(result.reason).toContain("could not be verified");
+        const phone = result.evidence.find((item) => item.viewport === "phone");
+        expect(phone?.nav.menuControlUnidentified).toBe(true);
+        expect(phone?.nav.accessibilityObservations?.join("\n")).toContain(
+          "accessibility observation",
+        );
       }
     },
   );

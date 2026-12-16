@@ -360,7 +360,7 @@ export async function runPostStreamDelivery(args: {
       runId: agentRunId,
       before: bridgeBefore,
       preferredDispatch: stateAfterRun?.publishable ?? null,
-      signal: AbortSignal.timeout(120_000),
+      signal: AbortSignal.timeout(150_000),
     });
     reviewOutcome = review.outcome;
     reviewProblems = review.problems;
@@ -530,7 +530,7 @@ export async function runPostStreamDelivery(args: {
         runId: agentRunId,
         before: stateAfterRun,
         preferredDispatch: stateAfterRepair?.publishable ?? null,
-        signal: AbortSignal.timeout(120_000),
+        signal: AbortSignal.timeout(150_000),
       });
       reviewOutcome = reviewAfterRepair.outcome;
       reviewProblems = reviewAfterRepair.problems;
@@ -651,7 +651,7 @@ export async function runPostStreamDelivery(args: {
           runId: agentRunId,
           before: stateAfterRepair,
           preferredDispatch: stateAfterCompletion?.publishable ?? null,
-          signal: AbortSignal.timeout(120_000),
+          signal: AbortSignal.timeout(150_000),
         });
         reviewOutcome = reviewAfterCompletion.outcome;
         reviewProblems = reviewAfterCompletion.problems;
@@ -865,7 +865,7 @@ export async function runPostStreamDelivery(args: {
         runId: agentRunId,
         before: stateBeforeFinish,
         preferredDispatch: stateAfterFinish?.publishable ?? null,
-        signal: AbortSignal.timeout(120_000),
+        signal: AbortSignal.timeout(150_000),
       });
       reviewOutcome = reviewAfterFinish.outcome;
       reviewProblems = reviewAfterFinish.problems;
@@ -1291,7 +1291,7 @@ export async function runPostStreamDelivery(args: {
             runId: agentRunId,
             before: stateBeforeWrapUpPass,
             preferredDispatch: stateAfterWrapUpPass?.publishable ?? null,
-            signal: AbortSignal.timeout(120_000),
+            signal: AbortSignal.timeout(150_000),
           });
           reviewOutcome = reviewAfterWrapUpPass.outcome;
           reviewProblems = reviewAfterWrapUpPass.problems;

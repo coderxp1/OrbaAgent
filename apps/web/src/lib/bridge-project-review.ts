@@ -40,9 +40,21 @@ import {
   type ProjectProblem,
 } from "./project-reference-validation";
 import {
+  RENDERED_REVIEW_MIN_BUDGET_MS,
+  RENDERED_REVIEW_RESERVE_MS,
+  computeRenderedReviewBudget,
   runRenderedReview,
   type RenderedReviewResult,
 } from "./project-rendered-review";
+
+/** The one authoritative end-to-end deadline for a review call
+ * (WS13 budget ruling): the delivery pipeline gives every
+ * review call an AbortSignal.timeout of this length
+ * (run-delivery-pipeline.ts), and everything inside the review
+ * — the settle wait, the fetches, the rendered review, the
+ * publication commit — composes from this clock instead of
+ * carrying independent budgets that can overrun it. */
+const REVIEW_CALLER_BUDGET_MS = 150_000;
 
 /**
  * Technical review for agent-built projects (paul, 2026-12-08).
@@ -343,10 +355,14 @@ export async function reviewBridgeProjectAfterRun(args: {
     /** Test seam for the WS13 rendered browser review below.
      *  Production runs the real headless-Chromium review, and
      *  only when ORBA_RENDERED_REVIEW=1 (the prototype ships
-     *  dark; see docs/rendered-browser-gate.md). */
+     *  dark; see docs/rendered-browser-gate.md). The third
+     *  argument carries the rendered budget computed from the
+     *  review's one authoritative clock; injected seams may
+     *  ignore it. */
     renderedReview?: (
       files: ReadonlyMap<string, Uint8Array>,
       signal: AbortSignal,
+      options?: { budgetMs?: number },
     ) => Promise<RenderedReviewResult>;
   };
 }): Promise<{
@@ -363,6 +379,10 @@ export async function reviewBridgeProjectAfterRun(args: {
   const dbPath = process.env.ORBA_PROJECT_WORKER_STATE_DB;
   if (!dbPath) return { outcome: "skipped", problems: [] };
   try {
+    // The review's one authoritative clock starts here; the
+    // settle wait and the rendered review below both draw
+    // their budgets from it explicitly.
+    const reviewStartedAt = Date.now();
     let delivery = projectDelivery(
       dbPath,
       args.tenantId,
@@ -429,7 +449,19 @@ export async function reviewBridgeProjectAfterRun(args: {
     // signal: a dispatch that does not settle inside the budget
     // leaves the review to fail exactly as honestly as before.
     {
-      const settleTimeoutMs = args.deps?.settleTimeoutMs ?? 75_000;
+      // The settle wait receives the caller's clock explicitly:
+      // it may spend at most the caller budget minus the
+      // reserve and minus the rendered review's minimum, so a
+      // maximal settle wait still leaves a runnable review
+      // behind it (WS13 budget ruling). At the defaults this
+      // cap (120s) does not bind the 75s wait.
+      const settleTimeoutMs = Math.min(
+        args.deps?.settleTimeoutMs ?? 75_000,
+        Math.max(
+          0,
+          REVIEW_CALLER_BUDGET_MS - RENDERED_REVIEW_RESERVE_MS - RENDERED_REVIEW_MIN_BUDGET_MS,
+        ),
+      );
       const settlePollMs = args.deps?.settlePollMs ?? 2_000;
       let inFlight = projectInFlightDispatches(
         dbPath, args.tenantId, args.userId, args.conversationId,
@@ -548,8 +580,15 @@ export async function reviewBridgeProjectAfterRun(args: {
       const renderedReview =
         args.deps?.renderedReview ??
         (process.env.ORBA_RENDERED_REVIEW === "1"
-          ? (files: ReadonlyMap<string, Uint8Array>, signal: AbortSignal) =>
-              runRenderedReview(files, { signal })
+          ? (
+              files: ReadonlyMap<string, Uint8Array>,
+              signal: AbortSignal,
+              options?: { budgetMs?: number },
+            ) =>
+              runRenderedReview(files, {
+                signal,
+                ...(options?.budgetMs ? { budgetMs: options.budgetMs } : {}),
+              })
           : undefined);
       // One rendered verdict per distinct deliverable per review:
       // the seal below re-publishes byte-identical files, and
@@ -613,7 +652,28 @@ export async function reviewBridgeProjectAfterRun(args: {
           const digest = snapshotDigest(deliverable);
           let result = renderedVerdicts.get(digest);
           if (!result) {
-            result = await renderedReview(deliverable, args.signal);
+            // The rendered review receives the remaining budget
+            // explicitly: the caller's clock minus what the
+            // settle wait and the fetches already spent, minus
+            // the reserve for the publication that follows.
+            // Below the floor it fails fast as "unavailable",
+            // naming the budget, instead of starting a render
+            // that cannot finish (WS13 budget ruling).
+            const budget = computeRenderedReviewBudget({
+              callerBudgetMs: REVIEW_CALLER_BUDGET_MS,
+              elapsedMs: Date.now() - reviewStartedAt,
+            });
+            result =
+              budget.budgetMs === null
+                ? {
+                    status: "unavailable",
+                    problems: [],
+                    evidence: [],
+                    reason:
+                      `the settle wait and the review steps before it left ${Math.max(0, Math.round(budget.availableMs / 1000))}s of the review budget, ` +
+                      `below the ${RENDERED_REVIEW_MIN_BUDGET_MS / 1000}s minimum a rendered review needs (reserve ${RENDERED_REVIEW_RESERVE_MS / 1000}s held for publication)`,
+                  }
+                : await renderedReview(deliverable, args.signal, { budgetMs: budget.budgetMs });
             renderedVerdicts.set(digest, result);
           }
           if (result.status === "failed")
@@ -623,6 +683,22 @@ export async function reviewBridgeProjectAfterRun(args: {
                 message:
                   "Project publication refused: the rendered browser review found problems:\n" +
                   formatProjectProblems(result.problems),
+              }),
+            );
+          if (result.status === "incomplete")
+            // F4: the review ran but could not verify the page
+            // (a navigation control it cannot identify or
+            // exercise). Refused as verification-incomplete —
+            // class I like an unrun review, because it is not a
+            // content defect the agent's repair pass should be
+            // sent on as if the navigation were proven broken,
+            // and it is never a silent pass.
+            throw new PublicationError(
+              new ProjectPublicationRefusalError([], {
+                refusalClass: "integrity",
+                message:
+                  `Project publication refused: the rendered browser review could not verify the site (${result.reason}). ` +
+                  "A publication cannot proceed on an unverified review.",
               }),
             );
           if (result.status === "unavailable")

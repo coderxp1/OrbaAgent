@@ -7,6 +7,16 @@ deployed. The implementation is
 `reviewBridgeProjectAfterRun` in
 `apps/web/src/lib/bridge-project-review.ts`.
 
+Strictness rulings applied on branch `feat/rendered-gate-strictness`
+(from the QA findings F2–F4 in
+`~/workspace/orba-acceptance/evidence/QA-WS13-RENDERED-GATE.md`, and
+the budget analysis in `WS13-STABILITY-BUDGET.md`): failed requests
+are judged per resource (F2), the anchor check judges the settled
+end state (F3), an unidentifiable navigation control is a
+verification-incomplete verdict (F4), and all review budgets
+compose from one caller clock (budget cap). The gate remains off
+on staging; these semantics land with the next candidate window.
+
 ## Why
 
 The publication pipeline gates deliverables statically:
@@ -55,9 +65,9 @@ and desktop 1440×900. Per viewport it measures:
   Playwright's real click (full actionability checks), and then
   **every presented item** in the navigation must be visible and
   hit-test-clickable, and activating an in-page anchor item must
-  scroll its target to the top of the viewport. At desktop width
-  the header navigation is judged as it stands, with the same
-  anchor-scroll verification. Items the page itself does not
+  bring its target meaningfully into view (F3, below). At desktop
+  width the header navigation is judged as it stands, with the
+  same anchor verification. Items the page itself does not
   present at that width (`hidden`, `aria-hidden`, or
   `display:none`/`visibility:hidden` on the item or an ancestor
   inside the nav) are responsive design and are excluded; items
@@ -65,10 +75,63 @@ and desktop 1440×900. Per viewport it measures:
   defect and are refused by name;
 - uncaught page errors and console errors (resource errors whose
   source is outside the artifact are excluded — they are caused
-  by the review's own network isolation, below);
+  by the review's own network isolation, below; a "Failed to load
+  resource" console line whose URL is a recorded failed local
+  request is the echo of that request and is not double-counted —
+  the per-resource judgment below owns it);
 - failed same-origin requests (4xx/5xx responses and request
-  failures against the loopback server — i.e., files the site
-  references that the deliverable does not successfully serve).
+  failures against the loopback server), judged **per resource**
+  (F2, below) — no longer a blanket refusal.
+
+### Strictness semantics (F2, F3, F4)
+
+**F2 — failed requests are judged per resource, with the reason
+recorded.** The driver records each failed request's resource
+type and, for images, whether the failed URL is the source the
+browser actually selected for a presented `<img>`. The judgment
+(`classifyFailedLocalRequest`) refuses only required resources:
+the document itself; stylesheets and scripts the page declares;
+an image failure where the failed URL is a presented image's
+selected source, or where not every image rendered (unexplained).
+Everything else is a **non-refusing observation** recorded in the
+review output with its reason: an image failure the page
+recovered from (every image rendered — an `onerror` or srcset
+fallback supplied another source), and request classes with
+designed fallbacks (fonts, media, fetch/xhr probes), whose real
+breakage still surfaces as broken images or page errors. A
+failure the review cannot classify is treated as required: the
+unknown refuses, it never passes silently. There is no blanket
+exception for HTTP errors — each failure is decided individually
+and the decision is written down either way.
+
+**F3 — the anchor check judges the settled end state.** The old
+rule required the target's top to settle in the viewport's upper
+half, which refuses legitimate end-of-page sections that cannot
+scroll that far. Now the driver clicks the anchor, polls until
+the scroll position is stable across samples (absorbing smooth
+scrolling, instant reduced-motion jumps, and `scroll-margin`),
+and passes when the target exists, a substantial portion of it
+(at least half of what the page geometry allows) sits in the
+viewport **below any sticky/fixed header band**, and no other
+element covers its visible centre. A target that does not exist,
+stays covered, or never becomes meaningfully visible still
+fails, and the problem names which of those the settled state
+showed.
+
+**F4 — an unidentifiable control is verification-incomplete.**
+When no qualifying button/`[role="button"]`/link control exists,
+the driver scans the header for a visibly present,
+clickable-looking control built from other elements (pointer
+cursor plus a menu-ish identity, an inline handler, or
+focusability). Finding one makes that viewport's verdict
+**incomplete** — a problem kind of its own
+(`verification-incomplete`), distinct from a functional failure
+and from a pass: the review path refuses publication as
+verification-incomplete (integrity class), with the reason
+named. The missing accessible role is recorded separately as an
+**accessibility observation** in the review output, never as a
+functional defect. If the navigation is usable as it stands, an
+unidentifiable control nearby is only that observation.
 
 Findings become `ProjectProblem[]` with the entry page as `file`
 and the offending reference named, worded as instructions the
@@ -92,12 +155,12 @@ before `publishProjectSnapshot` commits:
    per review by closure digest: the cycle-134 seal re-publishes
    byte-identical files, and identical bytes render identically.
 3. Outcomes map onto the existing refusal machinery:
-   - problems → `ProjectPublicationRefusalError` with the new
-     refusal class `rendered-review` (category **T** — repairable;
-     the delivery pipeline's corrective pass receives the problems
-     verbatim, like any static refusal). The fetch-retry is
-     skipped for this class: re-fetching and re-rendering the same
-     bytes cannot change the verdict.
+   - functional problems → `ProjectPublicationRefusalError` with
+     the refusal class `rendered-review` (category **T** —
+     repairable; the delivery pipeline's corrective pass receives
+     the problems verbatim, like any static refusal). The
+     fetch-retry is skipped for this class: re-fetching and
+     re-rendering the same bytes cannot change the verdict.
    - review could not run → refusal class `integrity` (category
      **I**), message naming the reason. **Fail closed, on the
      platform's honesty rule: a review that could not run must not
@@ -105,7 +168,14 @@ before `publishProjectSnapshot` commits:
      is never dressed as a repairable content problem; category I
      keeps it out of the corrective loop and on the operator's
      surface, like other infrastructure failures.
-   - pass → publication proceeds exactly as before.
+   - review ran but could not verify (F4 incomplete) → also
+     refusal class `integrity` (category **I**), with its own
+     message ("could not verify the site", the reason named). It
+     is not a proven content defect, so it does not enter the
+     corrective loop as one; and it is never a silent pass.
+   - pass → publication proceeds exactly as before. Non-refusing
+     observations (F2 tolerated failures, F4 accessibility notes)
+     ride on the result for the operator's surface.
 
 The store-fallback path (`reviewBridgeArtifact`, which reviews an
 already-published artifact's bytes from the archive) is unchanged:
@@ -116,16 +186,37 @@ decision, not part of this prototype.
 
 ## Bounds
 
-- Hard budget: 60s default for the whole rendered review
-  (`RENDERED_REVIEW_DEFAULT_BUDGET_MS`), inside the review
-  callers' ~120s signal (the cycle-132 settle wait may already
-  have spent 75s of it — see "Landing" for the budget interaction
-  this creates). Every driver operation receives a timeout
-  derived from the remaining budget (page load ≤20s, menu
-  interactions ≤6s), and each viewport collection is additionally
-  raced against the deadline, so a wedged browser yields
-  "unavailable", never a hung run. Budget exhaustion is
-  "unavailable", never a partial pass.
+- **One authoritative clock (budget ruling).** Every review call
+  carries a 150s caller signal (`AbortSignal.timeout(150_000)` at
+  the five call sites in `run-delivery-pipeline.ts`, raised from
+  120s). Inside the review, `reviewBridgeProjectAfterRun` records
+  the start and every budget composes from that clock:
+  - the cycle-132 settle wait is capped at caller − reserve −
+    rendered floor (= 120s; the 75s default does not bind);
+  - the rendered review receives the remaining budget explicitly
+    (`computeRenderedReviewBudget`): caller − elapsed − 10s
+    reserve (held for fetch bookkeeping and the publication
+    commit), capped at the 60s rendered default
+    (`RENDERED_REVIEW_DEFAULT_BUDGET_MS`), floored at 20s. Below
+    the floor the review fails fast as "unavailable", naming the
+    budget and the settle wait's share — never a render started
+    on a clock that cannot contain it. The composed worst case
+    (75s settle + 60s rendered + ~10s fetch/publish ≈ 145s) fits
+    the 150s signal by construction.
+  - Deviation, recorded: the caller clock's length is a shared
+    constant (`REVIEW_CALLER_BUDGET_MS` in
+    `bridge-project-review.ts`, mirroring the pipeline's signal)
+    rather than a value read off the caller's `AbortSignal` —
+    the platform exposes no API to read a timeout signal's
+    deadline. If the pipeline's timeout changes, the constant
+    must change with it; the composition math is unit-tested
+    either way.
+- Inside its budget the rendered review behaves as before: every
+  driver operation receives a timeout derived from the remaining
+  budget (page load ≤20s, menu interactions ≤6s), and each
+  viewport collection is additionally raced against the deadline,
+  so a wedged browser yields "unavailable", never a hung run.
+  Budget exhaustion is "unavailable", never a partial pass.
 - One browser per review, one context per viewport, both closed
   in a `finally`. The verdict cache bounds re-renders to one per
   distinct deliverable per review.
@@ -246,13 +337,15 @@ Playwright install at `/opt/pw` is the staging-side equivalent.
 
 ## Open decisions for the coordinator
 
-- Budget interplay: with the settle wait at 75s and the rendered
-  budget at 60s, a worst-case review can exceed the callers' 120s
-  signal and end "unavailable" (fail closed, but a failed run).
-  Options: shrink the settle wait when the rendered review is
-  enabled, raise the signal for the delivery pipeline, or run the
-  rendered review concurrently with the settle wait. Prototype
-  takes no position; staging data should.
+- Resolved by the strictness rulings (see "Strictness semantics"
+  and "Bounds" above): the budget interplay is closed by the
+  one-clock composition with the 150s caller signal, and the
+  F2–F4 strictness surfaces are settled — per-resource request
+  judgment, settled-state anchor judgment, and the
+  verification-incomplete outcome. Remaining open: F1, verdict
+  stability on staging-class hardware, is a landing acceptance
+  item, and F5's scope bounds (entry page only, first nav only,
+  background images judged only indirectly) stand as documented.
 - Strictness: "every presented nav item usable" will refuse
   designs that tuck a low-priority link into a clipped corner of
   an otherwise working menu. That is the battery's own standard

@@ -54,10 +54,90 @@ export type RenderedReviewViewportName = (typeof RENDERED_REVIEW_VIEWPORTS)[numb
  * inside its budget is "unavailable", never a partial pass. */
 export const RENDERED_REVIEW_DEFAULT_BUDGET_MS = 60_000;
 
+/** Time reserved at the end of a review call for the work that
+ * follows the rendered review (snapshot fetch bookkeeping and
+ * the publication commit). The rendered budget is what the
+ * caller's clock leaves after this reserve. */
+export const RENDERED_REVIEW_RESERVE_MS = 10_000;
+
+/** The smallest rendered budget worth starting: below it the
+ * review refuses fast, naming the budget, instead of starting
+ * a render that cannot finish (WS13 budget ruling). */
+export const RENDERED_REVIEW_MIN_BUDGET_MS = 20_000;
+
+/**
+ * One authoritative end-to-end deadline per review call: the
+ * rendered budget is what remains of the caller's clock after
+ * the time already spent (the cycle-132 settle wait above all)
+ * and the reserve, capped at the rendered default. Returns a
+ * null budgetMs when the remainder falls below the floor — the
+ * caller then fails fast with the reason named. Pure, so the
+ * floor and reserve math is pinned by tests.
+ */
+export function computeRenderedReviewBudget(input: {
+  callerBudgetMs: number;
+  elapsedMs: number;
+  capMs?: number;
+}): { budgetMs: number | null; availableMs: number } {
+  const availableMs = input.callerBudgetMs - input.elapsedMs - RENDERED_REVIEW_RESERVE_MS;
+  if (availableMs < RENDERED_REVIEW_MIN_BUDGET_MS) return { budgetMs: null, availableMs };
+  return {
+    budgetMs: Math.min(input.capMs ?? RENDERED_REVIEW_DEFAULT_BUDGET_MS, availableMs),
+    availableMs,
+  };
+}
+
 export interface RenderedImageEvidence {
   /** The URL the browser actually selected (srcset-aware). */
   src: string;
   loaded: boolean;
+}
+
+export interface RenderedFailedRequestEvidence {
+  url: string;
+  status: number | "failed";
+  /** The driver's resource classification for the request
+   * ("document", "stylesheet", "script", "image", "font",
+   * "media", "fetch", "xhr", "other", …), when the driver knows
+   * it. Absent in older scripted evidence: the judgment treats
+   * an unclassified failure as required and refuses it — the
+   * unknown never silently passes (F2 ruling). */
+  resourceType?: string;
+  /** Image requests only: the failed URL is the source the
+   * browser actually selected for a presented <img> (its
+   * currentSrc). A failed image URL that is no element's
+   * selected source, on a page whose images all rendered, is a
+   * request the page tolerated — an onerror or srcset fallback
+   * recovered — and is recorded as an observation, not a
+   * refusal (F2 ruling). */
+  selectedByImage?: boolean;
+}
+
+export interface RenderedAnchorEvidence {
+  /** The anchor's target element exists in the document. */
+  targetFound: boolean;
+  /** The share of the target that ended up meaningfully
+   * visible after scrolling settled: the target's intersection
+   * with the viewport, clipped by any sticky/fixed header band,
+   * over the smaller of the target's height and the usable
+   * viewport height. 1 means the target is as visible as the
+   * page's geometry allows — an end-of-document section that
+   * can never reach the top of the viewport scores 1 when it
+   * sits fully in view (F3 ruling). */
+  visibleFraction: number | null;
+  /** A sticky/fixed element covers the target's visible centre
+   * after scrolling settles. */
+  obscured: boolean;
+  /** How long scrolling took to settle, when measured. Smooth
+   * scrolling, instant scrolling under reduced-motion, and
+   * scroll-margin are all absorbed by measuring the settled
+   * end state rather than the path. */
+  settleMs: number | null;
+}
+
+export interface RenderedAnchorOutcome {
+  verified: boolean;
+  target: RenderedAnchorEvidence;
 }
 
 export interface RenderedNavItemEvidence {
@@ -81,9 +161,25 @@ export interface RenderedNavEvidence {
   items: RenderedNavItemEvidence[];
   /** The in-page anchor the reviewer activated, when one was. */
   clickedHref: string | null;
-  /** After activation, the anchor's target sat at the top of the
-   * viewport — the rendered meaning of "the click scrolled". */
+  /** After activation, the anchor's target became meaningfully
+   * visible once scrolling settled (F3 ruling: the target need
+   * not reach the viewport's upper half — a substantial,
+   * unobscured portion in view is the rendered meaning of "the
+   * click scrolled"). Detail in `anchorTarget`. */
   scrollVerified: boolean | null;
+  /** Detail of the anchor verification (F3), when one ran. */
+  anchorTarget?: RenderedAnchorEvidence | null;
+  /** F4 ruling: a visible, clickable-looking navigation control
+   * is present at this width, but it is not an element the
+   * review can identify or exercise (not a button, a
+   * [role="button"], or a link). The navigation then cannot be
+   * verified — a distinct outcome from a functional failure. */
+  menuControlUnidentified?: boolean;
+  /** Accessibility observations about the navigation controls
+   * (a clickable element with no accessible role, say).
+   * Recorded in the review output, separate from functional
+   * defects; never refusal grounds on their own. */
+  accessibilityObservations?: string[];
 }
 
 export interface RenderedViewportEvidence {
@@ -97,14 +193,46 @@ export interface RenderedViewportEvidence {
   horizontalOverflowPx: number;
   pageErrors: string[];
   consoleErrors: string[];
-  failedLocalRequests: Array<{ url: string; status: number | "failed" }>;
+  failedLocalRequests: RenderedFailedRequestEvidence[];
   nav: RenderedNavEvidence;
 }
 
 export type RenderedReviewResult =
-  | { status: "passed"; problems: []; evidence: RenderedViewportEvidence[] }
-  | { status: "failed"; problems: ProjectProblem[]; evidence: RenderedViewportEvidence[] }
-  | { status: "unavailable"; problems: []; evidence: RenderedViewportEvidence[]; reason: string };
+  | {
+      status: "passed";
+      problems: [];
+      evidence: RenderedViewportEvidence[];
+      /** Non-refusing observations the review recorded (F2
+       * tolerated request failures, F4 accessibility notes). */
+      observations?: string[];
+    }
+  | {
+      status: "failed";
+      problems: ProjectProblem[];
+      evidence: RenderedViewportEvidence[];
+      observations?: string[];
+    }
+  | {
+      /** The review ran but could not verify part of the page
+       * (F4: a navigation control is visibly present but cannot
+       * be identified or exercised). Distinct from "failed"
+       * (a functional defect) and from "unavailable" (the
+       * review could not run at all); the review path refuses
+       * publication as verification-incomplete, never passes
+       * silently. */
+      status: "incomplete";
+      problems: ProjectProblem[];
+      evidence: RenderedViewportEvidence[];
+      reason: string;
+      observations?: string[];
+    }
+  | {
+      status: "unavailable";
+      problems: [];
+      evidence: RenderedViewportEvidence[];
+      reason: string;
+      observations?: string[];
+    };
 
 /**
  * The browser seam. Production drives Playwright's Chromium (the
@@ -125,9 +253,9 @@ export interface RenderedBrowserPage {
   measureNav(): Promise<RenderedNavEvidence>;
   /** Activate the menu control, then measure the navigation. */
   openMenuAndMeasureNav(timeoutMs: number): Promise<RenderedNavEvidence>;
-  /** Activate an in-page anchor item and report whether the page
-   * scrolled its target to the top of the viewport. */
-  clickAnchorAndVerifyScroll(href: string, timeoutMs: number): Promise<boolean>;
+  /** Activate an in-page anchor item and verify, once scrolling
+   * settles, that its target is meaningfully visible (F3). */
+  clickAnchorAndVerify(href: string, timeoutMs: number): Promise<RenderedAnchorOutcome>;
   close(): Promise<void>;
 }
 
@@ -212,56 +340,165 @@ function truncate(value: string, max = 200): string {
   return value.length > max ? `${value.slice(0, max)}…` : value;
 }
 
+/** A gate problem plus its kind: "functional" defects are the
+ * site's own failures; "verification-incomplete" marks the F4
+ * outcome — the review could not verify the page — which the
+ * review path refuses on its own terms, never as a content
+ * defect and never as a silent pass. */
+export interface RenderedProblem extends ProjectProblem {
+  kind: "functional" | "verification-incomplete";
+}
+
+export interface RenderedViewportJudgment {
+  problems: RenderedProblem[];
+  /** Non-refusing observations (F2 tolerated failures, F4
+   * accessibility notes): recorded in the review output so a
+   * human can see what the review saw and let pass, and why. */
+  observations: string[];
+}
+
 /**
- * Judgment: measured evidence in, gate problems out. Pure — every
- * rule that can refuse a publication lives here, so the incident
- * shapes are pinned by tests that need no browser.
+ * F2 ruling: a failed same-origin request refuses only when the
+ * resource is one the page's rendering actually depends on.
+ * Required: the document itself; stylesheets and scripts the
+ * page declares (their failure is a broken page until proven
+ * otherwise); an image failure where the failed URL is the
+ * source the browser selected for a presented image, or where
+ * not every image rendered (unexplained). Tolerated: an image
+ * failure the page recovered from (every image rendered — an
+ * onerror or srcset fallback supplied another source), and
+ * request classes with designed fallbacks (fonts, media,
+ * fetch/xhr probes), whose real breakage still surfaces as
+ * broken images or page errors. Unclassified failures are
+ * required: the unknown refuses, it never passes silently.
  */
-export function judgeViewportEvidence(
+export function classifyFailedLocalRequest(
+  failed: RenderedFailedRequestEvidence,
+  evidence: RenderedViewportEvidence,
+): { required: boolean; reason: string } {
+  const type = failed.resourceType?.toLowerCase();
+  if (!type)
+    return {
+      required: true,
+      reason: "the review could not classify the failed request, so it is treated as required",
+    };
+  switch (type) {
+    case "document":
+      return { required: true, reason: "the page's own document failed to load" };
+    case "stylesheet":
+      return { required: true, reason: "a stylesheet the page declares failed to load" };
+    case "script":
+      return { required: true, reason: "a script the page declares failed to load" };
+    case "image": {
+      if (failed.selectedByImage)
+        return {
+          required: true,
+          reason: "the image source the browser selected failed to load",
+        };
+      if (evidence.images.every((image) => image.loaded))
+        return {
+          required: false,
+          reason:
+            "every image on the page rendered, so the page recovered through another source (an onerror or srcset fallback)",
+        };
+      return {
+        required: true,
+        reason:
+          "an image request failed and not every image on the page rendered, so the failure is unexplained",
+      };
+    }
+    default:
+      return {
+        required: false,
+        reason: `a ${type} request is one the page's rendering does not directly depend on, and no rendered defect followed from it`,
+      };
+  }
+}
+
+/**
+ * Judgment: measured evidence in, gate problems and observations
+ * out. Pure — every rule that can refuse a publication lives
+ * here, so the incident shapes are pinned by tests that need
+ * no browser.
+ */
+export function judgeViewportReview(
   evidence: RenderedViewportEvidence,
   entry: string,
-): ProjectProblem[] {
-  const problems: ProjectProblem[] = [];
+): RenderedViewportJudgment {
+  const problems: RenderedProblem[] = [];
+  const observations: string[] = [];
+  const functional = (problem: ProjectProblem) => problems.push({ ...problem, kind: "functional" });
   const at = `${evidence.viewport} width (${evidence.width}px)`;
   for (const image of evidence.images) {
     if (!image.loaded)
-      problems.push({
+      functional({
         file: entry,
         reference: image.src,
         detail: `Rendered review: this image does not load in a real browser at ${at} — the browser selected "${truncate(image.src)}" and it rendered nothing (broken or undecodable image). Fix or replace the image reference.`,
       });
   }
   if (evidence.viewport === "phone" && evidence.horizontalOverflowPx > 1)
-    problems.push({
+    functional({
       file: entry,
       detail: `Rendered review: the page overflows horizontally by ${Math.round(evidence.horizontalOverflowPx)}px at ${at} — content is clipped or forces sideways scrolling on a phone. Fix the layout so the page fits the viewport width.`,
     });
   for (const error of evidence.pageErrors.slice(0, 4))
-    problems.push({
+    functional({
       file: entry,
       detail: `Rendered review: an uncaught JavaScript error fires at ${at}: ${truncate(error)}. Fix the script so the page loads without errors.`,
     });
   for (const error of evidence.consoleErrors.slice(0, 4))
-    problems.push({
+    functional({
       file: entry,
       detail: `Rendered review: a console error fires at ${at}: ${truncate(error)}. Fix the cause so the page loads without console errors.`,
     });
-  for (const failed of evidence.failedLocalRequests.slice(0, 6))
-    problems.push({
-      file: entry,
-      reference: failed.url,
-      detail: `Rendered review: the page requests "${truncate(failed.url)}" from the site itself and it ${failed.status === "failed" ? "fails to load" : `answers ${failed.status}`} at ${at}. Every file the site references must be part of the site and load.`,
-    });
+  // F2: per-resource judgment, with the reason recorded either
+  // way. Required failures refuse; tolerated failures are
+  // observations — visible in the review output, never silent.
+  let requiredCount = 0;
+  let toleratedCount = 0;
+  for (const failed of evidence.failedLocalRequests) {
+    const verdict = classifyFailedLocalRequest(failed, evidence);
+    const what = `the page requests "${truncate(failed.url)}" from the site itself and it ${failed.status === "failed" ? "fails to load" : `answers ${failed.status}`} at ${at}`;
+    if (verdict.required) {
+      if (requiredCount < 6) {
+        requiredCount += 1;
+        functional({
+          file: entry,
+          reference: failed.url,
+          detail: `Rendered review: ${what}. This resource is required: ${verdict.reason}. Every required file the site references must be part of the site and load.`,
+        });
+      }
+    } else if (toleratedCount < 6) {
+      toleratedCount += 1;
+      observations.push(
+        `Rendered review observation: ${what}. Not held against the site: ${verdict.reason}.`,
+      );
+    }
+  }
   const nav = evidence.nav;
+  // F4: accessibility observations ride along in the output,
+  // separate from functional defects, whatever the verdict.
+  for (const note of nav.accessibilityObservations ?? []) observations.push(note);
   const unusableItems = nav.items.filter((item) => !(item.visible && item.clickable));
   const menuName = evidence.viewport === "phone" ? "the mobile menu" : "the menu";
   if (!nav.navVisible || nav.items.length === 0) {
-    problems.push({
-      file: entry,
-      detail: nav.menuButtonFound
-        ? `Rendered review: ${menuName} at ${at} does not open a usable navigation — after activating the menu control, the navigation never becomes visible. The menu must open over the page with its items visible and tappable.`
-        : `Rendered review: no usable navigation at ${at} — no menu control and no visible, clickable navigation links. The page must offer working navigation at this width.`,
-    });
+    if (nav.menuControlUnidentified)
+      // F4: a control is visibly there but the review cannot
+      // identify or exercise it. That is not evidence the
+      // navigation is broken — and it is not a pass either.
+      problems.push({
+        file: entry,
+        kind: "verification-incomplete",
+        detail: `Rendered review: the navigation at ${at} could not be verified — a navigation control is visibly present, but it is not an element the review can identify or activate (it is not a button, a [role="button"], or a link), so the review cannot open the navigation to check it. This is a verification limit, not a finding that the navigation is broken. Build the menu control as a button (or give it role="button" and an accessible label) so the navigation can be verified.`,
+      });
+    else
+      functional({
+        file: entry,
+        detail: nav.menuButtonFound
+          ? `Rendered review: ${menuName} at ${at} does not open a usable navigation — after activating the menu control, the navigation never becomes visible. The menu must open over the page with its items visible and tappable.`
+          : `Rendered review: no usable navigation at ${at} — no menu control and no visible, clickable navigation links. The page must offer working navigation at this width.`,
+      });
   } else if (unusableItems.length) {
     // Every item the navigation presents must be usable. The
     // incident shape is partial: the menu "opens", its first item
@@ -272,20 +509,39 @@ export function judgeViewportEvidence(
       .slice(0, 6)
       .map((item) => item.href)
       .join(", ");
-    problems.push({
+    functional({
       file: entry,
       detail: nav.menuButtonFound
         ? `Rendered review: ${menuName} at ${at} opens, but ${unusableItems.length} of ${nav.items.length} menu items are clipped or covered and cannot be tapped (${names}). Every item in the opened menu must be visible and tappable.`
         : `Rendered review: ${unusableItems.length} of ${nav.items.length} navigation items at ${at} are clipped or covered and cannot be clicked (${names}). Every navigation item must be visible and clickable.`,
     });
   } else if (nav.clickedHref !== null && nav.scrollVerified === false) {
-    problems.push({
+    // F3: the failure is named by what the settled end state
+    // showed, when the driver measured it; scripted evidence
+    // without the detail keeps the original wording.
+    const target = nav.anchorTarget;
+    const why = !target
+      ? "does not scroll the page to its section"
+      : !target.targetFound
+        ? "points at a section that does not exist in the page"
+        : target.obscured
+          ? "scrolls, but a fixed or sticky element still covers its section once scrolling settles"
+          : "scrolls, but its section never becomes meaningfully visible once scrolling settles";
+    functional({
       file: entry,
       reference: nav.clickedHref,
-      detail: `Rendered review: activating the navigation item "${nav.clickedHref}" at ${at} does not scroll the page to its section. Navigation links must scroll to the section they name.`,
+      detail: `Rendered review: activating the navigation item "${nav.clickedHref}" at ${at} ${why}. Navigation links must bring the section they name meaningfully into view.`,
     });
   }
-  return problems;
+  return { problems, observations };
+}
+
+/** Problems only, for callers that do not carry observations. */
+export function judgeViewportEvidence(
+  evidence: RenderedViewportEvidence,
+  entry: string,
+): ProjectProblem[] {
+  return judgeViewportReview(evidence, entry).problems;
 }
 
 interface Deadline {
@@ -326,11 +582,16 @@ async function collectViewportEvidence(
       (item) => item.visible && item.clickable && item.href.startsWith("#") && item.href.length > 1,
     );
     if (anchor && nav.navVisible) {
-      const scrolled = await page.clickAnchorAndVerifyScroll(
+      const outcome = await page.clickAnchorAndVerify(
         anchor.href,
         Math.min(6_000, deadline.remaining()),
       );
-      nav = { ...nav, clickedHref: anchor.href, scrollVerified: scrolled };
+      nav = {
+        ...nav,
+        clickedHref: anchor.href,
+        scrollVerified: outcome.verified,
+        anchorTarget: outcome.target,
+      };
     }
     return { viewport: viewport.name, width: viewport.width, ...measured, nav };
   } finally {
@@ -427,10 +688,32 @@ export async function runRenderedReview(
         };
       evidence.push(collected);
     }
-    const problems = evidence.flatMap((item) => judgeViewportEvidence(item, entry));
-    return problems.length
-      ? { status: "failed", problems, evidence }
-      : { status: "passed", problems: [], evidence };
+    const judgments = evidence.map((item) => judgeViewportReview(item, entry));
+    const allProblems = judgments.flatMap((judgment) => judgment.problems);
+    const observations = judgments.flatMap((judgment) => judgment.observations);
+    const functionalProblems = allProblems.filter((problem) => problem.kind === "functional");
+    const incompleteProblems = allProblems.filter(
+      (problem) => problem.kind === "verification-incomplete",
+    );
+    if (functionalProblems.length)
+      return {
+        status: "failed",
+        problems: functionalProblems,
+        evidence,
+        observations: [
+          ...observations,
+          ...incompleteProblems.map((problem) => problem.detail),
+        ],
+      };
+    if (incompleteProblems.length)
+      return {
+        status: "incomplete",
+        problems: incompleteProblems,
+        evidence,
+        reason: incompleteProblems[0]!.detail,
+        observations,
+      };
+    return { status: "passed", problems: [], evidence, observations };
   } catch (error) {
     if (deadline.expired())
       return {
@@ -496,8 +779,8 @@ export function createPlaywrightDriver(
  * the clicking exactly as a customer's tap would be judged. */
 class PlaywrightRenderedPage implements RenderedBrowserPage {
   private readonly pageErrors: string[] = [];
-  private readonly consoleErrors: string[] = [];
-  private readonly failedLocalRequests: Array<{ url: string; status: number | "failed" }> = [];
+  private readonly consoleErrors: Array<{ text: string; url: string }> = [];
+  private readonly failedLocalRequests: RenderedFailedRequestEvidence[] = [];
   private origin = "";
 
   constructor(
@@ -515,7 +798,7 @@ class PlaywrightRenderedPage implements RenderedBrowserPage {
       // error and is never counted against it.
       const source = message.location()?.url ?? "";
       if (source && !source.startsWith(this.origin) && !source.startsWith("data:")) return;
-      this.consoleErrors.push(message.text());
+      this.consoleErrors.push({ text: message.text(), url: source });
     });
     page.on("response", (response) => {
       const url = response.url();
@@ -527,6 +810,9 @@ class PlaywrightRenderedPage implements RenderedBrowserPage {
         this.failedLocalRequests.push({
           url: url.slice(this.origin.length) || "/",
           status: response.status(),
+          // F2: the judgment is per-resource, so the driver
+          // records what kind of request failed.
+          resourceType: response.request().resourceType(),
         });
     });
     page.on("requestfailed", (request) => {
@@ -535,6 +821,7 @@ class PlaywrightRenderedPage implements RenderedBrowserPage {
         this.failedLocalRequests.push({
           url: url.slice(this.origin.length) || "/",
           status: "failed",
+          resourceType: request.resourceType(),
         });
     });
   }
@@ -624,8 +911,38 @@ class PlaywrightRenderedPage implements RenderedBrowserPage {
       externalImagesSkipped: measured.externalImagesSkipped,
       horizontalOverflowPx: measured.horizontalOverflowPx,
       pageErrors: [...this.pageErrors],
-      consoleErrors: [...this.consoleErrors],
-      failedLocalRequests: [...this.failedLocalRequests],
+      // A "Failed to load resource" console line whose URL is a
+      // recorded failed local request is the echo of that
+      // request, not a second error: the F2 per-resource
+      // judgment owns the failure (required → refusal,
+      // tolerated → observation). Counting the echo as a
+      // console error would re-impose the blanket refusal the
+      // F2 ruling removed. Console errors from the page's own
+      // code are untouched.
+      consoleErrors: this.consoleErrors
+        .filter(
+          (error) =>
+            !(
+              error.text.startsWith("Failed to load resource") &&
+              error.url.startsWith(this.origin) &&
+              this.failedLocalRequests.some(
+                (failed) => failed.url === (error.url.slice(this.origin.length) || "/"),
+              )
+            ),
+        )
+        .map((error) => error.text),
+      // F2: mark image failures whose URL the browser actually
+      // selected for a presented <img>; an unselected image
+      // failure on a page whose images all rendered is one the
+      // page tolerated (a fallback recovered).
+      failedLocalRequests: this.failedLocalRequests.map((failed) =>
+        failed.resourceType === "image"
+          ? {
+              ...failed,
+              selectedByImage: measured.images.some((image) => image.src === failed.url),
+            }
+          : failed,
+      ),
     };
   }
 
@@ -680,6 +997,45 @@ class PlaywrightRenderedPage implements RenderedBrowserPage {
           .sort((a, b) => b.score - a.score)
           .find(({ el }) => visible(el))?.el ?? null;
       if (button) button.setAttribute("data-orba-rendered-menu-button", "1");
+      // F4: when no qualifying control exists, look for a
+      // control that is visibly present but built from elements
+      // the review cannot identify or exercise — a clickable
+      // div/span hamburger. Rendered signals only: pointer
+      // cursor, visible, and either a menu-ish identity, an
+      // inline click handler, or focusability. Finding one makes
+      // the navigation unverifiable (a distinct outcome), and
+      // the missing accessible role is recorded as an
+      // accessibility observation, separate from functional
+      // defects.
+      let menuControlUnidentified = false;
+      const accessibilityObservations: string[] = [];
+      if (!button) {
+        const scope = document.querySelector("header, [role='banner']") ?? document.body;
+        const probable = Array.from(scope.querySelectorAll<HTMLElement>("*")).filter((el) => {
+          if (el.closest("button, [role='button'], a")) return false;
+          const style = getComputedStyle(el);
+          if (style.cursor !== "pointer") return false;
+          if (!visible(el)) return false;
+          const identity = `${el.id} ${typeof el.className === "string" ? el.className : ""} ${(el.textContent ?? "").trim().slice(0, 40)}`;
+          return (
+            /menu|hamburger|burger|nav|toggle|☰/i.test(identity) ||
+            el.hasAttribute("onclick") ||
+            el.hasAttribute("tabindex")
+          );
+        });
+        const leaves = probable.filter(
+          (el) => !probable.some((other) => other !== el && el.contains(other)),
+        );
+        if (leaves.length) {
+          menuControlUnidentified = true;
+          for (const el of leaves.slice(0, 3)) {
+            const label = (el.getAttribute("aria-label") ?? el.textContent ?? "").trim();
+            accessibilityObservations.push(
+              `Rendered review observation: a clickable ${el.tagName.toLowerCase()} element${el.id ? ` (#${el.id})` : ""} at this width appears to act as a navigation control but is not a button, a [role="button"], or a link${label ? "" : " and carries no accessible label"} — recorded as an accessibility observation, separate from functional defects.`,
+            );
+          }
+        }
+      }
       if (onlyButton)
         return {
           menuButtonFound: !!button,
@@ -688,6 +1044,8 @@ class PlaywrightRenderedPage implements RenderedBrowserPage {
           items: [],
           clickedHref: null,
           scrollVerified: null,
+          menuControlUnidentified,
+          accessibilityObservations,
         };
       let nav: HTMLElement | null = null;
       const controls = button?.getAttribute("aria-controls");
@@ -709,6 +1067,8 @@ class PlaywrightRenderedPage implements RenderedBrowserPage {
           items: [],
           clickedHref: null,
           scrollVerified: null,
+          menuControlUnidentified,
+          accessibilityObservations,
         };
       nav.setAttribute("data-orba-rendered-nav", "1");
       const navRect = nav.getBoundingClientRect();
@@ -775,6 +1135,8 @@ class PlaywrightRenderedPage implements RenderedBrowserPage {
         items,
         clickedHref: null,
         scrollVerified: null,
+        menuControlUnidentified,
+        accessibilityObservations,
       };
     }, menuButtonOnly);
   }
@@ -809,7 +1171,10 @@ class PlaywrightRenderedPage implements RenderedBrowserPage {
     return this.tagNav(false);
   }
 
-  async clickAnchorAndVerifyScroll(href: string, timeoutMs: number): Promise<boolean> {
+  async clickAnchorAndVerify(
+    href: string,
+    timeoutMs: number,
+  ): Promise<RenderedAnchorOutcome> {
     const tagged = await this.page.evaluate((target) => {
       const nav = document.querySelector("[data-orba-rendered-nav='1']");
       const scope: ParentNode = nav ?? document;
@@ -820,14 +1185,31 @@ class PlaywrightRenderedPage implements RenderedBrowserPage {
       anchor.setAttribute("data-orba-rendered-anchor", "1");
       return true;
     }, href);
-    if (!tagged) return false;
+    const missing: RenderedAnchorEvidence = {
+      targetFound: false,
+      visibleFraction: null,
+      obscured: false,
+      settleMs: null,
+    };
+    if (!tagged) return { verified: false, target: missing };
     await this.page.click("[data-orba-rendered-anchor='1']", { timeout: timeoutMs });
-    // The site's own smooth-scroll animation may still be
-    // travelling; poll until the target settles at the top of
-    // the viewport or the wait expires.
-    const deadline = Date.now() + 3_000;
+    // F3: judge the settled end state, not the path and not the
+    // target's position against the viewport's upper half. Poll
+    // until the scroll position is stable across samples (the
+    // site's smooth-scroll animation may still be travelling;
+    // under reduced-motion the jump is instant and settles on
+    // the first samples; scroll-margin and the document-end
+    // scroll limit are already reflected in the final geometry),
+    // then measure how much of the target is meaningfully in
+    // view, clipped by any sticky/fixed header band, and whether
+    // something else covers its visible centre.
+    const startedAt = Date.now();
+    const deadline = startedAt + Math.max(1_500, timeoutMs);
+    let lastScrollY: number | null = null;
+    let stableSamples = 0;
+    let state: (RenderedAnchorEvidence & { scrollY: number }) | null = null;
     for (;;) {
-      const arrived = await this.page.evaluate((target) => {
+      state = await this.page.evaluate((target) => {
         const id = target.slice(1);
         let element: HTMLElement | null = null;
         try {
@@ -835,13 +1217,69 @@ class PlaywrightRenderedPage implements RenderedBrowserPage {
         } catch {
           element = document.getElementById(id);
         }
-        if (!element) return false;
+        if (!element)
+          return {
+            targetFound: false,
+            visibleFraction: null,
+            obscured: false,
+            settleMs: null,
+            scrollY,
+          };
         const rect = element.getBoundingClientRect();
-        return rect.top > -100 && rect.top < innerHeight / 2;
+        // The sticky/fixed header band: a header pinned to the
+        // top of the viewport hides whatever scrolls beneath
+        // it, so the usable viewport starts at its bottom edge.
+        let bandBottom = 0;
+        const header = document.querySelector("header");
+        if (header) {
+          const headerStyle = getComputedStyle(header);
+          const headerRect = header.getBoundingClientRect();
+          if (
+            (headerStyle.position === "fixed" || headerStyle.position === "sticky") &&
+            headerRect.top <= 0 &&
+            headerRect.bottom > 0
+          )
+            bandBottom = headerRect.bottom;
+        }
+        const visibleTop = Math.max(rect.top, bandBottom);
+        const visibleBottom = Math.min(rect.bottom, innerHeight);
+        const visibleHeight = Math.max(0, visibleBottom - visibleTop);
+        const denominator = Math.min(rect.height, Math.max(1, innerHeight - bandBottom));
+        const visibleFraction = denominator > 0 ? visibleHeight / denominator : 0;
+        let obscured = false;
+        if (visibleHeight > 0) {
+          const cx = Math.min(Math.max(rect.left + rect.width / 2, 1), innerWidth - 1);
+          const cy = (visibleTop + visibleBottom) / 2;
+          const hit = document.elementFromPoint(cx, cy);
+          obscured = !!hit && hit !== element && !element.contains(hit) && !hit.contains(element);
+        }
+        return { targetFound: true, visibleFraction, obscured, settleMs: null, scrollY };
       }, href);
-      if (arrived || Date.now() >= deadline) return arrived;
-      await this.page.waitForTimeout(200);
+      if (state.scrollY === lastScrollY) {
+        stableSamples += 1;
+        if (stableSamples >= 2) break;
+      } else {
+        stableSamples = 0;
+        lastScrollY = state.scrollY;
+      }
+      if (Date.now() >= deadline) break;
+      await this.page.waitForTimeout(150);
     }
+    if (!state) return { verified: false, target: missing };
+    const target: RenderedAnchorEvidence = {
+      targetFound: state.targetFound,
+      visibleFraction: state.visibleFraction,
+      obscured: state.obscured,
+      settleMs: Date.now() - startedAt,
+    };
+    return {
+      verified:
+        target.targetFound &&
+        target.visibleFraction !== null &&
+        target.visibleFraction >= 0.5 &&
+        !target.obscured,
+      target,
+    };
   }
 
   async close(): Promise<void> {

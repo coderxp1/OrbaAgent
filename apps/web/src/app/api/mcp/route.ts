@@ -225,14 +225,21 @@ export async function POST(request: Request) {
       )
         return error(-32602, "Invalid project pagination");
 
-      const response = await readProjectsForScope(scope, async (store, principal) => {
-        const projects = await store.listProjects(principal, limit, offset);
-        return Response.json({
-          projects: projects.map((project) => projectView([project]).project),
-          limit,
-          offset,
-        });
-      });
+      // The durable project store's ScopeSchema is strict ({ tenantId,
+      // userId } only) by design as a tenant-isolation control. The MCP
+      // scope additionally carries `platform` for the execution tools,
+      // so narrow it here: the store must receive exactly the principal.
+      const response = await readProjectsForScope(
+        { tenantId: scope.tenantId, userId: scope.userId },
+        async (store, principal) => {
+          const projects = await store.listProjects(principal, limit, offset);
+          return Response.json({
+            projects: projects.map((project) => projectView([project]).project),
+            limit,
+            offset,
+          });
+        },
+      );
       const result = await response.json();
       return reply({
         content: [{ type: "text", text: JSON.stringify(result) }],

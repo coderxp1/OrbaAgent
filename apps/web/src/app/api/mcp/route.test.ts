@@ -1,8 +1,83 @@
+import { createHash } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { MCP_PLATFORM_OWNER, createPlatformMcpKey } from "@/lib/auth/mcp-keys";
 import { createMcpToken } from "@/lib/auth/mcp-token";
+import { SqliteProjectStore } from "@orbaagent/agent-runtime/durable-store";
+import type { PrincipalScope } from "@orbaagent/shared/durable-contracts";
 import { afterEach, expect, it, vi } from "vitest";
 import { GET, POST } from "./route";
 
 afterEach(() => vi.unstubAllEnvs());
+
+it("serves list_projects to the platform connection whose scope carries the platform key", async () => {
+  const root = await mkdtemp(join(tmpdir(), "orba-mcp-platform-"));
+  try {
+    const file = join(root, "projects.sqlite");
+    const hash = (v: string) => createHash("sha256").update(v).digest("hex");
+    const seed = async (scope: PrincipalScope, id: string) => {
+      const store = SqliteProjectStore.openExisting(file, { scope, authorize: () => true });
+      try {
+        await store.commit(
+          { ...scope, projectId: id, idempotencyKey: "create", requestSha256: hash(id) },
+          [
+            {
+              record: {
+                ...scope,
+                schemaVersion: 1,
+                version: 1,
+                createdAt: 10,
+                updatedAt: 10,
+                kind: "project",
+                id,
+                title: "Seeded outcome",
+                status: "draft",
+                taskIds: [],
+                requiredTaskIds: [],
+              },
+              expectedVersion: null,
+            },
+          ],
+        );
+      } finally {
+        store.close();
+      }
+    };
+    SqliteProjectStore.createIsolated(file, {
+      scope: MCP_PLATFORM_OWNER,
+      authorize: () => true,
+    }).close();
+    await seed(MCP_PLATFORM_OWNER, "platform-project");
+    await seed({ tenantId: "tenant-a", userId: "alice" }, "alice-project");
+    vi.stubEnv("ORBA_PROJECT_PERSISTENCE_ENABLED", "true");
+    vi.stubEnv("ORBA_PROJECT_DB_FILE", file);
+    vi.stubEnv("ORBA_MCP_KEYS_DB_FILE", join(root, "mcp-keys.sqlite"));
+    const created = createPlatformMcpKey();
+    expect(created).toBeTruthy();
+    const response = await POST(
+      new Request("https://orbaagent.dev/api/mcp", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${created!.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 7,
+          method: "tools/call",
+          params: { name: "list_projects", arguments: { limit: 5 } },
+        }),
+      }),
+    );
+    const body = await response.json();
+    expect(body.result.isError).toBeUndefined();
+    const payload = JSON.parse(body.result.content[0].text);
+    expect(payload.projects.map((p: { id: string }) => p.id)).toEqual(["platform-project"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 it("accepts the MCP initialization notification for an authenticated client", async () => {
   vi.stubEnv("ORBA_SESSION_SECRET", "test-only-session-secret-at-least-32-characters");
