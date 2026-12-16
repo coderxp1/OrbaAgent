@@ -317,18 +317,28 @@ describe("chat run whose delivery review cannot capture the workspace (cycle 116
   );
 
   it(
-    "a repair that still cannot publish closes with the platform note after exactly one continuation, even when its summary also declares incompleteness",
+    "a repair that still cannot publish closes with the platform note after the repair, completion and finish continuations, even when its summary also declares incompleteness",
     { timeout: 60_000 },
     async () => {
       scenario.mode = "stuck";
       const response = await sendChat();
       expect(response.status).toBe(200);
       const body = await response.text();
-      // The shared budget: the repair spent the run's one
-      // continuation, so the declaring summary does NOT trigger
-      // the cycle-112 finish continuation as a third call.
-      expect(scenario.calls).toBe(2);
+      // The stuck chain under the current pipeline is FOUR calls.
+      // This test was written at cycle 116 (a69cb07), when the
+      // budget was primary + one repair continuation. Cycle 121
+      // (ad4b7b8) intentionally added the final completion pass
+      // for still-unpublished deliveries, and cycle 129 (4f91ede)
+      // added judging the wrap-up's own closing, whose declaring
+      // summary takes the finish continuation. So the chain is:
+      // primary + repair continuation + final completion pass +
+      // finish continuation = 4 — verified against the recorded
+      // prompts below, not just the count.
+      expect(scenario.calls).toBe(4);
       expect(scenario.prompts[1]).toContain("did not pass yet");
+      expect(scenario.prompts[2]).toContain("still did not pass after a repair pass");
+      expect(scenario.prompts[2]).toContain("favicon.svg");
+      expect(scenario.prompts[3]).toContain("Write a concise final summary");
       // The agent's declaring summary is present but is not the
       // last word: the honest close records it and the platform
       // note closes the turn.

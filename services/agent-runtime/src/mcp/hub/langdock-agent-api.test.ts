@@ -38,6 +38,18 @@ function clientWith(post: HttpPost) {
   return createLangdockAgentApiClient({ authorization: async () => "Bearer ldsk-test-key-0123456789", post });
 }
 
+/** The wire shape the client posts for a structured `run` call. */
+interface SentAgentApiPayload {
+  agentId: string;
+  maxSteps: number;
+  output: { type: string; schema: unknown };
+  messages: Array<{
+    id: string;
+    role: string;
+    parts: Array<{ type: string; text: string }>;
+  }>;
+}
+
 it("posts agentId, a UIMessage brief and the structured output schema, and parses an OpenAI-style reply", async () => {
   const post = vi.fn<HttpPost>(async () => ({
     status: 200,
@@ -50,7 +62,7 @@ it("posts agentId, a UIMessage brief and the structured output schema, and parse
   const [url, headers, body] = post.mock.calls[0]!;
   expect(url).toBe(LANGDOCK_AGENT_API_ENDPOINT);
   expect(headers.Authorization).toBe("Bearer ldsk-test-key-0123456789");
-  const sent = JSON.parse(body) as Record<string, unknown>;
+  const sent = JSON.parse(body) as SentAgentApiPayload;
   expect(sent.agentId).toBe("agent-1");
   expect(sent.maxSteps).toBe(5);
   expect(sent.output).toEqual({ type: "object", schema: { type: "object" } });

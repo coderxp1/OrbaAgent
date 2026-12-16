@@ -7,8 +7,8 @@
     "build": "pnpm -r --filter=!@orbaagent/desktop run build",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
-    "typecheck": "pnpm -r --filter=!@orbaagent/desktop run typecheck && pnpm run typecheck:tests",
-    "test": "vitest run",
+    "typecheck": "pnpm --filter @orbaagent/shared --filter @orbaagent/agent-runtime --filter @orbaagent/model-gateway --filter @orbaagent/orchestrator run build && pnpm -r --filter=!@orbaagent/desktop run typecheck && pnpm run typecheck:tests",
+    "test": "pnpm --filter @orbaagent/shared --filter @orbaagent/agent-runtime run build && vitest run",
     "crlf-check": "node infra/scripts/check-crlf.mjs",
     "typecheck:tests": "tsc --noEmit -p tsconfig.tests.json"
   },

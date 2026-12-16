@@ -6,12 +6,33 @@ import { IntelligenceRouter } from "./router.js";
 describe("IntelligenceRouter", () => {
   let router: IntelligenceRouter;
 
+  // The post-9b191fb router has no Langdock route: the hosted providers are
+  // IONOS (primary) and OpenRouter (fallback). Tests that exercise routing
+  // configure those providers explicitly, the same way routerOllama.test.ts
+  // and the pinned-IONOS describe below configure theirs.
+  const savedEnv: Record<string, string | undefined> = {};
+  const configureHostedProviders = () => {
+    for (const key of ["IONOS_API_KEY", "ORBA_OPENROUTER_ENABLED", "USE_MOCK_PROVIDERS"]) {
+      if (!(key in savedEnv)) savedEnv[key] = process.env[key];
+      process.env[key] =
+        key === "IONOS_API_KEY" ? "test-ionos-key" : "true";
+    }
+  };
+
   beforeEach(() => {
     router = new IntelligenceRouter();
     resetLocalUsage();
   });
 
-  it("should route coding tasks to dynamic Langdock primary model and OpenRouter fallback", () => {
+  afterEach(() => {
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  it("should route coding tasks to dynamic IONOS primary model and OpenRouter fallback", () => {
+    configureHostedProviders();
     const req: ChatCompletionRequest = {
       modelId: "user-requested-custom-model", // External choice to ignore
       messages: [
@@ -29,11 +50,17 @@ describe("IntelligenceRouter", () => {
 
     const routing = router.selectRouting(req);
     expect(routing.complexity).toBe("coding");
-    expect(routing.primaryModel.provider).toBe("langdock");
+    // The user-supplied model id is not in the catalog, so it is ignored and
+    // the router selects automatically: IONOS GPT-OSS 120B is the top-priority
+    // tool-calling IONOS model for coding, with OpenRouter behind it.
+    expect(routing.primaryModel.id).not.toBe("user-requested-custom-model");
+    expect(routing.primaryModel.provider).toBe("ionos");
+    expect(routing.primaryModel.id).toBe("openai/gpt-oss-120b");
     expect(routing.fallbackChain.some((m) => m.provider === "openrouter")).toBe(true);
   });
 
   it("should dynamically select thinking capability model for complex reasoning tasks", () => {
+    configureHostedProviders();
     const req: ChatCompletionRequest = {
       modelId: "auto",
       messages: [
@@ -55,14 +82,17 @@ describe("IntelligenceRouter", () => {
 
     const routing = router.selectRouting(req);
     expect(routing.complexity).toBe("high_reasoning");
-    expect(routing.primaryModel.provider).toBe("langdock");
+    expect(routing.primaryModel.provider).toBe("ionos");
+    expect(routing.primaryModel.id).toBe("openai/gpt-oss-120b");
     expect(routing.primaryModel.capabilities).toContain("thinking");
   });
 
-  it("should select another eligible Langdock model when primary model quota is exhausted", () => {
-    // Record 500 requests for gpt-5.4 under tenant t_1
+  it("should select another eligible IONOS model when primary model quota is exhausted", () => {
+    configureHostedProviders();
+    // Record 500 requests for openai/gpt-oss-120b under tenant t_1, reaching
+    // the default per-model request quota (500) for that tenant.
     for (let i = 0; i < 500; i++) {
-      recordLocalUsage("gpt-5.4", 100, "t_1");
+      recordLocalUsage("openai/gpt-oss-120b", 100, "t_1");
     }
 
     const req: ChatCompletionRequest = {
@@ -79,15 +109,18 @@ describe("IntelligenceRouter", () => {
     };
 
     const routing = router.selectRouting(req);
-    expect(routing.primaryModel.id).not.toBe("gpt-5.4");
-    expect(routing.primaryModel.provider).toBe("langdock");
+    expect(routing.primaryModel.id).not.toBe("openai/gpt-oss-120b");
+    expect(routing.primaryModel.provider).toBe("ionos");
+    // Next eligible tool-calling IONOS model by coding priority.
+    expect(routing.primaryModel.id).toBe("mistralai/Mistral-Small-24B-Instruct");
   });
 
-  it("should failover to OpenRouter auto and free when Langdock provider is unhealthy", () => {
-    // Record repeated failures to trigger Langdock circuit breaker
-    router.recordProviderFailure("langdock");
-    router.recordProviderFailure("langdock");
-    router.recordProviderFailure("langdock");
+  it("should failover to OpenRouter auto and free when IONOS provider is unhealthy", () => {
+    configureHostedProviders();
+    // Record repeated failures to trigger IONOS circuit breaker
+    router.recordProviderFailure("ionos");
+    router.recordProviderFailure("ionos");
+    router.recordProviderFailure("ionos");
 
     const req: ChatCompletionRequest = {
       modelId: "auto",
@@ -109,6 +142,7 @@ describe("IntelligenceRouter", () => {
   });
 
   it("should skip OpenRouter models if OpenRouter is in circuit breaker cooldown", () => {
+    configureHostedProviders();
     // Record failures for OpenRouter
     router.recordProviderFailure("openrouter");
     router.recordProviderFailure("openrouter");
@@ -128,7 +162,8 @@ describe("IntelligenceRouter", () => {
     };
 
     const routing = router.selectRouting(req);
-    expect(routing.primaryModel.provider).toBe("langdock");
+    expect(routing.primaryModel.provider).toBe("ionos");
+    expect(routing.primaryModel.id).toBe("openai/gpt-oss-120b");
     expect(routing.fallbackChain.some((m) => m.provider === "openrouter")).toBe(false);
   });
 
@@ -160,8 +195,9 @@ describe("IntelligenceRouter", () => {
     );
   });
 
-  it("should directly route to OpenRouter when Langdock encounters authentication failure", () => {
-    router.recordAuthFailure("langdock", "Invalid API key");
+  it("should directly route to OpenRouter when IONOS encounters authentication failure", () => {
+    configureHostedProviders();
+    router.recordAuthFailure("ionos", "Invalid API key");
 
     const req: ChatCompletionRequest = {
       modelId: "auto",

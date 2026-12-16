@@ -34,6 +34,18 @@
       ],
       "@orbaagent/agent-runtime/durable-testing": [
         "services/agent-runtime/src/durable/testing/fakeMoneyPrinter.ts"
+      ],
+      "@orbaagent/agent-runtime/durable-task-plans": [
+        "services/agent-runtime/src/durable/taskPlanStore.ts"
+      ],
+      "@orbaagent/agent-runtime/durable-jobs": [
+        "services/agent-runtime/src/durable/jobStore.ts"
+      ],
+      "@orbaagent/agent-runtime/durable-media-jobs": [
+        "services/agent-runtime/src/durable/mediaJobStore.ts"
+      ],
+      "@orbaagent/agent-runtime/media-video-finalize": [
+        "services/agent-runtime/src/tools/mediaVideoFinalize.ts"
       ]
     }
   },

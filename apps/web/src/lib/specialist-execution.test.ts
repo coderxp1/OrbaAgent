@@ -152,7 +152,11 @@ afterEach(() => {
 const goodDelivery = {
   summary: "Built the Form & Fold landing page.",
   files: [
-    { path: "index.html", content: "<!doctype html>\n<html><head><title>Form &amp; Fold</title></head><body><img src=\"assets/hero.jpg\" alt=\"Editorial fashion photograph\"></body></html>" },
+    // The entry page links its stylesheet: since the cycle-126
+    // deliverable model (f5d69f2), publication stores the entry
+    // page's reference closure only, so an unreferenced style.css
+    // would be a working file and would not be published.
+    { path: "index.html", content: "<!doctype html>\n<html><head><title>Form &amp; Fold</title><link rel=\"stylesheet\" href=\"style.css\"></head><body><img src=\"assets/hero.jpg\" alt=\"Editorial fashion photograph\"></body></html>" },
     { path: "style.css", content: "body { margin: 0; }" },
   ],
   assets: [{ name: "hero.jpg", sourceUrl: "https://cdn.example.com/hero.jpg" }],
@@ -185,6 +189,16 @@ it("applies a specialist delivery through the real managed-project path and publ
     expect(importState.calls).toEqual([expect.objectContaining({ action: "asset" })]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
+    // f02e855 binds server-side validation to the run's LATEST
+    // dispatch. The build's asset install journaled its own
+    // dispatch through the real managed write path, so the canned
+    // pre-build dispatch ("dispatch-1") is stale by now and the
+    // stub's canned id no longer binds. In production the validate
+    // call runs through the real command tool, which journals a
+    // fresh dispatch for the call itself and reports that id;
+    // complete the equivalent fresh dispatch here so the stub
+    // reports the id the binding check expects.
+    completeDispatch("dispatch-2");
     // The existing gates accept the specialist delivery unchanged.
     snapshotState.files = new Map([
       ["index.html", Buffer.from(html)],

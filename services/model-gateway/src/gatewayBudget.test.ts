@@ -10,6 +10,7 @@ import { IntelligenceRouter } from "./router.js";
 
 const model = getModelSpec("openai/gpt-oss-120b");
 const request: ChatCompletionRequest = {
+  modelId: "auto",
   messages: [{ role: "user", content: "Summarize this fixture." }],
   stream: true,
   trace: { traceId: "trace", tenantId: "tenant", userId: "user", agentRunId: "job", conversationId: "conversation" },

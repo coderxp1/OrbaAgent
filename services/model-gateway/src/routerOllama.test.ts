@@ -49,8 +49,9 @@ describe("router: Local Ollama & Capability-Based Routing", () => {
 
     expect(routing.primaryModel.provider).toBe("ollama");
     expect(routing.primaryModel.id).toBe("qwen2.5-coder:32b");
-    // Fallback chain includes cloud escalation
-    expect(routing.fallbackChain.some((m) => m.provider === "langdock")).toBe(true);
+    // Fallback chain includes cloud escalation (OpenRouter; the Langdock
+    // escalation route was removed by 9b191fb)
+    expect(routing.fallbackChain.some((m) => m.provider === "openrouter")).toBe(true);
     expect(routing.reason).toContain("Local Ollama primary");
   });
 
@@ -66,8 +67,11 @@ describe("router: Local Ollama & Capability-Based Routing", () => {
     const req = makeRequest("Complex reasoning request", "orba-reasoning-engine");
     const routing = router.selectRouting(req);
 
-    // Because 70B does not fit on constrained GPU, router automatically escalated to Langdock cloud!
-    expect(routing.primaryModel.provider).toBe("langdock");
+    // Because the local model is not admitted on the constrained GPU, the
+    // router automatically escalates to the cloud (OpenRouter, the remaining
+    // configured route; Langdock escalation was removed by 9b191fb).
+    expect(routing.primaryModel.provider).toBe("openrouter");
+    expect(routing.primaryModel.id).toBe("openrouter/auto");
     expect(routing.primaryModel.id).not.toBe("llama3.3:70b");
   });
 
@@ -84,7 +88,8 @@ describe("router: Local Ollama & Capability-Based Routing", () => {
     const req = makeRequest("Write some code", "orba-code-engine");
     const routing = router.selectRouting(req);
 
-    // Concurrency saturated -> escalates to cloud
-    expect(routing.primaryModel.provider).toBe("langdock");
+    // Concurrency saturated -> escalates to cloud (OpenRouter)
+    expect(routing.primaryModel.provider).toBe("openrouter");
+    expect(routing.primaryModel.id).toBe("openrouter/auto");
   });
 });

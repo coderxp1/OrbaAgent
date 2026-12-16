@@ -50,6 +50,20 @@ const request = (body: object, key = "caller-a") =>
     body: JSON.stringify(body),
   });
 describe("Authenticated chat to verified image delivery (worker/model stubs)", () => {
+  // These tests exercise the gateway (orchestrator) media path: the
+  // ToolRegistry media tools, the media worker and verified ingest.
+  // Since 56f8b28 ("Langdock agents become the primary chat
+  // intelligence") every authenticated turn defaults to the
+  // Langdock-primary branch, which never builds that registry, so
+  // the mocked ModelGateway below was never reached. The gateway
+  // path remains the supported fallback behind the
+  // ORBA_LANGDOCK_PRIMARY_ENABLED emergency off-switch
+  // (lib/langdock-primary.ts: "the variable exists only as an
+  // emergency off-switch"), so the harness pins the switch off to
+  // test the path these tests were written for.
+  beforeEach(() => {
+    vi.stubEnv("ORBA_LANGDOCK_PRIMARY_ENABLED", "false");
+  });
   it("preserves SDXL settings and delivers the actual verified fixture only to its tenant", async () => {
     let turn = 0;
     vi.spyOn(ModelGateway.prototype, "streamChat").mockImplementation(async function* (req) {
@@ -182,6 +196,14 @@ describe("Authenticated chat to verified image delivery (worker/model stubs)", (
 });
 
 describe("SDXL product-path negative evidence (controlled worker/model)", () => {
+  // Gateway-path harness: pin the Langdock-primary off-switch off,
+  // as in the first describe (56f8b28 made the primary branch the
+  // default; the negative-evidence contract under test — never
+  // publish an unverified worker result — lives on the gateway
+  // path's media tool and ingest verification).
+  beforeEach(() => {
+    vi.stubEnv("ORBA_LANGDOCK_PRIMARY_ENABLED", "false");
+  });
   it.each([
     "checksum",
     "missing",
@@ -293,6 +315,12 @@ describe("SDXL product-path negative evidence (controlled worker/model)", () => 
 
 describe("normal SDXL chat, real ingest and opt-in durable outcome capture", () => {
   it("persists verified image records across reopen and enforces same-tenant owner ACL", async () => {
+    // Gateway-path durable outcome capture: openImageJournal /
+    // persistVerifiedImageOutcome are wired on the orchestrator
+    // path, so pin the Langdock-primary off-switch off for this
+    // test (see the first describe). The sibling 503 test below is
+    // deliberately NOT pinned: see WS19-G4678-REMEDIATION.md.
+    vi.stubEnv("ORBA_LANGDOCK_PRIMARY_ENABLED", "false");
     const dbFile = join(root, "projects.sqlite");
     const scope = { tenantId: "a", userId: "alice" };
     SqliteProjectStore.createIsolated(dbFile, { scope, authorize: () => true }).close();

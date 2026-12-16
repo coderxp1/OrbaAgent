@@ -160,6 +160,18 @@ const until = async <T>(probe: () => Promise<T | undefined>, ms = 8000): Promise
 };
 
 describe("durable media jobs: connection-independent processing and authenticated recovery", () => {
+  // The two chat-driven tests in this describe create and exercise
+  // media jobs through the chat route's gateway (orchestrator)
+  // path, whose media tool journals the job from tool-call start.
+  // Since 56f8b28 the authenticated chat route defaults to the
+  // Langdock-primary branch and never invokes the mocked gateway,
+  // so pin the ORBA_LANGDOCK_PRIMARY_ENABLED emergency off-switch
+  // off (lib/langdock-primary.ts) for this describe. The remaining
+  // tests drive the job store and ingest directly and are
+  // unaffected by the switch.
+  beforeEach(() => {
+    vi.stubEnv("ORBA_LANGDOCK_PRIMARY_ENABLED", "false");
+  });
   it("keeps processing after the client disconnects, retains the artifact in Projects and serves recovery only to the owner", async () => {
     let turn = 0;
     vi.spyOn(ModelGateway.prototype, "streamChat").mockImplementation(async function* (req) {

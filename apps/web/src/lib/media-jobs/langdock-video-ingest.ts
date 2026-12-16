@@ -61,6 +61,7 @@ export async function downloadPublicHttps(
   target: string,
   maxBytes: number,
   timeoutMs = downloadTimeoutMs,
+  accept = "video/mp4",
 ): Promise<Buffer> {
   let url: URL;
   try {
@@ -115,7 +116,7 @@ export async function downloadPublicHttps(
         agent: false,
         family: 4,
         lookup: (_host, _options, callback) => callback(null, addresses[0], 4),
-        headers: { Accept: "video/mp4", "User-Agent": "Orba-Media-Ingest/0.1.0" },
+        headers: { Accept: accept, "User-Agent": "Orba-Media-Ingest/0.1.0" },
       },
       (res) => {
         const status = res.statusCode || 0;

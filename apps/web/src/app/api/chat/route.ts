@@ -21,6 +21,7 @@ import { getWorkerCapabilities, summarizeWorkerCapabilities } from "@/lib/projec
 import { loadChatSkills } from "@/lib/load-chat-skills";
 import { recordSkillActivation, skillsDatabasePath } from "@/lib/personal-skills";
 import { privateWorkspaceTools } from "@/lib/private-workspace";
+import { retainLangdockImageOutcome } from "@/lib/media-jobs/langdock-image-ingest";
 import { getMediaJobStore } from "@/lib/media-jobs/store";
 import { getTaskPlanStore } from "@/lib/plans/store";
 import { getBackgroundJobStore } from "@/lib/jobs/store";
@@ -282,6 +283,28 @@ export async function POST(request: Request) {
         .map((m) => ({ role: m.role as "user" | "assistant", text: m.content as string }))
         .slice(-40);
       if (history.some((m) => m.role === "user")) {
+        // Opt-in durable outcome capture (WS19 gap 57): parity with
+        // the gateway path below. When the operator has enabled
+        // project persistence, the image journal must open BEFORE
+        // the agent or any worker executes; if the opted-in store
+        // cannot be opened, the turn refuses 503 instead of running
+        // without the capture the opt-in promises. The primary
+        // branch never consulted the flag, so the gate silently did
+        // not exist on the default path. With the flag off,
+        // openImageJournal returns undefined and this branch behaves
+        // exactly as before. The journal is held for the turn so
+        // generated images can be retained as verified project
+        // artifacts (retainPrimaryImage below) and is closed when
+        // the run settles.
+        let primaryJournal: ReturnType<typeof openImageJournal>;
+        try {
+          primaryJournal = openImageJournal({
+            tenantId: verifiedTenantId,
+            userId: verifiedUserId,
+          });
+        } catch {
+          return Response.json({ error: "Project persistence unavailable" }, { status: 503 });
+        }
         const routeProfile = resolveIntelligenceRoute(body.intelligence).selection.profile;
         // Cycle 103: journal the profile NOW, not at finalize — a
         // run killed mid-flight never finalizes, and the resume
@@ -424,6 +447,40 @@ export async function POST(request: Request) {
                 }
                 console.warn(`[CHAT] run ${agentRunId} durable chat persist failed for ${image.name ?? "image"}; falling back to the provider URL`);
               };
+              // Durable outcome capture on the primary path (WS19
+              // gap 57): with project persistence opted in
+              // (primaryJournal set), each generated image is also
+              // retained as a verified project artifact in the
+              // operator's project store — the same capture the
+              // gateway path performs for its media tool results.
+              // Retention is best-effort: a failure is logged, and
+              // the chat-assets copy above remains the durable chat
+              // record, so retention trouble never loses an image
+              // and never fails the answer.
+              const retainedPrimaryImages = new Set<string>();
+              const retentionPromises: Array<Promise<void>> = [];
+              const retainPrimaryImage = (image: {
+                url: string;
+                name?: string;
+                mimeType?: string;
+              }) => {
+                if (!primaryJournal || retainedPrimaryImages.has(image.url)) return;
+                retainedPrimaryImages.add(image.url);
+                retentionPromises.push(
+                  retainLangdockImageOutcome(
+                    primaryJournal,
+                    { tenantId: verifiedTenantId, userId: verifiedUserId },
+                    image,
+                  ).then(
+                    () => undefined,
+                    (error) => {
+                      console.warn(
+                        `[CHAT] run ${agentRunId} durable image retention failed for ${image.name ?? "image"}: ${error instanceof Error ? error.message.slice(0, 160) : "unknown"}`,
+                      );
+                    },
+                  ),
+                );
+              };
               const primaryCallbacks = {
                 onText: (delta: string) => {
                   try { chatRunStore?.appendText(agentRunId, delta); } catch {}
@@ -449,6 +506,7 @@ export async function POST(request: Request) {
                 onImage: (image: { url: string; name?: string; mimeType?: string }) => {
                   void ingestGeneratedImage(image);
                   persistPromises.push(persistChatImageForRun(image));
+                  retainPrimaryImage(image);
                 },
                 onToolResult: ({ toolCallId, success }: { toolCallId: string; success: boolean }) => {
                   toolSuccessById.set(toolCallId, success);
@@ -506,9 +564,10 @@ export async function POST(request: Request) {
                   // generation-time persist landed (paul, 2026-12-09);
                   // the signed provider URL is only the fallback.
                   if (current.images?.length) {
-                    if (persistPromises.length) {
+                    for (const image of current.images) retainPrimaryImage(image);
+                    if (persistPromises.length || retentionPromises.length) {
                       await Promise.race([
-                        Promise.allSettled(persistPromises),
+                        Promise.allSettled([...persistPromises, ...retentionPromises]),
                         new Promise((resolve) => setTimeout(resolve, 20_000)),
                       ]);
                     }
@@ -535,6 +594,7 @@ export async function POST(request: Request) {
                 ingestResultImages: async (current) => {
                   if (current.images?.length) {
                     for (const image of current.images) {
+                      retainPrimaryImage(image);
                       await ingestGeneratedImage(image);
                     }
                   }
@@ -591,6 +651,7 @@ export async function POST(request: Request) {
                   textDelta: `The ${routeProfile === "light" ? "Orba Light" : routeProfile === "max" ? "Orba Max" : routeProfile === "image" ? "Orba Image" : routeProfile === "video" ? "Orba Video" : "Orba Pro"} agent could not be reached (${code}). No fallback model was used. Please try again.`,
                 } satisfies NormalizedEvent);
             }
+            try { primaryJournal?.close(); } catch {}
             if (!streamClosed) {
               try { controller.enqueue(encoder.encode("data: [DONE]\n\n")); } catch {}
               try { controller.close(); } catch {}

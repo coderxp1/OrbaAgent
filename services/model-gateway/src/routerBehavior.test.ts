@@ -27,6 +27,16 @@ function makeRequest(content = "Hello world"): ChatCompletionRequest {
   };
 }
 
+// Post-9b191fb the hosted providers are IONOS (primary pool) and OpenRouter
+// (fallback); the router has no Langdock route. Configure both providers so
+// selectRouting can succeed, mirroring how the Langdock-era harness relied on
+// the Langdock pool being configured.
+beforeEach(() => {
+  process.env.IONOS_API_KEY = "test-ionos-key";
+  process.env.ORBA_OPENROUTER_ENABLED = "true";
+  process.env.USE_MOCK_PROVIDERS = "true";
+});
+
 describe("router: per-model failure isolation (behaviors 1, 2, 11)", () => {
   let router: IntelligenceRouter;
 
@@ -38,31 +48,33 @@ describe("router: per-model failure isolation (behaviors 1, 2, 11)", () => {
   it("a 429 on one model affects only that model, not its pool", () => {
     const routing = router.selectRouting(makeRequest());
     const failing = routing.primaryModel.id;
-    const healthy = routing.fallbackChain.find((m) => m.provider === "langdock");
+    const healthy = routing.fallbackChain.find((m) => m.provider === "ionos");
 
-    expect(healthy, "expected a second Langdock model in the fallback chain").toBeDefined();
+    expect(healthy, "expected a second IONOS model in the fallback chain").toBeDefined();
 
     router.recordModelRateLimit(failing);
 
     // The failed model is now ineligible...
     expect(router.getHealthTracker().isModelEligible(failing)).toBe(false);
-    // ...while a sibling Langdock model remains eligible.
+    // ...while a sibling IONOS model remains eligible.
     expect(router.getHealthTracker().isModelEligible(healthy?.id as string)).toBe(true);
     // ...and the provider itself is still healthy.
-    expect(router.getProviderHealth("langdock").isHealthy).toBe(true);
-    expect(router.getProviderHealth("langdock").isAuthenticated).toBe(true);
+    expect(router.getProviderHealth("ionos").isHealthy).toBe(true);
+    expect(router.getProviderHealth("ionos").isAuthenticated).toBe(true);
   });
 
-  it("does not treat one model's 429 as failure of the whole Langdock pool", () => {
+  it("does not treat one model's 429 as failure of the whole IONOS pool", () => {
     const routing = router.selectRouting(makeRequest());
     const failing = routing.primaryModel.id;
 
     router.recordModelRateLimit(failing);
     const after = router.selectRouting(makeRequest());
 
-    // Routing still succeeds through Langdock with a different model.
-    expect(after.primaryModel.provider).toBe("langdock");
+    // Routing still succeeds through IONOS with a different model: the next
+    // eligible model by fast-response priority.
+    expect(after.primaryModel.provider).toBe("ionos");
     expect(after.primaryModel.id).not.toBe(failing);
+    expect(after.primaryModel.id).toBe("mistralai/Mistral-Small-24B-Instruct");
   });
 });
 
@@ -83,11 +95,12 @@ describe("router: auth failure is provider-level (behavior 3)", () => {
     expect(health.authError).toContain("401");
   });
 
-  it("after an auth failure routing no longer selects Langdock", () => {
-    router.recordAuthFailure("langdock", "401 Unauthorized");
+  it("after an auth failure routing no longer selects IONOS", () => {
+    router.recordAuthFailure("ionos", "401 Unauthorized");
 
     const routing = router.selectRouting(makeRequest());
     expect(routing.primaryModel.provider).toBe("openrouter");
+    expect(routing.primaryModel.id).toBe("openrouter/auto");
   });
 
   it("auth failure does not affect the other provider", () => {
@@ -128,12 +141,12 @@ describe("router: next eligible model and OpenRouter ordering (behaviors 5, 6, 7
     resetLocalUsage();
   });
 
-  it("selects the next eligible Langdock model when the primary is exhausted", () => {
+  it("selects the next eligible IONOS model when the primary is exhausted", () => {
     const first = router.selectRouting(makeRequest());
     router.recordModelRateLimit(first.primaryModel.id);
 
     const second = router.selectRouting(makeRequest());
-    expect(second.primaryModel.provider).toBe("langdock");
+    expect(second.primaryModel.provider).toBe("ionos");
     expect(second.primaryModel.id).not.toBe(first.primaryModel.id);
   });
 
@@ -147,9 +160,9 @@ describe("router: next eligible model and OpenRouter ordering (behaviors 5, 6, 7
     expect(openrouterDefs[1]?.id).toBe("openrouter/free");
   });
 
-  it("routes through OpenRouter auto first when Langdock is fully exhausted", () => {
+  it("routes through OpenRouter auto first when IONOS is fully exhausted", () => {
     for (const def of Object.values(MODEL_CATALOG)) {
-      if (def.provider === "langdock" && def.enabled) {
+      if (def.provider === "ionos" && def.enabled) {
         router.recordModelRateLimit(def.id);
       }
     }
@@ -261,7 +274,7 @@ describe("router: user-facing output hides internal IDs (behavior 10)", () => {
     const routing = router.selectRouting(makeRequest());
 
     expect(routing.reason).toMatch(/Execution route selected/i);
-    expect(routing.reason).toMatch(/Langdock|OpenRouter/);
+    expect(routing.reason).toMatch(/IONOS|OpenRouter/);
     expect(routing.reason).toMatch(/fallback/i);
   });
 
@@ -293,11 +306,11 @@ describe("router: user-facing output hides internal IDs (behavior 10)", () => {
     // Sanitising `reason` must NOT remove the machine-readable fields: the
     // gateway audit log legitimately needs these.
     expect(routing.primaryModel.id).toMatch(/\S/);
-    expect(routing.primaryModel.provider).toMatch(/^(langdock|openrouter)$/);
+    expect(routing.primaryModel.provider).toMatch(/^(ionos|openrouter|ollama)$/);
     expect(routing.fallbackChain.length).toBeGreaterThan(0);
     for (const m of routing.fallbackChain) {
       expect(m.id).toMatch(/\S/);
-      expect(m.provider).toMatch(/^(langdock|openrouter)$/);
+      expect(m.provider).toMatch(/^(ionos|openrouter|ollama)$/);
     }
   });
 });

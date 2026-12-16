@@ -1,6 +1,7 @@
 import type { ChatCompletionRequest, NormalizedEvent } from "@orbaagent/shared";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { IModelProviderAdapter } from "./adapters/base.js";
+import { IonosAdapter } from "./adapters/ionos.js";
 import { LangdockAdapter } from "./adapters/langdock.js";
 import { OpenRouterAdapter } from "./adapters/openrouter.js";
 import { ModelGateway } from "./gateway.js";
@@ -10,6 +11,11 @@ describe("ModelGateway Provider Failover & Production Safety", () => {
   beforeEach(() => {
     process.env.USE_MOCK_PROVIDERS = "true";
     process.env.NODE_ENV = undefined;
+    // IONOS is configured per-test only by the failover tests that exercise
+    // it as the primary provider; keep every other test's environment clean
+    // (same assignment idiom as NODE_ENV above; isProviderConfigured treats
+    // the "undefined" string as unset).
+    process.env.IONOS_API_KEY = undefined;
     resetLocalUsage();
   });
 
@@ -54,16 +60,17 @@ describe("ModelGateway Provider Failover & Production Safety", () => {
     expect(textDeltas.length).toBeGreaterThan(0);
   });
 
-  it("should failover from Langdock timeout to OpenRouter fallback", async () => {
-    class TimeoutLangdockAdapter extends LangdockAdapter {
+  it("should failover from IONOS timeout to OpenRouter fallback", async () => {
+    process.env.IONOS_API_KEY = "test-ionos-key";
+    class TimeoutIonosAdapter extends IonosAdapter {
       // biome-ignore lint/correctness/useYield: Interface requirement
       override async *streamChat(): AsyncGenerator<NormalizedEvent, void, unknown> {
-        throw new Error("Langdock request timed out after 15000ms");
+        throw new Error("IONOS request timed out after 15000ms");
       }
     }
 
     const gateway = new ModelGateway({
-      langdock: new TimeoutLangdockAdapter(),
+      ionos: new TimeoutIonosAdapter(),
       openrouter: new OpenRouterAdapter(),
     });
 
@@ -127,7 +134,8 @@ describe("ModelGateway Provider Failover & Production Safety", () => {
   });
 
   it("should handle partial-stream failover by emitting stream_reset event", async () => {
-    class PartialFailingLangdockAdapter extends LangdockAdapter {
+    process.env.IONOS_API_KEY = "test-ionos-key";
+    class PartialFailingIonosAdapter extends IonosAdapter {
       override async *streamChat(
         req: ChatCompletionRequest,
       ): AsyncGenerator<NormalizedEvent, void, unknown> {
@@ -136,12 +144,12 @@ describe("ModelGateway Provider Failover & Production Safety", () => {
           traceId: req.trace.traceId,
           textDelta: "Partial text generated before failure...",
         };
-        throw new Error("Langdock stream connection dropped mid-transfer");
+        throw new Error("IONOS stream connection dropped mid-transfer");
       }
     }
 
     const gateway = new ModelGateway({
-      langdock: new PartialFailingLangdockAdapter(),
+      ionos: new PartialFailingIonosAdapter(),
       openrouter: new OpenRouterAdapter(),
     });
 
@@ -226,7 +234,8 @@ describe("ModelGateway Provider Failover & Production Safety", () => {
   });
 
   it("should protect tool call execution against duplicate side effects during stream failover", async () => {
-    class ToolFailingLangdockAdapter extends LangdockAdapter {
+    process.env.IONOS_API_KEY = "test-ionos-key";
+    class ToolFailingIonosAdapter extends IonosAdapter {
       override async *streamChat(
         req: ChatCompletionRequest,
       ): AsyncGenerator<NormalizedEvent, void, unknown> {
@@ -240,7 +249,7 @@ describe("ModelGateway Provider Failover & Production Safety", () => {
     }
 
     const gateway = new ModelGateway({
-      langdock: new ToolFailingLangdockAdapter(),
+      ionos: new ToolFailingIonosAdapter(),
       openrouter: new OpenRouterAdapter(),
     });
 
@@ -255,19 +264,23 @@ describe("ModelGateway Provider Failover & Production Safety", () => {
   });
 
   it("should ignore user model selection and perform automatic routing", () => {
+    process.env.IONOS_API_KEY = "test-ionos-key";
     const gateway = new ModelGateway();
     const decision = gateway.router.selectRouting({
       ...sampleRequest,
       modelId: "user-selected-custom-gpt-4o",
     });
 
-    expect(decision.primaryModel.provider).toBe("langdock");
+    expect(decision.primaryModel.provider).toBe("ionos");
+    expect(decision.primaryModel.id).toBe("openai/gpt-oss-120b");
+    expect(decision.primaryModel.id).not.toBe("user-selected-custom-gpt-4o");
     expect(decision.fallbackChain.some((m) => m.provider === "openrouter")).toBe(true);
   });
 
   it("should inject Orba system prompt into request messages", async () => {
+    process.env.IONOS_API_KEY = "test-ionos-key";
     let capturedRequest: ChatCompletionRequest | undefined;
-    class CapturingAdapter extends LangdockAdapter {
+    class CapturingAdapter extends IonosAdapter {
       override async *streamChat(
         req: ChatCompletionRequest,
       ): AsyncGenerator<NormalizedEvent, void, unknown> {
@@ -277,7 +290,7 @@ describe("ModelGateway Provider Failover & Production Safety", () => {
     }
 
     const gateway = new ModelGateway({
-      langdock: new CapturingAdapter(),
+      ionos: new CapturingAdapter(),
       openrouter: new OpenRouterAdapter(),
     });
 
@@ -320,15 +333,16 @@ describe("ModelGateway Provider Failover & Production Safety", () => {
   });
 
   it("should deduplicate thinking deltas during internal provider failover retries", async () => {
-    class MultiFailLangdockAdapter extends LangdockAdapter {
+    process.env.IONOS_API_KEY = "test-ionos-key";
+    class MultiFailIonosAdapter extends IonosAdapter {
       // biome-ignore lint/correctness/useYield: Interface requirement
       override async *streamChat(): AsyncGenerator<NormalizedEvent, void, unknown> {
-        throw new Error("Langdock rate limit");
+        throw new Error("IONOS rate limit");
       }
     }
 
     const gateway = new ModelGateway({
-      langdock: new MultiFailLangdockAdapter(),
+      ionos: new MultiFailIonosAdapter(),
       openrouter: new OpenRouterAdapter(),
     });
 
@@ -341,7 +355,7 @@ describe("ModelGateway Provider Failover & Production Safety", () => {
       .filter((e) => e.type === "thinking_delta")
       .map((e) => e.thinkingDelta);
 
-    // Should only yield route optimization notice ONCE when switching from Langdock family to OpenRouter family
+    // Should only yield route optimization notice ONCE when switching from IONOS family to OpenRouter family
     const optimizeNotices = thinkingDeltas.filter((t) => t?.includes("Optimizing execution route"));
     expect(optimizeNotices.length).toBe(1);
   });

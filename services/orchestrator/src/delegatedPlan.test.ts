@@ -66,8 +66,8 @@ describe("delegated planning", () => {
       } else {
         expect(request.messages[0].content).toContain("proposal");
       }
-      yield { type: "text_delta", textDelta: "proposal" };
-      yield { type: "done" };
+      yield { type: "text_delta", textDelta: "proposal", traceId: request.trace.traceId };
+      yield { type: "done", traceId: request.trace.traceId };
     });
     const result = await runDelegatedPlan(
       { streamChat },
@@ -103,7 +103,7 @@ describe("delegated planning", () => {
 
   it("never starts dependents after a failed stream or cancellation", async () => {
     const streamChat = vi.fn(async function* (): AsyncGenerator<NormalizedEvent> {
-      yield { type: "text_delta", textDelta: "partial" };
+      yield { type: "text_delta", textDelta: "partial", traceId: "trace" };
     });
     const plan = [tasks[0], { ...tasks[2], dependencies: ["ui"] }];
     await expect(

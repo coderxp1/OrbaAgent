@@ -35,7 +35,10 @@ function execution(
 
 it("delivers a validated structured result and settles the shared audit as completed", async () => {
   const { rows, store } = fakeStore();
-  const client: LangdockAgentApiClient = { run: vi.fn(async () => delivery) };
+  const client: LangdockAgentApiClient = {
+    run: vi.fn(async () => delivery),
+    runText: vi.fn(async () => { throw new Error("runText is not exercised by this test"); }),
+  };
   const service = execution(store, client);
   await expect(service.deliver({ ...owner, tenantId: "other" }, { role: "elite", traceId: "t1", task: "Build" }))
     .rejects.toThrow("ACCESS_DENIED");
@@ -57,6 +60,7 @@ it("transmits exactly once per traceId and records an ambiguous failure as unver
   const { rows, store } = fakeStore();
   const client: LangdockAgentApiClient = {
     run: vi.fn(async () => { throw new HubError("LANGDOCK_AGENT_API_UNAVAILABLE"); }),
+    runText: vi.fn(async () => { throw new Error("runText is not exercised by this test"); }),
   };
   const service = execution(store, client);
   await expect(service.deliver(owner, { role: "elite", traceId: "boom", task: "Build" }))
@@ -74,6 +78,7 @@ it("settles a contract-violating result as unverified instead of returning it", 
   const { rows, store } = fakeStore();
   const client: LangdockAgentApiClient = {
     run: vi.fn(async () => ({ ...delivery, files: [{ path: "../escape.txt", content: "x" }] })),
+    runText: vi.fn(async () => { throw new Error("runText is not exercised by this test"); }),
   };
   const service = execution(store, client);
   await expect(service.deliver(owner, { role: "elite", traceId: "bad", task: "Build" }))
@@ -97,7 +102,10 @@ it("shares one budget ledger with the MCP ask_agent specialist", async () => {
   // The monthly budget is now fully reserved by the MCP dispatch; the
   // agent-API path (configured from the same limits, as in production) must
   // refuse before transmitting anything.
-  const apiClient: LangdockAgentApiClient = { run: vi.fn(async () => delivery) };
+  const apiClient: LangdockAgentApiClient = {
+    run: vi.fn(async () => delivery),
+    runText: vi.fn(async () => { throw new Error("runText is not exercised by this test"); }),
+  };
   const service = execution(store, apiClient, { dailyTaskLimit: 5, monthlyBudgetEuroCents: 25, reservationEuroCents: 25 });
   await expect(service.deliver(owner, { role: "elite", traceId: "api-one", task: "Build" }))
     .rejects.toThrow("BUDGET_LIMIT");

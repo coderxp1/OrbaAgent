@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 /**
  * End-to-end journey for an authorised caller, at the HTTP/route level.
  *
- * login -> profile -> image generation -> video generation -> upload ->
+ * login -> profile -> image generation -> video refusal -> upload ->
  * artifact retrieval -> logout
  *
  * Every protected leg is driven through the real route handler or the real
@@ -170,7 +170,16 @@ describe("authorised caller journey", () => {
     const imageJob = workerBodies.at(-1);
     expect(imageJob?.workspace).toBe(TENANT);
 
-    // 4. video generation likewise
+    // 4. video generation: since 993f6a7 ("remove Wan/LTX/Skyreels
+    // GPU routing; video is HeyGen via Langdock only") the
+    // GPU-worker video tool is an intentional refusal stub — Orba
+    // video is submitted to HeyGen Video Studio through the chat
+    // route's Langdock path, never through this tool. The journey
+    // asserts the refusal contract: the call fails truthfully with
+    // the VIDEO_GPU_PROVIDER_REMOVED code, names the approved
+    // HeyGen path, and dispatches nothing — the worker receives no
+    // video job.
+    const workerCallsBeforeVideo = workerBodies.length;
     const videoTool = new MediaVideoGenerateTool();
     const videoResult = await videoTool.execute({ prompt: "a red ball rolling" }, {
       workspaceDir: uploadDir,
@@ -178,8 +187,13 @@ describe("authorised caller journey", () => {
       userId: "u-journey",
       agentRunId: "run-1",
     } as never);
-    expect(videoResult.success).toBe(true);
-    expect(workerBodies.at(-1)?.workspace).toBe(TENANT);
+    expect(videoResult.success).toBe(false);
+    expect(videoResult.metadata).toMatchObject({
+      status: "UNAVAILABLE",
+      code: "VIDEO_GPU_PROVIDER_REMOVED",
+    });
+    expect(videoResult.error).toContain("HeyGen");
+    expect(workerBodies).toHaveLength(workerCallsBeforeVideo);
 
     // 5. upload
     // A browser always sends Origin on a same-origin POST; the CSRF check

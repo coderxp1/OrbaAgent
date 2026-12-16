@@ -13,6 +13,7 @@ it("isolates discovery and reserves budget before dispatching only the fixed age
   const owner = {tenantId:"tenant",userId:"owner"};
   const settings = {owner,agentId:"fixed-agent",agentName:"Orba Creative Director",dailyTaskLimit:5,monthlyBudgetEuroCents:25,reservationEuroCents:25};
   const client = {
+    connect:vi.fn(async () => {}),
     listTools:vi.fn(async () => [
       {name:"ask_agent",inputSchema:{type:"object"}},
       {name:"find_agent",inputSchema:{type:"object",properties:{name:{type:"string"}}}},

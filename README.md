@@ -51,5 +51,15 @@ pnpm run typecheck
 pnpm run test
 ```
 
+`pnpm run typecheck` and `pnpm run test` are self-contained on a fresh
+checkout: they first build the workspace packages whose `dist/` output the
+checks consume (`@orbaagent/shared`, `@orbaagent/agent-runtime`,
+`@orbaagent/model-gateway`, `@orbaagent/orchestrator` for typecheck;
+`shared` + `agent-runtime` for tests), mirroring the build steps CI runs
+before the same commands. The browser and test-runner tests in
+`services/agent-runtime` additionally need the Playwright Chromium headless
+shell and `pnpm` on `PATH`, which CI provisions explicitly
+(`pnpm --filter @orbaagent/agent-runtime exec playwright install --with-deps chromium --only-shell`).
+
 ## License
 Copyright © 2026 Paul Hartmann. All rights reserved. Proprietary software.
