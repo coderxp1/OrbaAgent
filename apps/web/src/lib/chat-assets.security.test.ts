@@ -16,10 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  */
 const harness = vi.hoisted(() => ({
   dnsAnswers: new Map<string, string[]>(),
-  routes: new Map<
-    string,
-    { status: number; headers?: Record<string, string>; body?: Buffer }
-  >(),
+  routes: new Map<string, { status: number; headers?: Record<string, string>; body?: Buffer }>(),
   requests: [] as Array<{ url: string; pinnedAddress?: string }>,
 }));
 
@@ -247,7 +244,13 @@ describe("persistChatMedia default download — redirect handling", () => {
   });
 
   it("refuses a redirect chain longer than the bound, even when every hop is public", async () => {
-    const hosts = ["h0.example.test", "h1.example.test", "h2.example.test", "h3.example.test", "h4.example.test"];
+    const hosts = [
+      "h0.example.test",
+      "h1.example.test",
+      "h2.example.test",
+      "h3.example.test",
+      "h4.example.test",
+    ];
     hosts.forEach((host, index) => {
       harness.dnsAnswers.set(host, [`93.184.216.${40 + index}`]);
       if (index < hosts.length - 1) {
@@ -335,6 +338,54 @@ describe("persistChatMedia default download — legitimate media and failure sem
         env: env(),
       }),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe("persistChatMedia failure logging", () => {
+  it("logs the downloader's error code and media kind, and no part of the URL, when a download is refused", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      harness.dnsAnswers.set("internal.example.test", ["10.0.0.5"]);
+      const stored = await persistChatMedia({
+        identity,
+        conversationId: "session_1",
+        url: "https://internal.example.test/secret-path.png?sig=zzz",
+        env: env(),
+      });
+      expect(stored).toBeUndefined();
+      expect(harness.requests).toEqual([]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      const line = String(warn.mock.calls[0]?.[0]);
+      expect(line).toContain("PRIVATE_DESTINATION_BLOCKED");
+      expect(line).toContain("image");
+      expect(line).not.toContain("internal.example.test");
+      expect(line).not.toContain("secret-path");
+      expect(line).not.toContain("sig=zzz");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("logs no failure line when a public download succeeds", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      harness.dnsAnswers.set("cdn.example.test", [PUBLIC_A]);
+      harness.routes.set("cdn.example.test", {
+        status: 200,
+        headers: { "content-type": "image/png" },
+        body: pngBytes,
+      });
+      const stored = await persistChatMedia({
+        identity,
+        conversationId: "session_1",
+        url: "https://cdn.example.test/ok.png",
+        env: env(),
+      });
+      expect(stored).toBe("ok.png");
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

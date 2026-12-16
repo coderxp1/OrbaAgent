@@ -116,7 +116,8 @@ describe("ingestLangdockVideo verification gates", () => {
     }
   });
 
-  it("rejects a render without an audio stream", async () => {
+  it("rejects a render without an audio stream", async (ctx) => {
+    if (!realMp4) return ctx.skip();
     const { directory, store, job } = setup();
     try {
       await expect(

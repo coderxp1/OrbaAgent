@@ -148,7 +148,11 @@ function requestPinnedPublicHttps(
         const status = res.statusCode || 0;
         const location = res.headers.location;
         if (
-          (status === 301 || status === 302 || status === 303 || status === 307 || status === 308) &&
+          (status === 301 ||
+            status === 302 ||
+            status === 303 ||
+            status === 307 ||
+            status === 308) &&
           typeof location === "string" &&
           location.length > 0
         ) {

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,7 +40,11 @@ const scope = { tenantId: "a", userId: "alice" };
 vi.mock("@/lib/langdock-primary", () => ({
   LANGDOCK_PROFILE_AGENTS: {},
   langdockPrimaryEnabled: () => true,
-  langdockProfileAgent: () => ({ agentId: "agent-test", agentName: "Test Agent", model: "test-model" }),
+  langdockProfileAgent: () => ({
+    agentId: "agent-test",
+    agentName: "Test Agent",
+    model: "test-model",
+  }),
   runLangdockDelegatedTask: async () => {
     throw new Error("not used in this test");
   },
@@ -150,7 +154,9 @@ async function driveResume(exclude: string[] = []) {
       .at(-1);
     if (resumed && resumed.status !== "running") return resumed;
     if (Date.now() > deadline)
-      throw new Error(`resumed run did not finish in time (status: ${resumed?.status ?? "not started"})`);
+      throw new Error(
+        `resumed run did not finish in time (status: ${resumed?.status ?? "not started"})`,
+      );
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
 }
@@ -234,7 +240,8 @@ describe("durable image retention on the resume path (WS19 FU-1)", () => {
       const first = await driveResume();
       expect(first.status).toBe("completed");
       const firstArtifact = await reopenedArtifact();
-      if (firstArtifact?.kind !== "artifact") throw new Error("expected a verified artifact record");
+      if (firstArtifact?.kind !== "artifact")
+        throw new Error("expected a verified artifact record");
 
       // A second interruption: a new run starts, the process
       // dies again, and the resumed leg produces the same image
@@ -248,25 +255,22 @@ describe("durable image retention on the resume path (WS19 FU-1)", () => {
       // artifact and creates nothing new.
       const secondArtifact = await reopenedArtifact();
       expect(secondArtifact).toMatchObject({ kind: "artifact", status: "verified" });
-      if (secondArtifact?.kind !== "artifact") throw new Error("expected a verified artifact record");
+      if (secondArtifact?.kind !== "artifact")
+        throw new Error("expected a verified artifact record");
       expect(secondArtifact.id).toBe(firstArtifact.id);
       expect(secondArtifact.projectId).toBe(firstArtifact.projectId);
       expect(readdirSync(join(root, "a", "langdock-image"))).toEqual([filename]);
     },
   );
 
-  it(
-    "a retention failure never fails the resumed run",
-    { timeout: 60_000 },
-    async () => {
-      enablePersistence();
-      scenario.failDownloads = true;
-      const resumed = await driveResume();
-      expect(resumed.status).toBe("completed");
-      expect(scenario.downloads).toBe(1);
-      expect(await reopenedArtifact()).toBeNull();
-    },
-  );
+  it("a retention failure never fails the resumed run", { timeout: 60_000 }, async () => {
+    enablePersistence();
+    scenario.failDownloads = true;
+    const resumed = await driveResume();
+    expect(resumed.status).toBe("completed");
+    expect(scenario.downloads).toBe(1);
+    expect(await reopenedArtifact()).toBeNull();
+  });
 
   it(
     "serves the retained image through the authenticated artifacts endpoint, owner only",

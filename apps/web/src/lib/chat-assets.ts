@@ -207,7 +207,18 @@ export async function persistChatMedia(input: {
     await writeFile(temp, bytes);
     await rename(temp, join(directory, finalName));
     return finalName;
-  } catch {
+  } catch (error) {
+    // A refused or failed download resolves to the same undefined as
+    // every other persistence outcome, so without this line a blocked
+    // destination is indistinguishable in the logs from a benign
+    // failure. Record only the downloader's error code and the media
+    // kind — never the URL, which is agent-supplied and may carry a
+    // signed query string.
+    const code = (error as { code?: unknown } | null)?.code;
+    console.warn(
+      `[CHAT] chat ${isVideo ? "video" : "image"} persistence download failed` +
+        ` (${typeof code === "string" ? code : "DOWNLOAD_FAILED"})`,
+    );
     return undefined;
   }
 }
