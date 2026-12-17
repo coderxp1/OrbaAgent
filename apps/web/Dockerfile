@@ -26,9 +26,21 @@ LABEL org.opencontainers.image.revision=$ORBA_SOURCE_REVISION \
       org.opencontainers.image.created=$ORBA_BUILD_CREATED \
       org.opencontainers.image.source="https://github.com/coderxp1/OrbaAgent" \
       org.opencontainers.image.title="Orba web"
-RUN apk add --no-cache ffmpeg poppler-utils openssh-client
+# chromium: the WS13 rendered browser review
+# (apps/web/src/lib/project-rendered-review.ts) launches a headless
+# Chromium through Playwright when ORBA_RENDERED_REVIEW=1. Playwright's
+# own headless shell cannot be used on this image: it is a glibc build
+# (ELF interpreter /lib64/ld-linux-x86-64.so.2) and does not execute on
+# Alpine's musl libc, which is why the review failed closed on staging
+# with "Executable doesn't exist at
+# /home/node/.cache/ms-playwright/chromium_headless_shell-...". The
+# image therefore ships Alpine's musl-native Chromium and the review
+# driver is pointed at it through its supported override,
+# ORBA_RENDERED_REVIEW_CHROMIUM_PATH (set below).
+RUN apk add --no-cache ffmpeg poppler-utils openssh-client chromium
 WORKDIR /app
 ENV NODE_ENV=production
+ENV ORBA_RENDERED_REVIEW_CHROMIUM_PATH=/usr/bin/chromium-browser
 COPY --from=build /app/package.json /app/pnpm-workspace.yaml ./
 COPY --from=build /app/packages/shared/dist ./packages/shared/dist
 COPY --from=build /app/packages/shared/package.json ./packages/shared/package.json
