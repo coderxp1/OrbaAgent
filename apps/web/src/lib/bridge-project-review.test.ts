@@ -550,7 +550,14 @@ describe("reviewBridgeProjectAfterRun snapshot fallbacks", () => {
           "dispatch-3",
           async () => "dispatch-3",
         );
-        expect(outcome).toBe("already-reviewed");
+        // Paul's no-manufactured-revision rule stands (one
+        // version, the verified preview unmoved) — but the
+        // verdict is no longer already-reviewed: dispatch-3 is
+        // newer verified work with no version of its own, so
+        // the unchanged identity is unattested as this run's
+        // delivery (battery attempt 16 build 2; the dedicated
+        // regression suite is bridge-project-review-unchanged).
+        expect(outcome).toBe("unchanged-unattested");
         const after = projectDelivery(file, owner.tenant, owner.owner, owner.conversation);
         expect(after?.versions).toHaveLength(1);
         expect(after?.currentPreview).toBe(artifact.id);

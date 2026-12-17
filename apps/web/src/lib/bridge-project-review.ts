@@ -6,6 +6,7 @@ import {
   ensureArtifactReviewRow,
   isSensitiveProjectPath,
   projectDelivery,
+  projectDispatchNewerThan,
   projectDispatchRecord,
   projectInFlightDispatches,
   projectLatestCompletedDispatch,
@@ -15,6 +16,7 @@ import {
   readProjectArchive,
   recordArtifactReview,
   recordProjectDeliveryFailure,
+  recordProjectDispatchDigestAttestation,
   type PublicationRefusalCategory,
   type PublicationRefusalClass,
 } from "./project-worker-artifacts";
@@ -106,6 +108,23 @@ export type BridgeReviewOutcome =
   | "incomplete"
   | "not-a-website"
   | "unavailable";
+
+/** One snapshot attempt's verdict inside the run review: the
+ * snapshot published as a new version, or its deliverable proved
+ * byte-identical to the newest reviewed version's manifest. The
+ * identity splits in two: "unchanged-verified" when the judged
+ * dispatch is the reviewed version's own (or already has a
+ * version) — nothing is left unattested, and the run-level
+ * outcome is already-reviewed; "unchanged-unattested" when the
+ * judged dispatch is NEWER verified work with no version of its
+ * own — no revision is manufactured for an unchanged workspace
+ * (paul, 2026-12-09), but the identity alone must not read as a
+ * delivered success for the run that left that work behind
+ * (battery attempt 16 build 2, 2026-12-16). */
+type SnapshotAttemptResult =
+  | "published"
+  | "unchanged-verified"
+  | "unchanged-unattested";
 
 /** The cycle-134 seal dispatch: issue one trivially succeeding
  * platform dispatch for the conversation's project through the
@@ -600,7 +619,7 @@ export async function reviewBridgeProjectAfterRun(args: {
       // existing immutable version is the review's subject and no
       // new revision is manufactured for an unchanged workspace
       // (paul, 2026-12-09).
-      const attempt = async (anchor: string): Promise<"published" | "unchanged-verified"> => {
+      const attempt = async (anchor: string): Promise<SnapshotAttemptResult> => {
         // The digest of this attempt's fetched snapshot, recorded
         // before any publication try: the cycle-134 seal below
         // requires the post-seal snapshot to match it exactly.
@@ -719,7 +738,7 @@ export async function reviewBridgeProjectAfterRun(args: {
         const publishFetched = async (
           target: string,
           files: ReadonlyMap<string, Uint8Array>,
-        ): Promise<"published" | "unchanged-verified"> => {
+        ): Promise<SnapshotAttemptResult> => {
           const verified = deliveryAtStart.versions.find(
             (version) => version.reviewStatus === "reviewed",
           );
@@ -733,12 +752,53 @@ export async function reviewBridgeProjectAfterRun(args: {
           // with no entry has no deliverable subset; the whole
           // map stands in, cannot match a reviewed manifest, and
           // the publication attempt below refuses it by name.
-          if (
-            verified &&
-            verified.reviewManifest ===
-              snapshotDigest(selectDeliverableFiles(files) ?? files)
-          )
-            return "unchanged-verified";
+          const closureDigest = snapshotDigest(selectDeliverableFiles(files) ?? files);
+          if (verified && verified.reviewManifest === closureDigest) {
+            // The judged state's deliverable is byte-identical
+            // to the reviewed version's. Two shapes hide behind
+            // that identity, and they must not share a verdict.
+            // The judged dispatch is the reviewed version's own,
+            // or already has a version: nothing is unattested,
+            // and the identity is the whole story. Or the judged
+            // dispatch is newer verified work with no version of
+            // its own: a run dispatched commands and the
+            // deliverable did not change — reading that identity
+            // as a delivered success is the silent non-delivery
+            // of battery attempt 16 build 2 (2026-12-16), where
+            // a modification run closed already-reviewed, the
+            // outcome cleared the delivery-failure record, and
+            // the run's dispatch stranded for reconciliation on
+            // every panel load. The verdicts now differ, the
+            // digests are logged either way (the incident's
+            // outcome line carried none of them, which is why
+            // the agent's commands could not be told apart from
+            // the platform's judgment), and a versionless judged
+            // dispatch gets its digest identity recorded as an
+            // attestation, so reconciliation stops re-judging
+            // the same dispatch forever.
+            const targetHasVersion = deliveryAtStart.versions.some(
+              (version) => version.dispatch === target,
+            );
+            const unattested =
+              !targetHasVersion &&
+              target !== verified.dispatch &&
+              projectDispatchNewerThan(
+                dbPath, args.tenantId, args.userId, args.conversationId,
+                target, verified.dispatch,
+              );
+            console.info(
+              `[BRIDGE-REVIEW] run ${args.runId} snapshot unchanged: anchor=${target} closureDigest=${closureDigest} matchedManifest=${verified.reviewManifest} version=${verified.id} verdict=${unattested ? "unchanged-unattested" : "already-reviewed"}`,
+            );
+            if (!targetHasVersion) {
+              try {
+                recordProjectDispatchDigestAttestation(
+                  dbPath, args.tenantId, args.userId, args.conversationId,
+                  target, closureDigest, verified.id,
+                );
+              } catch { /* the attestation is a courtesy record; never fail a review over it */ }
+            }
+            return unattested ? "unchanged-unattested" : "unchanged-verified";
+          }
           await renderedGate(files);
           try {
             publishProjectSnapshot(dbPath, scope, target, files);
@@ -769,7 +829,7 @@ export async function reviewBridgeProjectAfterRun(args: {
         // or null when the seal is unavailable or does not apply
         // (the caller falls back to today's honest refusal).
         const trySeal = async (): Promise<
-          "published" | "unchanged-verified" | "mismatch" | null
+          SnapshotAttemptResult | "mismatch" | null
         > => {
           if (!fetchedDigest) return null;
           // Never seal over work still executing: a dispatch
@@ -847,7 +907,7 @@ export async function reviewBridgeProjectAfterRun(args: {
           );
           return publishFetched(sealId, sealedFiles);
         };
-        const fetchOnce = async (): Promise<"published" | "unchanged-verified"> => {
+        const fetchOnce = async (): Promise<SnapshotAttemptResult> => {
           const { files } = await fetchSnapshot(scope, anchor, args.signal);
           fetchedDigest = snapshotDigest(files);
           return publishFetched(anchor, files);
@@ -909,6 +969,21 @@ export async function reviewBridgeProjectAfterRun(args: {
           if (result === "unchanged-verified") {
             clearDeliveryFailure();
             return { outcome: "already-reviewed", problems: [] };
+          }
+          if (result === "unchanged-unattested") {
+            // Not a delivery success, and deliberately NOT a
+            // clear: the run left newer verified work whose
+            // deliverable is byte-identical to the reviewed
+            // version, so nothing may be promoted — no revision
+            // is manufactured for an unchanged workspace — but
+            // the work is unattested as a delivery, and the
+            // pipeline's repair / honest-close machinery owns
+            // what happens next. The delivery-failure record is
+            // left exactly as it stands: clearing it here is
+            // what made the attempt-16 build-2 non-delivery
+            // silent (the record is the panel's only surface
+            // for "the latest work is not in the preview").
+            return { outcome: "unchanged-unattested", problems: [] };
           }
           snapshotted = true;
           break;
@@ -1006,6 +1081,13 @@ export async function reviewBridgeProjectAfterRun(args: {
       return { outcome: "unchanged", problems: [] };
     }
     if (target.reviewStatus === "reviewed") {
+      // The stored-version producer of already-reviewed: log the
+      // judged version's own anchor and manifest alongside the
+      // verdict, as the snapshot producer does, so every
+      // already-reviewed outcome line names what it matched.
+      console.info(
+        `[BRIDGE-REVIEW] run ${args.runId} stored version already reviewed: anchor=${target.dispatch} closureDigest=${target.reviewManifest ?? "unknown"} matchedManifest=${target.reviewManifest ?? "unknown"} version=${target.id} verdict=already-reviewed`,
+      );
       clearDeliveryFailure();
       return { outcome: "already-reviewed", problems: [] };
     }

@@ -354,6 +354,49 @@ export async function runPostStreamDelivery(args: {
   // with the refusal recorded instead. Class T refusals keep
   // the cycle-125 behavior.
   let reviewRefusalCategory: PublicationRefusalCategory | null = null;
+  // The honest-close record shared by the cycle-112 finish
+  // judgment further down and the unchanged-unattested close
+  // below: whichever machinery establishes that this run's
+  // requested change did not complete writes the reason here,
+  // and the closing note at the end of the pipeline speaks it.
+  let incompleteDeliveryReason: string | null = null;
+  // Whether this run's calls attempted to change the project —
+  // the mutation-capable project tools, as opposed to reads and
+  // questions answered from the workspace. The review's
+  // unchanged-unattested verdict (the run dispatched work and
+  // the deliverable came back byte-identical to the reviewed
+  // version) engages the repair / honest-close machinery only
+  // for such a run: a plain chat turn that dispatched nothing,
+  // or only looked, has no change to attest and stays
+  // record-free. Read at gate time, so continuation merges
+  // count toward the run's attempts.
+  const runAttemptedProjectChange = (): boolean =>
+    (result.toolCalls ?? []).some(
+      (call) =>
+        call.name === "project_run_command" || call.name === "project_patch_file",
+    );
+  // Whether this run promoted a version the user can see (the
+  // current preview moved across the run) — the cycle-121/129
+  // signal that separates "this run delivered, later passes
+  // merely verified" from "this run delivered nothing".
+  const promotedThisRun = (): boolean => {
+    if (!bridgeDbPath) return false;
+    try {
+      const deliveryNow = projectDelivery(
+        bridgeDbPath,
+        identity.tenantId,
+        identity.userId,
+        bridgeConversationId,
+      );
+      return (
+        !!deliveryNow &&
+        deliveryNow.currentPreview !== null &&
+        deliveryNow.currentPreview !== previewBefore
+      );
+    } catch {
+      return false;
+    }
+  };
   if (
     bridgeDbPath &&
     /^session_[0-9]{13}$/.test(bridgeConversationId) &&
@@ -481,6 +524,13 @@ export async function runPostStreamDelivery(args: {
     // around the boundary; the run closes honestly below with
     // the refusal on the project's record.
     reviewRefusalCategory !== "S" &&
+    // The unchanged-unattested verdict engages the repair only
+    // when the run actually attempted a change: a turn that
+    // dispatched no mutation-capable project tool made no
+    // promise the deliverable could break, and sending it back
+    // to "finish the website" would manufacture work the user
+    // never asked for.
+    (reviewOutcome !== "unchanged-unattested" || runAttemptedProjectChange()) &&
     stateAfterRun !== null &&
     deliveryEngaged &&
     (routeProfile === "light" || routeProfile === "pro" || routeProfile === "max")
@@ -498,7 +548,7 @@ export async function runPostStreamDelivery(args: {
           ...(result.text ? [{ role: "assistant" as const, text: result.text }] : []),
           {
             role: "user",
-            text: `The delivery check for the website you are building did not pass yet (outcome: ${reviewOutcome}).${reviewProblems.length ? ` Problems found: ${reviewProblems.slice(0, 5).join("; ")}.` : ""}${reviewOutcome.includes("too large") ? " The failure is a snapshot size failure: the workspace snapshot exceeds the platform's size budget. Remove scratch material that is not part of the site — the qa/ folder's screenshots and test scripts, and any unreferenced original-resolution images (keep the web-sized files the page actually references) — so the finished site fits the budget, then verify again." : ""}${reviewOutcome.startsWith("error:Project publication refused") ? ` The workspace WAS captured and checked — publication was refused at the publication gate for the reasons listed above (${reviewReason ?? reviewOutcome.slice("error:".length)}). Nothing is wrong with the capture; the fix is to make the snapshot publishable: resolve every reference named above so it points at a real file in the project, and make sure the assembled entry page (index.html) exists in the snapshot — work that exists only as unassembled fragments in the workspace does not publish.` : reviewOutcome.startsWith("error:") ? ` The check could not capture the workspace at all (${reviewOutcome.slice("error:".length)}), so nothing from this run could be published. When the site is finished, make your last tool call a simple command that succeeds (exit code 0 — for example, listing the finished site's files): the platform can only publish the workspace state that a successful final command leaves behind.` : ""} Inspect the current state of the workspace, finish everything that is incomplete — missing files, unfinished sections, unresolved references, scripts that do not parse — and verify with the tools that every local reference in the page resolves to a real file and every script parses. Then end with a concise summary of the finished site.` + toolResultsContext(result),
+            text: `The delivery check for the website you are building did not pass yet (outcome: ${reviewOutcome}).${reviewProblems.length ? ` Problems found: ${reviewProblems.slice(0, 5).join("; ")}.` : ""}${reviewOutcome === "unchanged-unattested" ? " The check compared the delivered site — the entry page and everything it references — against the published version and found it unchanged: the commands you ran did not change the delivered site. A change that lands only in files the delivered site does not reference never reaches the preview. Apply the requested change to the served entry page and the files it references, so the delivered site itself changes." : ""}${reviewOutcome.includes("too large") ? " The failure is a snapshot size failure: the workspace snapshot exceeds the platform's size budget. Remove scratch material that is not part of the site — the qa/ folder's screenshots and test scripts, and any unreferenced original-resolution images (keep the web-sized files the page actually references) — so the finished site fits the budget, then verify again." : ""}${reviewOutcome.startsWith("error:Project publication refused") ? ` The workspace WAS captured and checked — publication was refused at the publication gate for the reasons listed above (${reviewReason ?? reviewOutcome.slice("error:".length)}). Nothing is wrong with the capture; the fix is to make the snapshot publishable: resolve every reference named above so it points at a real file in the project, and make sure the assembled entry page (index.html) exists in the snapshot — work that exists only as unassembled fragments in the workspace does not publish.` : reviewOutcome.startsWith("error:") ? ` The check could not capture the workspace at all (${reviewOutcome.slice("error:".length)}), so nothing from this run could be published. When the site is finished, make your last tool call a simple command that succeeds (exit code 0 — for example, listing the finished site's files): the platform can only publish the workspace state that a successful final command leaves behind.` : ""} Inspect the current state of the workspace, finish everything that is incomplete — missing files, unfinished sections, unresolved references, scripts that do not parse — and verify with the tools that every local reference in the page resolves to a real file and every script parses. Then end with a concise summary of the finished site.` + toolResultsContext(result),
           },
         ],
         identity: { tenantId: identity.tenantId, userId: identity.userId },
@@ -698,8 +748,10 @@ export async function runPostStreamDelivery(args: {
   // agent's partial-success framing is never the last
   // word. The detector is conservative by design (see
   // delivery-incompleteness.ts): advisory caveats about
-  // sample content never fire it.
-  let incompleteDeliveryReason: string | null = null;
+  // sample content never fire it. (The variable itself is
+  // declared with the review-outcome state above: the
+  // unchanged-unattested honest close sits between the
+  // repair loop and this judgment and writes it too.)
   // Cycle 129: the closing segment the wrap-up call produced,
   // captured when the wrap-up merge lands (null when no
   // wrap-up ran or it failed). The declared-incompleteness
@@ -889,7 +941,19 @@ export async function runPostStreamDelivery(args: {
         );
       if (
         stillDeclared ||
-        (reviewOutcome !== "reviewed" && reviewOutcome !== "already-reviewed")
+        (reviewOutcome !== "reviewed" &&
+          reviewOutcome !== "already-reviewed" &&
+          // An unchanged-unattested re-check after the finish
+          // pass is the expected state when this run already
+          // promoted its deliverable: the pass was sent to
+          // verify (or finish verifying) a published site, and
+          // its commands legitimately leave the delivered site
+          // unchanged (attempt 16 build 1). With nothing
+          // promoted this run, the same verdict is the
+          // non-delivery the honest close below owns.
+          !(
+            reviewOutcome === "unchanged-unattested" && promotedThisRun()
+          ))
       ) {
         recordIncompleteClose(
           stillDeclared
@@ -946,6 +1010,54 @@ export async function runPostStreamDelivery(args: {
     } catch { /* the record is a courtesy surface; the closing note still stands */ }
     console.info(
       `[CHAT] run ${agentRunId} agent declared the delivery incomplete ("${declaredIncomplete.phrase}") with the continuation budget already spent; recording the honest close without a second continuation`,
+    );
+  }
+  // The unchanged-unattested honest close: the run attempted a
+  // change (mutation-capable project tools), the delivery check
+  // judged the delivered site byte-identical to the reviewed
+  // version, the repair pass above had its chance, and this run
+  // promoted nothing — the published site does not contain the
+  // requested change, whatever the agent's summary claims
+  // (battery attempt 16 build 2, 2026-12-16: the modification
+  // run closed on its summary as a success with the site
+  // unchanged and no surface anywhere reporting it). The close
+  // is the cycle-111/112 machinery and, like theirs, is not
+  // part of the continuation budget: a recorded delivery
+  // failure and the platform note at the end of the pipeline,
+  // so the agent's summary is never the last word. Runs that
+  // DID promote a version this run are exempt — their trailing
+  // verification work legitimately leaves the delivered site
+  // unchanged (attempt 16 build 1's finish continuation
+  // re-checked a published site and changed nothing) — and a
+  // turn that attempted no change never reaches this verdict's
+  // machinery at all.
+  if (
+    incompleteDeliveryReason === null &&
+    reviewOutcome === "unchanged-unattested" &&
+    bridgeDbPath &&
+    /^session_[0-9]{13}$/.test(bridgeConversationId) &&
+    !runAbort.signal.aborted &&
+    stateAfterRun !== null &&
+    deliveryEngaged &&
+    runAttemptedProjectChange() &&
+    !promotedThisRun() &&
+    (routeProfile === "light" || routeProfile === "pro" || routeProfile === "max")
+  ) {
+    const reason =
+      "the run's commands did not change the delivered site, so the published site does not contain the requested change";
+    incompleteDeliveryReason = reason;
+    try {
+      recordProjectDeliveryFailure(
+        bridgeDbPath,
+        identity.tenantId,
+        identity.userId,
+        bridgeConversationId,
+        reason,
+        agentRunId,
+      );
+    } catch { /* the record is a courtesy surface; the closing note still stands */ }
+    console.info(
+      `[CHAT] run ${agentRunId} delivery check found the delivered site unchanged after a change-attempting run (unchanged-unattested) with nothing from this run published; recording the honest close`,
     );
   }
   // Cycle 111: the delivery check still failed after the
@@ -1076,7 +1188,7 @@ export async function runPostStreamDelivery(args: {
                   role: "user",
                   text: (routeProfile === "video"
                     ? `The work for this task is now complete. Write a concise final summary based on your tool results. State the render's status plainly. Orba reads the finished video's address from your tool results and attaches the video to this conversation automatically, so do NOT include any video URL, video ID or the rendering provider's name in your summary — describe only the video itself: what it shows, its length and its format. If it is still rendering, check its status again with the get-video actions and wait for it to complete before summarizing; never promise that a player will appear or update later.`
-                    : `The work for this task is now complete. Write a concise final summary of what was accomplished, based on the conversation and the current state of the workspace. You may verify the state with the tools, but do not start new work. If any part of the original request could not be delivered — for example a requested video, which needs a separate authorized rendering path — say so plainly in the summary and state what was delivered instead; never let a substitution pass silently.${reviewOutcome === "reviewed" ? " The platform's delivery check has passed, and this version is now the current preview in the user's project panel — describe it as delivered and previewable, not as unpublished." : reviewOutcome?.startsWith("error:") ? ` The platform's delivery check FAILED (${reviewOutcome}), so the changes from this run are NOT published as a new version — say so plainly in the summary, name the reason, and do not describe the work as delivered or previewable.` : ""}`) + toolResultsContext(result),
+                    : `The work for this task is now complete. Write a concise final summary of what was accomplished, based on the conversation and the current state of the workspace. You may verify the state with the tools, but do not start new work. If any part of the original request could not be delivered — for example a requested video, which needs a separate authorized rendering path — say so plainly in the summary and state what was delivered instead; never let a substitution pass silently.${reviewOutcome === "reviewed" ? " The platform's delivery check has passed, and this version is now the current preview in the user's project panel — describe it as delivered and previewable, not as unpublished." : reviewOutcome?.startsWith("error:") || reviewOutcome === "unchanged-unattested" ? ` The platform's delivery check FAILED (${reviewOutcome}), so the changes from this run are NOT published as a new version — say so plainly in the summary, name the reason, and do not describe the work as delivered or previewable.` : ""}`) + toolResultsContext(result),
                 },
               ],
               identity: { tenantId: identity.tenantId, userId: identity.userId },

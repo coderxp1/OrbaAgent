@@ -36,6 +36,11 @@ function artifactDatabase(path: string) {
         project TEXT PRIMARY KEY REFERENCES worker_projects(id),
         reason TEXT NOT NULL, run TEXT, created INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS worker_dispatch_digest_attestations (
+        dispatch TEXT PRIMARY KEY REFERENCES worker_dispatches(id),
+        project TEXT NOT NULL REFERENCES worker_projects(id),
+        digest TEXT NOT NULL, version TEXT NOT NULL, created INTEGER NOT NULL
+      );
     `);
     return db;
   } catch (error) {
@@ -492,6 +497,90 @@ export function projectDispatchRecord(path: string, tenant: string, owner: strin
   } finally { db.close(); }
 }
 
+/** Whether one dispatch of a conversation's project is newer
+ * than another, in the journal's own order (created, then rowid —
+ * the order every "newest dispatch" query in this module uses).
+ * False when either dispatch is unknown to the project: an
+ * unorderable pair must never ground a "newer work" claim. */
+export function projectDispatchNewerThan(
+  path: string, tenant: string, owner: string, conversation: string,
+  dispatchId: string, referenceDispatchId: string,
+): boolean {
+  const db = artifactDatabase(path);
+  try {
+    const rows = db.prepare(`
+      SELECT d.id AS dispatch, d.created AS created, d.rowid AS rowid
+      FROM worker_projects p JOIN worker_dispatches d ON d.project = p.id
+      WHERE p.tenant = ? AND p.owner = ? AND p.conversation = ? AND d.id IN (?, ?)
+    `).all(tenant, owner, conversation, dispatchId, referenceDispatchId) as Array<{
+      dispatch?: unknown; created?: unknown; rowid?: unknown;
+    }>;
+    const order = (dispatch: string) => {
+      const row = rows.find((candidate) => candidate.dispatch === dispatch);
+      return typeof row?.created === "number" && typeof row?.rowid === "number"
+        ? { created: row.created, rowid: row.rowid }
+        : null;
+    };
+    const candidate = order(dispatchId);
+    const reference = order(referenceDispatchId);
+    if (!candidate || !reference) return false;
+    return (
+      candidate.created > reference.created ||
+      (candidate.created === reference.created && candidate.rowid > reference.rowid)
+    );
+  } finally { db.close(); }
+}
+
+/** Record the digest attestation for a dispatch whose deliverable
+ * closure was judged byte-identical to a reviewed version's
+ * manifest (the bridge review's unchanged test): the dispatch's
+ * delivered content IS that version, durably, so reconciliation
+ * never has to collect it and projectUnpublishedVerifiedDispatch
+ * stops returning it. Without this record the unchanged verdict
+ * itself stranded the dispatch forever (battery attempt 16
+ * build 2, 2026-12-16): every panel load re-judged the same
+ * dispatch to the same already-reviewed verdict, because the
+ * verdict left nothing behind. A dispatch's settled workspace
+ * state is fixed, so the attestation cannot go stale; a later
+ * dispatch with different bytes is a different row and is judged
+ * on its own. Returns whether the attestation is recorded. */
+export function recordProjectDispatchDigestAttestation(
+  path: string, tenant: string, owner: string, conversation: string,
+  dispatchId: string, digest: string, versionId: string,
+): boolean {
+  const db = artifactDatabase(path);
+  try {
+    const row = db.prepare(`
+      SELECT p.id AS project FROM worker_projects p
+      JOIN worker_dispatches d ON d.project = p.id
+      WHERE p.tenant = ? AND p.owner = ? AND p.conversation = ? AND d.id = ?
+    `).get(tenant, owner, conversation, dispatchId) as { project?: unknown } | undefined;
+    if (typeof row?.project !== "string") return false;
+    db.prepare(
+      "INSERT OR REPLACE INTO worker_dispatch_digest_attestations VALUES (?,?,?,?,?)",
+    ).run(dispatchId, row.project, digest, versionId, Date.now());
+    return true;
+  } finally { db.close(); }
+}
+
+/** The digest attestation recorded for one dispatch of a
+ * conversation's project, if any: the deliverable-closure digest
+ * it was judged with and the reviewed version it matched. */
+export function projectDispatchDigestAttestation(
+  path: string, tenant: string, owner: string, conversation: string, dispatchId: string,
+) {
+  const db = artifactDatabase(path);
+  try {
+    const row = db.prepare(`
+      SELECT att.digest AS digest, att.version AS version FROM worker_dispatch_digest_attestations att
+      JOIN worker_projects p ON p.id = att.project
+      WHERE p.tenant = ? AND p.owner = ? AND p.conversation = ? AND att.dispatch = ?
+    `).get(tenant, owner, conversation, dispatchId) as { digest?: unknown; version?: unknown } | undefined;
+    if (typeof row?.digest !== "string" || typeof row?.version !== "string") return undefined;
+    return { dispatch: dispatchId, digest: row.digest, version: row.version };
+  } finally { db.close(); }
+}
+
 /** The dispatches for a conversation's project that are still in
  * flight (state 'queued' or 'running') and recent enough to be
  * genuinely executing. The horizon mirrors the stale-dispatch
@@ -545,7 +634,11 @@ export function projectInFlightDispatches(path: string, tenant: string, owner: s
  * row (a lost-result command left 'interrupted') holds it at null
  * exactly when verified work is stranded behind it.
  * Managed-run dispatches are excluded: the managed path publishes
- * and reviews its own work through its own machinery. */
+ * and reviews its own work through its own machinery. So are
+ * dispatches carrying a digest attestation (see
+ * recordProjectDispatchDigestAttestation): their deliverable was
+ * already judged byte-identical to a reviewed version, so there
+ * is nothing left to collect from them. */
 export function projectUnpublishedVerifiedDispatch(path: string, tenant: string, owner: string, conversation: string) {
   const db = artifactDatabase(path);
   try {
@@ -555,6 +648,7 @@ export function projectUnpublishedVerifiedDispatch(path: string, tenant: string,
       WHERE p.tenant = ? AND p.owner = ? AND p.conversation = ?
         AND d.state = 'completed' AND d.exit_code = 0
         AND NOT EXISTS (SELECT 1 FROM worker_artifacts a WHERE a.dispatch = d.id)
+        AND NOT EXISTS (SELECT 1 FROM worker_dispatch_digest_attestations att WHERE att.dispatch = d.id)
         AND NOT EXISTS (SELECT 1 FROM worker_managed_runs m WHERE m.id = d.run)
         AND NOT EXISTS (
           SELECT 1 FROM worker_artifacts a JOIN worker_dispatches ad ON ad.id = a.dispatch
