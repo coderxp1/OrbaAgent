@@ -1,0 +1,39 @@
+import { describe, expect, it } from "vitest";
+import { ORBA_WORKSPACE_PROTOCOL } from "./langdock-primary";
+
+/**
+ * Layer B presence pin (ChatGPT reply #8, 2026-12-17): the
+ * workspace protocol is an instruction-layer commitment, so the
+ * only thing a test can honestly pin is that the instruction
+ * the agents receive still carries every commitment. If the
+ * protocol text is reworded, these substrings are the contract
+ * that must survive the rewording.
+ */
+describe("Orba project workspace protocol (Layer B)", () => {
+  it("pins the canonical-root discipline", () => {
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain("canonical root and entry page");
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain("apply every change directly to the canonical files");
+  });
+
+  it("pins the no-backup-copy rule and version-history rollback", () => {
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain(
+      "Never create a full-site backup copy inside the workspace",
+    );
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain("version history of");
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain("rollback uses that history");
+  });
+
+  it("pins the designated scratch area", () => {
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain("qa/ folder");
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain("designated scratch area");
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain("never published");
+  });
+
+  it("pins verify-before-reporting and the never-report-undelivered rule", () => {
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain("Before reporting a modification complete, verify");
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain("canonical deliverable");
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain(
+      "Never report a modification as delivered when the published site does not contain it.",
+    );
+  });
+});

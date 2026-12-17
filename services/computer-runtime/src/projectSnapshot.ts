@@ -62,7 +62,30 @@ const rootScratchFile =
  */
 function isSnapshotScratch(topLevelName: string, isDirectory: boolean): boolean {
   if (topLevelName.startsWith(".orba-")) return true;
-  if (isDirectory) return topLevelName === "qa";
+  // Top-level backup trees are the same class as qa/: a pre-edit
+  // copy the agent makes before changing the site (observed as
+  // backups/site-before-booking-<time>/ in the Munich re-proof
+  // on cycle 142, 2026-12-17, where the copy entered the
+  // snapshot, won entry-page selection over the edited site and
+  // was published in its place). Only the conventional top-level
+  // names are excluded; a nested backups/ directory that is part
+  // of the site is kept, exactly like nested qa/. Worst case, a
+  // site that somehow references its own top-level backups/ tree
+  // fails publication closed with a named unresolved-reference
+  // refusal, as with qa/ above.
+  // Scratch/temporary trees (tmp/, temp/, scratch/) are the same
+  // class again (v2 scenario coverage, ChatGPT reply #8,
+  // 2026-12-17): a full-site copy parked under one of these names
+  // is working material, never the deliverable, and before this
+  // exclusion it entered the snapshot and could win entry
+  // selection over a smaller working site. Same rule: top-level
+  // conventional names only, nested trees kept.
+  if (isDirectory)
+    return (
+      topLevelName === "qa" ||
+      topLevelName === "backups" || topLevelName === "backup" ||
+      topLevelName === "tmp" || topLevelName === "temp" || topLevelName === "scratch"
+    );
   return rootScratchFile.test(topLevelName);
 }
 

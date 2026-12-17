@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { zipSync, unzipSync } from "fflate";
 import { projectSnapshotMaxBytes } from "@orbaagent/shared/project-worker-protocol";
 import { openProjectWorkerDatabase } from "./project-worker-state";
-import { computeDeliverableClosure, formatProjectProblems, selectSiteEntry, validateProjectAnchors, validateProjectFixedOverlayComposition, validateProjectForms, validateProjectMarkers, validateProjectReferences, validateProjectResponsiveStyles, type ProjectProblem } from "./project-reference-validation";
+import { computeDeliverableClosure, formatProjectProblems, isBackupCopyPath, selectSiteEntry, validateProjectAnchors, validateProjectFixedOverlayComposition, validateProjectForms, validateProjectMarkers, validateProjectReferences, validateProjectResponsiveStyles, type ProjectProblem } from "./project-reference-validation";
 
 interface ProjectOwner {
   tenant: string;
@@ -149,6 +149,32 @@ export function isSensitiveProjectPath(path: string): boolean {
   );
 }
 
+/** The entry page of the project's newest REVIEWED version, read
+ * from that version's own stored artifact (the artifact holds
+ * exactly its deliverable closure, so its entry selection is the
+ * entry the customer is currently served). Undefined when the
+ * project has no reviewed version yet, or its archive cannot be
+ * read — the entry-move guard below then has nothing to judge
+ * against and does not fire. */
+function reviewedVersionEntry(
+  db: ReturnType<typeof artifactDatabase>,
+  project: string,
+): string | undefined {
+  const row = db.prepare(`
+    SELECT a.bytes AS bytes FROM worker_artifacts a
+    JOIN worker_artifact_reviews r ON r.artifact = a.id
+    JOIN worker_dispatches d ON d.id = a.dispatch
+    WHERE a.project = ? AND r.status = 'reviewed'
+    ORDER BY d.created DESC, d.rowid DESC LIMIT 1
+  `).get(project) as { bytes?: unknown } | undefined;
+  if (!(row?.bytes instanceof Uint8Array)) return undefined;
+  try {
+    return selectSiteEntry(Object.keys(unzipSync(row.bytes)));
+  } catch {
+    return undefined;
+  }
+}
+
 /** Publish a bounded snapshot received from the authenticated project transfer. */
 export function publishProjectSnapshot(
   databasePath: string,
@@ -276,6 +302,69 @@ export function publishProjectSnapshot(
 
   const db = artifactDatabase(databasePath);
   try {
+    // Entry-move guard (silent non-delivery variant, Munich
+    // re-proof on cycle 142, 2026-12-17): the snapshot's selected
+    // entry page moved away from the reviewed version's entry
+    // while that entry page STILL EXISTS in the snapshot. The
+    // judged snapshot then holds two candidate sites — the
+    // working site the run edited and a second complete tree
+    // (a pre-edit backup copy under a name the entry selection's
+    // backup vocabulary does not recognize, an archived mirror)
+    // — and the subtree heuristic picked the wrong one, so the
+    // copy would be published, reviewed and promoted as the new
+    // version while the edited site never reached the preview
+    // and the run closed as a success. That substitution must
+    // never happen silently: publication is refused, loudly,
+    // class I (the platform's own selection cannot attest which
+    // tree is the site), and the delivery pipeline records the
+    // failure instead of a success. A genuine restructure is
+    // not blocked: when the old entry page no longer exists in
+    // the snapshot, the move is the run's own doing and stands.
+    const previousEntry = reviewedVersionEntry(db, scope.project);
+    if (previousEntry && previousEntry !== entry && files.has(previousEntry))
+      throw new ProjectPublicationRefusalError(
+        [
+          {
+            file: entry,
+            detail: `The snapshot's entry page moved from "${previousEntry}" to "${entry}", but "${previousEntry}" still exists in the snapshot: the workspace holds two candidate sites and the wrong one would be published. Remove or rename the extra copy (a pre-edit backup belongs outside the site tree, for example under qa/) so the edited site is the only candidate, then publish again.`,
+          },
+        ],
+        {
+          refusalClass: "integrity",
+          message:
+            `Project publication refused: the snapshot's entry page moved from "${previousEntry}" to "${entry}" ` +
+            `while "${previousEntry}" still exists in the snapshot — publishing would silently replace the site with the other tree`,
+        },
+      );
+    // Companion case (v2 scenario coverage, ChatGPT reply #8):
+    // the reviewed entry is MISSING from the snapshot and the
+    // only candidate the selection could find is a backup or
+    // scratch copy. Before this guard, that published the
+    // pre-edit copy as the new version and closed as a success —
+    // the canonical entry point was gone and the platform failed
+    // OPEN onto the copy. Fail closed instead: a modification
+    // that deletes the canonical entry and leaves only a copy
+    // behind can never be the run's intent, and the refusal
+    // names the recovery. A genuine restructure is not blocked:
+    // when the new entry is a working (non-copy) path, the move
+    // stands exactly as before, and a project with no reviewed
+    // version yet (its site genuinely living under a copy-named
+    // folder) has no previousEntry and is untouched.
+    if (previousEntry && previousEntry !== entry && !files.has(previousEntry) && isBackupCopyPath(entry))
+      throw new ProjectPublicationRefusalError(
+        [
+          {
+            file: entry,
+            detail: `The reviewed site's entry page "${previousEntry}" is missing from the snapshot, and the only candidate entry left is "${entry}", which is a backup or scratch copy: publishing it would silently replace the site with its own pre-edit copy. Restore the edited site at "${previousEntry}" (or move the edited tree to a working folder that is not a copy), then publish again.`,
+          },
+        ],
+        {
+          refusalClass: "integrity",
+          message:
+            `Project publication refused: the reviewed entry page "${previousEntry}" is missing from the snapshot ` +
+            `and the only candidate entry is the backup or scratch copy "${entry}" — publishing would silently replace the site with its own pre-edit copy`,
+        },
+      );
     db.exec("BEGIN IMMEDIATE");
     const id = randomUUID();
     const digest = sha256(bytes);

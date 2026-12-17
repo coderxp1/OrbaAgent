@@ -193,23 +193,88 @@ export function extractCssReferences(css: string): string[] {
 }
 
 /**
+ * Whether a snapshot path lives under a backup-copy folder: a
+ * path segment that names the tree a copy of another tree (a
+ * `backups/` folder, a `site-before-booking-091856/` pre-edit
+ * copy, a `-copy` / `-old` shadow) or a scratch/temporary tree
+ * (`scratch/`, `tmp/`, `temp/` — the same class the worker
+ * snapshot excludes at the top level; added in the v2 scenario
+ * coverage, ChatGPT reply #8, 2026-12-17, after a probe showed
+ * a top-level scratch copy entering the snapshot and standing
+ * as an entry candidate). The vocabulary is matched per
+ * segment, case-insensitively, and is deliberately narrow —
+ * it names copies and scratch, not content — because in
+ * selection it only ever DEPRIORITIZES a candidate entry page
+ * (see selectSiteEntry); it never excludes a file from a
+ * snapshot or a closure. (Its one harder use is the
+ * publication guard in project-worker-artifacts.ts, which
+ * refuses only when the reviewed entry has vanished AND the
+ * sole remaining candidate is such a copy.)
+ */
+export function isBackupCopyPath(path: string): boolean {
+  return path.split("/").some((segment) => {
+    const s = segment.toLowerCase();
+    if (
+      s === "backup" || s === "backups" || s === "bak" ||
+      s === "old" || s === "orig" ||
+      s === "scratch" || s === "tmp" || s === "temp"
+    )
+      return true;
+    if (
+      s.startsWith("backup-") || s.startsWith("backup_") ||
+      s.startsWith("backups-") || s.startsWith("backups_") ||
+      s.startsWith("old-") || s.startsWith("old_")
+    )
+      return true;
+    if (
+      s.includes("-before-") || s.includes("_before_") ||
+      s.endsWith("-before") || s.endsWith("_before") ||
+      s.endsWith("-old") || s.endsWith("_old")
+    )
+      return true;
+    if (/(?:^|[-_])copy(?:[-_]|$)/.test(s)) return true;
+    return false;
+  });
+}
+
+/**
  * Deterministic entry-page selection for a workspace snapshot: a
  * root index.html wins; otherwise the index.html whose folder
  * subtree holds the most files (the substantial site, not a small
  * downloaded reference copy); ties break lexicographically. The
  * bridge technical review and the preview both use it, so what is
  * reviewed is exactly what is shown.
+ *
+ * Backup copies never shadow the working site (battery attempt
+ * 16, Munich re-proof on cycle 142, 2026-12-17): a modification
+ * run that first copies the site into
+ * `backups/site-before-booking-<time>/` and then edits
+ * `site/index.html` leaves TWO complete candidate subtrees of
+ * equal size, and the lexicographic tie-break picked
+ * `backups/…` — so the pre-change copy was published, reviewed
+ * and promoted as the new version while the edited site never
+ * reached the preview, and the run closed as a success. A
+ * backup-named candidate is therefore considered only when no
+ * non-backup candidate exists at all (a project that genuinely
+ * lives under such a folder still publishes); the publication
+ * gate in project-worker-artifacts.ts additionally refuses any
+ * snapshot whose selected entry moved away from the reviewed
+ * version's entry while that entry still exists, so a shadow
+ * copy under an unrecognized name fails loudly instead of
+ * silently replacing the site.
  */
 export function selectSiteEntry(paths: readonly string[]): string | undefined {
   const candidates = paths.filter((p) => /(^|\/)index\.html$/i.test(p));
   if (!candidates.length) return undefined;
-  const root = candidates.find((p) => !p.includes("/"));
+  const working = candidates.filter((p) => !isBackupCopyPath(p));
+  const pool = working.length ? working : candidates;
+  const root = pool.find((p) => !p.includes("/"));
   if (root) return root;
   const subtreeSize = (entry: string) => {
     const dir = entry.slice(0, entry.lastIndexOf("/") + 1);
     return paths.filter((p) => p.startsWith(dir)).length;
   };
-  return [...candidates].sort((a, b) => subtreeSize(b) - subtreeSize(a) || (a < b ? -1 : 1))[0];
+  return [...pool].sort((a, b) => subtreeSize(b) - subtreeSize(a) || (a < b ? -1 : 1))[0];
 }
 
 /**

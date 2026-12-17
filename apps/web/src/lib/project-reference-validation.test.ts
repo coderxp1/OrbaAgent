@@ -5,6 +5,7 @@ import {
   extractHtmlPageLinks,
   extractHtmlReferences,
   formatProjectProblems,
+  isBackupCopyPath,
   parseSrcsetCandidates,
   selectDeliverableFiles,
   selectSiteEntry,
@@ -215,6 +216,48 @@ describe("page links and the deliverable closure (cycle 126)", () => {
     expect([...deliverable!.keys()].sort()).toEqual(["index.html", "parts/section.html"]);
   });
 
+  it("never lets a pre-edit backup copy shadow the working site (Munich re-proof, cycle 142)", () => {
+    // The incident shape: the site lives under site/, the run
+    // copied it whole into backups/site-before-booking-<time>/
+    // before editing. Both subtrees are complete and equal in
+    // size, so the old tie-break (lexicographic) picked
+    // "backups/…" and the pre-change copy was published as the
+    // new version.
+    const paths = [
+      "site/index.html",
+      "site/styles.css",
+      "site/script.js",
+      "backups/site-before-booking-091856/index.html",
+      "backups/site-before-booking-091856/styles.css",
+      "backups/site-before-booking-091856/script.js",
+    ];
+    expect(selectSiteEntry(paths)).toBe("site/index.html");
+    // A backup subtree that is LARGER than the working site
+    // (the copy kept files the edit deleted) must not win either.
+    expect(
+      selectSiteEntry([...paths, "backups/site-before-booking-091856/extra.html"]),
+    ).toBe("site/index.html");
+    // The deliverable closure follows the working site, so the
+    // edited files — and only they — are what gets published.
+    const snapshot = files({
+      "site/index.html": page('<section id="termin-buchen"><h2>Termin buchen</h2></section>'),
+      "backups/site-before-booking-091856/index.html": page("<section><h2>Leistungen</h2></section>"),
+    });
+    expect([...selectDeliverableFiles(snapshot)!.keys()]).toEqual(["site/index.html"]);
+  });
+
+  it("still selects a backup-named entry when it is the only candidate", () => {
+    // The deprioritization is relative, never an exclusion: a
+    // project that genuinely lives under a backup-named folder
+    // (no other candidate exists) still has a deliverable.
+    expect(
+      selectSiteEntry(["backups/site-before-booking-091856/index.html", "notes.txt"]),
+    ).toBe("backups/site-before-booking-091856/index.html");
+    expect(isBackupCopyPath("backups/site-before-booking-091856/index.html")).toBe(true);
+    expect(isBackupCopyPath("site/index.html")).toBe(false);
+    expect(isBackupCopyPath("pages/before-you-visit.html")).toBe(false);
+  });
+
   it("has no deliverable when the snapshot has no entry page", () => {
     const filesMap = files({
       "parts/h01.html": `<h1>Fragment</h1>`,
@@ -229,6 +272,96 @@ describe("page links and the deliverable closure (cycle 126)", () => {
       "index.html": page(`<img src="assets/missing.jpg"><a href="gone.html">Gone</a>`),
     });
     expect([...computeDeliverableClosure(filesMap, "index.html")]).toEqual(["index.html"]);
+  });
+});
+
+describe("v2 scenario coverage — canonical root selection (ChatGPT reply #8)", () => {
+  it("scenario 3: a backup tree that sorts first alphabetically never wins over the working site", () => {
+    // "backup/…" and "backups-…" both sort before "site/…"; with
+    // equal subtrees the pre-v2 tie-break picked the copy purely
+    // on spelling.
+    expect(
+      selectSiteEntry([
+        "backup/index.html",
+        "backup/styles.css",
+        "site/index.html",
+        "site/styles.css",
+      ]),
+    ).toBe("site/index.html");
+    expect(
+      selectSiteEntry([
+        "backups-2026-12-17/index.html",
+        "backups-2026-12-17/styles.css",
+        "site/index.html",
+        "site/styles.css",
+      ]),
+    ).toBe("site/index.html");
+  });
+
+  it("scenario 4: multiple nested backup copies never shadow the working site", () => {
+    const paths = [
+      "site/index.html",
+      "site/styles.css",
+      "backups/first/index.html",
+      "backups/first/styles.css",
+      "backups/second/index.html",
+      "backups/second/styles.css",
+      // a backup copy nested INSIDE the working tree
+      "site/backups/site-old/index.html",
+      "site/backups/site-old/styles.css",
+    ];
+    expect(selectSiteEntry(paths)).toBe("site/index.html");
+    const snapshot = files({
+      "site/index.html": page('<section id="neu"><h2>Neu</h2></section>'),
+      "backups/first/index.html": page("<section><h2>Alt</h2></section>"),
+      "backups/second/index.html": page("<section><h2>Alt</h2></section>"),
+    });
+    expect([...selectDeliverableFiles(snapshot)!.keys()]).toEqual(["site/index.html"]);
+  });
+
+  it("scenario 5 (selection layer): a scratch or temporary full-site copy is deprioritized like a backup", () => {
+    // Both scratch subtrees are LARGER than the working site;
+    // size must not rescue a copy (the worker snapshot also
+    // excludes these names at the top level — see
+    // projectSnapshot tests — this pins the second layer).
+    const paths = [
+      "site/index.html",
+      "site/styles.css",
+      "scratch/index.html",
+      "scratch/styles.css",
+      "scratch/extra.html",
+      "tmp/index.html",
+      "tmp/styles.css",
+      "tmp/extra.html",
+    ];
+    expect(selectSiteEntry(paths)).toBe("site/index.html");
+    expect(isBackupCopyPath("scratch/index.html")).toBe(true);
+    expect(isBackupCopyPath("tmp/index.html")).toBe(true);
+    // and a scratch copy never joins the deliverable of a
+    // root-entry site (the closure is entry-anchored).
+    const snapshot = files({
+      "index.html": page("<p>root</p>"),
+      "scratch/index.html": page("<p>copy</p>"),
+    });
+    expect([...selectDeliverableFiles(snapshot)!.keys()]).toEqual(["index.html"]);
+  });
+
+  it("scenarios 6+7: nested pages and responsive assets of the working site are preserved; the backup copy is not delivered", () => {
+    const snapshot = files({
+      "site/index.html": page(
+        `<a href="pages/about.html">About</a><img src="assets/hero-800.webp" srcset="assets/hero-800.webp 800w, assets/hero-1600.webp 1600w">`,
+      ),
+      "site/pages/about.html": page("<p>About</p>"),
+      "site/assets/hero-800.webp": "x",
+      "site/assets/hero-1600.webp": "x",
+      "backups/site-before-booking-091856/index.html": page("<p>old</p>"),
+    });
+    expect([...selectDeliverableFiles(snapshot)!.keys()].sort()).toEqual([
+      "site/assets/hero-1600.webp",
+      "site/assets/hero-800.webp",
+      "site/index.html",
+      "site/pages/about.html",
+    ]);
   });
 });
 

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { projectSnapshotMaxBytes } from "@orbaagent/shared/project-worker-protocol";
@@ -31,6 +31,97 @@ describe("readProjectSnapshot scratch exclusion (cycle 111)", () => {
         await writeFile(join(workspace, "qa", "test.py"), "print('qa')\n");
         const files = await readProjectSnapshot(workspace, new AbortController().signal);
         expect(files.map((file) => file.path)).toEqual(["index.html"]);
+      });
+    },
+  );
+
+  it(
+    "excludes the top-level backups/ pre-edit copy tree (Munich re-proof, cycle 142)",
+    { timeout: 60_000 },
+    async () => {
+      await workspaceWith(async (workspace) => {
+        // The incident shape: the site lives under site/, and the
+        // run copied it whole into backups/site-before-booking-*/
+        // before editing. Counted, the copy entered the snapshot,
+        // won entry-page selection over the edited site and was
+        // published in its place; excluded, only the working
+        // site snapshots.
+        await mkdir(join(workspace, "site"), { recursive: true });
+        await writeFile(join(workspace, "site", "index.html"), "<h1>Edited site</h1>");
+        const backup = join(workspace, "backups", "site-before-booking-091856");
+        await mkdir(backup, { recursive: true });
+        await writeFile(join(backup, "index.html"), "<h1>Pre-edit copy</h1>");
+        const files = await readProjectSnapshot(workspace, new AbortController().signal);
+        expect(files.map((file) => file.path)).toEqual(["site/index.html"]);
+      });
+    },
+  );
+
+  it("keeps a nested backups/ directory that is part of the site", { timeout: 60_000 }, async () => {
+    await workspaceWith(async (workspace) => {
+      await writeFile(join(workspace, "index.html"), "<h1>Site</h1>");
+      await mkdir(join(workspace, "docs", "backups"), { recursive: true });
+      await writeFile(join(workspace, "docs", "backups", "notes.txt"), "real content");
+      const files = await readProjectSnapshot(workspace, new AbortController().signal);
+      expect(files.map((file) => file.path).sort()).toEqual(["docs/backups/notes.txt", "index.html"]);
+    });
+  });
+
+  it(
+    "excludes top-level tmp/ and scratch/ full-site copies (v2 scenario 5, ChatGPT reply #8)",
+    { timeout: 60_000 },
+    async () => {
+      await workspaceWith(async (workspace) => {
+        // A full-site copy parked in a scratch tree is working
+        // material, never the deliverable; before this exclusion
+        // it entered the snapshot and could win entry selection
+        // over a smaller working site.
+        await mkdir(join(workspace, "site"), { recursive: true });
+        await writeFile(join(workspace, "site", "index.html"), "<h1>Edited site</h1>");
+        await mkdir(join(workspace, "tmp"), { recursive: true });
+        await writeFile(join(workspace, "tmp", "index.html"), "<h1>Tmp copy</h1>");
+        await mkdir(join(workspace, "scratch"), { recursive: true });
+        await writeFile(join(workspace, "scratch", "index.html"), "<h1>Scratch copy</h1>");
+        const files = await readProjectSnapshot(workspace, new AbortController().signal);
+        expect(files.map((file) => file.path)).toEqual(["site/index.html"]);
+      });
+    },
+  );
+
+  it("keeps a nested scratch/ directory that is part of the site", { timeout: 60_000 }, async () => {
+    await workspaceWith(async (workspace) => {
+      await writeFile(join(workspace, "index.html"), "<h1>Site</h1>");
+      await mkdir(join(workspace, "docs", "scratch"), { recursive: true });
+      await writeFile(join(workspace, "docs", "scratch", "notes.txt"), "real content");
+      const files = await readProjectSnapshot(workspace, new AbortController().signal);
+      expect(files.map((file) => file.path).sort()).toEqual(["docs/scratch/notes.txt", "index.html"]);
+    });
+  });
+
+  it(
+    "refuses a symlink file that escapes the workspace (v2 scenario 10, ChatGPT reply #8)",
+    { timeout: 60_000 },
+    async () => {
+      await workspaceWith(async (workspace) => {
+        await writeFile(join(workspace, "index.html"), "<h1>Site</h1>");
+        await symlink("/etc/hostname", join(workspace, "leak.txt"));
+        await expect(
+          readProjectSnapshot(workspace, new AbortController().signal),
+        ).rejects.toThrowError(/snapshot_invalid_file/);
+      });
+    },
+  );
+
+  it(
+    "refuses a symlink directory that escapes the workspace (v2 scenario 10, ChatGPT reply #8)",
+    { timeout: 60_000 },
+    async () => {
+      await workspaceWith(async (workspace) => {
+        await writeFile(join(workspace, "index.html"), "<h1>Site</h1>");
+        await symlink("/etc", join(workspace, "linked"));
+        await expect(
+          readProjectSnapshot(workspace, new AbortController().signal),
+        ).rejects.toThrowError(/snapshot_invalid_file/);
       });
     },
   );

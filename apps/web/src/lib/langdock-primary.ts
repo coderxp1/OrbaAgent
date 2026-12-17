@@ -60,6 +60,36 @@ export function langdockProfileAgent(profile: string): {
   };
 }
 
+/**
+ * Layer B — the agent workspace protocol (ChatGPT reply #8,
+ * 2026-12-17). The enforced layers (the v1 unchanged-deliverable
+ * outcome and the v2 canonical-root publication guards) catch a
+ * shadow copy after the run has made one; this instruction layer
+ * exists so the agent does not create the shape in the first
+ * place: one canonical root, changes applied to the canonical
+ * files, no full-site backup copies in the publishable workspace,
+ * scratch only in qa/, rollback through the platform's version
+ * history, and verification of the canonical deliverable before
+ * any completion report. Exported so a test can pin its presence
+ * (langdock-primary.test.ts) — if this text is ever shortened,
+ * the pinned commitments must survive.
+ */
+export const ORBA_WORKSPACE_PROTOCOL =
+  "\n\n[Orba project workspace protocol — system context for project work]\n" +
+  "The workspace holds ONE canonical site. Before changing anything, identify its " +
+  "canonical root and entry page (the index.html the published preview serves) and " +
+  "preserve them: apply every change directly to the canonical files, never to a " +
+  "copy. Never create a full-site backup copy inside the workspace (no backups/, " +
+  "site-before-…/, mirror or copy trees): the platform keeps a version history of " +
+  "every published version, so rollback uses that history, never a workspace " +
+  "copy — and a second complete site tree can shadow the canonical one when the " +
+  "site is published. Temporary and scratch files belong only in the qa/ folder, " +
+  "the designated scratch area, which is never published. Before reporting a " +
+  "modification complete, verify with the tools that the requested change is " +
+  "present in the canonical deliverable — the entry page and the files it " +
+  "references. Never report a modification as delivered when the published site " +
+  "does not contain it.";
+
 let client: LangdockAgentApiClient | undefined;
 
 export async function runLangdockPrimaryChat(input: {
@@ -199,7 +229,7 @@ export async function runLangdockPrimaryChat(input: {
         "the layout holds at desktop, tablet and mobile widths.";
       history = history.map((entry, index) =>
         index === history.length - 1 && entry.role === "user"
-          ? { ...entry, text: entry.text + bridge + designStandard }
+          ? { ...entry, text: entry.text + bridge + ORBA_WORKSPACE_PROTOCOL + designStandard }
           : entry,
       );
     }
@@ -328,6 +358,9 @@ export async function runLangdockDelegatedTask(input: {
       "run_token=\"" + runToken + "\"). Images you generate are also saved into that " +
       "workspace under assets/generated/ — report those local paths in your summary, " +
       "never a signed image URL.";
+    // Layer B applies to delegated runs too: they execute in the
+    // same workspace, so the same canonical-root discipline holds.
+    context += ORBA_WORKSPACE_PROTOCOL;
   }
   const result = await runCallWithRetry(
     {
