@@ -175,6 +175,19 @@ export interface RenderedNavEvidence {
    * [role="button"], or a link). The navigation then cannot be
    * verified — a distinct outcome from a functional failure. */
   menuControlUnidentified?: boolean;
+  /** First-visit modal gate outcome at this width (Attempt 18
+   * build 5, blocker 2; ChatGPT reply #12, option (a)): a
+   * visitor-entry dialog — an age check, a welcome screen —
+   * covered the page when it loaded. "dismissed": the review
+   * dismissed it as a first-time visitor would, through its one
+   * unambiguous, safe affirmative entry control, and judged the
+   * page behind it. "blocked": a dialog was present but no
+   * control could be identified as a safe affirmative, so the
+   * review could not proceed past it — a verification limit,
+   * never a content verdict and never a silent pass. Absent
+   * when no dialog was present: the review then behaves exactly
+   * as it always has. */
+  visitorEntryDialog?: "dismissed" | "blocked";
   /** Accessibility observations about the navigation controls
    * (a clickable element with no accessible role, say).
    * Recorded in the review output, separate from functional
@@ -256,7 +269,28 @@ export interface RenderedBrowserPage {
   /** Activate an in-page anchor item and verify, once scrolling
    * settles, that its target is meaningfully visible (F3). */
   clickAnchorAndVerify(href: string, timeoutMs: number): Promise<RenderedAnchorOutcome>;
+  /** Behave as a first-time visitor toward a modal visitor-entry
+   * dialog (an age check, a welcome screen) that covers the
+   * page: dismiss it through its affirmative entry control, but
+   * only when exactly one control is identifiable as an
+   * unambiguous, safe affirmative. The hard boundary (reply
+   * #12): never activate a control that could authorize a
+   * payment, submit personal information or a form, grant a
+   * permission, or perform an external action; never fill a
+   * field; never activate more than one control; when the safe
+   * affirmative is ambiguous, activate none. Optional: a driver
+   * that does not implement it leaves the page exactly as
+   * loaded — the pre-gate behaviour. */
+  dismissVisitorEntryDialog?(timeoutMs: number): Promise<RenderedEntryDialogOutcome>;
   close(): Promise<void>;
+}
+
+export interface RenderedEntryDialogOutcome {
+  /** A visitor-entry dialog covered the page when it loaded. */
+  present: boolean;
+  /** The dialog was dismissed through its affirmative entry
+   * control (one activation, of one control). */
+  dismissed: boolean;
 }
 
 export interface RenderedBrowserSession {
@@ -480,9 +514,27 @@ export function judgeViewportReview(
   // F4: accessibility observations ride along in the output,
   // separate from functional defects, whatever the verdict.
   for (const note of nav.accessibilityObservations ?? []) observations.push(note);
+  // A dismissed entry gate is an observation: the review behaved
+  // as a first-time visitor, and everything it judged is the
+  // page behind the gate.
+  if (nav.visitorEntryDialog === "dismissed")
+    observations.push(
+      `Rendered review observation: a visitor-entry dialog (an age check, a welcome screen, or a similar first-visit gate) covered the page when it loaded at ${at}; the review dismissed it the way a first-time visitor would — by activating its affirmative entry control — and judged the page behind it. Recorded as an observation, separate from functional defects.`,
+    );
   const unusableItems = nav.items.filter((item) => !(item.visible && item.clickable));
   const menuName = evidence.viewport === "phone" ? "the mobile menu" : "the menu";
-  if (!nav.navVisible || nav.items.length === 0) {
+  if (nav.visitorEntryDialog === "blocked") {
+    // The gate is a verification limit, not a site finding: the
+    // review reached nothing behind it, so it reports nothing
+    // about the navigation either way — and the publication
+    // still does not proceed (reply #12: option (b) is the
+    // fallback when safe dismissal is impossible).
+    problems.push({
+      file: entry,
+      kind: "verification-incomplete",
+      detail: `Rendered review: the page at ${at} could not be verified — a visitor-entry dialog (an age check, a welcome screen, or a similar first-visit gate) covers the whole page and blocks every interaction, and the review could not safely dismiss it: the dialog offered no control the review could identify as one unambiguous, safe affirmative entry action. The review never pays, submits personal information or form fields, grants permissions, or activates a control it cannot identify, so it cannot proceed past this gate. This is a verification limit, not a finding that the site behind the gate is broken. Give the gate one clear affirmative entry control (a button labelled, for example, "Enter" or "Yes, I am of age") that dismisses it without payment, sign-up, or form input, so the page behind it can be verified.`,
+    });
+  } else if (!nav.navVisible || nav.items.length === 0) {
     if (nav.menuControlUnidentified)
       // F4: a control is visibly there but the review cannot
       // identify or exercise it. That is not evidence the
@@ -566,6 +618,45 @@ async function collectViewportEvidence(
   const page = await session.newPage({ width: viewport.width, height: viewport.height });
   try {
     await page.load(entryUrl, Math.min(20_000, deadline.remaining()));
+    // First-visit modal gate (Attempt 18 build 5, blocker 2;
+    // reply #12, option (a)): an age check or welcome dialog
+    // covering the page is dealt with before any measurement,
+    // the way a first-time visitor deals with it — the gate
+    // otherwise defeats every interaction check behind it (its
+    // overlay intercepts the menu click and falsifies the
+    // desktop hit-tests), and the review would report "could
+    // not run" for a sound site. A gate that cannot be safely
+    // dismissed ends this viewport's evidence here: nothing
+    // behind it was verified, and the judgment names the gate
+    // as verification-incomplete rather than manufacturing
+    // findings about a page the review never reached.
+    let entryDialog: RenderedNavEvidence["visitorEntryDialog"];
+    if (page.dismissVisitorEntryDialog) {
+      const outcome = await page.dismissVisitorEntryDialog(
+        Math.min(6_000, deadline.remaining()),
+      );
+      if (outcome.present) entryDialog = outcome.dismissed ? "dismissed" : "blocked";
+    }
+    if (entryDialog === "blocked")
+      return {
+        viewport: viewport.name,
+        width: viewport.width,
+        images: [],
+        externalImagesSkipped: 0,
+        horizontalOverflowPx: 0,
+        pageErrors: [],
+        consoleErrors: [],
+        failedLocalRequests: [],
+        nav: {
+          menuButtonFound: false,
+          navVisible: false,
+          navHeightPx: null,
+          items: [],
+          clickedHref: null,
+          scrollVerified: null,
+          visitorEntryDialog: "blocked",
+        },
+      };
     const measured = await page.measure();
     let nav: RenderedNavEvidence;
     // The interaction the customer performs: at phone width a menu
@@ -593,6 +684,7 @@ async function collectViewportEvidence(
         anchorTarget: outcome.target,
       };
     }
+    if (entryDialog === "dismissed") nav = { ...nav, visitorEntryDialog: "dismissed" };
     return { viewport: viewport.name, width: viewport.width, ...measured, nav };
   } finally {
     await page.close().catch(() => undefined);
@@ -1141,6 +1233,188 @@ class PlaywrightRenderedPage implements RenderedBrowserPage {
     }, menuButtonOnly);
   }
 
+  /** First-visit modal gate handling (reply #12, option (a)).
+   * Detection and the safety classification run in one evaluate:
+   * find the layer a first-time visitor is actually blocked by,
+   * decide whether it carries exactly one control that is safe
+   * to activate, and tag that control. The activation itself is
+   * a real Playwright click, so the dismissal happens exactly
+   * as a visitor's tap would — never by removing elements,
+   * forcing state, or dispatching synthetic events. */
+  async dismissVisitorEntryDialog(timeoutMs: number): Promise<RenderedEntryDialogOutcome> {
+    const detection = await this.page
+      .evaluate((): "none" | "blocked" | "ready" => {
+        const visible = (el: Element | null): boolean => {
+          if (!el) return false;
+          const style = getComputedStyle(el as HTMLElement);
+          if (
+            style.display === "none" ||
+            style.visibility === "hidden" ||
+            Number(style.opacity) === 0
+          )
+            return false;
+          const rect = (el as HTMLElement).getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        };
+        // The gate is identified from what a tap at the centre
+        // of the screen would land on: walk up from that element
+        // to the outermost layer that could be the gate — a
+        // fixed/absolute layer covering (nearly) the whole
+        // viewport, or a modal <dialog>. Anything above it is
+        // page structure, not a gate. Recognition is structural
+        // only: no site's ids, classes, or wording are known
+        // here.
+        const centreHit = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+        if (!centreHit) return "none";
+        let gate: HTMLElement | null = null;
+        for (
+          let el: HTMLElement | null = centreHit as HTMLElement;
+          el && el !== document.body && el !== document.documentElement;
+          el = el.parentElement
+        ) {
+          const style = getComputedStyle(el);
+          const rect = el.getBoundingClientRect();
+          const coversViewport =
+            (style.position === "fixed" || style.position === "absolute") &&
+            rect.left <= innerWidth * 0.05 &&
+            rect.top <= innerHeight * 0.05 &&
+            rect.right >= innerWidth * 0.95 &&
+            rect.bottom >= innerHeight * 0.95;
+          let modalDialog = false;
+          if (el.tagName === "DIALOG") {
+            try {
+              modalDialog = (el as HTMLDialogElement).open && el.matches(":modal");
+            } catch {
+              modalDialog = false;
+            }
+          }
+          if (coversViewport || modalDialog) gate = el;
+        }
+        if (!gate || !visible(gate)) return "none";
+        // Gate character: dialog semantics, or the structural
+        // shape of an entry gate — a handful of controls and a
+        // short text. A navigation presented over the page is a
+        // menu, not a gate, and the menu checks own it; page
+        // content is not a gate either.
+        const fragmentLinks = Array.from(gate.querySelectorAll("a[href]")).filter((anchor) =>
+          (anchor.getAttribute("href") ?? "").trim().startsWith("#"),
+        );
+        if (gate.querySelector("nav") || fragmentLinks.length >= 3) return "none";
+        const buttonLike = Array.from(
+          gate.querySelectorAll<HTMLElement>("button, [role='button'], input, a[href]"),
+        ).filter((el) => {
+          if (!visible(el)) return false;
+          if (el.tagName === "BUTTON" || el.getAttribute("role") === "button") return true;
+          if (el.tagName === "INPUT")
+            return ["button", "submit"].includes((el as HTMLInputElement).type);
+          if (el.tagName === "A") {
+            // Only inert anchors can act as entry controls; an
+            // anchor that navigates anywhere is an external
+            // action and is never activated.
+            const href = (el.getAttribute("href") ?? "").trim();
+            return (
+              href === "" ||
+              href.startsWith("#") ||
+              href.toLowerCase().startsWith("javascript:void")
+            );
+          }
+          return false;
+        });
+        const dialogSemantics =
+          gate.tagName === "DIALOG" ||
+          gate.getAttribute("role") === "dialog" ||
+          gate.getAttribute("aria-modal") === "true";
+        const textLength = (gate.textContent ?? "").trim().length;
+        if (
+          !dialogSemantics &&
+          !(buttonLike.length >= 1 && buttonLike.length <= 6 && textLength <= 1500)
+        )
+          return "none";
+        // A gate whose dismissal needs information — a date of
+        // birth, an email, an attestation tick — cannot be
+        // passed honestly: the review fills in nothing, ever.
+        const fillable = Array.from(
+          gate.querySelectorAll<HTMLElement>("input, select, textarea"),
+        ).some((el) => {
+          if (!visible(el)) return false;
+          if (el.tagName !== "INPUT") return true;
+          return !["hidden", "button", "submit"].includes((el as HTMLInputElement).type);
+        });
+        if (fillable) return "blocked";
+        // The safety classification. A control is a candidate
+        // only when its label carries affirmative entry
+        // semantics and no transactional, account, permission,
+        // or external-action semantics; the veto is checked
+        // first, so "continue to checkout" is a payment, not an
+        // entry. Negative controls (the "no / exit" side of the
+        // dialog) are simply not candidates. A control inside a
+        // form would submit it, so it is never a candidate.
+        const UNSAFE =
+          /(pay|payment|buy|purchase|checkout|check\s?out|subscribe|sign\s?up|sign\s?in|log\s?in|register|donate|download|install|allow|grant|permission|notification|order|reserve|claim|prize|credit|debit|bank|\bbook\b|\bjoin\b|\bfree\b)/i;
+        const CURRENCY = /[$€£¥]|\b(usd|eur|gbp|dollars?|euros?|pounds?)\b/i;
+        const NEGATIVE =
+          /^(no|exit|leave|go back|take me|i am not|i'm not|under\s?\d|not old enough|not of age|return)\b/i;
+        const AFFIRMATIVE =
+          /(enter|continue|confirm|yes|i am|i'm|of age|over\s?\d|understood|proceed|begin|explore|got it|okay|\bok\b|dismiss|close)/i;
+        const candidates: HTMLElement[] = [];
+        for (const el of buttonLike) {
+          if ((el as HTMLButtonElement).disabled) continue;
+          if (el.getAttribute("aria-disabled") === "true") continue;
+          if (el.closest("form")) continue;
+          const label = `${el.getAttribute("aria-label") ?? ""} ${
+            el.tagName === "INPUT" ? (el as HTMLInputElement).value : ""
+          } ${el.textContent ?? ""}`
+            .replace(/\s+/g, " ")
+            .trim()
+            .toLowerCase();
+          if (!label) continue;
+          if (UNSAFE.test(label) || CURRENCY.test(label)) continue;
+          if (NEGATIVE.test(label)) continue;
+          if (AFFIRMATIVE.test(label)) candidates.push(el);
+        }
+        // Exactly one safe affirmative, or the review activates
+        // nothing: two candidates are an ambiguity about which
+        // action the visitor "means", and none means the gate
+        // cannot be passed without an action the review must
+        // never take.
+        if (candidates.length !== 1) return "blocked";
+        gate.setAttribute("data-orba-rendered-entry-dialog", "1");
+        candidates[0]!.setAttribute("data-orba-rendered-entry-control", "1");
+        return "ready";
+      })
+      .catch(() => "none" as const);
+    if (detection === "none") return { present: false, dismissed: false };
+    if (detection === "blocked") return { present: true, dismissed: false };
+    try {
+      await this.page.click("[data-orba-rendered-entry-control='1']", { timeout: timeoutMs });
+    } catch {
+      return { present: true, dismissed: false };
+    }
+    // The click must actually lift the gate: the dialog is gone,
+    // hidden, or no longer what covers the centre of the screen.
+    // A control that does not dismiss leaves the review blocked,
+    // and no second control is ever tried.
+    const lifted = await this.page
+      .waitForFunction(
+        () => {
+          const dialog = document.querySelector("[data-orba-rendered-entry-dialog='1']");
+          if (!dialog) return true;
+          const style = getComputedStyle(dialog as HTMLElement);
+          if (style.display === "none" || style.visibility === "hidden") return true;
+          const rect = (dialog as HTMLElement).getBoundingClientRect();
+          if (rect.width === 0 || rect.height === 0) return true;
+          const hit = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+          return !hit || (hit !== dialog && !dialog.contains(hit));
+        },
+        undefined,
+        { timeout: 3_000 },
+      )
+      .then(() => true)
+      .catch(() => false);
+    if (lifted) await this.page.waitForTimeout(250);
+    return { present: true, dismissed: lifted };
+  }
+
   async measureNav(): Promise<RenderedNavEvidence> {
     // Judge the navigation from the top of the page, the state a
     // customer lands in.
@@ -1165,6 +1439,35 @@ class PlaywrightRenderedPage implements RenderedBrowserPage {
       .evaluate(() => scrollTo({ top: 600, behavior: "instant" as ScrollBehavior }))
       .catch(() => undefined);
     await this.page.waitForTimeout(250);
+    // A hide-on-scroll header answers the scroll above by moving
+    // itself — and the tagged button inside it — entirely out of
+    // the viewport (the Attempt 18 build 5 shape: the handler hid
+    // the header at top ≈ −67px). A fixed element outside the
+    // viewport can never be scrolled back by the click, so the
+    // click would spend its whole budget on an impossible target
+    // and the review would report "could not run" for a sound
+    // site. When the button has left the viewport, first scroll
+    // back to the top — the gesture a customer makes to bring
+    // the header back — and let it reappear before clicking. The
+    // scrolled-state evidence this method exists for is gathered
+    // by the scroll and settle above; a header that stays in the
+    // viewport takes the original path untouched.
+    const buttonOutsideViewport = await this.page
+      .evaluate(() => {
+        const button = document.querySelector("[data-orba-rendered-menu-button='1']");
+        if (!button) return false;
+        const rect = button.getBoundingClientRect();
+        return (
+          rect.bottom <= 0 || rect.top >= innerHeight || rect.right <= 0 || rect.left >= innerWidth
+        );
+      })
+      .catch(() => false);
+    if (buttonOutsideViewport) {
+      await this.page
+        .evaluate(() => scrollTo({ top: 0, behavior: "instant" as ScrollBehavior }))
+        .catch(() => undefined);
+      await this.page.waitForTimeout(250);
+    }
     await this.page.click("[data-orba-rendered-menu-button='1']", { timeout: timeoutMs });
     // Menu transitions settle before measurement.
     await this.page.waitForTimeout(450);

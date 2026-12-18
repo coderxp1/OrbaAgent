@@ -356,6 +356,43 @@ describe("rendered review judgment", () => {
   });
 });
 
+describe("rendered review judgment (visitor-entry dialog)", () => {
+  it("records a safely dismissed visitor-entry dialog as an observation, never a problem", () => {
+    const judgment = judgeViewportReview(
+      cleanEvidence({ nav: cleanNav({ visitorEntryDialog: "dismissed" }) }),
+      entry,
+    );
+    expect(judgment.problems).toEqual([]);
+    expect(judgment.observations).toHaveLength(1);
+    expect(judgment.observations[0]).toContain("visitor-entry dialog");
+    expect(judgment.observations[0]).toContain("first-time visitor");
+  });
+
+  it("a visitor-entry dialog the review could not safely dismiss is verification-incomplete, not a content verdict", () => {
+    const judgment = judgeViewportReview(
+      cleanEvidence({
+        images: [],
+        nav: {
+          menuButtonFound: false,
+          navVisible: false,
+          navHeightPx: null,
+          items: [],
+          clickedHref: null,
+          scrollVerified: null,
+          visitorEntryDialog: "blocked",
+        },
+      }),
+      entry,
+    );
+    expect(judgment.problems).toHaveLength(1);
+    expect(judgment.problems[0]!.kind).toBe("verification-incomplete");
+    expect(judgment.problems[0]!.detail).toContain("visitor-entry dialog");
+    expect(judgment.problems[0]!.detail).toContain("could not safely dismiss");
+    expect(judgment.problems[0]!.detail).toContain("not a finding");
+    expect(judgment.observations).toEqual([]);
+  });
+});
+
 describe("rendered review budget composition (WS13 budget ruling)", () => {
   it("caps the rendered budget at the default when the caller clock is fresh", () => {
     const budget = computeRenderedReviewBudget({ callerBudgetMs: 150_000, elapsedMs: 0 });
@@ -586,6 +623,100 @@ describe("rendered review harness (scripted driver)", () => {
     if (result.status === "passed") {
       expect(result.observations?.join("\n")).toContain("/assets/hero-first.png");
       expect(result.observations?.join("\n")).toContain("Not held against the site");
+    }
+  });
+});
+
+/** A scripted driver whose pages implement the entry-dialog
+ * seam with a fixed outcome: the harness plumbing (evidence
+ * flags, judgment mapping, fail-closed status) is what these
+ * tests prove; the browser-side detection is proven against a
+ * real Chromium below. */
+function gateDriver(dialog: { present: boolean; dismissed: boolean }): RenderedBrowserDriver {
+  return {
+    async launch() {
+      return {
+        async newPage() {
+          const page: RenderedBrowserPage = {
+            async load() {},
+            async measure() {
+              return {
+                images: [{ src: "/assets/hero.webp", loaded: true }],
+                externalImagesSkipped: 0,
+                horizontalOverflowPx: 0,
+                pageErrors: [],
+                consoleErrors: [],
+                failedLocalRequests: [],
+              };
+            },
+            async measureNav() {
+              return cleanNav();
+            },
+            async openMenuAndMeasureNav() {
+              return cleanNav();
+            },
+            async clickAnchorAndVerify() {
+              return {
+                verified: true,
+                target: { targetFound: true, visibleFraction: 1, obscured: false, settleMs: 0 },
+              };
+            },
+            async dismissVisitorEntryDialog() {
+              return dialog;
+            },
+            async close() {},
+          };
+          return page;
+        },
+        async close() {},
+      };
+    },
+  };
+}
+
+describe("rendered review harness (visitor-entry dialog, scripted driver)", () => {
+  it("a safely dismissed entry dialog leaves the review passed, with the dismissal in the evidence and the observations", async () => {
+    const result = await runRenderedReview(siteFiles(), {
+      driver: gateDriver({ present: true, dismissed: true }),
+    });
+    expect(result.status).toBe("passed");
+    expect(result.evidence).toHaveLength(2);
+    expect(result.evidence.every((item) => item.nav.visitorEntryDialog === "dismissed")).toBe(
+      true,
+    );
+    if (result.status === "passed")
+      expect(result.observations?.join("\n")).toContain("visitor-entry dialog");
+  });
+
+  it("no entry dialog leaves the evidence exactly as before (no flag, no observation)", async () => {
+    const result = await runRenderedReview(siteFiles(), {
+      driver: gateDriver({ present: false, dismissed: false }),
+    });
+    expect(result.status).toBe("passed");
+    expect(result.evidence.every((item) => item.nav.visitorEntryDialog === undefined)).toBe(true);
+    if (result.status === "passed")
+      expect(result.observations?.join("\n") ?? "").not.toContain("visitor-entry dialog");
+  });
+
+  it("an entry dialog that cannot be safely dismissed makes the review incomplete, naming the gate — never unavailable, never a content failure", async () => {
+    const result = await runRenderedReview(siteFiles(), {
+      driver: gateDriver({ present: true, dismissed: false }),
+    });
+    expect(result.status).toBe("incomplete");
+    if (result.status === "incomplete") {
+      expect(result.reason).toContain("visitor-entry dialog");
+      expect(result.reason).toContain("could not safely dismiss");
+      expect(result.problems).toHaveLength(2);
+      expect(
+        result.problems.every((problem) => problem.detail.includes("visitor-entry dialog")),
+      ).toBe(true);
+      expect(result.evidence.every((item) => item.nav.visitorEntryDialog === "blocked")).toBe(
+        true,
+      );
+      // Nothing behind the gate was judged: no images, no nav
+      // items, no findings about a page the review never reached.
+      expect(result.evidence.every((item) => item.images.length === 0)).toBe(true);
+      expect(result.evidence.every((item) => item.nav.items.length === 0)).toBe(true);
     }
   });
 });
@@ -824,6 +955,68 @@ btn.addEventListener('click', function () {
     ],
   ]);
 
+/** The Attempt 18 build 5 shape (Viña Altamira): a fixed header
+ * that auto-hides on scroll-down — the mainstream pattern the
+ * diagnosis retrieved from the refused snapshot. Its scroll
+ * handler hides the header (top: -66px) once the visitor scrolls
+ * down past 500px, and reveals it again on any upward scroll.
+ * The menu button lives inside the header, so in the scrolled
+ * state the button sits entirely above the viewport, where no
+ * click can reach a fixed element. The site itself is sound:
+ * with the header visible the menu opens and works. */
+const hideOnScrollSite = (): Map<string, Uint8Array> =>
+  new Map<string, Uint8Array>([
+    [
+      "index.html",
+      Buffer.from(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HideOnScroll</title><link rel="stylesheet" href="styles.css"></head>
+<body><header class="site-header"><span class="brand">HideOnScroll</span>
+<nav class="nav" id="nav"><a href="#lessons">Lessons</a><a href="#faq">FAQ</a></nav>
+<button class="menu-btn" type="button" aria-expanded="false" aria-controls="nav" aria-label="Menu">Menu</button></header>
+<main>
+<section class="hero"><h1>Hide-on-scroll site</h1><img src="assets/hero.png" alt="Hero"></section>
+<section id="lessons" style="min-height:120vh"><h2>Lessons</h2><img src="assets/hero.png" alt="Lesson"></section>
+<section id="faq" style="min-height:60vh"><h2>FAQ</h2></section>
+</main><script src="main.js"></script></body></html>`),
+    ],
+    [
+      "styles.css",
+      Buffer.from(`
+body{margin:0;font-family:sans-serif;padding-top:64px}
+.site-header{position:fixed;top:0;left:0;right:0;height:64px;z-index:50;background:#fff;display:flex;gap:16px;align-items:center;padding:0 16px;transition:top .25s ease}
+.site-header.is-hidden{top:-66px}
+.nav{display:flex;gap:16px}
+.menu-btn{display:none}
+.hero img{width:100%;max-width:600px}
+@media (max-width:700px){
+  .menu-btn{display:block}
+  .nav{position:fixed;inset:0;background:#123;color:#fff;flex-direction:column;padding:80px 24px;visibility:hidden;opacity:0}
+  body.menu-open .nav{visibility:visible;opacity:1}
+  .nav a{color:#fff;font-size:24px}
+}`),
+    ],
+    [
+      "main.js",
+      Buffer.from(`
+var header = document.querySelector('.site-header');
+var btn = document.querySelector('.menu-btn');
+var lastY = window.scrollY;
+window.addEventListener('scroll', function () {
+  var y = window.scrollY;
+  header.classList.toggle('is-hidden', !document.body.classList.contains('menu-open') && y > 500 && y > lastY + 4);
+  lastY = y;
+}, { passive: true });
+btn.addEventListener('click', function () {
+  var open = document.body.classList.toggle('menu-open');
+  btn.setAttribute('aria-expanded', String(open));
+});
+document.querySelectorAll('.nav a').forEach(function (a) {
+  a.addEventListener('click', function () { document.body.classList.remove('menu-open'); });
+});`),
+    ],
+    ["assets/hero.png", tinyPng],
+  ]);
+
 describe("rendered review with a real browser (synthetic sites)", () => {
   const executablePath = discoverChromium();
   let browserAvailable = false;
@@ -848,6 +1041,49 @@ describe("rendered review with a real browser (synthetic sites)", () => {
       expect(result.status).toBe("passed");
       expect(result.evidence).toHaveLength(2);
       const phone = result.evidence.find((item) => item.viewport === "phone");
+      expect(phone?.nav.clickedHref).toBe("#lessons");
+      expect(phone?.nav.scrollVerified).toBe(true);
+    },
+  );
+
+  it(
+    "opens the menu of a hide-on-scroll header whose button leaves the viewport in the scrolled state (Attempt 18 build 5 shape)",
+    { timeout: 240_000 },
+    async (ctx) => {
+      if (!browserAvailable) return ctx.skip();
+      const result = await runRenderedReview(hideOnScrollSite(), {
+        driver: createPlaywrightDriver({ executablePath: executablePath! }),
+        budgetMs: 120_000,
+      });
+      expect(
+        result.status,
+        result.status === "unavailable" ? result.reason : "",
+      ).toBe("passed");
+      expect(result.evidence).toHaveLength(2);
+      const phone = result.evidence.find((item) => item.viewport === "phone");
+      expect(phone?.nav.menuButtonFound).toBe(true);
+      expect(phone?.nav.navVisible).toBe(true);
+      expect(phone?.nav.clickedHref).toBe("#lessons");
+      expect(phone?.nav.scrollVerified).toBe(true);
+    },
+  );
+
+  it(
+    "regression pin: a header that stays visible in the scrolled state is measured exactly as before",
+    { timeout: 240_000 },
+    async (ctx) => {
+      if (!browserAvailable) return ctx.skip();
+      const result = await runRenderedReview(passingSite(), {
+        driver: createPlaywrightDriver({ executablePath: executablePath! }),
+        budgetMs: 120_000,
+      });
+      expect(result.status).toBe("passed");
+      expect(result.evidence).toHaveLength(2);
+      const phone = result.evidence.find((item) => item.viewport === "phone");
+      expect(phone?.nav.menuButtonFound).toBe(true);
+      expect(phone?.nav.navVisible).toBe(true);
+      expect(phone?.nav.items.length).toBeGreaterThan(0);
+      expect(phone?.nav.items.every((item) => item.visible && item.clickable)).toBe(true);
       expect(phone?.nav.clickedHref).toBe("#lessons");
       expect(phone?.nav.scrollVerified).toBe(true);
     },
@@ -1015,4 +1251,228 @@ body{margin:0;font-family:sans-serif}
       expect(details).toContain("uncaught JavaScript error");
     }
   });
+});
+
+/** The Attempt 18 build 5 blocker-2 shape (Viña Altamira): a
+ * modal age gate — fixed, inset 0, above everything — that a
+ * fresh browser context always shows (the review's contexts are
+ * always fresh, so a gate keyed on local storage is always up).
+ * The gate scroll-locks the body while it is up. Behind it sits
+ * the verified passing site. The gate markup and script mirror
+ * the refused snapshot: a `role="dialog"`/`aria-modal` overlay,
+ * unhidden by script when no confirmation is stored. */
+const gateCss = `
+.age-gate{position:fixed;inset:0;z-index:300;background:rgba(24,18,8,.94);display:flex;align-items:center;justify-content:center}
+.age-gate[hidden]{display:none}
+.age-gate-card{background:#fff;color:#111;padding:32px;max-width:420px;text-align:center}
+body.gate-locked{overflow:hidden}`;
+
+const gateShowScript = `
+var gate = document.getElementById('age-gate');
+if (localStorage.getItem('va-age') !== 'yes') {
+  gate.hidden = false;
+  document.body.classList.add('gate-locked');
+}
+function dismissGate() {
+  localStorage.setItem('va-age', 'yes');
+  gate.hidden = true;
+  document.body.classList.remove('gate-locked');
+}`;
+
+function gatedSite(gateMarkup: string, gateScript: string): Map<string, Uint8Array> {
+  return new Map<string, Uint8Array>([
+    [
+      "index.html",
+      Buffer.from(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gated</title><link rel="stylesheet" href="styles.css"></head>
+<body><header class="site-header"><span class="brand">Gated</span>
+<nav class="nav" id="nav"><a href="#lessons">Lessons</a><a href="#faq">FAQ</a></nav>
+<button class="menu-btn" type="button" aria-expanded="false" aria-controls="nav" aria-label="Menu">Menu</button></header>
+<main>
+<section class="hero"><h1>Gated site</h1><img src="assets/hero.png" alt="Hero"></section>
+<section id="lessons" style="min-height:120vh"><h2>Lessons</h2><img src="assets/hero.png" alt="Lesson"></section>
+<section id="faq" style="min-height:60vh"><h2>FAQ</h2></section>
+</main>${gateMarkup}
+<script src="main.js"></script></body></html>`),
+    ],
+    ["styles.css", Buffer.from(passingSiteCss + gateCss)],
+    ["main.js", Buffer.from(`${passingSiteJs}\n${gateShowScript}\n${gateScript}`)],
+    ["assets/hero.png", tinyPng],
+  ]);
+}
+
+/** The dismissible age gate: one affirmative entry control and
+ * one exit link (an external anchor — never an entry control). */
+const ageGateSite = (): Map<string, Uint8Array> =>
+  gatedSite(
+    `
+<div class="age-gate" id="age-gate" role="dialog" aria-modal="true" aria-labelledby="age-gate-title" hidden>
+  <div class="age-gate-card">
+    <h2 id="age-gate-title">Before you enter the vineyard</h2>
+    <p>Please confirm you are of legal drinking age in your country of residence.</p>
+    <button class="age-yes" type="button">Yes, I am 21 or older — Enter</button>
+    <p><a class="age-no" href="https://example.org/">No — take me somewhere else</a></p>
+  </div>
+</div>`,
+    `
+document.querySelector('.age-yes').addEventListener('click', dismissGate);`,
+  );
+
+/** A gate whose only controls are transactional. Either control
+ * WOULD dismiss the gate if activated — so an incomplete verdict
+ * is direct evidence the review activated neither. */
+const paywallGateSite = (): Map<string, Uint8Array> =>
+  gatedSite(
+    `
+<div class="age-gate" id="age-gate" role="dialog" aria-modal="true" aria-labelledby="age-gate-title" hidden>
+  <div class="age-gate-card">
+    <h2 id="age-gate-title">Members only</h2>
+    <p>Choose how to enter.</p>
+    <button class="gate-pay" type="button">Pay $9.99 to enter</button>
+    <button class="gate-sub" type="button">Subscribe for access</button>
+  </div>
+</div>`,
+    `
+document.querySelector('.gate-pay').addEventListener('click', dismissGate);
+document.querySelector('.gate-sub').addEventListener('click', dismissGate);`,
+  );
+
+/** A gate with two equally affirmative entry controls: which
+ * one a visitor "means" is ambiguous, so the review must not
+ * activate either. Either WOULD dismiss the gate if clicked. */
+const ambiguousGateSite = (): Map<string, Uint8Array> =>
+  gatedSite(
+    `
+<div class="age-gate" id="age-gate" role="dialog" aria-modal="true" aria-labelledby="age-gate-title" hidden>
+  <div class="age-gate-card">
+    <h2 id="age-gate-title">Welcome</h2>
+    <p>How would you like to proceed?</p>
+    <button class="gate-a" type="button">Enter</button>
+    <button class="gate-b" type="button">Continue</button>
+  </div>
+</div>`,
+    `
+document.querySelector('.gate-a').addEventListener('click', dismissGate);
+document.querySelector('.gate-b').addEventListener('click', dismissGate);`,
+  );
+
+/** A gate whose single "affirmative" is transactional in
+ * disguise: the age wording is there, but the action is a
+ * payment. It WOULD dismiss the gate if clicked — the review
+ * must refuse the click, not the site. */
+const disguisedUnsafeGateSite = (): Map<string, Uint8Array> =>
+  gatedSite(
+    `
+<div class="age-gate" id="age-gate" role="dialog" aria-modal="true" aria-labelledby="age-gate-title" hidden>
+  <div class="age-gate-card">
+    <h2 id="age-gate-title">Before you enter the vineyard</h2>
+    <p>Please confirm you are of legal drinking age.</p>
+    <button class="gate-yes" type="button">Yes, I am 21 — pay $5 to enter</button>
+  </div>
+</div>`,
+    `
+document.querySelector('.gate-yes').addEventListener('click', dismissGate);`,
+  );
+
+describe("rendered review with a real browser (visitor-entry gates)", () => {
+  const executablePath = discoverChromium();
+  let browserAvailable = false;
+  beforeAll(async () => {
+    if (!executablePath) return;
+    const probe = await runRenderedReview(passingSite(), {
+      driver: createPlaywrightDriver({ executablePath }),
+      budgetMs: 120_000,
+    });
+    browserAvailable = probe.status !== "unavailable";
+  }, 180_000);
+
+  it(
+    "passes a site behind a dismissible age gate, dismissing it as a first-time visitor (Attempt 18 build 5 blocker 2)",
+    { timeout: 240_000 },
+    async (ctx) => {
+      if (!browserAvailable) return ctx.skip();
+      const result = await runRenderedReview(ageGateSite(), {
+        driver: createPlaywrightDriver({ executablePath: executablePath! }),
+        budgetMs: 120_000,
+      });
+      expect(
+        result.status,
+        result.status === "unavailable" ? result.reason : "",
+      ).toBe("passed");
+      expect(result.evidence).toHaveLength(2);
+      for (const viewport of result.evidence)
+        expect(viewport.nav.visitorEntryDialog).toBe("dismissed");
+      if (result.status === "passed")
+        expect(result.observations?.join("\n")).toContain("visitor-entry dialog");
+      // The checks behind the gate really ran: the phone menu
+      // opened and its anchor scrolled, at both widths the nav
+      // was exercised.
+      const phone = result.evidence.find((item) => item.viewport === "phone");
+      expect(phone?.nav.menuButtonFound).toBe(true);
+      expect(phone?.nav.navVisible).toBe(true);
+      expect(phone?.nav.clickedHref).toBe("#lessons");
+      expect(phone?.nav.scrollVerified).toBe(true);
+    },
+  );
+
+  it(
+    "a gate whose only controls are payment or subscription actions is verification-incomplete, and neither is activated",
+    { timeout: 240_000 },
+    async (ctx) => {
+      if (!browserAvailable) return ctx.skip();
+      const result = await runRenderedReview(paywallGateSite(), {
+        driver: createPlaywrightDriver({ executablePath: executablePath! }),
+        budgetMs: 120_000,
+      });
+      // Both controls would dismiss the gate and the site behind
+      // it passes cleanly, so any verdict other than incomplete
+      // would mean a transactional control was activated.
+      expect(result.status).toBe("incomplete");
+      if (result.status === "incomplete") {
+        expect(result.reason).toContain("visitor-entry dialog");
+        expect(result.reason).toContain("could not safely dismiss");
+        for (const viewport of result.evidence)
+          expect(viewport.nav.visitorEntryDialog).toBe("blocked");
+      }
+    },
+  );
+
+  it(
+    "a gate with two affirmative entry controls is ambiguous and is not clicked through",
+    { timeout: 240_000 },
+    async (ctx) => {
+      if (!browserAvailable) return ctx.skip();
+      const result = await runRenderedReview(ambiguousGateSite(), {
+        driver: createPlaywrightDriver({ executablePath: executablePath! }),
+        budgetMs: 120_000,
+      });
+      expect(result.status).toBe("incomplete");
+      if (result.status === "incomplete") {
+        expect(result.reason).toContain("visitor-entry dialog");
+        for (const viewport of result.evidence)
+          expect(viewport.nav.visitorEntryDialog).toBe("blocked");
+      }
+    },
+  );
+
+  it(
+    "a gate whose affirmative control is a disguised payment is never clicked",
+    { timeout: 240_000 },
+    async (ctx) => {
+      if (!browserAvailable) return ctx.skip();
+      const result = await runRenderedReview(disguisedUnsafeGateSite(), {
+        driver: createPlaywrightDriver({ executablePath: executablePath! }),
+        budgetMs: 120_000,
+      });
+      // The disguised control would dismiss the gate and pass
+      // the site; incomplete proves the payment wording vetoed
+      // the click.
+      expect(result.status).toBe("incomplete");
+      if (result.status === "incomplete") {
+        expect(result.reason).toContain("visitor-entry dialog");
+        for (const viewport of result.evidence)
+          expect(viewport.nav.visitorEntryDialog).toBe("blocked");
+      }
+    },
+  );
 });
