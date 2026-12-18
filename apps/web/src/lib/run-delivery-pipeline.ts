@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   bridgeProjectState,
   reviewBridgeProjectAfterRun,
@@ -19,6 +20,45 @@ import {
   type PublicationRefusalCategory,
 } from "./project-worker-artifacts";
 import { retryWrapUpCall } from "./wrap-up-retry";
+
+/** Item 17: the bounded number of repair passes that may end
+ * with the deliverable byte-identical to the state the delivery
+ * check already refused before the run stops re-reviewing and
+ * closes honestly. One: a repair pass that changed nothing the
+ * gate judges gives the platform no new evidence, and granting
+ * further passes against the same bytes is the loop that burned
+ * Munich run_84310457's budget on three identical refusals. */
+const MAX_NO_PROGRESS_REPAIR_ATTEMPTS = 1;
+
+/** Cycle 144: the hard cap on corrective agent passes for one
+ * run's delivery failure, counting the repair continuation and
+ * the cycle-121 final completion pass. Three is the incident's
+ * own arithmetic (battery attempt 17 build 2): the anchor
+ * family, the marker/responsive family and the overlay family
+ * each needed exactly one pass; a fourth distinct family in
+ * one run is a build going wrong in a way more same-run
+ * passes have not historically fixed, and the run closes
+ * honestly instead of spending unbounded agent calls. */
+const MAX_CORRECTIVE_PASSES = 3;
+
+/** Cycle 144: the problem-set fingerprint of a delivery-check
+ * verdict — the defect family the corrective budget keys on.
+ * Two verdicts carrying the same problem set are the same
+ * family, however the deliverable's bytes moved underneath
+ * them; a verdict whose problems differ names a new family.
+ * Verdicts with no problem list (the no-entry-page refusal)
+ * key on their reason text instead. */
+function refusalFingerprintOf(
+  outcome: string,
+  problems: string[],
+  reason: string | null,
+): string {
+  const parts = problems.map((problem) => problem.trim()).filter(Boolean);
+  const basis = parts.length
+    ? [...new Set(parts)].sort().join("\n")
+    : (reason ?? outcome);
+  return createHash("sha256").update(basis).digest("hex");
+}
 
 /**
  * The post-stream delivery pipeline for a Langdock-primary chat
@@ -373,7 +413,13 @@ export async function runPostStreamDelivery(args: {
   const runAttemptedProjectChange = (): boolean =>
     (result.toolCalls ?? []).some(
       (call) =>
-        call.name === "project_run_command" || call.name === "project_patch_file",
+        call.name === "project_run_command" ||
+        call.name === "project_patch_file" ||
+        // Cycle 144: the whole-file write tool is a
+        // mutation-capable project tool like the other two;
+        // a run that only wrote through it attempted a
+        // change in exactly the same sense.
+        call.name === "project_write_file",
     );
   // Whether this run promoted a version the user can see (the
   // current preview moved across the run) — the cycle-121/129
@@ -397,6 +443,11 @@ export async function runPostStreamDelivery(args: {
       return false;
     }
   };
+  // Item 17: the fingerprint of the deliverable the most recent
+  // review judged, carried into the post-repair re-review so it
+  // can tell a repair that changed the deliverable from one that
+  // left it byte-identical to the refused state.
+  let reviewDigest: string | null = null;
   if (
     bridgeDbPath &&
     /^session_[0-9]{13}$/.test(bridgeConversationId) &&
@@ -415,6 +466,7 @@ export async function runPostStreamDelivery(args: {
     reviewProblems = review.problems;
     reviewReason = review.reason ?? null;
     reviewRefusalCategory = review.refusalCategory ?? null;
+    reviewDigest = review.digest ?? null;
     if (reviewOutcome !== "unchanged" && reviewOutcome !== "skipped")
       console.info(
         `[CHAT] run ${agentRunId} bridge project review outcome=${reviewOutcome}`,
@@ -485,6 +537,14 @@ export async function runPostStreamDelivery(args: {
   let deliveryContinuationUsed = false;
   let repairContinuationUsed = false;
   let finishContinuationUsed = false;
+  // Item 17: repair-progress accounting for this run — how many
+  // repair passes ended with the deliverable unchanged since the
+  // refusal they were sent to fix, and the honest-close reason
+  // once the bound is reached (folded into the cycle-111/112
+  // honest close further down, where incompleteDeliveryReason
+  // is declared).
+  let noProgressRepairAttempts = 0;
+  let repairNoProgressReason: string | null = null;
   // Cycle 125: the closing segment the run itself ended with,
   // captured BEFORE the repair continuation below overwrites
   // finalAnswerSegment with the repair call's own closing.
@@ -540,136 +600,159 @@ export async function runPostStreamDelivery(args: {
     console.info(
       `[CHAT] run ${agentRunId} delivery check did not pass (${reviewOutcome}); asking the agent to finish and verify`,
     );
+    // Cycle 144 (battery attempt 17 build 2, run_8d3fcfca):
+    // the corrective budget. Until this cycle a run had
+    // exactly two corrective passes for a delivery failure —
+    // the repair continuation below and, when nothing was
+    // published, the cycle-121 final completion pass — spent
+    // against whichever defect families the gates surfaced
+    // first. Build 2 needed three: the first review refused
+    // on a dangling anchor, the repair fixed it, the
+    // re-review refused on an unfinished stylesheet (a
+    // leftover build marker, no responsive rules), the
+    // completion pass fixed those, and the third review
+    // refused on a fixed-overlay composition defect — a
+    // third, distinct family with no pass left, so a nearly
+    // finished site closed unpublished behind three correct
+    // refusals. The gates were never the defect; the budget
+    // was. The passes now run in a loop under a hard cap
+    // (MAX_CORRECTIVE_PASSES, counting the repair
+    // continuation): the repair form goes first, the
+    // cycle-121 completion pass keeps its exact gate and
+    // prompt and is spent at the first pass where its gate
+    // is open, and a further pass is granted only when the
+    // current refusal's problem set differs from the refusal
+    // that prompted the previous pass — a new defect family
+    // surfaced — so a refusal that merely repeats the
+    // previous problem set mints no new pass. Item 17's
+    // no-progress guard keeps its confirmed scope underneath
+    // the loop (the repair pass's re-review of a publication
+    // refusal): a repair that leaves the refused deliverable
+    // byte-identical ends the loop at its bound, whatever
+    // budget remains. Class S refusals keep
+    // today's behaviour exactly (the entry gate above
+    // excludes them, and a refusal that turns class S at a
+    // re-review ends the loop), and capture / transport
+    // errors end the loop after the first pass, as before —
+    // the continuation decision below only ever extends the
+    // loop for an incomplete verdict or a publication
+    // refusal.
+    let correctivePassesUsed = 0;
+    let completionPassUsed = false;
+    // The bridge state the next pass's re-review compares
+    // against (its `before`): the run's own post-run state
+    // for the first pass, then the state after each pass —
+    // the same hand-off the repair and completion re-reviews
+    // always made, generalized.
+    let stateBeforePass: BridgeProjectState | null = stateAfterRun;
     try {
-      const repair = await runLangdockPrimaryChat({
-        profile: routeProfile,
-        history: [
-          ...history,
-          ...(result.text ? [{ role: "assistant" as const, text: result.text }] : []),
-          {
-            role: "user",
-            text: `The delivery check for the website you are building did not pass yet (outcome: ${reviewOutcome}).${reviewProblems.length ? ` Problems found: ${reviewProblems.slice(0, 5).join("; ")}.` : ""}${reviewOutcome === "unchanged-unattested" ? " The check compared the delivered site — the entry page and everything it references — against the published version and found it unchanged: the commands you ran did not change the delivered site. A change that lands only in files the delivered site does not reference never reaches the preview. Apply the requested change to the served entry page and the files it references, so the delivered site itself changes." : ""}${reviewOutcome.includes("too large") ? " The failure is a snapshot size failure: the workspace snapshot exceeds the platform's size budget. Remove scratch material that is not part of the site — the qa/ folder's screenshots and test scripts, and any unreferenced original-resolution images (keep the web-sized files the page actually references) — so the finished site fits the budget, then verify again." : ""}${reviewOutcome.startsWith("error:Project publication refused") ? ` The workspace WAS captured and checked — publication was refused at the publication gate for the reasons listed above (${reviewReason ?? reviewOutcome.slice("error:".length)}). Nothing is wrong with the capture; the fix is to make the snapshot publishable: resolve every reference named above so it points at a real file in the project, and make sure the assembled entry page (index.html) exists in the snapshot — work that exists only as unassembled fragments in the workspace does not publish.` : reviewOutcome.startsWith("error:") ? ` The check could not capture the workspace at all (${reviewOutcome.slice("error:".length)}), so nothing from this run could be published. When the site is finished, make your last tool call a simple command that succeeds (exit code 0 — for example, listing the finished site's files): the platform can only publish the workspace state that a successful final command leaves behind.` : ""} Inspect the current state of the workspace, finish everything that is incomplete — missing files, unfinished sections, unresolved references, scripts that do not parse — and verify with the tools that every local reference in the page resolves to a real file and every script parses. Then end with a concise summary of the finished site.` + toolResultsContext(result),
-          },
-        ],
-        identity: { tenantId: identity.tenantId, userId: identity.userId },
-        conversationId: bridgeConversationId,
-        runId: agentRunId,
-        signal: runAbort.signal,
-        ...primaryCallbacks,
-      });
-      const first = result;
-      result = {
-        ...repair.result,
-        text: first.text + repair.result.text,
-        narration: repair.result.narration
-          ? first.text + repair.result.narration
-          : first.text,
-        images: [...(first.images ?? []), ...(repair.result.images ?? [])],
-        toolCalls: [...(first.toolCalls ?? []), ...(repair.result.toolCalls ?? [])],
-        toolResults: [...(first.toolResults ?? []), ...(repair.result.toolResults ?? [])],
-        skippedStreamLines:
-          (first.skippedStreamLines ?? 0) + (repair.result.skippedStreamLines ?? 0) || undefined,
-      };
-      agent = repair.agent;
-      finalAnswerSegment = closingSegmentOf(repair.result);
-      if (ingestResultImages) await ingestResultImages(result);
-      const stateAfterRepair = bridgeProjectState(
-        bridgeDbPath,
-        identity.tenantId,
-        identity.userId,
-        bridgeConversationId,
-      );
-      const reviewAfterRepair = await reviewBridgeProjectAfterRun({
-        tenantId: identity.tenantId,
-        userId: identity.userId,
-        conversationId: bridgeConversationId,
-        runId: agentRunId,
-        before: stateAfterRun,
-        preferredDispatch: stateAfterRepair?.publishable ?? null,
-        signal: AbortSignal.timeout(150_000),
-      });
-      reviewOutcome = reviewAfterRepair.outcome;
-      reviewProblems = reviewAfterRepair.problems;
-      reviewReason = reviewAfterRepair.reason ?? null;
-      reviewRefusalCategory = reviewAfterRepair.refusalCategory ?? null;
-      console.info(
-        `[CHAT] run ${agentRunId} bridge project review after repair outcome=${reviewOutcome}`,
-      );
-      // Cycle 121: fundamental incompleteness — the
-      // repair pass ran, the re-check STILL finds the
-      // captured site incomplete, and this run has
-      // published no version at all: there is no
-      // deliverable, only groundwork. (Battery
-      // attempt 9 build 2, run_f9c53ef1: the first
-      // pass laid groundwork — images, font,
-      // stylesheet, script — and the repair pass
-      // wrote five page fragments into src/ but
-      // never assembled them into the served page;
-      // both checks found the entry page a stub, and
-      // the run ended with nothing publishable while
-      // the very next user message completed the
-      // same site from the same workspace.) One
-      // final completion pass is granted for exactly
-      // this case — the gate is the conjunction, so
-      // a run that published a version, or whose
-      // failure is a capture error rather than a
-      // concrete incompleteness verdict, never pays
-      // for it — and its prompt is assembly-first:
-      // it names the served page as the only thing
-      // the check counts and binds the agent to the
-      // original request's full deliverable list.
-      //
-      // Cycle 125: the pass also engages on a
-      // publication-REFUSAL outcome after the repair.
-      // A refusal is the more fundamental incompleteness
-      // (nothing was published at all), yet it never
-      // produces the "incomplete" verdict — that verdict
-      // requires a published artifact — so the refusal
-      // shape cycle 121 was written for (unassembled
-      // fragments) was unreachable whenever the fragments
-      // tripped the publication gate first (battery
-      // attempt 13 build 7: parts/ fragments, no entry
-      // page, refusal at both reviews, no pass). Matching
-      // on the refusal prefix rather than every "error:"
-      // keeps genuine capture/transport errors (worker
-      // unreachable, snapshot unavailable) out of an
-      // assembly prompt that cannot help them; the
-      // nothing-promoted precondition below is unchanged
-      // and still separates "no deliverable" from
-      // "deliverable exists but imperfect".
-      const deliveryAfterRepair = projectDelivery(
-        bridgeDbPath,
-        identity.tenantId,
-        identity.userId,
-        bridgeConversationId,
-      );
-      if (
-        (reviewOutcome === "incomplete" ||
-          reviewOutcome.startsWith("error:Project publication refused")) &&
-        // Cycle 126: a refusal that turned class S at the
-        // re-review (the repair itself introduced a sensitive
-        // reference) stops the recovery here too — no
-        // completion pass against a security boundary.
-        reviewRefusalCategory !== "S" &&
-        stateAfterRepair !== null &&
-        (deliveryAfterRepair?.currentPreview ?? null) === previewBefore &&
-        !runAbort.signal.aborted
-      ) {
-        console.info(
-          `[CHAT] run ${agentRunId} delivery still ${reviewOutcome === "incomplete" ? "incomplete" : "refused"} after the repair pass with nothing from this run published; asking the agent to assemble the complete site (final completion pass)`,
+      for (;;) {
+        if (reviewOutcome === null) break;
+        // The refusal (or incompleteness) that prompts this
+        // pass; the continuation decision at the bottom of
+        // the loop compares the NEXT verdict against it. The
+        // category is re-bound with its full type: the block's
+        // entry gate excluded "S" for the first verdict, but
+        // a pass can turn a refusal class S at its re-review,
+        // and the gates below test for exactly that.
+        const refusalCategoryNow = reviewRefusalCategory as
+          | PublicationRefusalCategory
+          | null;
+        const promptingOutcome = reviewOutcome;
+        const promptingFingerprint = refusalFingerprintOf(
+          reviewOutcome,
+          reviewProblems,
+          reviewReason,
         );
-        const originalRequest =
-          [...history].reverse().find((entry) => entry.role === "user")?.text ?? "";
-        const completion = await runLangdockPrimaryChat({
+        // Cycle 121: fundamental incompleteness — a pass ran,
+        // the re-check STILL finds the captured site
+        // incomplete, and this run has published no version
+        // at all: there is no deliverable, only groundwork.
+        // (Battery attempt 9 build 2, run_f9c53ef1: the first
+        // pass laid groundwork — images, font, stylesheet,
+        // script — and the repair pass wrote five page
+        // fragments into src/ but never assembled them into
+        // the served page; both checks found the entry page
+        // a stub, and the run ended with nothing publishable
+        // while the very next user message completed the
+        // same site from the same workspace.) One final
+        // completion pass is granted for exactly this case —
+        // the gate is the conjunction, so a run that
+        // published a version, or whose failure is a capture
+        // error rather than a concrete incompleteness
+        // verdict, never pays for it — and its prompt is
+        // assembly-first: it names the served page as the
+        // only thing the check counts and binds the agent to
+        // the original request's full deliverable list.
+        //
+        // Cycle 125: the pass also engages on a
+        // publication-REFUSAL outcome after the repair. A
+        // refusal is the more fundamental incompleteness
+        // (nothing was published at all), yet it never
+        // produces the "incomplete" verdict — that verdict
+        // requires a published artifact — so the refusal
+        // shape cycle 121 was written for (unassembled
+        // fragments) was unreachable whenever the fragments
+        // tripped the publication gate first (battery
+        // attempt 13 build 7: parts/ fragments, no entry
+        // page, refusal at both reviews, no pass). Matching
+        // on the refusal prefix rather than every "error:"
+        // keeps genuine capture/transport errors (worker
+        // unreachable, snapshot unavailable) out of an
+        // assembly prompt that cannot help them; the
+        // nothing-promoted precondition below is unchanged
+        // and still separates "no deliverable" from
+        // "deliverable exists but imperfect".
+        //
+        // Cycle 144: the gate is computed per pass and the
+        // completion form is spent at the first pass where
+        // it is open — never the first pass of the loop,
+        // which is always the repair continuation, exactly
+        // as the pre-loop pipeline ordered them.
+        const deliveryBeforePass = projectDelivery(
+          bridgeDbPath,
+          identity.tenantId,
+          identity.userId,
+          bridgeConversationId,
+        );
+        const completionGateOpenNow =
+          correctivePassesUsed >= 1 &&
+          !completionPassUsed &&
+          (reviewOutcome === "incomplete" ||
+            reviewOutcome.startsWith("error:Project publication refused")) &&
+          // Cycle 126: a refusal that turned class S at the
+          // re-review (a pass itself introduced a sensitive
+          // reference) stops the recovery here too — no
+          // completion pass against a security boundary.
+          refusalCategoryNow !== "S" &&
+          stateBeforePass !== null &&
+          (deliveryBeforePass?.currentPreview ?? null) === previewBefore &&
+          !runAbort.signal.aborted;
+        const useCompletionForm = completionGateOpenNow;
+        if (useCompletionForm) {
+          completionPassUsed = true;
+          console.info(
+            `[CHAT] run ${agentRunId} delivery still ${reviewOutcome === "incomplete" ? "incomplete" : "refused"} after the repair pass with nothing from this run published; asking the agent to assemble the complete site (final completion pass)`,
+          );
+        } else if (correctivePassesUsed >= 1) {
+          console.info(
+            `[CHAT] run ${agentRunId} delivery check still did not pass (${reviewOutcome}); corrective pass ${correctivePassesUsed + 1} of ${MAX_CORRECTIVE_PASSES}`,
+          );
+        }
+        const originalRequest = useCompletionForm
+          ? ([...history].reverse().find((entry) => entry.role === "user")?.text ?? "")
+          : "";
+        const pass = await runLangdockPrimaryChat({
           profile: routeProfile,
           history: [
             ...history,
             ...(result.text ? [{ role: "assistant" as const, text: result.text }] : []),
             {
               role: "user",
-              text:
-                `The delivery check for the website you are building still did not pass after a repair pass (outcome: ${reviewOutcome === "incomplete" ? "incomplete" : (reviewReason ?? reviewOutcome)}), and nothing from this run has been published — the preview shows no finished site from this work.${reviewProblems.length ? ` Problems found: ${reviewProblems.slice(0, 5).join("; ")}.` : ""} This is the final completion pass. The delivery check reviews the page the preview serves — the site's entry page and everything it references — and work that exists only as unassembled fragments in the workspace does not count as delivered. Assemble the complete site FIRST: combine the fragments already in the workspace into the served pages, and write any part of the original request that is still missing directly into those pages. The original request was: "${originalRequest.slice(0, 2000)}" — every section and page it asks for must exist in the assembled site. Only after the complete site is assembled, verify with the tools that every local reference in the pages resolves to a real file and every script parses, make your last tool call a simple command that succeeds (exit code 0), and end with a concise summary of the finished site.` +
-                toolResultsContext(result),
+              text: useCompletionForm
+                ? `The delivery check for the website you are building still did not pass after a repair pass (outcome: ${reviewOutcome === "incomplete" ? "incomplete" : (reviewReason ?? reviewOutcome)}), and nothing from this run has been published — the preview shows no finished site from this work.${reviewProblems.length ? ` Problems found: ${reviewProblems.slice(0, 5).join("; ")}.` : ""} This is the final completion pass. The delivery check reviews the page the preview serves — the site's entry page and everything it references — and work that exists only as unassembled fragments in the workspace does not count as delivered. Assemble the complete site FIRST: combine the fragments already in the workspace into the served pages, and write any part of the original request that is still missing directly into those pages. The original request was: "${originalRequest.slice(0, 2000)}" — every section and page it asks for must exist in the assembled site. Only after the complete site is assembled, verify with the tools that every local reference in the pages resolves to a real file and every script parses, make your last tool call a simple command that succeeds (exit code 0), and end with a concise summary of the finished site.` +
+                  toolResultsContext(result)
+                : `The delivery check for the website you are building did not pass yet (outcome: ${reviewOutcome}).${reviewProblems.length ? ` Problems found: ${reviewProblems.slice(0, 5).join("; ")}.` : ""}${reviewOutcome === "unchanged-unattested" ? " The check compared the delivered site — the entry page and everything it references — against the published version and found it unchanged: the commands you ran did not change the delivered site. A change that lands only in files the delivered site does not reference never reaches the preview. Apply the requested change to the served entry page and the files it references, so the delivered site itself changes." : ""}${reviewOutcome.includes("too large") ? " The failure is a snapshot size failure: the workspace snapshot exceeds the platform's size budget. Remove scratch material that is not part of the site — the qa/ folder's screenshots and test scripts, and any unreferenced original-resolution images (keep the web-sized files the page actually references) — so the finished site fits the budget, then verify again." : ""}${reviewOutcome.startsWith("error:Project publication refused") ? ` The workspace WAS captured and checked — publication was refused at the publication gate for the reasons listed above (${reviewReason ?? reviewOutcome.slice("error:".length)}). Nothing is wrong with the capture; the fix is to make the snapshot publishable: resolve every reference named above so it points at a real file in the project, and make sure the assembled entry page (index.html) exists in the snapshot — work that exists only as unassembled fragments in the workspace does not publish.` : reviewOutcome.startsWith("error:") ? ` The check could not capture the workspace at all (${reviewOutcome.slice("error:".length)}), so nothing from this run could be published. When the site is finished, make your last tool call a simple command that succeeds (exit code 0 — for example, listing the finished site's files): the platform can only publish the workspace state that a successful final command leaves behind.` : ""} Inspect the current state of the workspace, finish everything that is incomplete — missing files, unfinished sections, unresolved references, scripts that do not parse — and verify with the tools that every local reference in the page resolves to a real file and every script parses. Then end with a concise summary of the finished site.` + toolResultsContext(result),
             },
           ],
           identity: { tenantId: identity.tenantId, userId: identity.userId },
@@ -678,44 +761,185 @@ export async function runPostStreamDelivery(args: {
           signal: runAbort.signal,
           ...primaryCallbacks,
         });
-        const beforeCompletion = result;
+        const beforePass = result;
         result = {
-          ...completion.result,
-          text: beforeCompletion.text + completion.result.text,
-          narration: completion.result.narration
-            ? beforeCompletion.text + completion.result.narration
-            : beforeCompletion.text,
-          images: [...(beforeCompletion.images ?? []), ...(completion.result.images ?? [])],
-          toolCalls: [...(beforeCompletion.toolCalls ?? []), ...(completion.result.toolCalls ?? [])],
-          toolResults: [...(beforeCompletion.toolResults ?? []), ...(completion.result.toolResults ?? [])],
+          ...pass.result,
+          text: beforePass.text + pass.result.text,
+          narration: pass.result.narration
+            ? beforePass.text + pass.result.narration
+            : beforePass.text,
+          images: [...(beforePass.images ?? []), ...(pass.result.images ?? [])],
+          toolCalls: [...(beforePass.toolCalls ?? []), ...(pass.result.toolCalls ?? [])],
+          toolResults: [...(beforePass.toolResults ?? []), ...(pass.result.toolResults ?? [])],
           skippedStreamLines:
-            (beforeCompletion.skippedStreamLines ?? 0) + (completion.result.skippedStreamLines ?? 0) || undefined,
+            (beforePass.skippedStreamLines ?? 0) + (pass.result.skippedStreamLines ?? 0) || undefined,
         };
-        agent = completion.agent;
-        finalAnswerSegment = closingSegmentOf(completion.result);
+        agent = pass.agent;
+        finalAnswerSegment = closingSegmentOf(pass.result);
         if (ingestResultImages) await ingestResultImages(result);
-        const stateAfterCompletion = bridgeProjectState(
+        const stateAfterPass = bridgeProjectState(
           bridgeDbPath,
           identity.tenantId,
           identity.userId,
           bridgeConversationId,
         );
-        const reviewAfterCompletion = await reviewBridgeProjectAfterRun({
+        const reviewAfterPass = await reviewBridgeProjectAfterRun({
           tenantId: identity.tenantId,
           userId: identity.userId,
           conversationId: bridgeConversationId,
           runId: agentRunId,
-          before: stateAfterRepair,
-          preferredDispatch: stateAfterCompletion?.publishable ?? null,
+          before: stateBeforePass,
+          preferredDispatch: stateAfterPass?.publishable ?? null,
+          // Item 17: hand the re-review the fingerprint of the
+          // deliverable the prompting review judged. If the
+          // snapshot it fetches carries the same fingerprint,
+          // the pass changed nothing the gate judges and the
+          // review short-circuits with the no-progress verdict
+          // below instead of re-running the gates over
+          // identical bytes. The hand-off keeps item 17's
+          // confirmed scope exactly — the FIRST pass's
+          // re-review, and only when the prompting verdict is
+          // a publication refusal:
+          // - for an INCOMPLETE verdict the deliverable is
+          //   groundwork by definition, and a repair that adds
+          //   fragments outside the deliverable closure leaves
+          //   the closure digest unchanged while genuinely
+          //   progressing toward assembly; short-circuiting
+          //   there would block the cycle-121 completion pass
+          //   in exactly the shape it exists for;
+          // - later passes' re-reviews always run in full:
+          //   the budget's own problem-set fingerprint and the
+          //   hard cap bound them, and a completion pass that
+          //   assembles out-of-closure groundwork must never
+          //   be mistaken for no progress.
+          refusedDigest:
+            correctivePassesUsed === 0 &&
+            promptingOutcome.startsWith("error:Project publication refused")
+              ? reviewDigest
+              : null,
           signal: AbortSignal.timeout(150_000),
         });
-        reviewOutcome = reviewAfterCompletion.outcome;
-        reviewProblems = reviewAfterCompletion.problems;
-        reviewReason = reviewAfterCompletion.reason ?? null;
-        reviewRefusalCategory = reviewAfterCompletion.refusalCategory ?? null;
+        correctivePassesUsed += 1;
+        // Item 17: repair-progress verification. A no-progress
+        // verdict keeps the PROMPTING refusal as this run's
+        // review state (outcome, problems, reason, category
+        // all stay as that review left them): the refusal is
+        // the failure on record, and the bound decision below
+        // reads it together with the progress verdict. A
+        // changed deliverable takes the re-review's verdict
+        // as before.
+        const passMadeNoProgress = reviewAfterPass.noRepairProgress === true;
+        if (passMadeNoProgress) {
+          noProgressRepairAttempts += 1;
+          console.info(
+            `[CHAT] run ${agentRunId} repair progress check: the repair pass left the deliverable unchanged since the refusal (${reviewOutcome}) — no-progress repair attempt ${noProgressRepairAttempts} of ${MAX_NO_PROGRESS_REPAIR_ATTEMPTS}; the gate verdict was not re-run against identical bytes`,
+          );
+          if (noProgressRepairAttempts >= MAX_NO_PROGRESS_REPAIR_ATTEMPTS) {
+            // Item 17: the no-progress bound is reached — no
+            // further corrective pass against an unchanged
+            // deliverable, and no final completion pass either
+            // when its gate is otherwise open. The passes
+            // exist to give the agent chances to CHANGE the
+            // artifact (assemble the fragments, place the
+            // missing file); a pass that left the deliverable
+            // byte-identical has shown the loop is not
+            // converging, and a further pass would be judged
+            // against the same bytes. The run closes honestly
+            // instead: when the completion-pass gate is
+            // otherwise open, the reason folds into the
+            // cycle-111/112 honest close below, which records
+            // the failure on the project and ends the run with
+            // the platform's delivery note.
+            const deliveryAfterPass = projectDelivery(
+              bridgeDbPath,
+              identity.tenantId,
+              identity.userId,
+              bridgeConversationId,
+            );
+            const completionGateOpen =
+              (reviewOutcome === "incomplete" ||
+                reviewOutcome.startsWith("error:Project publication refused")) &&
+              refusalCategoryNow !== "S" &&
+              stateAfterPass !== null &&
+              (deliveryAfterPass?.currentPreview ?? null) === previewBefore &&
+              !runAbort.signal.aborted;
+            if (completionGateOpen) {
+              repairNoProgressReason = `the delivery check did not pass (${(reviewProblems[0] ?? reviewOutcome).slice(0, 200)}) and the repair pass left the site unchanged, so no corrective change could be made`;
+              console.info(
+                `[CHAT] run ${agentRunId} no-progress repair bound reached (${noProgressRepairAttempts} of ${MAX_NO_PROGRESS_REPAIR_ATTEMPTS}); no final completion pass against the unchanged deliverable — the run closes with the refusal recorded`,
+              );
+            }
+          }
+          break;
+        }
+        reviewOutcome = reviewAfterPass.outcome;
+        reviewProblems = reviewAfterPass.problems;
+        reviewReason = reviewAfterPass.reason ?? null;
+        reviewRefusalCategory = reviewAfterPass.refusalCategory ?? null;
+        if (
+          reviewDigest !== null &&
+          reviewAfterPass.digest &&
+          reviewAfterPass.digest !== reviewDigest
+        )
+          console.info(
+            `[CHAT] run ${agentRunId} repair progress check: the repair pass changed the deliverable since the refusal; the re-review judged the new state`,
+          );
+        reviewDigest = reviewAfterPass.digest ?? reviewDigest;
         console.info(
-          `[CHAT] run ${agentRunId} bridge project review after final completion pass outcome=${reviewOutcome}`,
+          `[CHAT] run ${agentRunId} bridge project review after ${useCompletionForm ? "final completion pass" : "repair"} outcome=${reviewOutcome}`,
         );
+        // Cycle 144: the continuation decision. Another pass
+        // is granted only for a corrective outcome — an
+        // incomplete verdict or a publication refusal (a
+        // capture / transport error ends the loop here, as
+        // it did before the loop existed) — that is not a
+        // class S boundary, under the hard cap, and only
+        // when the loop has somewhere new to go: either the
+        // cycle-121 completion pass is still unspent with
+        // its gate open (its own established rule, unchanged
+        // — it is granted even when the refusal repeats,
+        // because assembling groundwork is a different act
+        // from repairing a defect), or the current refusal's
+        // problem set differs from the refusal that prompted
+        // the pass just spent: a new defect family surfaced,
+        // and the pass is spent against THAT family.
+        if (
+          !(
+            reviewOutcome === "incomplete" ||
+            reviewOutcome.startsWith("error:Project publication refused")
+          ) ||
+          reviewRefusalCategory === "S" ||
+          runAbort.signal.aborted
+        )
+          break;
+        if (correctivePassesUsed >= MAX_CORRECTIVE_PASSES) {
+          console.info(
+            `[CHAT] run ${agentRunId} corrective budget exhausted (${correctivePassesUsed} of ${MAX_CORRECTIVE_PASSES} passes) with the delivery check still failing (${reviewOutcome}); the run closes with the refusal recorded`,
+          );
+          break;
+        }
+        const deliveryForContinuation = projectDelivery(
+          bridgeDbPath,
+          identity.tenantId,
+          identity.userId,
+          bridgeConversationId,
+        );
+        const completionStillAvailable =
+          !completionPassUsed &&
+          stateAfterPass !== null &&
+          (deliveryForContinuation?.currentPreview ?? null) === previewBefore;
+        const currentFingerprint = refusalFingerprintOf(
+          reviewOutcome,
+          reviewProblems,
+          reviewReason,
+        );
+        if (!completionStillAvailable && currentFingerprint === promptingFingerprint) {
+          console.info(
+            `[CHAT] run ${agentRunId} the refusal repeats the previous problem set; no further corrective pass is granted — the run closes with the refusal recorded`,
+          );
+          break;
+        }
+        stateBeforePass = stateAfterPass;
       }
     } catch (repairError) {
       console.info(
@@ -752,6 +976,28 @@ export async function runPostStreamDelivery(args: {
   // declared with the review-outcome state above: the
   // unchanged-unattested honest close sits between the
   // repair loop and this judgment and writes it too.)
+  // Item 17: a repair pass that left the deliverable unchanged
+  // closes the run through this same recorded honest close —
+  // the record and the platform note at the end of the pipeline
+  // are the delivery message: the review failure stands, and no
+  // corrective change could be made. (Set only from inside the
+  // repair block, where bridgeDbPath is established.)
+  if (repairNoProgressReason !== null && bridgeDbPath) {
+    incompleteDeliveryReason = repairNoProgressReason;
+    try {
+      recordProjectDeliveryFailure(
+        bridgeDbPath,
+        identity.tenantId,
+        identity.userId,
+        bridgeConversationId,
+        repairNoProgressReason,
+        agentRunId,
+      );
+    } catch { /* the record is a courtesy surface; the closing note still stands */ }
+    console.info(
+      `[CHAT] run ${agentRunId} closing honestly after the no-progress repair: ${repairNoProgressReason}`,
+    );
+  }
   // Cycle 129: the closing segment the wrap-up call produced,
   // captured when the wrap-up merge lands (null when no
   // wrap-up ran or it failed). The declared-incompleteness
@@ -1081,12 +1327,18 @@ export async function runPostStreamDelivery(args: {
       identity.userId,
       bridgeConversationId,
     );
+    // Cycle 144: whether the reason below was derived from
+    // the final review's own outcome (as opposed to read back
+    // from the project's existing record) — the deterministic
+    // record write after this block keys on it.
+    let failureReasonFromOutcome = false;
     if (
       stateAtClose !== null &&
       (stateAtClose.newestVersionId !== (bridgeBefore?.newestVersionId ?? null) ||
         stateAtClose.publishable !== (bridgeBefore?.publishable ?? null))
     ) {
       deliveryFailureReason = reviewOutcome.slice("error:".length);
+      failureReasonFromOutcome = true;
     }
     if (deliveryFailureReason === null && stateAtClose !== null) {
       // Cycle 113: the state-change test above misses
@@ -1109,6 +1361,43 @@ export async function runPostStreamDelivery(args: {
       );
       if (deliveryAtClose?.deliveryFailure?.run === agentRunId)
         deliveryFailureReason = deliveryAtClose.deliveryFailure.reason;
+    }
+    // Cycle 144 (the attempt-17 build-2 record nit): when
+    // this run's closing failure reason comes from the final
+    // review's own outcome, the persisted record must carry
+    // THAT text. Until now the only writer was the review's
+    // own refusal path, whose write is gated on the
+    // publication state having changed during THAT review;
+    // a run refused more than once moves that state only on
+    // the first refusal (the verified dispatch is consumed
+    // and sealed by it), so the later refusals never reached
+    // the record and the panel kept showing an earlier
+    // refusal's reason after the run had closed on a
+    // different one (build 2: the panel kept the stylesheet
+    // refusal after the run closed on the overlay refusal).
+    // This write is keyed to this run and replaces the
+    // record wholesale, and it is deliberately narrow: it
+    // fires only where the reason was derived from the final
+    // outcome (never where it was read back from the record
+    // itself), and never over the more specific honest-close
+    // records the declared-incompleteness, no-progress and
+    // unchanged-unattested paths write for their own closes.
+    if (
+      failureReasonFromOutcome &&
+      deliveryFailureReason !== null &&
+      incompleteDeliveryReason === null &&
+      publishedIncompleteReason === null
+    ) {
+      try {
+        recordProjectDeliveryFailure(
+          bridgeDbPath,
+          identity.tenantId,
+          identity.userId,
+          bridgeConversationId,
+          reviewReason ?? deliveryFailureReason,
+          agentRunId,
+        );
+      } catch { /* the record is a courtesy surface; the closing note still stands */ }
     }
   }
   // Wrap-up (paul, 2026-12-08): a run that did the work

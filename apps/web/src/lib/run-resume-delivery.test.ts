@@ -34,14 +34,32 @@ const scenario = vi.hoisted(() => ({
     | "refusal"
     | "refusal-unresolved"
     | "refusal-sensitive"
+    | "refusal-no-progress"
     | "incomplete-then-complete"
     | "promoted-incomplete"
     | "promoted-refusal"
+    | "incident-budget"
+    | "incident-repeat"
     | "plan-stranded",
 }));
 const worker = vi.hoisted(() => ({
   key: Buffer.alloc(32, 11),
-  phase: "initial" as "initial" | "verified" | "refused" | "stub" | "sensitive",
+  phase: "initial" as
+    | "initial"
+    | "verified"
+    | "refused"
+    | "refused-repaired"
+    | "initial-repaired"
+    | "stub"
+    | "stub-repaired"
+    | "sensitive"
+    | "anchored"
+    | "incident-1"
+    | "incident-1b"
+    | "incident-1c"
+    | "incident-2"
+    | "incident-3"
+    | "incident-4",
   checkpoint: null as string | null,
   snapshotFails: false,
 }));
@@ -177,6 +195,9 @@ vi.mock("@/lib/langdock-primary", () => ({
       if (call === 2) {
         // Repair continuation: the fragments are tidied but
         // still not assembled, so the re-review refuses again.
+        // The repair DID change the workspace (item 17: the
+        // fingerprint moves), so the re-review runs in full.
+        worker.phase = "refused-repaired";
         workDispatch();
         return respond(
           "Reorganising the fragments. ",
@@ -206,7 +227,10 @@ vi.mock("@/lib/langdock-primary", () => ({
       }
       if (call === 2) {
         // Repair continuation: work continues but the photograph
-        // is still missing, so the re-review refuses again.
+        // is still missing, so the re-review refuses again. The
+        // repair changed a deliverable file (item 17: the
+        // fingerprint moves), so the re-review runs in full.
+        worker.phase = "initial-repaired";
         workDispatch();
         return respond(
           "Reorganising the site files. ",
@@ -230,6 +254,67 @@ vi.mock("@/lib/langdock-primary", () => ({
       workDispatch();
       return respond("Building the site. ", COMPLETE_SUMMARY, 10);
     }
+    if (scenario.mode === "refusal-no-progress") {
+      // Item 17, the Munich run_84310457 shape: the phase never
+      // changes — the repair pass does its work (a fresh dispatch
+      // settles) but the snapshot the worker serves afterwards
+      // is byte-identical in the deliverable, the #team anchor
+      // still dangling. The re-review must find no progress,
+      // skip the repeated gate verdict, and the run must close
+      // honestly with no final completion pass.
+      worker.phase = "anchored";
+      workDispatch();
+      if (call === 1) {
+        return respond(
+          "Building the clinic site. ",
+          "The clinic site is assembled: services, team, prices, FAQ and contact are all in the served page, and the navigation links every section.",
+          10,
+        );
+      }
+      return respond(
+        "Repairing the delivery problems. ",
+        "The repair pass is complete: the workspace was inspected, the navigation and sections were checked against the delivery problems, and the site files were tidied — all sections remain in the served pages exactly as they were.",
+        6,
+      );
+    }
+    if (scenario.mode === "incident-budget") {
+      // Cycle 144 replay of attempt 17 build 2 (run_8d3fcfca):
+      // every pass fixes the family the last review named and
+      // the re-review surfaces the NEXT family — anchor, then
+      // marker/responsive, then the overlay composition, then
+      // a fourth family (unresolved reference) that arrives
+      // after the corrective budget is spent.
+      const phases = ["incident-1", "incident-2", "incident-3", "incident-4"] as const;
+      worker.phase = phases[Math.min(call - 1, phases.length - 1)];
+      workDispatch();
+      if (call === 1) {
+        return respond(
+          "Building the clinic site. ",
+          "The clinic site is assembled: services, team, prices, FAQ and contact are all in the served page, and the navigation links every section.",
+          10,
+        );
+      }
+      return respond("Repairing the delivery problems. ", REPAIR_SUMMARY, 6);
+    }
+    if (scenario.mode === "incident-repeat") {
+      // Cycle 144: the same refusal family at every review,
+      // with the deliverable's bytes changing each time (the
+      // item-17 fingerprint moves, so every re-review runs in
+      // full) — the budget must still stop: the completion
+      // pass is granted by its own gate, and after it the
+      // repeated problem set mints no further pass.
+      const phases = ["incident-1", "incident-1b", "incident-1c"] as const;
+      worker.phase = phases[Math.min(call - 1, phases.length - 1)];
+      workDispatch();
+      if (call === 1) {
+        return respond(
+          "Building the clinic site. ",
+          "The clinic site is assembled: services, team, prices, FAQ and contact are all in the served page, and the navigation links every section.",
+          10,
+        );
+      }
+      return respond("Repairing the delivery problems. ", REPAIR_SUMMARY, 6);
+    }
     if (scenario.mode === "incomplete-then-complete") {
       if (call === 1) {
         // The stub phase publishes but reviews incomplete at
@@ -241,7 +326,10 @@ vi.mock("@/lib/langdock-primary", () => ({
       if (call === 2) {
         // Repair: work continues but the snapshot still
         // reviews incomplete (the script is still a stub) and
-        // nothing has been promoted.
+        // nothing has been promoted. The repair touched the
+        // script (item 17: the fingerprint moves), so the
+        // re-review runs in full.
+        worker.phase = "stub-repaired";
         workDispatch();
         return respond("Repairing the delivery problems. ", REPAIR_SUMMARY, 6);
       }
@@ -311,7 +399,24 @@ const page = `<!doctype html>
 </body>
 </html>`;
 
-function siteFiles(phase: "initial" | "verified" | "refused" | "stub" | "sensitive"): Array<[string, string]> {
+function siteFiles(
+  phase:
+    | "initial"
+    | "verified"
+    | "refused"
+    | "refused-repaired"
+    | "initial-repaired"
+    | "stub"
+    | "stub-repaired"
+    | "sensitive"
+    | "anchored"
+    | "incident-1"
+    | "incident-1b"
+    | "incident-1c"
+    | "incident-2"
+    | "incident-3"
+    | "incident-4",
+): Array<[string, string]> {
   // A complete, otherwise-valid site whose entry page links a
   // .env file: the closure reaches the sensitive file, so
   // publication refuses on security grounds (class S).
@@ -354,6 +459,107 @@ function siteFiles(phase: "initial" | "verified" | "refused" | "stub" | "sensiti
       ],
       ["styles.css", "body { font-family: Georgia, serif; }"],
     ];
+  // Item 17: the same fragments after a repair pass that DID
+  // change the workspace (a fragment rewritten, one added) but
+  // still assembled nothing — the deliverable fingerprint moves,
+  // so the re-review runs in full, refuses again, and the
+  // cycle-121/125 completion pass remains the next step.
+  if (phase === "refused-repaired")
+    return [
+      [
+        "parts/h03.html",
+        `<!doctype html>\n<html><body><section><h2>Hero — welcome</h2><img src="assets/hero.jpg" alt="Hero"></section></body></html>`,
+      ],
+      [
+        "parts/h06.html",
+        `<!doctype html>\n<html><body><section><h2>Sessions</h2><img src="assets/room.jpg" alt="Room"></section></body></html>`,
+      ],
+      [
+        "parts/h09.html",
+        `<!doctype html>\n<html><body><section><h2>Gallery</h2><img src="assets/room.jpg" alt="Room"></section></body></html>`,
+      ],
+      ["styles.css", "body { font-family: Georgia, serif; }"],
+    ];
+  // Item 17: the "initial" site after a repair pass that changed
+  // a deliverable file (the stylesheet) but never placed the
+  // missing photograph — the fingerprint moves, the re-review
+  // runs in full and refuses on the same unresolved reference.
+  if (phase === "initial-repaired")
+    return [
+      ["site/index.html", page],
+      ["site/styles.css", "body { font-family: Georgia, serif; color: #222; }"],
+      ["site/assets/main.js", "document.body.classList.add('ready');"],
+    ];
+  // Item 17: the stub site after a repair pass that touched the
+  // script (a different comment) without giving it any executable
+  // code — the fingerprint moves, the re-review runs in full and
+  // still judges the artifact incomplete.
+  if (phase === "stub-repaired")
+    return [
+      ["site/index.html", page],
+      ["site/styles.css", "body { font-family: Georgia, serif; }"],
+      ["site/assets/main.js", "/*END v2*/\n"],
+      ["site/assets/hero.jpg", "fake-jpeg-bytes"],
+    ];
+  // Item 17, the Munich run_84310457 shape: a fully assembled
+  // site whose entry page links a #team section that no element
+  // carries — every file reference resolves, only the anchor
+  // dangles, so publication refuses on the anchor check.
+  if (phase === "anchored")
+    return [
+      [
+        "site/index.html",
+        `<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Site</title>\n<link rel="stylesheet" href="styles.css">\n</head>\n<body>\n<header><h1>Site</h1><nav><a href="#team">Team</a></nav></header>\n<main><section><h2>Welcome</h2><img src="assets/hero.jpg" alt="Hero"></section></main>\n<script src="assets/main.js"></script>\n</body>\n</html>`,
+      ],
+      ["site/styles.css", "body { font-family: Georgia, serif; }"],
+      ["site/assets/main.js", "document.body.classList.add('ready');"],
+      ["site/assets/hero.jpg", "fake-jpeg-bytes"],
+    ];
+  // Cycle 144: the attempt-17 build-2 incident replay phases.
+  // One clinic page whose defect changes FAMILY at every pass,
+  // exactly as run_8d3fcfca's three reviews surfaced them:
+  // a dangling anchor, then an unfinished stylesheet (build
+  // marker, no responsive rules), then the fixed-overlay
+  // composition defect from the cycle-136 fixture — plus a
+  // fourth family (an unresolved reference) behind them, so
+  // the replay can watch the corrective budget close at its
+  // cap. The -1b/-1c variants repeat the anchor family with
+  // changed bytes (the deliverable fingerprint moves, the
+  // problem set does not) for the repeated-family replay.
+  if (phase.startsWith("incident-")) {
+    const incidentScript =
+      `(function () {\n      var doc = document.documentElement;\n      var header = document.querySelector('.header');\n      var menuBtn = document.querySelector('.menu-btn');\n      function onScroll() { header.classList.toggle('scrolled', window.scrollY > 12); }\n      function setMenu(open) {\n        doc.classList.toggle('menu-open', open);\n        document.body.classList.toggle('menu-open', open);\n        menuBtn.setAttribute('aria-expanded', String(open));\n      }\n      window.addEventListener('scroll', onScroll);\n      menuBtn.addEventListener('click', function () { setMenu(!doc.classList.contains('menu-open')); });\n    })();`;
+    const incidentPage = (withMainId: boolean, withTeamImg: boolean) =>
+      `<!doctype html>\n<html lang="de">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>Zahnarztpraxis Isar</title>\n<link rel="stylesheet" href="styles.css">\n</head>\n<body>\n<header class="header" id="top"><div class="wrap"><a class="brand" href="#top">Zahnarztpraxis Isar</a><nav class="nav" id="nav" aria-label="Hauptnavigation"><ul><li><a href="#services">Leistungen</a></li><li><a href="#main">Start</a></li></ul></nav><button class="menu-btn" type="button" aria-expanded="false" aria-controls="nav"><span></span></button></div></header>\n<main${withMainId ? ' id="main"' : ""}><section id="services"><h2>Leistungen</h2><img src="assets/hero.jpg" alt="Praxis">${withTeamImg ? '<img src="assets/team.jpg" alt="Team">' : ""}</section></main>\n<script src="assets/main.js"></script>\n</body>\n</html>`;
+    const cleanCss = (color: string) =>
+      `body { font-family: Georgia, serif; color: ${color}; }\n.header { position: sticky; top: 0; }\n.nav { display: flex; gap: 28px; }\n@media (max-width: 960px) { .nav { gap: 12px; } }`;
+    const overlayCss =
+      ".header{position:sticky;top:0;z-index:50;background:rgba(251,249,245,.86);backdrop-filter:saturate(1.4) blur(14px)}\n" +
+      ".header .wrap{display:flex;align-items:center;justify-content:space-between;height:76px}\n" +
+      ".nav{display:flex;align-items:center;gap:28px}\n.menu-btn{display:none}\nbody.menu-open{overflow:hidden}\n" +
+      "@media (max-width:960px){\n.header .wrap{height:68px}\n.menu-btn{display:block}\n" +
+      ".nav{position:fixed;inset:68px 0 0 0;flex-direction:column;background:#fff;visibility:hidden;opacity:0}\n" +
+      ".menu-open .nav{visibility:visible;opacity:1}\n}";
+    const incident = (pageHtml: string, css: string): Array<[string, string]> => [
+      ["site/index.html", pageHtml],
+      ["site/styles.css", css],
+      ["site/assets/main.js", incidentScript],
+      ["site/assets/hero.jpg", "fake-jpeg-bytes"],
+    ];
+    if (phase === "incident-1") return incident(incidentPage(false, false), cleanCss("#111"));
+    if (phase === "incident-1b") return incident(incidentPage(false, false), cleanCss("#222"));
+    if (phase === "incident-1c") return incident(incidentPage(false, false), cleanCss("#333"));
+    if (phase === "incident-2")
+      return incident(
+        incidentPage(true, false),
+        "body { font-family: Georgia, serif; }\n.header { position: sticky; top: 0; }\n.nav { display: flex; gap: 28px; }\n@@END@@",
+      );
+    if (phase === "incident-3") return incident(incidentPage(true, false), overlayCss);
+    // incident-4: the overlay is fixed and the stylesheet is
+    // complete — but the page now references a photograph
+    // that is not in the workspace.
+    return incident(incidentPage(true, true), cleanCss("#111"));
+  }
   const files: Array<[string, string]> = [
     ["site/index.html", page],
     ["site/styles.css", "body { font-family: Georgia, serif; }"],
@@ -753,6 +959,121 @@ describe("resumed runs go through the post-stream delivery pipeline (cycle 124)"
         "Delivery note from Orba: the requested change could not be completed in this run",
       );
       expect(resumed.text).toContain("Now assembling");
+    },
+  );
+
+  it(
+    "(i) a repair pass that leaves the refused deliverable unchanged closes honestly with no completion pass (item 17)",
+    { timeout: 60_000 },
+    async () => {
+      scenario.mode = "refusal-no-progress";
+      const resumed = await driveResume();
+      expect(resumed.status).toBe("completed");
+      // Primary + repair only: the no-progress bound (1) denies
+      // the final completion pass against the unchanged site —
+      // the pass exists to change the artifact, and this repair
+      // demonstrably did not.
+      expect(scenario.calls).toBe(2);
+      expect(scenario.prompts).toHaveLength(2);
+      expect(
+        scenario.prompts.some((prompt) => prompt.includes("final completion pass")),
+      ).toBe(false);
+      // The repair prompt named the refusal's concrete problem.
+      expect(scenario.prompts[1]).toContain("did not pass yet");
+      expect(scenario.prompts[1]).toContain("#team");
+      // Nothing was published, and the failure is on the
+      // project's record, keyed to the resumed run, carrying
+      // the no-progress reason (not only the raw refusal).
+      const delivery = projectDelivery(dbFile, "a", "alice", conversation);
+      expect(delivery?.versions ?? []).toEqual([]);
+      expect(delivery?.currentPreview).toBeNull();
+      expect(delivery?.deliveryFailure).not.toBeNull();
+      expect(delivery?.deliveryFailure?.run).toBe(resumed.runId);
+      expect(delivery?.deliveryFailure?.reason).toContain(
+        "no corrective change could be made",
+      );
+      // The platform's delivery note — not the agent's summary —
+      // closes the run, stating both halves: the check failed
+      // and no corrective change could be made.
+      expect(resumed.text).toContain(
+        "Delivery note from Orba: the requested change could not be completed in this run",
+      );
+      expect(resumed.text).toContain("no corrective change could be made");
+    },
+  );
+
+  it(
+    "(i) the attempt-17 build-2 replay: three distinct refusal families each get a corrective pass, and a fourth family closes at the cap (cycle 144)",
+    { timeout: 120_000 },
+    async () => {
+      scenario.mode = "incident-budget";
+      const resumed = await driveResume();
+      expect(resumed.status).toBe("completed");
+      // Primary + repair (anchor family) + final completion
+      // pass (marker/responsive family) + one budget pass
+      // (overlay family). The fourth family arrives after the
+      // budget is spent: no fifth agent call.
+      expect(scenario.calls).toBe(4);
+      // Pass 1 is the repair form, quoting the anchor refusal.
+      expect(scenario.prompts[1]).toContain(
+        "The delivery check for the website you are building did not pass yet",
+      );
+      expect(scenario.prompts[1]).toContain("#main");
+      // Pass 2 is the cycle-121 completion form (its gate was
+      // open: nothing published), quoting the marker family.
+      expect(scenario.prompts[2]).toContain("This is the final completion pass");
+      expect(scenario.prompts[2]).toContain("@@END@@");
+      // Pass 3 is a budget corrective pass in the repair form,
+      // quoting the overlay refusal the completion pass's
+      // re-review surfaced.
+      expect(scenario.prompts[3]).toContain(
+        "The delivery check for the website you are building did not pass yet",
+      );
+      expect(scenario.prompts[3]).toContain("backdrop-filter");
+      // Nothing was ever published, and the failure on the
+      // project's record is the FINAL refusal's text — the
+      // unresolved team photograph — not an earlier family's
+      // (cycle 144 record fix; attempt 17's panel kept the
+      // second refusal's text after the run closed on the
+      // third).
+      const delivery = projectDelivery(dbFile, "a", "alice", conversation);
+      expect(delivery?.versions ?? []).toEqual([]);
+      expect(delivery?.currentPreview).toBeNull();
+      expect(delivery?.deliveryFailure).not.toBeNull();
+      expect(delivery?.deliveryFailure?.run).toBe(resumed.runId);
+      expect(delivery?.deliveryFailure?.reason).toContain("assets/team.jpg");
+      expect(delivery?.deliveryFailure?.reason).not.toContain("@@END@@");
+      expect(delivery?.deliveryFailure?.reason).not.toContain("backdrop-filter");
+      // The platform's delivery note closes the run.
+      expect(resumed.text).toContain(
+        "Delivery note from Orba: this run's changes are saved in the project workspace, but they could not be published as a new version",
+      );
+      expect(resumed.text).toContain("assets/team.jpg");
+    },
+  );
+
+  it(
+    "(j) a refusal family that repeats with changed bytes mints no budget pass after the completion pass (cycle 144)",
+    { timeout: 120_000 },
+    async () => {
+      scenario.mode = "incident-repeat";
+      const resumed = await driveResume();
+      expect(resumed.status).toBe("completed");
+      // Primary + repair + the completion pass its own gate
+      // grants. The third review repeats the anchor family
+      // (bytes changed, problem set identical), so the
+      // fingerprint budget grants nothing further even
+      // though only two of the three passes are spent.
+      expect(scenario.calls).toBe(3);
+      expect(scenario.prompts[2]).toContain("This is the final completion pass");
+      const delivery = projectDelivery(dbFile, "a", "alice", conversation);
+      expect(delivery?.versions ?? []).toEqual([]);
+      expect(delivery?.deliveryFailure).not.toBeNull();
+      expect(delivery?.deliveryFailure?.run).toBe(resumed.runId);
+      expect(delivery?.deliveryFailure?.reason).toContain("#main");
+      expect(resumed.text).toContain(
+        "Delivery note from Orba: this run's changes are saved in the project workspace, but they could not be published as a new version",
+      );
     },
   );
 });

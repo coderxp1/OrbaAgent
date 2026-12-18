@@ -13,7 +13,7 @@ import {
 
 import { startProjectDispatch } from "./project-worker-state";
 import { dispatchProjectOverSsh } from "./project-worker-ssh";
-import { getWorkerCapabilities } from "./project-worker-capabilities";
+import { getWorkerCapabilities, type WorkerCapabilities } from "./project-worker-capabilities";
 
 /**
  * Project worker tools: project_run_command (general execution) and
@@ -250,6 +250,7 @@ export function projectWorkerTool(
         ? "Run an argument vector in the private project workspace for this task, as root inside the isolated execution VM. Use for development commands, dependency and system package installation, builds and tests. The VM has internet access (git clone, npm/pnpm install and apt-get all work). For GitHub, this deployment is authorized for the repository phartmann80/orba-acceptance-test: clone and push it over SSH (git@github.com:phartmann80/orba-acceptance-test.git) — authentication is preconfigured in the execution environment, and no credential appears in the workspace. Public repositories can also be cloned over HTTPS. Commands may run for up to eight minutes. To EDIT an existing file, prefer project_patch_file: it applies exact-match replacements validated on both sides, instead of shell text manipulation. "
         : "Run an argument vector in the private project workspace for this task. Use for development commands and tests. The sandbox has no network access. ") +
       "Only executables actually installed on the worker can run: a command whose executable is not in the worker's reported inventory is rejected before it runs, with the available executables listed." +
+      " Each argv entry is limited to 4096 characters: never write or assemble files through shell heredocs, echo or append chunks — create or replace a whole file with project_write_file and edit part of a file with project_patch_file." +
       (capabilitySummary ? " " + capabilitySummary : ""),
     parameters: {
       type: "object",
@@ -410,7 +411,7 @@ export function projectPatchTool(
   const definition: ToolDefinition = {
     name,
     description:
-      "Edit an existing file in the project workspace with validated exact-match replacements. Each replacement's 'find' text must occur exactly once in the file; the patch is validated against the live file on the worker and either applies completely or not at all, and the result is verified by content hash. Use this to modify source files instead of sed/awk/apply_patch shell manipulation. Paths are relative to the workspace root. Create new files with the file tools or a cat heredoc via project_run_command.",
+      "Edit an existing file in the project workspace with validated exact-match replacements. Each replacement's 'find' text must occur exactly once in the file; the patch is validated against the live file on the worker and either applies completely or not at all, and the result is verified by content hash. Use this to modify source files instead of sed/awk/apply_patch shell manipulation. Paths are relative to the workspace root. To create a file or replace its whole content, use project_write_file — never a cat heredoc via project_run_command (each command argument is capped at 4096 characters).",
     parameters: {
       type: "object",
       properties: {
@@ -569,6 +570,239 @@ export function projectPatchTool(
           ...base,
           success: false,
           error: "Patch outcome unavailable. Re-read the file to check its state before retrying.",
+        };
+      } finally {
+        releasePatchLock();
+      }
+    },
+  };
+}
+
+// Cycle 144 (battery attempt 17 build 2): the whole-file write
+// applier. The build-2 agent had to assemble a stylesheet
+// through project_run_command heredoc appends capped at 4 KB
+// per argument, tracking its own progress with an @@END@@
+// build marker; the pass ended with the marker still in the
+// file and no responsive rules written. This applier is the
+// patch tool's transport pattern turned to whole files, sized
+// by the transport's real envelopes: a command dispatch is
+// capped at 64 argv entries of at most 4096 characters AND a
+// 32 KB signed request body, so no single dispatch can carry
+// a whole file of any useful size. The web tier therefore
+// assembles the file on the worker across a few dispatches
+// inside ONE tool call: "begin" truncates the temp sibling
+// and writes the first base64 group, "append" adds each
+// further group, and "finish" verifies the assembled temp's
+// size and SHA-256 and only then replaces the target
+// atomically — a write either lands byte-exact or the target
+// is never touched. The worker itself is unchanged: the
+// script travels in argv exactly like PATCH_APPLIER, and the
+// temp sibling (<path>.orba-assemble) is removed by the
+// finish step, or by a best-effort cleanup dispatch when a
+// write fails midway.
+export const WRITE_APPLIER = [
+  "import sys,base64,hashlib,os",
+  "mode=sys.argv[1]",
+  "if mode=='finish':",
+  "    p,tmp,size,sha=sys.argv[2],sys.argv[3],int(sys.argv[4]),sys.argv[5]",
+  "    data=open(tmp,'rb').read()",
+  "    if len(data)!=size or hashlib.sha256(data).hexdigest()!=sha:",
+  "        print('WRITE_MISMATCH');sys.exit(3)",
+  "    d=os.path.dirname(p)",
+  "    if d: os.makedirs(d,exist_ok=True)",
+  "    os.replace(tmp,p)",
+  "    print('WRITE_OK '+sha)",
+  "else:",
+  "    tmp=sys.argv[2]",
+  "    data=base64.b64decode(''.join(sys.argv[3:]))",
+  "    d=os.path.dirname(tmp)",
+  "    if d: os.makedirs(d,exist_ok=True)",
+  "    open(tmp,'wb' if mode=='begin' else 'ab').write(data)",
+  "    print('WRITE_PART '+str(len(data)))",
+].join("\n");
+
+/** Cycle 144: the whole-file write ceiling, stated in the
+ * tool description so the limit is known before a call is
+ * composed, not discovered from a refusal. 160 KiB is four
+ * times the largest file the battery has produced; larger
+ * assets reach the workspace through the media tools, not
+ * this one. */
+export const WRITE_FILE_MAX_BYTES = 160 * 1024;
+
+/** Base64 characters carried per write dispatch. The signed
+ * request body is capped at 32 KB; one dispatch group of
+ * 24,000 base64 characters (18 KB of content) plus the
+ * applier script and envelope stays inside it with margin,
+ * split into argv entries of at most 3800 characters. */
+const WRITE_GROUP_BASE64_CHARS = 24_000;
+
+/**
+ * Cycle 144: the dispatch plan for one whole-file write — the
+ * argv of every dispatch, in order (begin, any appends,
+ * finish). Exported for the applier tests, which replay the
+ * plan against the real Python applier exactly as the tool
+ * dispatches it.
+ */
+export function planWriteDispatches(path: string, bytes: Buffer): string[][] {
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const tmp = `${path}.orba-assemble`;
+  const encoded = bytes.toString("base64");
+  const groups: string[] = [];
+  for (let i = 0; i < encoded.length; i += WRITE_GROUP_BASE64_CHARS)
+    groups.push(encoded.slice(i, i + WRITE_GROUP_BASE64_CHARS));
+  if (!groups.length) groups.push("");
+  const chunked = (group: string): string[] => {
+    const chunks: string[] = [];
+    for (let i = 0; i < group.length; i += 3800) chunks.push(group.slice(i, i + 3800));
+    return chunks;
+  };
+  const plan: string[][] = groups.map((group, index) => [
+    "python3", "-c", WRITE_APPLIER, index === 0 ? "begin" : "append", tmp, ...chunked(group),
+  ]);
+  plan.push(["python3", "-c", WRITE_APPLIER, "finish", path, tmp, String(bytes.length), sha256]);
+  return plan;
+}
+
+export function projectWriteTool(
+  identity: Pick<CallerIdentity, "tenantId" | "userId" | "authenticated">,
+  agentRunId: string,
+  conversationId: unknown,
+  signal: AbortSignal,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): ITool | undefined {
+  const shared = workerShared(identity, agentRunId, conversationId, env);
+  if (!shared) return undefined;
+
+  const name = "project_write_file";
+  const definition: ToolDefinition = {
+    name,
+    description:
+      "Create a file in the project workspace, or replace a file's whole content, in ONE operation: pass the complete file content and it is written byte-exact and verified by content hash. This is the way to write whole files — project_run_command arguments are capped at 4096 characters each, so never assemble a file from shell heredoc appends or echo chunks (that is how files end up truncated or carrying leftover build markers). Content limit is 160 KiB per file. To change part of an existing file, use project_patch_file instead. Paths are relative to the workspace root.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: { type: "string", maxLength: 512 },
+        content: { type: "string", maxLength: WRITE_FILE_MAX_BYTES },
+      },
+      required: ["path", "content"],
+      additionalProperties: false,
+    },
+  };
+  return {
+    definition,
+    metadata: {
+      name,
+      description: definition.description,
+      parameters: definition.parameters,
+      category: "process",
+      provider: "native",
+      riskTier: "TIER_2_EXEC",
+      keywords: ["write", "create", "file", "project", "source"],
+    },
+    async execute(args, context) {
+      const base = { name, toolCallId: String(args._toolCallId ?? ""), output: "" };
+      if (!authorized(shared, context))
+        return { ...base, success: false, error: "Project task authorization mismatch." };
+      const path = args.path;
+      const content = args.content;
+      if (
+        typeof path !== "string" ||
+        path.length > 512 ||
+        !PATCH_PATH_PATTERN.test(path) ||
+        path.split("/").includes("..") ||
+        typeof content !== "string" ||
+        Buffer.byteLength(content, "utf8") > WRITE_FILE_MAX_BYTES
+      )
+        return {
+          ...base, success: false,
+          error: `Invalid write arguments: path must be a workspace-relative path and content a complete file of at most ${WRITE_FILE_MAX_BYTES} bytes.`,
+        };
+
+      // The applier needs python3 and base64 on the worker; check the
+      // measured inventory instead of discovering their absence mid-write.
+      let capabilities: WorkerCapabilities;
+      try {
+        capabilities = await getWorkerCapabilities(env, shared.tenantId, signal);
+      } catch {
+        return {
+          ...base, success: false,
+          error: "Project worker capabilities could not be determined, so the write was not attempted. Retry when the worker is reachable.",
+        };
+      }
+      for (const exe of ["python3", "base64"]) {
+        if (executableAvailability(capabilities.executables, exe) === "unavailable")
+          return {
+            ...base, success: false,
+            error: unavailableExecutableMessage(capabilities.executables, exe),
+          };
+      }
+
+      // Writes serialize against patches to the same file (and
+      // each other) under the patch tool's per-file lock: a write
+      // is a whole-file replace, and interleaving one with a
+      // patch's read-apply sequence would recreate the race the
+      // lock exists to remove.
+      const releasePatchLock = await acquirePatchFileLock(
+        `${shared.tenantId}\0${shared.userId}\0${shared.conversationId}\0${path}`,
+      );
+      try {
+        signal.throwIfAborted();
+        const bytes = Buffer.from(content, "utf8");
+        const sha256 = createHash("sha256").update(bytes).digest("hex");
+        const tmp = `${path}.orba-assemble`;
+        // The assembly dispatches run in order under the
+        // per-file lock; the target is touched only by the
+        // final dispatch, after the assembled temp verifies.
+        // Any failure leaves the target untouched, and the
+        // temp sibling is removed best-effort so a failed
+        // write leaves no scratch behind.
+        const cleanupTemp = async () => {
+          try {
+            await dispatchWorkerCommand(shared, ["rm", "-f", "--", tmp], signal);
+          } catch { /* best effort: a stranded temp is inert scratch */ }
+        };
+        let lastResult: WorkerResult | null = null;
+        for (const argv of planWriteDispatches(path, bytes)) {
+          const { result } = await dispatchWorkerCommand(shared, argv, signal);
+          lastResult = result;
+          if (result.code !== 0) {
+            const marker = result.stdout.text.trim();
+            await cleanupTemp();
+            if (result.code === 3 || marker.includes("WRITE_MISMATCH"))
+              return {
+                ...base, success: false,
+                output: JSON.stringify(result),
+                metadata: { exitCode: result.code },
+                error: `Write not applied: the content for ${path} failed verification during assembly (size or hash mismatch). Nothing was written to ${path}. Retry the write.`,
+              };
+            return {
+              ...base, success: false,
+              output: JSON.stringify(result),
+              metadata: { exitCode: result.code },
+              error: "Write did not complete successfully.",
+            };
+          }
+        }
+        const marker = lastResult?.stdout.text.trim() ?? "";
+        if (marker === `WRITE_OK ${sha256}`)
+          return {
+            ...base,
+            success: true,
+            output: `Wrote ${path}: ${bytes.length} bytes written in one operation and verified by content hash.`,
+            metadata: { exitCode: 0 },
+          };
+        await cleanupTemp();
+        return {
+          ...base, success: false,
+          output: lastResult ? JSON.stringify(lastResult) : "",
+          metadata: { exitCode: lastResult?.code ?? null },
+          error: `Write to ${path} finished without the verified completion marker. Re-read the file to check its state before retrying.`,
+        };
+      } catch {
+        return {
+          ...base,
+          success: false,
+          error: "Write outcome unavailable. Re-read the file to check its state before retrying.",
         };
       } finally {
         releasePatchLock();

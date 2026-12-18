@@ -103,7 +103,7 @@ import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { createHash } from "node:crypto";
-import { PATCH_APPLIER, acquirePatchFileLock } from "./project-worker-tool.js";
+import { PATCH_APPLIER, acquirePatchFileLock, planWriteDispatches } from "./project-worker-tool.js";
 
 const execFileAsync = promisify(execFile);
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -152,6 +152,88 @@ it("patch applier refuses a stale base and writes nothing (parallel same-file pa
     expect(retry.code).toBe(0);
     expect(await readFile(file, "utf8")).toContain("width: 100%");
     expect(await readFile(file, "utf8")).toContain("gap: 1rem");
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+// Cycle 144: the whole-file write applier, exercised against
+// the real Python applier (the exact script the worker runs),
+// replaying the dispatch plan exactly as projectWriteTool
+// composes it (begin / append / finish over a temp sibling).
+// The build-2 defect this removes: files assembled through
+// 4 KB shell appends, left unfinished at a build marker — a
+// whole file must land byte-exact in ONE operation, or not
+// at all.
+async function runWriteApplier(root: string, path: string, content: string, tamper?: (plan: string[][]) => string[][]) {
+  const plan = planWriteDispatches(path, Buffer.from(content, "utf8"));
+  if (tamper) plan.splice(0, plan.length, ...tamper(plan));
+  // The transport envelopes, asserted for every dispatch: the
+  // worker's command contract (at most 64 argv entries, each
+  // at most 4096 characters) and the 32 KB signed-body cap the
+  // dispatch layer enforces (approximated by the argv bulk).
+  for (const argv of plan) {
+    expect(argv.length).toBeLessThanOrEqual(64);
+    for (const arg of argv) expect(arg.length).toBeLessThanOrEqual(4096);
+    expect(argv.join("").length).toBeLessThan(30_000);
+  }
+  let last = { code: 0, stdout: "" };
+  for (const argv of plan) {
+    try {
+      const { stdout } = await execFileAsync("python3", argv.slice(1), { cwd: root });
+      last = { code: 0, stdout: stdout.trim() };
+    } catch (error) {
+      const failure = error as { code?: number; stdout?: string };
+      last = { code: failure.code ?? -1, stdout: (failure.stdout ?? "").trim() };
+      break;
+    }
+  }
+  return last;
+}
+
+it("write applier lands a >4 KB file byte-exact in one operation, creating parent folders", async () => {
+  const root = await mkdtemp(join(tmpdir(), "orba-write-applier-"));
+  try {
+    const file = join(root, "site", "css", "styles.css");
+    // ~100 KB of stylesheet — twenty-five times the
+    // run_command argv cap, assembled across several
+    // dispatches inside the one operation.
+    const content = `${Array.from({ length: 3400 }, (_, i) => `.section-${i} { margin: ${i % 7}px; padding: 1rem; }`).join("\n")}\n`;
+    expect(Buffer.byteLength(content)).toBeGreaterThan(100 * 1024);
+    expect(planWriteDispatches("site/css/styles.css", Buffer.from(content)).length).toBeGreaterThan(3);
+    const result = await runWriteApplier(root, "site/css/styles.css", content);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toBe(`WRITE_OK ${sha256(content)}`);
+    expect(await readFile(file, "utf8")).toBe(content);
+    // The temp sibling is gone once the write lands.
+    await expect(readFile(join(root, "site", "css", "styles.css.orba-assemble"), "utf8")).rejects.toThrow();
+    // A second write replaces the file wholesale.
+    const next = "body { color: rebeccapurple; }\n";
+    const replaced = await runWriteApplier(root, "site/css/styles.css", next);
+    expect(replaced.code).toBe(0);
+    expect(await readFile(file, "utf8")).toBe(next);
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+it("write applier refuses content corrupted in transit and writes nothing", async () => {
+  const root = await mkdtemp(join(tmpdir(), "orba-write-applier-"));
+  try {
+    const file = join(root, "styles.css");
+    const original = "body { color: black; }\n";
+    await writeFile(file, original);
+    const content = "body { color: red; }\n".repeat(2000); // ~42 KB, several dispatches
+    const result = await runWriteApplier(root, "styles.css", content, (plan) => {
+      const copy = plan.map((argv) => [...argv]);
+      // Corrupt one content chunk of an append dispatch.
+      const target = copy[1]!;
+      target[5] = (target[5]![0] === "A" ? "B" : "A") + target[5]!.slice(1);
+      return copy;
+    });
+    expect(result.code).toBe(3);
+    expect(result.stdout).toBe("WRITE_MISMATCH");
+    expect(await readFile(file, "utf8")).toBe(original);
   } finally {
     await rm(root, { force: true, recursive: true });
   }

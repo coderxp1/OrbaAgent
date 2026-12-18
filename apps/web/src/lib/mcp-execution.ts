@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { verifyRunToken, type RunTokenScope } from "./auth/run-token";
 import { executeDelegation } from "./delegation";
 import { authorizeBridgeTool } from "./permissions";
@@ -9,7 +9,7 @@ import {
   recordToolCallOutcome,
   type PermissionRequestRecord,
 } from "./permissions-store";
-import { projectPatchTool, projectWorkerTool } from "./project-worker-tool";
+import { projectPatchTool, projectWorkerTool, projectWriteTool, WRITE_FILE_MAX_BYTES } from "./project-worker-tool";
 
 /**
  * The Langdock execution bridge (paul, 2026-12-08): Orba's MCP
@@ -57,7 +57,7 @@ const EXECUTION_TOOLS = [
   {
     name: "project_run_command",
     description:
-      "Run a command (argument vector, no shell) in the Orba project workspace for a conversation, as root inside Orba's isolated execution VM. The VM has internet access: git, node, pnpm, python3 and apt are available; builds and tests may run for up to eight minutes. The workspace persists across calls for the same conversation_id. Use this to create and edit files (heredocs via sh -c are allowed as argv), run builds and tests, and operate git. Always pass the conversation_id given in your assignment.",
+      "Run a command (argument vector, no shell) in the Orba project workspace for a conversation, as root inside Orba's isolated execution VM. The VM has internet access: git, node, pnpm, python3 and apt are available; builds and tests may run for up to eight minutes. The workspace persists across calls for the same conversation_id. Each argv entry is limited to 4096 characters: use this tool to run builds and tests and operate git, but NEVER to write or assemble file content through heredocs or append chunks — create or replace a whole file with project_write_file and edit part of a file with project_patch_file. Always pass the conversation_id given in your assignment.",
     inputSchema: {
       type: "object",
       properties: {
@@ -77,7 +77,7 @@ const EXECUTION_TOOLS = [
   {
     name: "project_patch_file",
     description:
-      "Edit an existing file in the Orba project workspace with validated exact-match replacements. Each replacement's find text must occur exactly once in the live file; the patch applies completely or not at all and is verified by content hash. Prefer this over shell text manipulation for editing source files.",
+      "Edit an existing file in the Orba project workspace with validated exact-match replacements. Each replacement's find text must occur exactly once in the live file; the patch applies completely or not at all and is verified by content hash. Prefer this over shell text manipulation for editing source files. To create a file or replace its whole content, use project_write_file instead.",
     inputSchema: {
       type: "object",
       properties: {
@@ -95,6 +95,23 @@ const EXECUTION_TOOLS = [
         },
       },
       required: ["conversation_id", "path", "replacements"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: "project_write_file",
+    description:
+      "Create a file in the Orba project workspace, or replace a file's whole content, in ONE operation: pass the complete file content and it is written byte-exact and verified by content hash. This is the way to write whole files — project_run_command arguments are capped at 4096 characters each, so never assemble a file from shell heredoc appends or echo chunks (that is how files end up truncated or carrying leftover build markers). Content limit is 160 KiB per file. To change part of an existing file, use project_patch_file instead.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        conversation_id: { type: "string" },
+        ...RUN_TOKEN_PROPERTY,
+        path: { type: "string", maxLength: 512, description: "Path relative to the workspace root." },
+        content: { type: "string", maxLength: WRITE_FILE_MAX_BYTES, description: "The complete file content, written byte-exact." },
+      },
+      required: ["conversation_id", "path", "content"],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -399,6 +416,58 @@ export async function callMcpExecutionTool(
       recordOutcome(name, summary, outcome);
       return outcome;
     }
+    if (name === "project_write_file") {
+      const path = safeRelativePath(args.path);
+      const content = args.content;
+      if (!path) return textResult("Invalid path: a relative workspace path is required.", true);
+      if (typeof content !== "string")
+        return textResult("Invalid content: the complete file content as a string is required.", true);
+      if (Buffer.byteLength(content, "utf8") > WRITE_FILE_MAX_BYTES)
+        return textResult(`Invalid content: a single write is limited to ${WRITE_FILE_MAX_BYTES} bytes; split the file or write it in parts with project_patch_file edits after creating it.`, true);
+      // The summary carries a short content hash: the recorded-
+      // outcome replay and the permission join both key on the
+      // summary, and two different writes to the same path must
+      // never share one.
+      const contentHash = createHash("sha256").update(content, "utf8").digest("hex");
+      const summary = `Write ${path} (${Buffer.byteLength(content, "utf8")} bytes, sha256 ${contentHash.slice(0, 8)})`;
+      const replayed = replayRecordedOutcome(name, summary);
+      if (replayed) {
+        console.info(`[MCP] tool=project_write_file owner=${scope.userId} conversation=${conversationId} replayed recorded outcome for toolCallId=${internal?.toolCallId}`);
+        return replayed;
+      }
+      // Same permission enforcement as edits; the default policy
+      // allows workspace writes, a tightened policy asks. The
+      // resumption dispatcher skips this for the reason given in
+      // the command branch.
+      if (!internal?.authorizedRequestId) {
+        const authorization = await authorizeBridgeTool({
+          tenantId: scope.tenantId,
+          userId: scope.userId,
+          conversationId,
+          tool: name,
+          summary,
+          payload: { kind: "write", path, content },
+          runId: verifiedToken?.runId,
+        });
+        if (authorization.decision === "deny")
+          return textResult(`Permission denied: this file was not written. Reason: ${authorization.reason} Do not retry it or work around the refusal; tell the user what was blocked and continue with the rest of the assignment if you can.`, true);
+        if (authorization.decision === "pending")
+          return textResult("This file write needs the user's permission first. A permission card is now showing in the user's conversation; the file has NOT been written. Do not retry it in this run — tell the user the card is waiting for their decision, and continue with any work that does not need this file. The card stays valid for 24 hours, even after this run ends: if the user allows it, Orba will write the file once and post the result in the conversation. If they deny it or let it expire, it will not be written.", true);
+      }
+      const runId = `mcp_${randomUUID()}`;
+      const signal = AbortSignal.timeout(560_000);
+      const workerIdentity = { tenantId: scope.tenantId, userId: scope.userId, authenticated: true };
+      const tool = projectWriteTool(workerIdentity, runId, conversationId, signal);
+      if (!tool) return textResult("Execution is not available for this account.", true);
+      const result = await tool.execute(
+        { path, content, _toolCallId: internal?.toolCallId ?? randomUUID() },
+        { ...workerIdentity, agentRunId: runId, workspaceDir: "/unused" },
+      );
+      console.info(`[MCP] tool=project_write_file owner=${scope.userId} conversation=${conversationId} path=${path} ok=${result.success}`);
+      const outcome = textResult(result.success ? result.output || "File written." : result.error ?? "Write failed.", !result.success);
+      recordOutcome(name, summary, outcome);
+      return outcome;
+    }
     if (name === "project_list_files") {
       const path = args.path === undefined ? "." : safeRelativePath(args.path);
       if (!path) return textResult("Invalid path: a relative workspace path is required.", true);
@@ -442,7 +511,9 @@ export async function executePermissionPayload(input: {
   const args: Record<string, unknown> =
     payload.kind === "command"
       ? { conversation_id: record.conversationId, argv: payload.argv }
-      : { conversation_id: record.conversationId, path: payload.path, replacements: payload.replacements };
+      : payload.kind === "write"
+        ? { conversation_id: record.conversationId, path: payload.path, content: payload.content }
+        : { conversation_id: record.conversationId, path: payload.path, replacements: payload.replacements };
   const result = (await callMcpExecutionTool(
     input.scope,
     record.tool as McpExecutionToolName,
@@ -458,6 +529,14 @@ export async function executePermissionPayload(input: {
       text: result.isError
         ? `The command you approved ran and failed (exit ${parsed.exitCode ?? "unknown"}).`
         : `The command you approved has run (exit ${parsed.exitCode ?? 0}).`,
+    };
+  }
+  if (payload.kind === "write") {
+    return {
+      ok: !result.isError,
+      text: result.isError
+        ? "The file write you approved could not be completed."
+        : "The file you approved has been written.",
     };
   }
   return {

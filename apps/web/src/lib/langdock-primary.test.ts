@@ -29,6 +29,13 @@ describe("Orba project workspace protocol (Layer B)", () => {
     expect(ORBA_WORKSPACE_PROTOCOL).toContain("never published");
   });
 
+  it("pins the file-completeness clause (cycle 144, attempt 17 build 2)", () => {
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain("never leave a build marker");
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain("@@END@@");
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain("before you end a pass, re-read each file you wrote");
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain("balanced tags, braces and rules");
+  });
+
   it("pins verify-before-reporting and the never-report-undelivered rule", () => {
     expect(ORBA_WORKSPACE_PROTOCOL).toContain("Before reporting a modification complete, verify");
     expect(ORBA_WORKSPACE_PROTOCOL).toContain("canonical deliverable");

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zipSync } from "fflate";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   projectDelivery,
   publishProjectSnapshot,
@@ -15,6 +15,7 @@ import {
   reviewBridgeProjectAfterRun,
 } from "./bridge-project-review";
 import { SnapshotRefusedError } from "./project-worker-snapshot";
+import type { RenderedReviewResult } from "./project-rendered-review";
 
 const owner = {
   tenant: "tenant-a",
@@ -1100,6 +1101,218 @@ describe("reviewBridgeArtifact", () => {
         const after = projectDelivery(file, owner.tenant, owner.owner, owner.conversation);
         expect(after?.versions[0]?.dispatch).toBe("dispatch-2");
         expect(after?.versions[0]?.reviewStatus).toBe("reviewed");
+      });
+    },
+  );
+});
+
+describe("reviewBridgeProjectAfterRun repair-progress fingerprints (item 17)", () => {
+  // The Munich requalification shape (run_84310457): an assembled
+  // site whose entry page links a section anchor that no element
+  // carries. Publication refuses on the dangling anchor.
+  const brokenSite = (anchor: string) =>
+    new Map<string, Uint8Array>([
+      [
+        "index.html",
+        Buffer.from(
+          `<!doctype html>\n<html><head><title>t</title><link rel="stylesheet" href="styles.css"></head><body><nav><a href="#${anchor}">Section</a></nav><main><section><h2>Welcome</h2></section></main></body></html>`,
+        ),
+      ],
+      ["styles.css", Buffer.from("body { margin: 0; }")],
+    ]);
+  const fixedSite = () =>
+    new Map<string, Uint8Array>([
+      [
+        "index.html",
+        Buffer.from(
+          `<!doctype html>\n<html><head><title>t</title><link rel="stylesheet" href="styles.css"></head><body><nav><a href="#team">Section</a></nav><main><section id="team"><h2>Welcome</h2></section></main></body></html>`,
+        ),
+      ],
+      ["styles.css", Buffer.from("body { margin: 0; }")],
+    ]);
+
+  async function withDbAsync(run: (file: string) => Promise<void>) {
+    const root = mkdtempSync(join(tmpdir(), "orba-bridge-item17-"));
+    try {
+      await run(join(root, "state.sqlite"));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  function seedDispatch(file: string) {
+    const dispatch = startProjectDispatch(file, { ...owner, request: "dispatch-1" });
+    dispatch.running();
+    dispatch.finish("completed", 0);
+  }
+
+  async function runReview17(
+    file: string,
+    files: Map<string, Uint8Array>,
+    opts: {
+      refusedDigest?: string | null;
+      renderedReview?: (
+        files: ReadonlyMap<string, Uint8Array>,
+        signal: AbortSignal,
+      ) => Promise<RenderedReviewResult>;
+    } = {},
+  ) {
+    vi.stubEnv("ORBA_PROJECT_WORKER_STATE_DB", file);
+    try {
+      return await reviewBridgeProjectAfterRun({
+        tenantId: owner.tenant,
+        userId: owner.owner,
+        conversationId: owner.conversation,
+        runId: owner.run,
+        before: null,
+        preferredDispatch: "dispatch-1",
+        signal: new AbortController().signal,
+        ...(opts.refusedDigest !== undefined
+          ? { refusedDigest: opts.refusedDigest }
+          : {}),
+        deps: {
+          fetchCheckpoint: (async () => "dispatch-1") as never,
+          fetchSnapshot: (async () => ({ files })) as never,
+          settlePollMs: 25,
+          settleTimeoutMs: 2_000,
+          ...(opts.renderedReview ? { renderedReview: opts.renderedReview } : {}),
+        },
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }
+
+  it(
+    "an unchanged deliverable after a repair pass short-circuits the re-review (no second gate verdict)",
+    { timeout: 30_000 },
+    async () => {
+      await withDbAsync(async (file) => {
+        seedDispatch(file);
+        const first = await runReview17(file, brokenSite("team"));
+        expect(first.outcome.startsWith("error:")).toBe(true);
+        expect(first.problems[0]).toContain("#team");
+        expect(first.digest).toMatch(/^[a-f0-9]{64}$/);
+        const recorded = projectDelivery(
+          file, owner.tenant, owner.owner, owner.conversation,
+        );
+        expect(recorded?.deliveryFailure).not.toBeNull();
+
+        const second = await runReview17(file, brokenSite("team"), {
+          refusedDigest: first.digest,
+        });
+        // The gates were NOT re-run: a re-run could only have
+        // reproduced the error outcome. The verdict is the
+        // no-progress short-circuit, carrying the same
+        // fingerprint, and the first review's failure record
+        // stands untouched (this review records nothing).
+        expect(second.outcome).toBe("no-repair-progress");
+        expect(second.noRepairProgress).toBe(true);
+        expect(second.digest).toBe(first.digest);
+        expect(second.problems).toEqual([]);
+        const after = projectDelivery(
+          file, owner.tenant, owner.owner, owner.conversation,
+        );
+        expect(after?.versions ?? []).toEqual([]);
+        expect(after?.deliveryFailure?.reason).toBe(recorded?.deliveryFailure?.reason);
+        expect(after?.deliveryFailure?.run).toBe(recorded?.deliveryFailure?.run);
+      });
+    },
+  );
+
+  it(
+    "a changed deliverable is re-reviewed in full and can pass",
+    { timeout: 30_000 },
+    async () => {
+      await withDbAsync(async (file) => {
+        seedDispatch(file);
+        const first = await runReview17(file, brokenSite("team"));
+        expect(first.outcome.startsWith("error:")).toBe(true);
+
+        const second = await runReview17(file, fixedSite(), {
+          refusedDigest: first.digest,
+        });
+        expect(second.noRepairProgress).toBeUndefined();
+        expect(second.outcome).toBe("reviewed");
+        expect(second.digest).not.toBe(first.digest);
+        const after = projectDelivery(
+          file, owner.tenant, owner.owner, owner.conversation,
+        );
+        expect(after?.versions[0]?.reviewStatus).toBe("reviewed");
+        expect(after?.currentPreview).toBe(after?.versions[0]?.id);
+      });
+    },
+  );
+
+  it(
+    "a changed-but-still-failing deliverable gets the normal refusal, not the short-circuit",
+    { timeout: 30_000 },
+    async () => {
+      await withDbAsync(async (file) => {
+        seedDispatch(file);
+        const first = await runReview17(file, brokenSite("team"));
+        expect(first.outcome.startsWith("error:")).toBe(true);
+
+        const second = await runReview17(file, brokenSite("prices"), {
+          refusedDigest: first.digest,
+        });
+        expect(second.noRepairProgress).toBeUndefined();
+        expect(second.outcome.startsWith("error:")).toBe(true);
+        expect(second.problems[0]).toContain("#prices");
+        expect(second.digest).not.toBe(first.digest);
+      });
+    },
+  );
+
+  it(
+    "a refusal resting on an unavailable rendered review carries no fingerprint, so the re-review judges in full (item 17 refinement)",
+    { timeout: 30_000 },
+    async () => {
+      await withDbAsync(async (file) => {
+        seedDispatch(file);
+        // The site itself is sound; the first review refuses
+        // only because the rendered review could not run — a
+        // transient infrastructure result (browser launch
+        // failure, budget exhaustion, caller abort) that is not
+        // a function of the deliverable's bytes.
+        const first = await runReview17(file, fixedSite(), {
+          renderedReview: async () => ({
+            status: "unavailable",
+            problems: [],
+            evidence: [],
+            reason: "the headless browser could not be launched",
+          }),
+        });
+        expect(first.outcome.startsWith("error:")).toBe(true);
+        expect(first.reason).toContain("could not run");
+        expect(first.refusalClass).toBe("integrity");
+        // No fingerprint is handed forward: the pipeline
+        // carries `review.digest ?? null`, which is null here,
+        // so its post-repair re-review cannot short-circuit on
+        // a verdict the bytes never determined.
+        expect(first.digest).toBeUndefined();
+
+        // The repair pass leaves the bytes identical, and the
+        // re-review is invoked exactly as the pipeline invokes
+        // it (refusedDigest = first.digest ?? null). With the
+        // rendered review able to run again, the gate judges in
+        // full and the very same bytes pass — no no-progress
+        // verdict.
+        const second = await runReview17(file, fixedSite(), {
+          refusedDigest: first.digest ?? null,
+          renderedReview: async () => ({
+            status: "passed",
+            problems: [],
+            evidence: [],
+          }),
+        });
+        expect(second.noRepairProgress).toBeUndefined();
+        expect(second.outcome).toBe("reviewed");
+        const after = projectDelivery(
+          file, owner.tenant, owner.owner, owner.conversation,
+        );
+        expect(after?.versions[0]?.reviewStatus).toBe("reviewed");
+        expect(after?.currentPreview).toBe(after?.versions[0]?.id);
       });
     },
   );

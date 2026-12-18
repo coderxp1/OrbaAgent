@@ -29,7 +29,12 @@ export type PermissionDispatchStatus = "claimed" | "executed" | "failed" | "unkn
  */
 export type PermissionPayload =
   | { kind: "command"; argv: string[] }
-  | { kind: "patch"; path: string; replacements: Array<{ find: string; replace: string }> };
+  | { kind: "patch"; path: string; replacements: Array<{ find: string; replace: string }> }
+  // Cycle 144: the whole-file write tool's payload — the full
+  // content rides in the payload exactly as a patch's find /
+  // replace text does, so an approval given after the run ends
+  // writes the exact bytes the card summarized.
+  | { kind: "write"; path: string; content: string };
 
 /**
  * How long a pending request stays decidable (cycle 126, R3).
@@ -108,6 +113,11 @@ export function permissionRequestPayload(record: PermissionRequestRecord): Permi
         parsed.replacements.every(
           (r) => r && typeof r.find === "string" && typeof r.replace === "string",
         )
+        ? parsed
+        : null;
+    }
+    if (parsed.kind === "write") {
+      return typeof parsed.path === "string" && typeof parsed.content === "string"
         ? parsed
         : null;
     }

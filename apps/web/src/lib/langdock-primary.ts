@@ -84,7 +84,13 @@ export const ORBA_WORKSPACE_PROTOCOL =
   "every published version, so rollback uses that history, never a workspace " +
   "copy — and a second complete site tree can shadow the canonical one when the " +
   "site is published. Temporary and scratch files belong only in the qa/ folder, " +
-  "the designated scratch area, which is never published. Before reporting a " +
+  "the designated scratch area, which is never published. Every file you deliver " +
+  "must be complete: never leave a build marker or placeholder (such as @@END@@) " +
+  "in a delivered file, and before you end a pass, re-read each file you wrote " +
+  "and confirm it ends where you intended — balanced tags, braces and rules; a " +
+  "file that stops mid-rule or mid-tag is unfinished, however complete the rest " +
+  "of the site is. Write whole files with the file-writing tool when one is " +
+  "available instead of appending fragments through shell commands. Before reporting a " +
   "modification complete, verify with the tools that the requested change is " +
   "present in the canonical deliverable — the entry page and the files it " +
   "references. Never report a modification as delivered when the published site " +

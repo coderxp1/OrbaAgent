@@ -241,6 +241,29 @@ describe("approval-driven resumption (cycle 126, R4)", () => {
     expect(executed).toEqual({ kind: "command", argv: longArgv });
   });
 
+  it("a stored write payload round-trips untruncated and dispatches once (cycle 144)", async () => {
+    const world = fakeWorld();
+    const content = "body { color: red; }\n".repeat(400); // ~8.4 KB, over the summary display cap
+    makeApproved(
+      "perm_resume_write",
+      { kind: "write", path: "site/styles.css", content },
+      "Write site/styles.css",
+    );
+    const stored = getPermissionRequest(identity, "perm_resume_write");
+    expect(permissionRequestPayload(stored!)).toEqual({
+      kind: "write",
+      path: "site/styles.css",
+      content,
+    });
+    await dispatchPermissionRequest(identity, "perm_resume_write", world.deps);
+    expect(world.executions).toHaveLength(1);
+    expect(permissionRequestPayload(world.executions[0])).toEqual({
+      kind: "write",
+      path: "site/styles.css",
+      content,
+    });
+  });
+
   it("a mid-dispatch crash reconciles to unknown at startup and is never retried", async () => {
     const world = fakeWorld();
     makeApproved("perm_resume_crash", { kind: "command", argv: ["rm", "-rf", "/var/crash"] });

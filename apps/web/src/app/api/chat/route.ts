@@ -14,7 +14,7 @@ import { specialistExecutionTools } from "@/lib/mcp-hub/specialist-execution";
 import { acceptanceGitHubTools } from "@/lib/github-acceptance-tools";
 import {projectUsesReviewGuest} from "@/lib/project-worker-state";
 import { managedProjectTools, projectConversationExists } from "@/lib/managed-project-task";
-import { projectPatchTool, projectWorkerTool } from "@/lib/project-worker-tool";
+import { projectPatchTool, projectWorkerTool, projectWriteTool } from "@/lib/project-worker-tool";
 import { getChatRunStore, registerRunController, unregisterRunController } from "@/lib/chat-runs";
 import { chatAssetUrl, persistChatImage } from "@/lib/chat-assets";
 import { getWorkerCapabilities, summarizeWorkerCapabilities } from "@/lib/project-worker-capabilities";
@@ -685,6 +685,7 @@ export async function POST(request: Request) {
     const connectionTools = [...hubTools, ...privateWorkspaceTools(identity), ...acceptanceGitHubTools(identity)];
     const baseCommand = projectWorkerTool(identity, agentRunId, body.trace?.conversationId, runAbort.signal);
     const basePatch = projectPatchTool(identity, agentRunId, body.trace?.conversationId, runAbort.signal);
+    const baseWrite = projectWriteTool(identity, agentRunId, body.trace?.conversationId, runAbort.signal);
     const conversation = body.trace?.conversationId;
     const existingProject = projectConversationExists(identity, conversation);
     const projectIntent = projectTaskIntent(body.messages, existingProject);
@@ -741,6 +742,12 @@ export async function POST(request: Request) {
     else if (isolatedCommand && !projectTask) {
       connectionTools.push(isolatedCommand);
       if (basePatch) connectionTools.push(basePatch);
+      // Cycle 144: the whole-file write tool rides beside the
+      // patch tool on this branch. The managed-project branch
+      // above is NOT given this one: managedProjectTools
+      // already registers its own project_write_file, and two
+      // tools under one name would collide.
+      if (baseWrite) connectionTools.push(baseWrite);
     }
     if (appTool) connectionTools.push(appTool);
     if (backgroundMcpTool) connectionTools.push(backgroundMcpTool);

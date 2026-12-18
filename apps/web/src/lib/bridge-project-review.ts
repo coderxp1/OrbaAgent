@@ -190,6 +190,27 @@ class PublicationError extends Error {
   }
 }
 
+/** Item 17 (repair-progress verification): the freshly fetched
+ * snapshot's deliverable is byte-identical to the one a previous
+ * review in the same run already refused (the caller passed that
+ * fingerprint as `refusedDigest`). The gate is deterministic over
+ * the deliverable closure, so re-running it over identical bytes
+ * can only reproduce the refusal — the review short-circuits and
+ * reports the no-progress verdict instead, so the delivery
+ * pipeline can count the repair pass as one that changed nothing
+ * and close the run honestly rather than spend its remaining
+ * passes re-judging an unchanged artifact (Munich requalification
+ * on ecee1a83, run_84310457: two repair passes, zero effective
+ * change to the refused snapshot, three identical refusals). */
+class NoRepairProgressError extends Error {
+  readonly digest: string;
+  constructor(digest: string) {
+    super("deliverable unchanged since the refusal already recorded for this run");
+    this.name = "NoRepairProgressError";
+    this.digest = digest;
+  }
+}
+
 /** JavaScript syntax gate: a truncated or malformed script passes
  * the reference check (the file exists) while silently killing
  * every behavior on the page — benchmark run 5 promoted a site
@@ -356,6 +377,16 @@ export async function reviewBridgeProjectAfterRun(args: {
    *  the newest one. Snapshotting THAT dispatch reviews the agent's
    *  deliverable, not the platform's housekeeping. */
   preferredDispatch?: string | null;
+  /** Item 17: the deliverable fingerprint (`digest` of a previous
+   *  review's result) that an earlier review in this same run
+   *  already refused or judged incomplete. When the snapshot this
+   *  review fetches carries the same fingerprint, its deliverable
+   *  is byte-identical to the one already judged, so the review
+   *  short-circuits with a no-progress verdict instead of
+   *  re-running the gates over unchanged bytes. Only the delivery
+   *  pipeline's post-repair re-review passes this; every other
+   *  caller leaves it unset and is reviewed in full. */
+  refusedDigest?: string | null;
   /** Test seams: the worker round trips. Production uses the real
    *  checkpoint query and snapshot fetch; tests substitute them to
    *  exercise the anchor order and the artifact fallbacks. */
@@ -394,9 +425,45 @@ export async function reviewBridgeProjectAfterRun(args: {
    * instead of parsing the outcome token. */
   refusalClass?: PublicationRefusalClass;
   refusalCategory?: PublicationRefusalCategory;
+  /** Item 17: the fingerprint of the deliverable this review
+   *  judged — the snapshot digest of the deliverable closure it
+   *  fetched (or, on the store-fallback path, the judged
+   *  version's review manifest, the same digest domain). Present
+   *  whenever a snapshot or stored version was actually judged;
+   *  the delivery pipeline carries it into the post-repair
+   *  re-review as `refusedDigest`. One exception: a refusal
+   *  resting on a rendered review that could not run or could
+   *  not verify carries no fingerprint, because that verdict was
+   *  not determined by the bytes (item 17 refinement). */
+  digest?: string;
+  /** Item 17: true when this review short-circuited because the
+   *  fetched deliverable is byte-identical to the fingerprint
+   *  the caller passed as `refusedDigest` — the repair pass
+   *  being re-checked changed nothing the gate judges. The
+   *  outcome token is "no-repair-progress" and the gates were
+   *  NOT re-run. */
+  noRepairProgress?: boolean;
 }> {
   const dbPath = process.env.ORBA_PROJECT_WORKER_STATE_DB;
   if (!dbPath) return { outcome: "skipped", problems: [] };
+  // Item 17: the deliverable fingerprint of the snapshot this
+  // review most recently fetched, carried into the result so the
+  // caller can hand it back as `refusedDigest` after a repair
+  // pass. Declared outside the try so the error path can report
+  // it too (a gate refusal exits through the catch).
+  let judgedDigest: string | null = null;
+  // Item 17 refinement (independent QA): set when this review's
+  // rendered gate refused because the rendered review could not
+  // run ("unavailable") or could not verify ("incomplete"). That
+  // verdict is NOT a pure function of the deliverable's bytes —
+  // it turns on browser launch, the remaining budget recomputed
+  // per call, or the caller's signal — so identical bytes could
+  // pass on a later attempt once the infrastructure recovers.
+  // The error path below therefore withholds the fingerprint for
+  // such a refusal: no digest is carried forward, and a
+  // post-repair re-review judges in full instead of
+  // short-circuiting on a verdict the bytes never determined.
+  let renderedUnverified = false;
   try {
     // The review's one authoritative clock starts here; the
     // settle wait and the rendered review below both draw
@@ -704,14 +771,18 @@ export async function reviewBridgeProjectAfterRun(args: {
                   formatProjectProblems(result.problems),
               }),
             );
-          if (result.status === "incomplete")
+          if (result.status === "incomplete") {
             // F4: the review ran but could not verify the page
             // (a navigation control it cannot identify or
             // exercise). Refused as verification-incomplete —
             // class I like an unrun review, because it is not a
             // content defect the agent's repair pass should be
             // sent on as if the navigation were proven broken,
-            // and it is never a silent pass.
+            // and it is never a silent pass. Item 17 refinement:
+            // the verdict is not byte-determined, so this review
+            // hands no fingerprint forward (see renderedUnverified
+            // above).
+            renderedUnverified = true;
             throw new PublicationError(
               new ProjectPublicationRefusalError([], {
                 refusalClass: "integrity",
@@ -720,10 +791,15 @@ export async function reviewBridgeProjectAfterRun(args: {
                   "A publication cannot proceed on an unverified review.",
               }),
             );
-          if (result.status === "unavailable")
+          }
+          if (result.status === "unavailable") {
             // Fail closed, and say so: a review that could not
             // run is an infrastructure failure (class I), never a
             // silent pass and never the agent's to repair.
+            // Item 17 refinement: not byte-determined, so no
+            // fingerprint is handed forward (see
+            // renderedUnverified above).
+            renderedUnverified = true;
             throw new PublicationError(
               new ProjectPublicationRefusalError([], {
                 refusalClass: "integrity",
@@ -732,6 +808,7 @@ export async function reviewBridgeProjectAfterRun(args: {
                   "A publication cannot proceed on an unrun review.",
               }),
             );
+          }
         };
         // Publish one fetched snapshot under a dispatch: the
         // unchanged rule first, then the store's gate.
@@ -910,11 +987,33 @@ export async function reviewBridgeProjectAfterRun(args: {
         const fetchOnce = async (): Promise<SnapshotAttemptResult> => {
           const { files } = await fetchSnapshot(scope, anchor, args.signal);
           fetchedDigest = snapshotDigest(files);
+          // Item 17: fingerprint the deliverable closure — the
+          // exact set the gate judges (the same digest the
+          // unchanged-verified test below compares against a
+          // reviewed version's manifest). When the caller is
+          // re-checking a repair pass against the fingerprint of
+          // the state its refusal already judged and the closure
+          // is byte-identical, the repair changed nothing the
+          // gate can see: stop here, before any gate or
+          // publication runs over the same bytes again. (A repair
+          // that changed only working files outside the closure
+          // also lands here, correctly: the deliverable the user
+          // would be served is unchanged.)
+          const deliverableDigest = snapshotDigest(
+            selectDeliverableFiles(files) ?? files,
+          );
+          judgedDigest = deliverableDigest;
+          if (args.refusedDigest && deliverableDigest === args.refusedDigest)
+            throw new NoRepairProgressError(deliverableDigest);
           return publishFetched(anchor, files);
         };
         try {
           return await fetchOnce();
         } catch (error) {
+          // Item 17: a no-progress verdict is final for this
+          // review — no retry and no seal can change identical
+          // bytes.
+          if (error instanceof NoRepairProgressError) throw error;
           if (error instanceof EmptySnapshotError) throw error;
           // A rendered-review refusal is a verdict on the exact
           // bytes just fetched: re-fetching and re-rendering the
@@ -988,6 +1087,12 @@ export async function reviewBridgeProjectAfterRun(args: {
           snapshotted = true;
           break;
         } catch (error) {
+          // Item 17: the no-progress verdict ends the review —
+          // trying the remaining anchors would only fetch older
+          // states of the same workspace, and publishing one of
+          // those after a repair pass would serve pre-repair
+          // content under this run's name.
+          if (error instanceof NoRepairProgressError) throw error;
           // An empty workspace holds nothing to deliver: a clean
           // skip, never a failed review (a commands-only
           // conversation once went through the repair loop for a
@@ -1105,8 +1210,33 @@ export async function reviewBridgeProjectAfterRun(args: {
     );
     if (outcome === "reviewed" || outcome === "not-a-website") clearDeliveryFailure();
     else settleDeliveryFailure();
-    return { outcome, problems };
+    return {
+      outcome,
+      problems,
+      // Item 17: on this path the judged content is a stored
+      // version; its review manifest is the same snapshot-digest
+      // domain as a fetched closure's fingerprint (the digest
+      // reviewBridgeArtifact recorded for it).
+      digest: judgedDigest ?? target.reviewManifest ?? undefined,
+    };
   } catch (error) {
+    // Item 17: the no-progress short-circuit is a verdict, not a
+    // failure — the refusal it refers to was already recorded by
+    // the review that produced it, so this path records nothing
+    // and clears nothing; it only reports that the re-check was
+    // not re-run against identical bytes. The delivery pipeline
+    // owns the run's honest close from here.
+    if (error instanceof NoRepairProgressError) {
+      console.info(
+        `[BRIDGE-REVIEW] run ${args.runId} deliverable unchanged since the refusal already judged in this run (fingerprint ${error.digest.slice(0, 12)}…); the gate verdict is not re-run against identical bytes`,
+      );
+      return {
+        outcome: "no-repair-progress",
+        problems: [],
+        digest: error.digest,
+        noRepairProgress: true,
+      };
+    }
     // The outcome lands in the run's log line; keep the cause with it
     // (an unexplained "error" cost a full diagnosis cycle on
     // 2026-12-08).
@@ -1158,6 +1288,15 @@ export async function reviewBridgeProjectAfterRun(args: {
               : `${problem.file}: ${problem.detail}`,
           )
         : [];
+    // Item 17 refinement: a refusal the rendered review could
+    // not run or could not verify is not a verdict on the bytes,
+    // so it hands no fingerprint forward — a post-repair
+    // re-review must judge in full rather than short-circuit on
+    // a transient infrastructure result.
+    if (renderedUnverified && judgedDigest !== null)
+      console.info(
+        `[BRIDGE-REVIEW] run ${args.runId} refusal rests on a rendered review that could not run or could not verify; no fingerprint carried forward — a re-check after a repair pass will judge in full`,
+      );
     return {
       outcome: `error:${message.replace(/\s+/g, " ").slice(0, 160)}`,
       problems: refusalProblems,
@@ -1170,6 +1309,16 @@ export async function reviewBridgeProjectAfterRun(args: {
             refusalClass: error.refusalClass,
             refusalCategory: error.refusalCategory,
           }
+        : {}),
+      // Item 17: the fingerprint of the snapshot this refusal
+      // judged, so the caller can hand it back as `refusedDigest`
+      // when it re-checks after a repair pass. Withheld when the
+      // refusal rests on an unverified rendered review (see
+      // renderedUnverified above): that verdict was not
+      // determined by the bytes, so there is no fingerprint a
+      // re-check may legitimately short-circuit on.
+      ...(judgedDigest !== null && !renderedUnverified
+        ? { digest: judgedDigest }
         : {}),
     };
   }
