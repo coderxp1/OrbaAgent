@@ -1086,3 +1086,138 @@ describe("fixed-overlay composition — cycle 136 (attempt 15 build 2: offset na
     expect(validateProjectFixedOverlayComposition(snapshot)).toEqual([]);
   });
 });
+
+describe("fixed-overlay composition — cycle 146 (attempt 19 build 5: comma-joined declarations)", () => {
+  // Fixtures derived from the refused Viña Altamira build
+  // (run run_747dc8f8), trimmed to the composition: at <=920px
+  // the nav is a fixed element sized by opposing vertical
+  // insets (top: var(--header-h), bottom: 0) inside the site
+  // header; the header gains backdrop-filter in its scroll
+  // state (.is-solid); the open state neutralizes the filter
+  // under .menu-open (.site-header.menu-open and
+  // .site-header.is-solid.menu-open, alongside a :has()
+  // selector the gate does not model). One handler toggles
+  // is-open on the nav and menu-open on the header. The build's
+  // script declared its element bindings comma-joined —
+  // var header=$('.site-header'),hero=$('.hero'); and
+  // var nav=$('#site-nav'),toggle=$('.nav-toggle'); — which the
+  // placement extractor's binding capture could not resolve, so
+  // every toggled class was unresolved: the .is-solid hazard
+  // matched leniently while the menu-open neutralization could
+  // never be credited. The diagnosis control experiments
+  // (BATTERY19-BUILD5-DIAGNOSIS.md): the final files as built
+  // refuse; only splitting the declarations passes; removing
+  // the neutralization refuses either way.
+  const wineryPage =
+    `<!doctype html>\n<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="styles.css"></head><body>` +
+    `<header class="site-header" id="top"><div class="wrap header-inner">` +
+    `<a class="brand" href="#top">Viña Altamira</a>` +
+    `<nav class="nav" id="site-nav" aria-label="Main"><ul><li><a href="#wines">Wines</a></li></ul></nav>` +
+    `<button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav"><span></span><span></span></button>` +
+    `</div></header><main id="main"><section id="wines"><h2>Wines</h2></section></main>` +
+    `<script src="script.js"></script></body></html>`;
+  const neutralization =
+    ".site-header.menu-open,.site-header.is-solid.menu-open,.site-header:has(.nav.is-open){background:rgba(43,32,24,.98);backdrop-filter:none;-webkit-backdrop-filter:none}";
+  const wineryCss = (openStateRules: string) => `
+    :root{--header-h:68px}
+    .site-header{position:fixed;top:0;left:0;right:0;z-index:300;color:var(--paper)}
+    .site-header.is-solid{background:rgba(43,32,24,.96);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+    .nav{display:flex;align-items:center;gap:28px}
+    .hero{min-height:100vh}
+    @media (max-width:920px){
+      .nav{position:fixed;top:var(--header-h);left:0;right:0;bottom:0;flex-direction:column;background:var(--ink);opacity:0;visibility:hidden}
+      .nav.is-open{opacity:1;transform:none;visibility:visible}
+      ${openStateRules}
+    }`;
+  const commaJoinedScript = `
+    (function () {
+      var header=$('.site-header'),hero=$('.hero');
+      var nav=$('#site-nav'),toggle=$('.nav-toggle');
+      function onScroll() { header.classList.toggle('is-solid', window.scrollY > 500); }
+      function setNav(open) {
+        nav.classList.toggle('is-open', open);
+        header.classList.toggle('menu-open', open);
+        toggle.setAttribute('aria-expanded', String(open));
+      }
+    })();`;
+  const splitScript = `
+    (function () {
+      var header = $('.site-header');
+      var hero = $('.hero');
+      var nav = $('#site-nav');
+      var toggle = $('.nav-toggle');
+      function onScroll() { header.classList.toggle('is-solid', window.scrollY > 500); }
+      function setNav(open) {
+        nav.classList.toggle('is-open', open);
+        header.classList.toggle('menu-open', open);
+        toggle.setAttribute('aria-expanded', String(open));
+      }
+    })();`;
+
+  it("accepts the build-5 shape once comma-joined declarations resolve: the menu-open neutralization is credited", () => {
+    const snapshot = files({
+      "index.html": wineryPage,
+      "styles.css": wineryCss(neutralization),
+      "script.js": commaJoinedScript,
+    });
+    expect(validateProjectFixedOverlayComposition(snapshot)).toEqual([]);
+  });
+
+  it("accepts the same build with the declarations split (the diagnosis control: the neutralization, not the declaration form, is what passes)", () => {
+    const snapshot = files({
+      "index.html": wineryPage,
+      "styles.css": wineryCss(neutralization),
+      "script.js": splitScript,
+    });
+    expect(validateProjectFixedOverlayComposition(snapshot)).toEqual([]);
+  });
+
+  it("still refuses the build-5 shape with comma-joined declarations when no rule neutralizes the filter in the open state", () => {
+    const snapshot = files({
+      "index.html": wineryPage,
+      "styles.css": wineryCss(""),
+      "script.js": commaJoinedScript,
+    });
+    const problems = validateProjectFixedOverlayComposition(snapshot);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]!.reference).toBe(".nav inside header#top.site-header (backdrop-filter)");
+  });
+
+  it("still refuses when the toggling variable is never declared: an unresolved binding never exonerates", () => {
+    const snapshot = files({
+      "index.html": wineryPage,
+      "styles.css": wineryCss(neutralization),
+      "script.js": `
+        (function () {
+          var nav = $('#site-nav');
+          function onScroll() { headerEl.classList.toggle('is-solid', window.scrollY > 500); }
+          function setNav(open) {
+            nav.classList.toggle('is-open', open);
+            headerEl.classList.toggle('menu-open', open);
+          }
+        })();`,
+    });
+    const problems = validateProjectFixedOverlayComposition(snapshot);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]!.reference).toBe(".nav inside header#top.site-header (backdrop-filter)");
+  });
+
+  it("resolves comma-joined const/let declarations without splitting on commas inside call arguments or strings", () => {
+    const snapshot = files({
+      "index.html": wineryPage,
+      "styles.css": wineryCss(neutralization),
+      "script.js": `
+        (function () {
+          const label = format('Menu, main navigation'), header = $('.site-header');
+          let nav = $('#site-nav'), toggle = $('.nav-toggle');
+          function onScroll() { header.classList.toggle('is-solid', window.scrollY > 500); }
+          function setNav(open) {
+            nav.classList.toggle('is-open', open);
+            header.classList.toggle('menu-open', open);
+            toggle.setAttribute('aria-expanded', String(open));
+          }
+        })();`,
+    });
+    expect(validateProjectFixedOverlayComposition(snapshot)).toEqual([]);
+  });
+});

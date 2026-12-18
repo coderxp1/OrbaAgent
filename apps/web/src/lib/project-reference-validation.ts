@@ -1671,6 +1671,106 @@ function resolveOverlayReceiver(
   return undefined;
 }
 
+/** The identifier bindings a script's const/let/var declarations
+ * establish, as [name, initializer] pairs. A declaration's
+ * declarator list is comma-separated, and capturing everything
+ * up to the next ";" as one declarator's initializer (the old
+ * reading) misreads a comma-joined list —
+ * `var header = $('.site-header'), hero = $('.hero');` became a
+ * single initializer for `header` alone, whose text fails the
+ * anchored receiver classification, while `hero` was never bound
+ * at all: every class those variables placed stayed unresolved.
+ * Here each declarator is captured separately. The scan tracks
+ * bracket depth and string literals (including template
+ * literals and their ${} expressions) so commas inside call
+ * arguments, arrays, objects or strings never split a
+ * declarator, and the list ends at a top-level ";" or at the
+ * bracket closing the enclosing construct (a for-header's ")").
+ * Only declarators that actually appear are returned: a name
+ * the script never declares stays unbound, and an initializer
+ * the receiver classification cannot prove keeps its
+ * unresolved semantics — resolution is extended to declarations
+ * that exist, never granted to ones that do not. */
+function overlayDeclarationBindings(script: string): { name: string; initializer: string }[] {
+  const found: { name: string; initializer: string }[] = [];
+  for (const keyword of script.matchAll(/\b(?:const|let|var)\s+/g)) {
+    const segments: string[] = [];
+    let depth = 0;
+    let quote = "";
+    // For each open ${} template expression, the bracket depth
+    // its closing brace returns to (where literal scanning
+    // resumes).
+    const templateDepths: number[] = [];
+    let segmentStart = keyword.index + keyword[0].length;
+    let i = segmentStart;
+    let closed = false;
+    const flush = (end: number) => segments.push(script.slice(segmentStart, end));
+    while (i < script.length && !closed) {
+      const ch = script[i]!;
+      if (quote === "'" || quote === '"') {
+        if (ch === "\\") i += 1;
+        else if (ch === quote || ch === "\n") quote = "";
+        i += 1;
+        continue;
+      }
+      if (quote === "`") {
+        if (ch === "\\") i += 1;
+        else if (ch === "`") quote = "";
+        else if (ch === "$" && script[i + 1] === "{") {
+          templateDepths.push(depth);
+          depth += 1;
+          quote = "";
+          i += 1;
+        }
+        i += 1;
+        continue;
+      }
+      if (ch === "'" || ch === '"' || ch === "`") {
+        quote = ch;
+        i += 1;
+        continue;
+      }
+      if (ch === "(" || ch === "[" || ch === "{") {
+        depth += 1;
+        i += 1;
+        continue;
+      }
+      if (ch === ")" || ch === "]" || ch === "}") {
+        if (ch === "}" && templateDepths.length && depth - 1 === templateDepths[templateDepths.length - 1]) {
+          templateDepths.pop();
+          depth -= 1;
+          quote = "`";
+          i += 1;
+          continue;
+        }
+        depth -= 1;
+        if (depth < 0) {
+          flush(i);
+          closed = true;
+        }
+        i += 1;
+        continue;
+      }
+      if (depth === 0 && !templateDepths.length) {
+        if (ch === ",") {
+          flush(i);
+          segmentStart = i + 1;
+        } else if (ch === ";") {
+          flush(i);
+          closed = true;
+        }
+      }
+      i += 1;
+    }
+    if (!closed) flush(script.length);
+    for (const segment of segments) {
+      const declarator = /^\s*([A-Za-z_$][\w$]*)\s*=\s*([\s\S]*?)\s*$/.exec(segment);
+      if (declarator) found.push({ name: declarator[1]!, initializer: declarator[2]! });
+    }
+  }
+  return found;
+}
+
 function overlayStringLiterals(args: string): string[] {
   const literals: string[] = [];
   for (const match of args.matchAll(/'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"/g))
@@ -1691,8 +1791,8 @@ function extractOverlayPlacements(
   const unresolvedClasses = new Set<string>();
   const scopes = overlayFunctionScopes(script);
   const bindings = new Map<string, OverlayReceiver>();
-  for (const match of script.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([^;]+)/g))
-    bindings.set(match[1]!, classifyOverlayReceiver(match[2]!));
+  for (const binding of overlayDeclarationBindings(script))
+    bindings.set(binding.name, classifyOverlayReceiver(binding.initializer));
   const covered: { start: number; end: number }[] = [];
   const record = (
     receiver: OverlayReceiver | undefined,

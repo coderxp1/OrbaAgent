@@ -36,6 +36,13 @@ describe("Orba project workspace protocol (Layer B)", () => {
     expect(ORBA_WORKSPACE_PROTOCOL).toContain("balanced tags, braces and rules");
   });
 
+  it("pins the statically verifiable structure clause (cycle 146, attempt 19 build 5)", () => {
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain("one variable per const, let or var statement");
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain("never a comma-joined list");
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain("its own dedicated layer element");
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain("cannot prove from the files");
+  });
+
   it("pins verify-before-reporting and the never-report-undelivered rule", () => {
     expect(ORBA_WORKSPACE_PROTOCOL).toContain("Before reporting a modification complete, verify");
     expect(ORBA_WORKSPACE_PROTOCOL).toContain("canonical deliverable");

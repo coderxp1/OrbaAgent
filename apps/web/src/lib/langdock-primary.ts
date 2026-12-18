@@ -69,8 +69,10 @@ export function langdockProfileAgent(profile: string): {
  * place: one canonical root, changes applied to the canonical
  * files, no full-site backup copies in the publishable workspace,
  * scratch only in qa/, rollback through the platform's version
- * history, and verification of the canonical deliverable before
- * any completion report. Exported so a test can pin its presence
+ * history, statically verifiable element bindings and overlay
+ * structure (cycle 146), and verification of the canonical
+ * deliverable before any completion report. Exported so a test
+ * can pin its presence
  * (langdock-primary.test.ts) — if this text is ever shortened,
  * the pinned commitments must survive.
  */
@@ -90,7 +92,19 @@ export const ORBA_WORKSPACE_PROTOCOL =
   "and confirm it ends where you intended — balanced tags, braces and rules; a " +
   "file that stops mid-rule or mid-tag is unfinished, however complete the rest " +
   "of the site is. Write whole files with the file-writing tool when one is " +
-  "available instead of appending fragments through shell commands. Before reporting a " +
+  "available instead of appending fragments through shell commands. Declare each " +
+  "element binding in its own single-variable statement — one variable per const, " +
+  "let or var statement, never a comma-joined list — because the platform verifies " +
+  "the classes your scripts toggle by reading the files, and it can only credit a " +
+  "binding it can resolve on its own. Build fixed overlays and menus so their " +
+  "correctness is visible in the static files: a fixed element that covers the " +
+  "viewport, or whose height comes from opposing top and bottom insets, must not " +
+  "sit inside an ancestor carrying a filter, backdrop-filter, transform, " +
+  "perspective or matching will-change — give a backdrop blur its own dedicated " +
+  "layer element rather than an ancestor of the fixed element, and do not rely on " +
+  "switching the property off at runtime in the open state, because a state the " +
+  "platform cannot prove from the files is judged as if the property still " +
+  "applied. Before reporting a " +
   "modification complete, verify with the tools that the requested change is " +
   "present in the canonical deliverable — the entry page and the files it " +
   "references. Never report a modification as delivered when the published site " +
