@@ -12,6 +12,7 @@ present in this container's device namespace at all.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -48,7 +49,17 @@ def load_image_pipeline(model_path: str):
     device = _device()
     dtype = torch.bfloat16 if device == "cuda" else torch.float32
 
-    pipeline = FluxPipeline.from_pretrained(model_path, torch_dtype=dtype, local_files_only=True)
+    index_path = Path(model_path) / "model_index.json"
+    index = json.loads(index_path.read_text(encoding="utf-8")) if index_path.is_file() else {}
+    if index.get("_class_name") == "Flux2KleinPipeline":
+        from diffusers import Flux2KleinPipeline
+
+        pipeline_type = Flux2KleinPipeline
+    else:
+        pipeline_type = FluxPipeline
+    pipeline = pipeline_type.from_pretrained(
+        model_path, torch_dtype=dtype, local_files_only=True, use_safetensors=True
+    )
     pipeline = pipeline.to(device)
 
     # Reduce peak VRAM; harmless when the optimisation is unavailable.
@@ -96,8 +107,11 @@ def run_image_inference(
     if generator is not None:
         kwargs["generator"] = generator
 
-    # Only pass negative_prompt when the pipeline actually supports guidance.
-    if negative_prompt and getattr(pipeline, "do_classifier_free_guidance", False):
+    if pipeline.__class__.__name__ == "Flux2KleinPipeline":
+        if pipeline.config.is_distilled:
+            kwargs["num_inference_steps"] = 4
+            kwargs["guidance_scale"] = 1.0
+    elif negative_prompt and getattr(pipeline, "do_classifier_free_guidance", False):
         kwargs["negative_prompt"] = negative_prompt
 
     result = pipeline(**kwargs)

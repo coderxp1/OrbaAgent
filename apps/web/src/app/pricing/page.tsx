@@ -90,7 +90,7 @@ export default function PricingPage() {
               <Cpu className="h-4 w-4" />
             </div>
             <span className="text-base font-bold tracking-tight text-white">
-              OrbaAgent<span className="text-zinc-500 text-xs ml-1 font-mono">dev</span>
+              Orba<span className="text-zinc-500 text-xs ml-1 font-mono">dev</span>
             </span>
           </Link>
 
@@ -235,7 +235,7 @@ export default function PricingPage() {
               Production Gateway & Data Protection
             </h4>
             <p className="text-xs text-zinc-400 leading-relaxed">
-              All plans run on OrbaAgent&apos;s provider-independent Model Gateway. Source code,
+              All plans run on Orba&apos;s provider-independent Model Gateway. Source code,
               credentials, and execution data remain secure at all times.
             </p>
           </div>
@@ -247,7 +247,7 @@ export default function PricingPage() {
         <div className="mx-auto max-w-7xl flex flex-col sm:flex-row items-center justify-between gap-6">
           <div className="flex items-center gap-2">
             <Cpu className="h-4 w-4 text-cyan-400" />
-            <span className="text-sm font-bold text-white">OrbaAgent</span>
+            <span className="text-sm font-bold text-white">Orba</span>
             <span className="text-xs text-zinc-500 font-mono">orbaagent.dev</span>
           </div>
 
@@ -264,7 +264,7 @@ export default function PricingPage() {
           </div>
 
           <div className="text-xs text-zinc-500 font-mono">
-            © {new Date().getFullYear()} OrbaAgent Platform. All rights reserved.
+            © {new Date().getFullYear()} Orba Platform. All rights reserved.
           </div>
         </div>
       </footer>

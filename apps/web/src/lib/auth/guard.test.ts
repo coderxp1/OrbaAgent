@@ -45,6 +45,58 @@ const cookies = (value?: string) => ({
 });
 
 describe("resolveIdentityFromSources", () => {
+  it("limits the private stage to its configured Supabase account", async () => {
+    const env = { ORBA_PRIVATE_STAGE_USER_ID: "pilot" };
+    for (const userId of ["pilot", "other"]) {
+      const { identity, mode } = await resolveIdentityFromSources(
+        {
+          headers: headers(),
+          providerSession: async () => ({ source: "supabase", tenantId: userId, userId }),
+        },
+        emptyStore,
+        env,
+      );
+      expect(mode).toBe("required");
+      expect(identity.authenticated).toBe(userId === "pilot");
+    }
+    const { identity } = await resolveIdentityFromSources(
+      { headers: headers(`Bearer ${API_KEY}`) },
+      storeWithCredentials(),
+      env,
+    );
+    expect(identity.authenticated).toBe(false);
+  });
+  it("admits a listed test identity to non-admin surfaces, in its own tenant only", async () => {
+    const env = {
+      ORBA_PRIVATE_STAGE_USER_ID: "pilot",
+      ORBA_STAGE_TEST_USER_IDS: "tester, second-tester",
+    };
+    for (const [userId, tenantId, expected] of [
+      ["pilot", "pilot", true],
+      ["tester", "tester", true],
+      ["second-tester", "second-tester", true],
+      ["tester", "pilot", false], // admitted account, wrong tenant: still wiped
+      ["stranger", "stranger", false],
+    ] as const) {
+      const { identity, mode } = await resolveIdentityFromSources(
+        {
+          headers: headers(),
+          providerSession: async () => ({ source: "supabase", tenantId, userId }),
+        },
+        emptyStore,
+        env,
+      );
+      expect(mode).toBe("required");
+      expect(identity.authenticated).toBe(expected);
+    }
+    // The additional list never admits credential (non-Supabase) callers.
+    const { identity } = await resolveIdentityFromSources(
+      { headers: headers(`Bearer ${API_KEY}`) },
+      storeWithCredentials(),
+      env,
+    );
+    expect(identity.authenticated).toBe(false);
+  });
   it("rejects an unauthenticated caller when credentials are configured", async () => {
     const { identity, mode } = await resolveIdentityFromSources(
       { headers: headers() },
@@ -164,6 +216,53 @@ describe("authorize CSRF and origin policy", () => {
     // Untrusted Origin header -> rejected with 403
     const untrustedRejection = authorize(identity, mode, postReq("https://attacker.example"), env);
     expect(untrustedRejection?.status).toBe(403);
+  });
+
+  it("enforces origin checks on Supabase callers for state-changing requests", async () => {
+    const { identity, mode } = await resolveIdentityFromSources(
+      {
+        headers: headers(),
+        providerSession: async () => ({ source: "supabase", tenantId: "acme", userId: "u9" }),
+      },
+      emptyStore,
+      {},
+    );
+    expect(identity.authenticated).toBe(true);
+    expect(identity.source).toBe("supabase");
+
+    // Trusted origin matching deployment -> passes exactly as before.
+    const env = { ALLOWED_ORIGINS: "https://orbaagent.dev" };
+    expect(authorize(identity, mode, postReq("https://orbaagent.dev"), env)).toBeNull();
+
+    // Missing Origin header on a state-changing request -> 403, at parity
+    // with the session source (register Entry 13, CSRF-SUPABASE-SOURCE).
+    const noOriginRejection = authorize(identity, mode, postReq(), env);
+    expect(noOriginRejection?.status).toBe(403);
+
+    // Untrusted Origin header -> 403.
+    const untrustedRejection = authorize(identity, mode, postReq("https://attacker.example"), env);
+    expect(untrustedRejection?.status).toBe(403);
+
+    // Without ALLOWED_ORIGINS configured, the request's own origin is the
+    // trusted one (single-origin deployment), as for the session source.
+    expect(authorize(identity, mode, postReq("https://orbaagent.dev"))).toBeNull();
+    expect(authorize(identity, mode, postReq("https://attacker.example"))?.status).toBe(403);
+  });
+
+  it("permits GET/HEAD safe requests for Supabase callers even without origin", async () => {
+    const { identity, mode } = await resolveIdentityFromSources(
+      {
+        headers: headers(),
+        providerSession: async () => ({ source: "supabase", tenantId: "acme", userId: "u9" }),
+      },
+      emptyStore,
+      {},
+    );
+    expect(identity.source).toBe("supabase");
+    const getReq = new Request("https://orbaagent.dev/api/artifacts/acme/file.txt", {
+      method: "GET",
+    });
+    expect(authorize(identity, mode, getReq)).toBeNull();
   });
 
   it("permits GET/HEAD safe requests for session callers even without origin", async () => {

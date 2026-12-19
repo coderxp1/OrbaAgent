@@ -1,6 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
+import type { CallerIdentity } from "@orbaagent/shared";
 import { type NextRequest, NextResponse } from "next/server";
 
 interface UserProfile {
@@ -17,44 +18,115 @@ interface UserProfile {
     modelTier: string;
     soundEnabled: boolean;
     autoSave: boolean;
+    /** Settings → Preferences fields, applied by the client (see lib/preferences). */
+    defaultProfile: string;
+    defaultReasoning: string;
+    sendBehavior: string;
   };
+  /** Subscription plan (account identities). */
+  plan?: string;
+  features?: string[];
 }
 
-const PROFILE_FILE_PATH = path.join(
-  process.env.ORBA_UPLOAD_DIR || path.join(process.cwd(), ".uploads"),
-  "user_profile.json",
-);
+/**
+ * Profile storage. Account identities (Supabase) keep their profile per
+ * tenant directory so users never share a file; the transitional operator
+ * identity keeps the legacy single file.
+ */
+function profilePath(identity: CallerIdentity): string {
+  const base = process.env.ORBA_UPLOAD_DIR || path.join(process.cwd(), ".uploads");
+  return identity.source === "supabase"
+    ? path.join(base, identity.tenantId, "user_profile.json")
+    : path.join(base, "user_profile.json");
+}
 
-async function getStoredProfile(userId: string): Promise<UserProfile> {
+const DEFAULT_PREFERENCES: UserProfile["preferences"] = {
+  theme: "dark",
+  modelTier: "auto",
+  soundEnabled: true,
+  autoSave: true,
+  defaultProfile: "pro",
+  defaultReasoning: "medium",
+  sendBehavior: "enter",
+};
+
+const VALID_DEFAULT_PROFILES = ["light", "pro", "max"];
+const VALID_REASONING_LEVELS = ["minimal", "low", "medium", "high", "maximum"];
+const VALID_SEND_BEHAVIORS = ["enter", "ctrlEnter"];
+
+/**
+ * Merge a client-supplied preferences patch over the stored values.
+ * The Settings fields are validated value by value — an invalid or
+ * unrelated field is ignored rather than persisted. Legacy fields are
+ * preserved from storage but no longer writable through this route:
+ * nothing in the product reads them.
+ */
+function mergePreferences(
+  current: UserProfile["preferences"],
+  patch: unknown,
+): UserProfile["preferences"] {
+  const next = { ...DEFAULT_PREFERENCES, ...current };
+  if (!patch || typeof patch !== "object") return next;
+  const raw = patch as Record<string, unknown>;
+  if (typeof raw.defaultProfile === "string" && VALID_DEFAULT_PROFILES.includes(raw.defaultProfile))
+    next.defaultProfile = raw.defaultProfile;
+  if (
+    typeof raw.defaultReasoning === "string" &&
+    VALID_REASONING_LEVELS.includes(raw.defaultReasoning)
+  )
+    next.defaultReasoning = raw.defaultReasoning;
+  if (typeof raw.sendBehavior === "string" && VALID_SEND_BEHAVIORS.includes(raw.sendBehavior))
+    next.sendBehavior = raw.sendBehavior;
+  return next;
+}
+
+async function getStoredProfile(identity: CallerIdentity): Promise<UserProfile> {
+  const userId = identity.userId;
   try {
-    const raw = await fs.readFile(PROFILE_FILE_PATH, "utf-8");
-    return JSON.parse(raw);
+    const raw = await fs.readFile(profilePath(identity), "utf-8");
+    const stored = JSON.parse(raw) as UserProfile;
+    return identity.source === "supabase" ? withAccount(stored, identity) : stored;
   } catch {
+    if (identity.source === "supabase") return withAccount(null, identity);
     const defaultProfile: UserProfile = {
       id: userId,
-      email: process.env.ORBA_USER_EMAIL || "hartmann@orbaagent.dev",
-      displayName: "Hartmann",
+      email: identity.email ?? "",
+      displayName: identity.displayName ?? "",
       role: "owner",
-      workspaceName: "Hartmann's Space",
+      workspaceName: "Workspace",
       createdAt: "2026-09-01T00:00:00.000Z",
       updatedAt: new Date().toISOString(),
-      preferences: {
-        theme: "dark",
-        modelTier: "auto",
-        soundEnabled: true,
-        autoSave: true,
-      },
+      preferences: { ...DEFAULT_PREFERENCES },
     };
     return defaultProfile;
   }
+}
+
+/** Account-derived fields always win over whatever was stored. */
+function withAccount(stored: UserProfile | null, identity: CallerIdentity): UserProfile {
+  const email = identity.email ?? stored?.email ?? "";
+  const name = stored?.displayName || identity.displayName || email;
+  return {
+    id: identity.userId,
+    email,
+    displayName: name,
+    avatarUrl: stored?.avatarUrl,
+    role: identity.role === "administrator" ? "admin" : "member",
+    workspaceName: stored?.workspaceName || name || "Workspace",
+    createdAt: stored?.createdAt || new Date().toISOString(),
+    updatedAt: stored?.updatedAt || new Date().toISOString(),
+    preferences: { ...DEFAULT_PREFERENCES, ...(stored?.preferences ?? {}) },
+    plan: identity.entitlements?.plan ?? "free",
+    features: identity.entitlements ? [...identity.entitlements.features] : [],
+  };
 }
 
 export async function GET(req: Request) {
   const { identity, mode } = await resolveRequestIdentity(req);
   const unauthenticated = authorize(identity, mode, req);
   if (unauthenticated) return unauthenticated;
-  const profile = await getStoredProfile(identity.userId);
-  return NextResponse.json(profile);
+  const profile = await getStoredProfile(identity);
+  return NextResponse.json(profile, { headers: { "Cache-Control": "private, no-store" } });
 }
 
 export async function POST(req: NextRequest) {
@@ -63,7 +135,8 @@ export async function POST(req: NextRequest) {
     const { identity, mode } = await resolveRequestIdentity(req);
     const unauthenticated = authorize(identity, mode, req);
     if (unauthenticated) return unauthenticated;
-    const current = await getStoredProfile(identity.userId);
+    const current = await getStoredProfile(identity);
+    const file = profilePath(identity);
 
     const updated: UserProfile = {
       ...current,
@@ -71,21 +144,21 @@ export async function POST(req: NextRequest) {
         typeof body.displayName === "string" && body.displayName.trim()
           ? body.displayName.trim()
           : current.displayName,
+      // The e-mail of an account identity is owned by the identity provider.
       email:
-        typeof body.email === "string" && body.email.trim() ? body.email.trim() : current.email,
+        identity.source !== "supabase" && typeof body.email === "string" && body.email.trim()
+          ? body.email.trim()
+          : current.email,
       workspaceName:
         typeof body.workspaceName === "string" && body.workspaceName.trim()
           ? body.workspaceName.trim()
           : current.workspaceName,
-      preferences: {
-        ...current.preferences,
-        ...(body.preferences || {}),
-      },
+      preferences: mergePreferences(current.preferences, body.preferences),
       updatedAt: new Date().toISOString(),
     };
 
-    await fs.mkdir(path.dirname(PROFILE_FILE_PATH), { recursive: true });
-    await fs.writeFile(PROFILE_FILE_PATH, JSON.stringify(updated, null, 2), "utf-8");
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, JSON.stringify(updated, null, 2), "utf-8");
 
     return NextResponse.json({ success: true, profile: updated });
   } catch (err: unknown) {

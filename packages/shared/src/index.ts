@@ -41,7 +41,7 @@ export class OrbaError extends Error {
 }
 
 // Model Registry & Provider Schemas
-export const ProviderIdSchema = z.enum(["langdock", "openrouter", "ollama"]);
+export const ProviderIdSchema = z.enum(["langdock", "openrouter", "ollama", "ionos"]);
 export type ProviderId = z.infer<typeof ProviderIdSchema>;
 
 export const ModelCapabilitySchema = z.enum([
@@ -106,10 +106,18 @@ export const PermissionTierSchema = z.enum([
 ]);
 export type PermissionTier = z.infer<typeof PermissionTierSchema>;
 
+export const ExecutionActivitySchema = z.object({
+  category: z.enum(["planning","read","inspect","create","edit","design","image","video",
+    "install","build","test","repair","artifact","preview","research","document","data","connected","operations"]),
+  subject: z.enum(["website"]).optional(),
+});
+export { executionActivity, normalizeToolName } from "./executionActivity.js";
+
 export const ToolCallSchema = z.object({
   id: z.string(),
   name: z.string(),
   arguments: z.record(z.unknown()),
+  activity: ExecutionActivitySchema.optional(),
 });
 export type ToolCall = z.infer<typeof ToolCallSchema>;
 
@@ -189,6 +197,22 @@ export type AgentFileChange = z.infer<typeof AgentFileChangeSchema>;
 export const ChatMessageRoleSchema = z.enum(["system", "user", "assistant", "tool"]);
 export type ChatMessageRole = z.infer<typeof ChatMessageRoleSchema>;
 
+/**
+ * Client-side recovery marker for an assistant turn whose media generation
+ * outlived the chat connection. `requestId` is the browser's trace id sent with
+ * the request; `traceId` is the server trace id learned from the stream.
+ * Persisted with the conversation so a refreshed page can resume polling.
+ */
+export const MediaRecoverySchema = z.object({
+  requestId: z.string(),
+  traceId: z.string().optional(),
+  status: z.enum(["recovering", "recovered", "failed", "exhausted"]),
+  startedAt: z.string(),
+  attempts: z.number().int().nonnegative().default(0),
+  note: z.string().optional(),
+});
+export type MediaRecovery = z.infer<typeof MediaRecoverySchema>;
+
 export const ChatMessageSchema = z.object({
   id: z.string().optional(),
   role: ChatMessageRoleSchema,
@@ -204,12 +228,21 @@ export const ChatMessageSchema = z.object({
   name: z.string().optional(),
   toolCallId: z.string().optional(),
   toolCalls: z.array(ToolCallSchema).optional(),
+  activatedSkills: z.string().max(512).optional(),
   toolResults: z.array(ToolExecutionResultSchema).optional(),
   thinking: z.string().optional(),
   timestamp: z.string().optional(),
   fileChanges: z.array(AgentFileChangeSchema).optional(),
   attachments: z.array(z.any()).optional(),
+  plugins: z.array(z.object({ id: z.string(), name: z.string() })).max(12).optional(),
   suggestions: z.array(z.string()).optional(),
+  mediaRecovery: MediaRecoverySchema.optional(),
+  runSummary: z.object({
+    durationMs: z.number(),
+    narration: z.string().max(20_000).optional(),
+  }).optional(),
+  /** Server-attested attribution for the turn, e.g. "Orba Max · Elite Execution Agent". */
+  agentLabel: z.string().max(200).optional(),
 });
 export type ChatMessage = z.infer<typeof ChatMessageSchema>;
 
@@ -222,6 +255,39 @@ export const TraceMetadataSchema = z.object({
   githubToken: z.string().optional(),
   executionSessionId: z.string().optional(),
   credentialId: z.string().optional(),
+  /** Server-resolved Orba Intelligence route (Light/Pro/Max profile,
+   * reasoning effort, context budget, execution budgets, delegation
+   * policy). Engineering diagnostics; never accepted from the client. */
+  intelligence: z
+    .object({
+      profile: z.enum(["light", "pro", "max", "image", "video"]),
+      reasoning: z.enum(["minimal", "low", "medium", "high", "maximum"]),
+      context: z.enum(["automatic", "standard", "extended", "maximum"]),
+      modelId: z.string(),
+      reasoningEffort: z.number().int().min(0).max(4),
+      contextTokenBudget: z.number().int().positive(),
+      maxSteps: z.number().int().positive(),
+      maxSpecialistCalls: z.number().int().nonnegative(),
+      maxToolCalls: z.number().int().positive(),
+      delegation: z.enum(["limited", "full", "advanced"]),
+      multiAgent: z.boolean(),
+    })
+    .optional(),
+  /** Server-resolved entitlement snapshot. Never accepted from the client. */
+  entitlements: z
+    .object({
+      plan: z.enum(["free", "pro", "enterprise"]),
+      features: z.array(z.string()),
+      limits: z.object({
+        imagesPerDay: z.number().nullable(),
+        videosPerDay: z.number().nullable(),
+        maxVideoSeconds: z.number(),
+        storageGb: z.number().nullable(),
+      }),
+      source: z.enum(["default", "manual", "billing"]),
+      expiresAt: z.string().optional(),
+    })
+    .optional(),
 });
 export type TraceMetadata = z.infer<typeof TraceMetadataSchema>;
 
@@ -234,7 +300,11 @@ export const RoutingStrategySchema = z.enum([
 ]);
 export type RoutingStrategy = z.infer<typeof RoutingStrategySchema>;
 
+export const ModelWorkPhaseSchema = z.enum(["creative_design", "engineering", "reasoning", "routine", "visual_review"]);
+export type ModelWorkPhase = z.infer<typeof ModelWorkPhaseSchema>;
+
 export const ChatCompletionRequestSchema = z.object({
+  workPhase: ModelWorkPhaseSchema.optional(),
   modelId: z.string().optional().default("auto"),
   messages: z.array(ChatMessageSchema),
   systemPrompt: z.string().optional(),
@@ -337,6 +407,9 @@ export const TaskStepStatusSchema = z.enum([
   "completed",
   "failed",
   "skipped",
+  // A step that was running when its owning process stopped; its outcome is
+  // unknown, so it is never silently re-executed after a restore.
+  "interrupted",
 ]);
 export type TaskStepStatus = z.infer<typeof TaskStepStatusSchema>;
 
@@ -364,6 +437,9 @@ export const TaskPlanStatusSchema = z.enum([
   "completed",
   "failed",
   "interrupted",
+  // Terminal state recorded when a run is cancelled (client disconnect or an
+  // explicit cancellation) before completion.
+  "cancelled",
 ]);
 export type TaskPlanStatus = z.infer<typeof TaskPlanStatusSchema>;
 
@@ -412,7 +488,7 @@ export type NormalizedEventType = z.infer<typeof NormalizedEventTypeSchema>;
 
 export const AgentActivitySchema = z.object({
   step: z.string(),
-  status: z.enum(["in_progress", "completed", "failed"]),
+  status: z.enum(["in_progress", "completed", "failed", "cancelled"]),
   details: z.string().optional(),
 });
 export type AgentActivity = z.infer<typeof AgentActivitySchema>;
@@ -456,8 +532,12 @@ export const NormalizedEventSchema = z.object({
       retryable: z.boolean(),
     })
     .optional(),
+  upstreamModel: z.string().optional(),
   finishReason: z.string().optional(),
   resetReason: z.string().optional(),
+  durationMs: z.number().optional(),
+  narration: z.string().optional(),
+  agentLabel: z.string().max(200).optional(),
 });
 export type NormalizedEvent = z.infer<typeof NormalizedEventSchema>;
 
@@ -476,7 +556,7 @@ export const AuditLogEventSchema = z.object({
   userId: z.string(),
   conversationId: z.string(),
   agentRunId: z.string(),
-  provider: ProviderIdSchema,
+  provider: ProviderIdSchema.optional(),
   model: z.string(),
   startTime: z.string(),
   endTime: z.string(),
@@ -487,6 +567,8 @@ export const AuditLogEventSchema = z.object({
   toolCallsCount: z.number(),
   status: z.enum(["success", "error", "cancelled"]),
   errorMessage: z.string().optional(),
+  upstreamModel: z.string().optional(),
+  workPhase: ModelWorkPhaseSchema.optional(),
   providerAttempts: z.array(ProviderAttemptSchema).optional(),
 });
 export type AuditLogEvent = z.infer<typeof AuditLogEventSchema>;
@@ -521,3 +603,5 @@ export type {
   IdentitySource,
   SessionIdentity,
 } from "./lib/identity.js";
+export * from "./lib/entitlements.js";
+export * from "./lib/intelligence.js";

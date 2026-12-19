@@ -1,14 +1,14 @@
 # ADR-001: Core Technology Stack & Architecture Decision
 
 **Status:** Accepted  
-**Deciders:** Paul Hartmann, OrbaAgent Core Team  
+**Deciders:** Paul Hartmann, Orba Core Team
 **Date:** 2026-09-04  
 
 ---
 
 ## Context and Problem Statement
 
-OrbaAgent requires a robust, modular, and high-performance foundation capable of scaling across web, desktop, and containerized agent execution environments. We need a unified language and toolchain that maximizes developer velocity, enforces type safety, minimizes cold-start latency, and avoids heavyweight or proprietary runtime dependencies.
+Orba requires a robust, modular, and high-performance foundation capable of scaling across web, desktop, and containerized agent execution environments. We need a unified language and toolchain that maximizes developer velocity, enforces type safety, minimizes cold-start latency, and avoids heavyweight or proprietary runtime dependencies.
 
 ---
 

@@ -1,0 +1,1766 @@
+{
+  "scope": "Pinned upstream declared runtime dependency closure, across lock branches; excludes optional extras/dev roots, NOT installed SBOM or legal clearance",
+  "source_commit": "04f16047fc13e3d8911694ed80373b65050738e2",
+  "upstream_version": "1.3.9",
+  "uv_lock_sha256": "152b358be8e3cb211daa7d256fb6af7f29963939798f0df0f6adff777d2f615a",
+  "dependencies": [
+    {
+      "name": "aiohappyeyeballs",
+      "version": "2.6.1",
+      "license_expression": null,
+      "license_text": "PSF-2.0",
+      "license_classifiers": ["License :: OSI Approved :: Python Software Foundation License"],
+      "source": "https://pypi.org/pypi/aiohappyeyeballs/2.6.1/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "aiohttp",
+      "version": "3.14.0",
+      "license_expression": null,
+      "license_text": "Apache-2.0 AND MIT",
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/aiohttp/3.14.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "aiosignal",
+      "version": "1.4.0",
+      "license_expression": null,
+      "license_text": "Apache 2.0",
+      "license_classifiers": ["License :: OSI Approved :: Apache Software License"],
+      "source": "https://pypi.org/pypi/aiosignal/1.4.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "altair",
+      "version": "5.5.0",
+      "license_expression": null,
+      "license_text": "Copyright (c) 2015-2023, Vega-Altair Developers\n        All rights reserved.\n        \n        Redistribution and use in source and binary forms, with or without\n        modification, are permitted provided that the following conditions are met:\n        \n        * Redistributions of source code must retain the above copyright notice, this\n          list of conditions and the following disclaimer.\n        \n        * Redistributions in binary form must reproduce the above copyright notice,\n          this list of conditions and the following disclaimer in the documentation\n          and/or other materials provided with the distribution.\n        \n        * Neither the name of vega-altair nor the names of its\n          contributors may be used to endorse or promote products derived from\n          this software without specific prior written permission.\n        \n        THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS \"AS IS\"\n        AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE\n        IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE\n        DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE\n        FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL\n        DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR\n        SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER\n        CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,\n        OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE\n        OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.\n        ",
+      "license_classifiers": ["License :: OSI Approved :: BSD License"],
+      "source": "https://pypi.org/pypi/altair/5.5.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "annotated-doc",
+      "version": "0.0.4",
+      "license_expression": "MIT",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/annotated-doc/0.0.4/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "annotated-types",
+      "version": "0.7.0",
+      "license_expression": null,
+      "license_text": null,
+      "license_classifiers": ["License :: OSI Approved :: MIT License"],
+      "source": "https://pypi.org/pypi/annotated-types/0.7.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "anyio",
+      "version": "4.13.0",
+      "license_expression": "MIT",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/anyio/4.13.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "async-timeout",
+      "version": "5.0.1",
+      "license_expression": null,
+      "license_text": "Apache 2",
+      "license_classifiers": ["License :: OSI Approved :: Apache Software License"],
+      "source": "https://pypi.org/pypi/async-timeout/5.0.1/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "attrs",
+      "version": "26.1.0",
+      "license_expression": "MIT",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/attrs/26.1.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "audioop-lts",
+      "version": "0.2.2",
+      "license_expression": "PSF-2.0",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/audioop-lts/0.2.2/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "av",
+      "version": "17.0.0",
+      "license_expression": "BSD-3-Clause",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/av/17.0.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "azure-cognitiveservices-speech",
+      "version": "1.41.1",
+      "license_expression": null,
+      "license_text": null,
+      "license_classifiers": ["License :: Other/Proprietary License"],
+      "source": "https://pypi.org/pypi/azure-cognitiveservices-speech/1.41.1/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "blinker",
+      "version": "1.9.0",
+      "license_expression": null,
+      "license_text": null,
+      "license_classifiers": ["License :: OSI Approved :: MIT License"],
+      "source": "https://pypi.org/pypi/blinker/1.9.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "cachetools",
+      "version": "5.5.2",
+      "license_expression": null,
+      "license_text": "MIT",
+      "license_classifiers": ["License :: OSI Approved :: MIT License"],
+      "source": "https://pypi.org/pypi/cachetools/5.5.2/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "certifi",
+      "version": "2026.2.25",
+      "license_expression": null,
+      "license_text": "MPL-2.0",
+      "license_classifiers": ["License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)"],
+      "source": "https://pypi.org/pypi/certifi/2026.2.25/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "cffi",
+      "version": "2.1.0",
+      "license_expression": "MIT-0",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/cffi/2.1.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "charset-normalizer",
+      "version": "3.4.7",
+      "license_expression": null,
+      "license_text": "MIT",
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/charset-normalizer/3.4.7/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "click",
+      "version": "8.1.8",
+      "license_expression": null,
+      "license_text": null,
+      "license_classifiers": ["License :: OSI Approved :: BSD License"],
+      "source": "https://pypi.org/pypi/click/8.1.8/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "colorama",
+      "version": "0.4.6",
+      "license_expression": null,
+      "license_text": null,
+      "license_classifiers": ["License :: OSI Approved :: BSD License"],
+      "source": "https://pypi.org/pypi/colorama/0.4.6/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "cryptography",
+      "version": "49.0.0",
+      "license_expression": "Apache-2.0 OR BSD-3-Clause",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/cryptography/49.0.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "ctranslate2",
+      "version": "4.7.1",
+      "license_expression": null,
+      "license_text": "MIT",
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/ctranslate2/4.7.1/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "dashscope",
+      "version": "1.20.14",
+      "license_expression": null,
+      "license_text": "Apache 2.0",
+      "license_classifiers": ["License :: OSI Approved :: Apache Software License"],
+      "source": "https://pypi.org/pypi/dashscope/1.20.14/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "decorator",
+      "version": "5.2.1",
+      "license_expression": null,
+      "license_text": "BSD-2-Clause",
+      "license_classifiers": ["License :: OSI Approved :: BSD License"],
+      "source": "https://pypi.org/pypi/decorator/5.2.1/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "distro",
+      "version": "1.9.0",
+      "license_expression": null,
+      "license_text": "Apache License, Version 2.0",
+      "license_classifiers": ["License :: OSI Approved :: Apache Software License"],
+      "source": "https://pypi.org/pypi/distro/1.9.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "edge-tts",
+      "version": "7.3.1",
+      "license_expression": null,
+      "license_text": null,
+      "license_classifiers": [
+        "License :: OSI Approved :: GNU Lesser General Public License v3 (LGPLv3)"
+      ],
+      "source": "https://pypi.org/pypi/edge-tts/7.3.1/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "fastapi",
+      "version": "0.136.3",
+      "license_expression": "MIT",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/fastapi/0.136.3/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "faster-whisper",
+      "version": "1.1.0",
+      "license_expression": null,
+      "license_text": "MIT",
+      "license_classifiers": ["License :: OSI Approved :: MIT License"],
+      "source": "https://pypi.org/pypi/faster-whisper/1.1.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "fastuuid",
+      "version": "0.14.0",
+      "license_expression": null,
+      "license_text": null,
+      "license_classifiers": ["License :: OSI Approved :: BSD License"],
+      "source": "https://pypi.org/pypi/fastuuid/0.14.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "filelock",
+      "version": "3.25.2",
+      "license_expression": "MIT",
+      "license_text": null,
+      "license_classifiers": ["License :: OSI Approved :: MIT License"],
+      "source": "https://pypi.org/pypi/filelock/3.25.2/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "flatbuffers",
+      "version": "25.12.19",
+      "license_expression": null,
+      "license_text": "Apache 2.0",
+      "license_classifiers": ["License :: OSI Approved :: Apache Software License"],
+      "source": "https://pypi.org/pypi/flatbuffers/25.12.19/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "frozenlist",
+      "version": "1.8.0",
+      "license_expression": null,
+      "license_text": "Apache-2.0",
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/frozenlist/1.8.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "fsspec",
+      "version": "2026.3.0",
+      "license_expression": "BSD-3-Clause",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/fsspec/2026.3.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "gitdb",
+      "version": "4.0.12",
+      "license_expression": null,
+      "license_text": "BSD License",
+      "license_classifiers": ["License :: OSI Approved :: BSD License"],
+      "source": "https://pypi.org/pypi/gitdb/4.0.12/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "gitpython",
+      "version": "3.1.50",
+      "license_expression": null,
+      "license_text": "BSD-3-Clause",
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/gitpython/3.1.50/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "google-auth",
+      "version": "2.55.2",
+      "license_expression": null,
+      "license_text": "Apache 2.0",
+      "license_classifiers": ["License :: OSI Approved :: Apache Software License"],
+      "source": "https://pypi.org/pypi/google-auth/2.55.2/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "google-genai",
+      "version": "2.11.0",
+      "license_expression": "Apache-2.0",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/google-genai/2.11.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "h11",
+      "version": "0.16.0",
+      "license_expression": null,
+      "license_text": "MIT",
+      "license_classifiers": ["License :: OSI Approved :: MIT License"],
+      "source": "https://pypi.org/pypi/h11/0.16.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "hf-xet",
+      "version": "1.4.3",
+      "license_expression": null,
+      "license_text": null,
+      "license_classifiers": ["License :: OSI Approved :: Apache Software License"],
+      "source": "https://pypi.org/pypi/hf-xet/1.4.3/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "httpcore",
+      "version": "1.0.9",
+      "license_expression": "BSD-3-Clause",
+      "license_text": null,
+      "license_classifiers": ["License :: OSI Approved :: BSD License"],
+      "source": "https://pypi.org/pypi/httpcore/1.0.9/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "httptools",
+      "version": "0.8.0",
+      "license_expression": "MIT",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/httptools/0.8.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "httpx",
+      "version": "0.28.1",
+      "license_expression": null,
+      "license_text": "BSD-3-Clause",
+      "license_classifiers": ["License :: OSI Approved :: BSD License"],
+      "source": "https://pypi.org/pypi/httpx/0.28.1/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "huggingface-hub",
+      "version": "1.8.0",
+      "license_expression": null,
+      "license_text": "Apache-2.0",
+      "license_classifiers": ["License :: OSI Approved :: Apache Software License"],
+      "source": "https://pypi.org/pypi/huggingface-hub/1.8.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "idna",
+      "version": "3.17",
+      "license_expression": "BSD-3-Clause",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/idna/3.17/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "imageio",
+      "version": "2.37.3",
+      "license_expression": "BSD-2-Clause",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/imageio/2.37.3/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "imageio-ffmpeg",
+      "version": "0.6.0",
+      "license_expression": null,
+      "license_text": "BSD-2-Clause",
+      "license_classifiers": ["License :: OSI Approved :: BSD License"],
+      "source": "https://pypi.org/pypi/imageio-ffmpeg/0.6.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "importlib-metadata",
+      "version": "8.5.0",
+      "license_expression": null,
+      "license_text": null,
+      "license_classifiers": ["License :: OSI Approved :: Apache Software License"],
+      "source": "https://pypi.org/pypi/importlib-metadata/8.5.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "itsdangerous",
+      "version": "2.2.0",
+      "license_expression": null,
+      "license_text": null,
+      "license_classifiers": ["License :: OSI Approved :: BSD License"],
+      "source": "https://pypi.org/pypi/itsdangerous/2.2.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "jinja2",
+      "version": "3.1.6",
+      "license_expression": null,
+      "license_text": null,
+      "license_classifiers": ["License :: OSI Approved :: BSD License"],
+      "source": "https://pypi.org/pypi/jinja2/3.1.6/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "jiter",
+      "version": "0.13.0",
+      "license_expression": null,
+      "license_text": null,
+      "license_classifiers": ["License :: OSI Approved :: MIT License"],
+      "source": "https://pypi.org/pypi/jiter/0.13.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "jsonschema",
+      "version": "4.23.0",
+      "license_expression": null,
+      "license_text": "MIT",
+      "license_classifiers": ["License :: OSI Approved :: MIT License"],
+      "source": "https://pypi.org/pypi/jsonschema/4.23.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "jsonschema-specifications",
+      "version": "2025.9.1",
+      "license_expression": "MIT",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/jsonschema-specifications/2025.9.1/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "litellm",
+      "version": "1.86.2",
+      "license_expression": "MIT",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/litellm/1.86.2/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "loguru",
+      "version": "0.7.3",
+      "license_expression": null,
+      "license_text": null,
+      "license_classifiers": ["License :: OSI Approved :: MIT License"],
+      "source": "https://pypi.org/pypi/loguru/0.7.3/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "markdown-it-py",
+      "version": "4.0.0",
+      "license_expression": null,
+      "license_text": null,
+      "license_classifiers": ["License :: OSI Approved :: MIT License"],
+      "source": "https://pypi.org/pypi/markdown-it-py/4.0.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "markupsafe",
+      "version": "3.0.3",
+      "license_expression": "BSD-3-Clause",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/markupsafe/3.0.3/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "mdurl",
+      "version": "0.1.2",
+      "license_expression": null,
+      "license_text": null,
+      "license_classifiers": ["License :: OSI Approved :: MIT License"],
+      "source": "https://pypi.org/pypi/mdurl/0.1.2/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "moviepy",
+      "version": "2.2.1",
+      "license_expression": null,
+      "license_text": "MIT License",
+      "license_classifiers": ["License :: OSI Approved :: MIT License"],
+      "source": "https://pypi.org/pypi/moviepy/2.2.1/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "mpmath",
+      "version": "1.3.0",
+      "license_expression": null,
+      "license_text": "BSD",
+      "license_classifiers": ["License :: OSI Approved :: BSD License"],
+      "source": "https://pypi.org/pypi/mpmath/1.3.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "multidict",
+      "version": "6.7.1",
+      "license_expression": null,
+      "license_text": "Apache License 2.0",
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/multidict/6.7.1/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "narwhals",
+      "version": "2.18.1",
+      "license_expression": null,
+      "license_text": "MIT License\n        \n        Copyright (c) 2024 to present, Marco Gorelli\n        \n        Permission is hereby granted, free of charge, to any person obtaining a copy\n        of this software and associated documentation files (the \"Software\"), to deal\n        in the Software without restriction, including without limitation the rights\n        to use, copy, modify, merge, publish, distribute, sublicense, and/or sell\n        copies of the Software, and to permit persons to whom the Software is\n        furnished to do so, subject to the following conditions:\n        \n        The above copyright notice and this permission notice shall be included in all\n        copies or substantial portions of the Software.\n        \n        THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\n        IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\n        FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\n        AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\n        LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\n        OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\n        SOFTWARE.",
+      "license_classifiers": ["License :: OSI Approved :: MIT License"],
+      "source": "https://pypi.org/pypi/narwhals/2.18.1/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "numpy",
+      "version": "2.4.4",
+      "license_expression": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/numpy/2.4.4/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "onnxruntime",
+      "version": "1.24.4",
+      "license_expression": null,
+      "license_text": "MIT License",
+      "license_classifiers": ["License :: OSI Approved :: MIT License"],
+      "source": "https://pypi.org/pypi/onnxruntime/1.24.4/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "openai",
+      "version": "2.24.0",
+      "license_expression": null,
+      "license_text": "Apache-2.0",
+      "license_classifiers": ["License :: OSI Approved :: Apache Software License"],
+      "source": "https://pypi.org/pypi/openai/2.24.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "packaging",
+      "version": "24.2",
+      "license_expression": null,
+      "license_text": null,
+      "license_classifiers": [
+        "License :: OSI Approved :: Apache Software License",
+        "License :: OSI Approved :: BSD License"
+      ],
+      "source": "https://pypi.org/pypi/packaging/24.2/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "pandas",
+      "version": "2.3.3",
+      "license_expression": null,
+      "license_text": "BSD 3-Clause License\n         \n         Copyright (c) 2008-2011, AQR Capital Management, LLC, Lambda Foundry, Inc. and PyData Development Team\n         All rights reserved.\n         \n         Copyright (c) 2011-2023, Open source contributors.\n         \n         Redistribution and use in source and binary forms, with or without\n         modification, are permitted provided that the following conditions are met:\n         \n         * Redistributions of source code must retain the above copyright notice, this\n           list of conditions and the following disclaimer.\n         \n         * Redistributions in binary form must reproduce the above copyright notice,\n           this list of conditions and the following disclaimer in the documentation\n           and/or other materials provided with the distribution.\n         \n         * Neither the name of the copyright holder nor the names of its\n           contributors may be used to endorse or promote products derived from\n           this software without specific prior written permission.\n         \n         THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS \"AS IS\"\n         AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE\n         IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE\n         DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE\n         FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL\n         DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR\n         SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER\n         CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,\n         OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE\n         OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.\n         Copyright (c) 2010-2019 Keith Goodman\n         Copyright (c) 2019 Bottleneck Developers\n         All rights reserved.\n         \n         Redistribution and use in source and binary forms, with or without\n         modification, are permitted provided that the following conditions are met:\n         \n             * Redistributions of source code must retain the above copyright notice,\n               this list of conditions and the following disclaimer.\n         \n             * Redistributions in binary form must reproduce the above copyright\n               notice, this list of condit",
+      "license_classifiers": ["License :: OSI Approved :: BSD License"],
+      "source": "https://pypi.org/pypi/pandas/2.3.3/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "pillow",
+      "version": "11.3.0",
+      "license_expression": "MIT-CMU",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/pillow/11.3.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "proglog",
+      "version": "0.1.12",
+      "license_expression": "MIT",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/proglog/0.1.12/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "propcache",
+      "version": "0.4.1",
+      "license_expression": null,
+      "license_text": "Apache-2.0",
+      "license_classifiers": ["License :: OSI Approved :: Apache Software License"],
+      "source": "https://pypi.org/pypi/propcache/0.4.1/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "protobuf",
+      "version": "5.29.6",
+      "license_expression": null,
+      "license_text": "3-Clause BSD License",
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/protobuf/5.29.6/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "pyarrow",
+      "version": "23.0.1",
+      "license_expression": "Apache-2.0",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/pyarrow/23.0.1/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "pyasn1",
+      "version": "0.6.4",
+      "license_expression": null,
+      "license_text": "BSD-2-Clause",
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/pyasn1/0.6.4/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "pyasn1-modules",
+      "version": "0.4.2",
+      "license_expression": null,
+      "license_text": "BSD",
+      "license_classifiers": ["License :: OSI Approved :: BSD License"],
+      "source": "https://pypi.org/pypi/pyasn1-modules/0.4.2/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "pycparser",
+      "version": "3.0",
+      "license_expression": "BSD-3-Clause",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/pycparser/3.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "pydantic",
+      "version": "2.12.5",
+      "license_expression": "MIT",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/pydantic/2.12.5/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "pydantic-core",
+      "version": "2.41.5",
+      "license_expression": "MIT",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/pydantic-core/2.41.5/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "pydeck",
+      "version": "0.9.1",
+      "license_expression": null,
+      "license_text": "Apache License 2.0",
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/pydeck/0.9.1/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "pydub",
+      "version": "0.25.1",
+      "license_expression": null,
+      "license_text": "MIT",
+      "license_classifiers": ["License :: OSI Approved :: MIT License"],
+      "source": "https://pypi.org/pypi/pydub/0.25.1/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "pygments",
+      "version": "2.20.0",
+      "license_expression": "BSD-2-Clause",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/pygments/2.20.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "pyjwt",
+      "version": "2.15.1",
+      "license_expression": "MIT",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/pyjwt/2.15.1/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "python-dateutil",
+      "version": "2.9.0.post0",
+      "license_expression": null,
+      "license_text": "Dual License",
+      "license_classifiers": [
+        "License :: OSI Approved :: Apache Software License",
+        "License :: OSI Approved :: BSD License"
+      ],
+      "source": "https://pypi.org/pypi/python-dateutil/2.9.0.post0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "python-dotenv",
+      "version": "1.2.2",
+      "license_expression": null,
+      "license_text": "BSD-3-Clause",
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/python-dotenv/1.2.2/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "python-multipart",
+      "version": "0.0.27",
+      "license_expression": "Apache-2.0",
+      "license_text": null,
+      "license_classifiers": ["License :: OSI Approved :: Apache Software License"],
+      "source": "https://pypi.org/pypi/python-multipart/0.0.27/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "pytz",
+      "version": "2026.1.post1",
+      "license_expression": null,
+      "license_text": "MIT",
+      "license_classifiers": ["License :: OSI Approved :: MIT License"],
+      "source": "https://pypi.org/pypi/pytz/2026.1.post1/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "pyyaml",
+      "version": "6.0.3",
+      "license_expression": null,
+      "license_text": "MIT",
+      "license_classifiers": ["License :: OSI Approved :: MIT License"],
+      "source": "https://pypi.org/pypi/pyyaml/6.0.3/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "redis",
+      "version": "5.2.0",
+      "license_expression": null,
+      "license_text": "MIT",
+      "license_classifiers": ["License :: OSI Approved :: MIT License"],
+      "source": "https://pypi.org/pypi/redis/5.2.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "referencing",
+      "version": "0.37.0",
+      "license_expression": "MIT",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/referencing/0.37.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "regex",
+      "version": "2026.4.4",
+      "license_expression": "Apache-2.0 AND CNRI-Python",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/regex/2026.4.4/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "requests",
+      "version": "2.33.1",
+      "license_expression": null,
+      "license_text": "Apache-2.0",
+      "license_classifiers": ["License :: OSI Approved :: Apache Software License"],
+      "source": "https://pypi.org/pypi/requests/2.33.1/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "rich",
+      "version": "14.3.3",
+      "license_expression": null,
+      "license_text": "MIT",
+      "license_classifiers": ["License :: OSI Approved :: MIT License"],
+      "source": "https://pypi.org/pypi/rich/14.3.3/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "rpds-py",
+      "version": "0.30.0",
+      "license_expression": "MIT",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/rpds-py/0.30.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "setuptools",
+      "version": "82.0.1",
+      "license_expression": "MIT",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/setuptools/82.0.1/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "shellingham",
+      "version": "1.5.4",
+      "license_expression": null,
+      "license_text": "ISC License",
+      "license_classifiers": ["License :: OSI Approved :: ISC License (ISCL)"],
+      "source": "https://pypi.org/pypi/shellingham/1.5.4/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "six",
+      "version": "1.17.0",
+      "license_expression": null,
+      "license_text": "MIT",
+      "license_classifiers": ["License :: OSI Approved :: MIT License"],
+      "source": "https://pypi.org/pypi/six/1.17.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "smmap",
+      "version": "5.0.3",
+      "license_expression": null,
+      "license_text": "BSD-3-Clause",
+      "license_classifiers": ["License :: OSI Approved :: BSD License"],
+      "source": "https://pypi.org/pypi/smmap/5.0.3/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "sniffio",
+      "version": "1.3.1",
+      "license_expression": null,
+      "license_text": "MIT OR Apache-2.0",
+      "license_classifiers": [
+        "License :: OSI Approved :: Apache Software License",
+        "License :: OSI Approved :: MIT License"
+      ],
+      "source": "https://pypi.org/pypi/sniffio/1.3.1/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "socksio",
+      "version": "1.0.0",
+      "license_expression": null,
+      "license_text": "",
+      "license_classifiers": ["License :: OSI Approved :: MIT License"],
+      "source": "https://pypi.org/pypi/socksio/1.0.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "starlette",
+      "version": "1.2.1",
+      "license_expression": "BSD-3-Clause",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/starlette/1.2.1/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "streamlit",
+      "version": "1.59.1",
+      "license_expression": "Apache-2.0",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/streamlit/1.59.1/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "streamlit-tour",
+      "version": "1.1.0",
+      "license_expression": "BSD-3-Clause",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/streamlit-tour/1.1.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "sympy",
+      "version": "1.14.0",
+      "license_expression": null,
+      "license_text": "BSD",
+      "license_classifiers": ["License :: OSI Approved :: BSD License"],
+      "source": "https://pypi.org/pypi/sympy/1.14.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "tabulate",
+      "version": "0.10.0",
+      "license_expression": "MIT",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/tabulate/0.10.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "tenacity",
+      "version": "9.1.4",
+      "license_expression": null,
+      "license_text": "Apache 2.0",
+      "license_classifiers": ["License :: OSI Approved :: Apache Software License"],
+      "source": "https://pypi.org/pypi/tenacity/9.1.4/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "tiktoken",
+      "version": "0.12.0",
+      "license_expression": null,
+      "license_text": "MIT License\n        \n        Copyright (c) 2022 OpenAI, Shantanu Jain\n        \n        Permission is hereby granted, free of charge, to any person obtaining a copy\n        of this software and associated documentation files (the \"Software\"), to deal\n        in the Software without restriction, including without limitation the rights\n        to use, copy, modify, merge, publish, distribute, sublicense, and/or sell\n        copies of the Software, and to permit persons to whom the Software is\n        furnished to do so, subject to the following conditions:\n        \n        The above copyright notice and this permission notice shall be included in all\n        copies or substantial portions of the Software.\n        \n        THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\n        IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\n        FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\n        AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\n        LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\n        OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\n        SOFTWARE.\n        ",
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/tiktoken/0.12.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "tokenizers",
+      "version": "0.22.2",
+      "license_expression": null,
+      "license_text": null,
+      "license_classifiers": ["License :: OSI Approved :: Apache Software License"],
+      "source": "https://pypi.org/pypi/tokenizers/0.22.2/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "toml",
+      "version": "0.10.2",
+      "license_expression": null,
+      "license_text": "MIT",
+      "license_classifiers": ["License :: OSI Approved :: MIT License"],
+      "source": "https://pypi.org/pypi/toml/0.10.2/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "tqdm",
+      "version": "4.67.3",
+      "license_expression": null,
+      "license_text": "MPL-2.0 AND MIT",
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/tqdm/4.67.3/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "typer",
+      "version": "0.26.5",
+      "license_expression": "MIT",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/typer/0.26.5/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "typing-extensions",
+      "version": "4.15.0",
+      "license_expression": "PSF-2.0",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/typing-extensions/4.15.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "typing-inspection",
+      "version": "0.4.2",
+      "license_expression": "MIT",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/typing-inspection/0.4.2/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "tzdata",
+      "version": "2025.3",
+      "license_expression": null,
+      "license_text": "Apache-2.0",
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/tzdata/2025.3/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "urllib3",
+      "version": "2.7.0",
+      "license_expression": "MIT",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/urllib3/2.7.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "uvicorn",
+      "version": "0.32.1",
+      "license_expression": null,
+      "license_text": "BSD-3-Clause",
+      "license_classifiers": ["License :: OSI Approved :: BSD License"],
+      "source": "https://pypi.org/pypi/uvicorn/0.32.1/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "watchdog",
+      "version": "6.0.0",
+      "license_expression": null,
+      "license_text": "Apache-2.0",
+      "license_classifiers": ["License :: OSI Approved :: Apache Software License"],
+      "source": "https://pypi.org/pypi/watchdog/6.0.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "websocket-client",
+      "version": "1.9.0",
+      "license_expression": null,
+      "license_text": "Apache-2.0",
+      "license_classifiers": ["License :: OSI Approved :: Apache Software License"],
+      "source": "https://pypi.org/pypi/websocket-client/1.9.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "websockets",
+      "version": "16.0",
+      "license_expression": "BSD-3-Clause",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/websockets/16.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "win32-setctime",
+      "version": "1.2.0",
+      "license_expression": null,
+      "license_text": "MIT license",
+      "license_classifiers": ["License :: OSI Approved :: MIT License"],
+      "source": "https://pypi.org/pypi/win32-setctime/1.2.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "yarl",
+      "version": "1.23.0",
+      "license_expression": null,
+      "license_text": "Apache-2.0",
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/yarl/1.23.0/json",
+      "installed_version_verified": false
+    },
+    {
+      "name": "zipp",
+      "version": "3.23.1",
+      "license_expression": "MIT",
+      "license_text": null,
+      "license_classifiers": [],
+      "source": "https://pypi.org/pypi/zipp/3.23.1/json",
+      "installed_version_verified": false
+    }
+  ],
+  "installed_environment_inspected": false,
+  "reference_runtime_entries": 118,
+  "dependency_edges": [
+    {
+      "name": "filelock",
+      "version": "3.25.2",
+      "requires": []
+    },
+    {
+      "name": "pyjwt",
+      "version": "2.15.1",
+      "requires": []
+    },
+    {
+      "name": "google-genai",
+      "version": "2.11.0",
+      "requires": [
+        "anyio",
+        "distro",
+        "google-auth",
+        "httpx",
+        "pydantic",
+        "requests",
+        "sniffio",
+        "tenacity",
+        "typing-extensions",
+        "websockets"
+      ]
+    },
+    {
+      "name": "websockets",
+      "version": "16.0",
+      "requires": []
+    },
+    {
+      "name": "typing-extensions",
+      "version": "4.15.0",
+      "requires": []
+    },
+    {
+      "name": "tenacity",
+      "version": "9.1.4",
+      "requires": []
+    },
+    {
+      "name": "sniffio",
+      "version": "1.3.1",
+      "requires": []
+    },
+    {
+      "name": "requests",
+      "version": "2.33.1",
+      "requires": ["certifi", "charset-normalizer", "idna", "urllib3"]
+    },
+    {
+      "name": "urllib3",
+      "version": "2.7.0",
+      "requires": []
+    },
+    {
+      "name": "idna",
+      "version": "3.17",
+      "requires": []
+    },
+    {
+      "name": "charset-normalizer",
+      "version": "3.4.7",
+      "requires": []
+    },
+    {
+      "name": "certifi",
+      "version": "2026.2.25",
+      "requires": []
+    },
+    {
+      "name": "pydantic",
+      "version": "2.12.5",
+      "requires": ["annotated-types", "pydantic-core", "typing-extensions", "typing-inspection"]
+    },
+    {
+      "name": "typing-inspection",
+      "version": "0.4.2",
+      "requires": ["typing-extensions"]
+    },
+    {
+      "name": "pydantic-core",
+      "version": "2.41.5",
+      "requires": ["typing-extensions"]
+    },
+    {
+      "name": "annotated-types",
+      "version": "0.7.0",
+      "requires": []
+    },
+    {
+      "name": "httpx",
+      "version": "0.28.1",
+      "requires": ["anyio", "certifi", "httpcore", "idna"]
+    },
+    {
+      "name": "httpcore",
+      "version": "1.0.9",
+      "requires": ["certifi", "h11"]
+    },
+    {
+      "name": "h11",
+      "version": "0.16.0",
+      "requires": []
+    },
+    {
+      "name": "anyio",
+      "version": "4.13.0",
+      "requires": ["idna", "typing-extensions"]
+    },
+    {
+      "name": "google-auth",
+      "version": "2.55.2",
+      "requires": ["cryptography", "pyasn1-modules"]
+    },
+    {
+      "name": "pyasn1-modules",
+      "version": "0.4.2",
+      "requires": ["pyasn1"]
+    },
+    {
+      "name": "pyasn1",
+      "version": "0.6.4",
+      "requires": []
+    },
+    {
+      "name": "cryptography",
+      "version": "49.0.0",
+      "requires": ["cffi"]
+    },
+    {
+      "name": "cffi",
+      "version": "2.1.0",
+      "requires": ["pycparser"]
+    },
+    {
+      "name": "pycparser",
+      "version": "3.0",
+      "requires": []
+    },
+    {
+      "name": "distro",
+      "version": "1.9.0",
+      "requires": []
+    },
+    {
+      "name": "litellm",
+      "version": "1.86.2",
+      "requires": [
+        "aiohttp",
+        "click",
+        "fastuuid",
+        "httpx",
+        "importlib-metadata",
+        "jinja2",
+        "jsonschema",
+        "openai",
+        "pydantic",
+        "python-dotenv",
+        "tiktoken",
+        "tokenizers"
+      ]
+    },
+    {
+      "name": "tokenizers",
+      "version": "0.22.2",
+      "requires": ["huggingface-hub"]
+    },
+    {
+      "name": "huggingface-hub",
+      "version": "1.8.0",
+      "requires": [
+        "filelock",
+        "fsspec",
+        "hf-xet",
+        "httpx",
+        "packaging",
+        "pyyaml",
+        "tqdm",
+        "typer",
+        "typing-extensions"
+      ]
+    },
+    {
+      "name": "typer",
+      "version": "0.26.5",
+      "requires": ["annotated-doc", "colorama", "rich", "shellingham"]
+    },
+    {
+      "name": "shellingham",
+      "version": "1.5.4",
+      "requires": []
+    },
+    {
+      "name": "rich",
+      "version": "14.3.3",
+      "requires": ["markdown-it-py", "pygments"]
+    },
+    {
+      "name": "pygments",
+      "version": "2.20.0",
+      "requires": []
+    },
+    {
+      "name": "markdown-it-py",
+      "version": "4.0.0",
+      "requires": ["mdurl"]
+    },
+    {
+      "name": "mdurl",
+      "version": "0.1.2",
+      "requires": []
+    },
+    {
+      "name": "colorama",
+      "version": "0.4.6",
+      "requires": []
+    },
+    {
+      "name": "annotated-doc",
+      "version": "0.0.4",
+      "requires": []
+    },
+    {
+      "name": "tqdm",
+      "version": "4.67.3",
+      "requires": ["colorama"]
+    },
+    {
+      "name": "pyyaml",
+      "version": "6.0.3",
+      "requires": []
+    },
+    {
+      "name": "packaging",
+      "version": "24.2",
+      "requires": []
+    },
+    {
+      "name": "hf-xet",
+      "version": "1.4.3",
+      "requires": []
+    },
+    {
+      "name": "fsspec",
+      "version": "2026.3.0",
+      "requires": []
+    },
+    {
+      "name": "tiktoken",
+      "version": "0.12.0",
+      "requires": ["regex", "requests"]
+    },
+    {
+      "name": "regex",
+      "version": "2026.4.4",
+      "requires": []
+    },
+    {
+      "name": "python-dotenv",
+      "version": "1.2.2",
+      "requires": []
+    },
+    {
+      "name": "openai",
+      "version": "2.24.0",
+      "requires": [
+        "anyio",
+        "distro",
+        "httpx",
+        "jiter",
+        "pydantic",
+        "sniffio",
+        "tqdm",
+        "typing-extensions"
+      ]
+    },
+    {
+      "name": "jiter",
+      "version": "0.13.0",
+      "requires": []
+    },
+    {
+      "name": "jsonschema",
+      "version": "4.23.0",
+      "requires": ["attrs", "jsonschema-specifications", "referencing", "rpds-py"]
+    },
+    {
+      "name": "rpds-py",
+      "version": "0.30.0",
+      "requires": []
+    },
+    {
+      "name": "referencing",
+      "version": "0.37.0",
+      "requires": ["attrs", "rpds-py", "typing-extensions"]
+    },
+    {
+      "name": "attrs",
+      "version": "26.1.0",
+      "requires": []
+    },
+    {
+      "name": "jsonschema-specifications",
+      "version": "2025.9.1",
+      "requires": ["referencing"]
+    },
+    {
+      "name": "jinja2",
+      "version": "3.1.6",
+      "requires": ["markupsafe"]
+    },
+    {
+      "name": "markupsafe",
+      "version": "3.0.3",
+      "requires": []
+    },
+    {
+      "name": "importlib-metadata",
+      "version": "8.5.0",
+      "requires": ["zipp"]
+    },
+    {
+      "name": "zipp",
+      "version": "3.23.1",
+      "requires": []
+    },
+    {
+      "name": "fastuuid",
+      "version": "0.14.0",
+      "requires": []
+    },
+    {
+      "name": "click",
+      "version": "8.1.8",
+      "requires": ["colorama"]
+    },
+    {
+      "name": "aiohttp",
+      "version": "3.14.0",
+      "requires": [
+        "aiohappyeyeballs",
+        "aiosignal",
+        "attrs",
+        "frozenlist",
+        "multidict",
+        "propcache",
+        "typing-extensions",
+        "yarl"
+      ]
+    },
+    {
+      "name": "yarl",
+      "version": "1.23.0",
+      "requires": ["idna", "multidict", "propcache"]
+    },
+    {
+      "name": "propcache",
+      "version": "0.4.1",
+      "requires": []
+    },
+    {
+      "name": "multidict",
+      "version": "6.7.1",
+      "requires": []
+    },
+    {
+      "name": "frozenlist",
+      "version": "1.8.0",
+      "requires": []
+    },
+    {
+      "name": "aiosignal",
+      "version": "1.4.0",
+      "requires": ["frozenlist", "typing-extensions"]
+    },
+    {
+      "name": "aiohappyeyeballs",
+      "version": "2.6.1",
+      "requires": []
+    },
+    {
+      "name": "audioop-lts",
+      "version": "0.2.2",
+      "requires": []
+    },
+    {
+      "name": "pydub",
+      "version": "0.25.1",
+      "requires": []
+    },
+    {
+      "name": "socksio",
+      "version": "1.0.0",
+      "requires": []
+    },
+    {
+      "name": "python-multipart",
+      "version": "0.0.27",
+      "requires": []
+    },
+    {
+      "name": "redis",
+      "version": "5.2.0",
+      "requires": ["async-timeout"]
+    },
+    {
+      "name": "async-timeout",
+      "version": "5.0.1",
+      "requires": []
+    },
+    {
+      "name": "azure-cognitiveservices-speech",
+      "version": "1.41.1",
+      "requires": []
+    },
+    {
+      "name": "dashscope",
+      "version": "1.20.14",
+      "requires": ["aiohttp", "requests", "websocket-client"]
+    },
+    {
+      "name": "websocket-client",
+      "version": "1.9.0",
+      "requires": []
+    },
+    {
+      "name": "loguru",
+      "version": "0.7.3",
+      "requires": ["colorama", "win32-setctime"]
+    },
+    {
+      "name": "win32-setctime",
+      "version": "1.2.0",
+      "requires": []
+    },
+    {
+      "name": "imageio-ffmpeg",
+      "version": "0.6.0",
+      "requires": []
+    },
+    {
+      "name": "toml",
+      "version": "0.10.2",
+      "requires": []
+    },
+    {
+      "name": "av",
+      "version": "17.0.0",
+      "requires": []
+    },
+    {
+      "name": "faster-whisper",
+      "version": "1.1.0",
+      "requires": ["av", "ctranslate2", "huggingface-hub", "onnxruntime", "tokenizers", "tqdm"]
+    },
+    {
+      "name": "onnxruntime",
+      "version": "1.24.4",
+      "requires": ["flatbuffers", "numpy", "packaging", "protobuf", "sympy"]
+    },
+    {
+      "name": "sympy",
+      "version": "1.14.0",
+      "requires": ["mpmath"]
+    },
+    {
+      "name": "mpmath",
+      "version": "1.3.0",
+      "requires": []
+    },
+    {
+      "name": "protobuf",
+      "version": "5.29.6",
+      "requires": []
+    },
+    {
+      "name": "numpy",
+      "version": "2.4.4",
+      "requires": []
+    },
+    {
+      "name": "flatbuffers",
+      "version": "25.12.19",
+      "requires": []
+    },
+    {
+      "name": "ctranslate2",
+      "version": "4.7.1",
+      "requires": ["numpy", "pyyaml", "setuptools"]
+    },
+    {
+      "name": "setuptools",
+      "version": "82.0.1",
+      "requires": []
+    },
+    {
+      "name": "uvicorn",
+      "version": "0.32.1",
+      "requires": ["click", "h11"]
+    },
+    {
+      "name": "fastapi",
+      "version": "0.136.3",
+      "requires": [
+        "annotated-doc",
+        "pydantic",
+        "starlette",
+        "typing-extensions",
+        "typing-inspection"
+      ]
+    },
+    {
+      "name": "starlette",
+      "version": "1.2.1",
+      "requires": ["anyio", "typing-extensions"]
+    },
+    {
+      "name": "edge-tts",
+      "version": "7.3.1",
+      "requires": ["aiohttp", "certifi", "tabulate", "typing-extensions"]
+    },
+    {
+      "name": "tabulate",
+      "version": "0.10.0",
+      "requires": []
+    },
+    {
+      "name": "streamlit-tour",
+      "version": "1.1.0",
+      "requires": ["streamlit"]
+    },
+    {
+      "name": "streamlit",
+      "version": "1.59.1",
+      "requires": [
+        "altair",
+        "anyio",
+        "blinker",
+        "cachetools",
+        "click",
+        "gitpython",
+        "httptools",
+        "itsdangerous",
+        "numpy",
+        "packaging",
+        "pandas",
+        "pillow",
+        "protobuf",
+        "pyarrow",
+        "pydeck",
+        "python-multipart",
+        "requests",
+        "starlette",
+        "tenacity",
+        "toml",
+        "typing-extensions",
+        "uvicorn",
+        "watchdog",
+        "websockets"
+      ]
+    },
+    {
+      "name": "watchdog",
+      "version": "6.0.0",
+      "requires": []
+    },
+    {
+      "name": "pydeck",
+      "version": "0.9.1",
+      "requires": ["jinja2", "numpy"]
+    },
+    {
+      "name": "pyarrow",
+      "version": "23.0.1",
+      "requires": []
+    },
+    {
+      "name": "pillow",
+      "version": "11.3.0",
+      "requires": []
+    },
+    {
+      "name": "pandas",
+      "version": "2.3.3",
+      "requires": ["numpy", "python-dateutil", "pytz", "tzdata"]
+    },
+    {
+      "name": "tzdata",
+      "version": "2025.3",
+      "requires": []
+    },
+    {
+      "name": "pytz",
+      "version": "2026.1.post1",
+      "requires": []
+    },
+    {
+      "name": "python-dateutil",
+      "version": "2.9.0.post0",
+      "requires": ["six"]
+    },
+    {
+      "name": "six",
+      "version": "1.17.0",
+      "requires": []
+    },
+    {
+      "name": "itsdangerous",
+      "version": "2.2.0",
+      "requires": []
+    },
+    {
+      "name": "httptools",
+      "version": "0.8.0",
+      "requires": []
+    },
+    {
+      "name": "gitpython",
+      "version": "3.1.50",
+      "requires": ["gitdb"]
+    },
+    {
+      "name": "gitdb",
+      "version": "4.0.12",
+      "requires": ["smmap"]
+    },
+    {
+      "name": "smmap",
+      "version": "5.0.3",
+      "requires": []
+    },
+    {
+      "name": "cachetools",
+      "version": "5.5.2",
+      "requires": []
+    },
+    {
+      "name": "blinker",
+      "version": "1.9.0",
+      "requires": []
+    },
+    {
+      "name": "altair",
+      "version": "5.5.0",
+      "requires": ["jinja2", "jsonschema", "narwhals", "packaging", "typing-extensions"]
+    },
+    {
+      "name": "narwhals",
+      "version": "2.18.1",
+      "requires": []
+    },
+    {
+      "name": "moviepy",
+      "version": "2.2.1",
+      "requires": [
+        "decorator",
+        "imageio",
+        "imageio-ffmpeg",
+        "numpy",
+        "pillow",
+        "proglog",
+        "python-dotenv"
+      ]
+    },
+    {
+      "name": "proglog",
+      "version": "0.1.12",
+      "requires": ["tqdm"]
+    },
+    {
+      "name": "imageio",
+      "version": "2.37.3",
+      "requires": ["numpy", "pillow"]
+    },
+    {
+      "name": "decorator",
+      "version": "5.2.1",
+      "requires": []
+    }
+  ]
+}

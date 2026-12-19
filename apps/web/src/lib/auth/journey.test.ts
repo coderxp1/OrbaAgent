@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { MediaImageGenerateTool } from "@orbaagent/agent-runtime";
 import { MediaVideoGenerateTool } from "@orbaagent/agent-runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 /**
  * End-to-end journey for an authorised caller, at the HTTP/route level.
  *
- * login -> profile -> image generation -> video generation -> upload ->
+ * login -> profile -> image generation -> video refusal -> upload ->
  * artifact retrieval -> logout
  *
  * Every protected leg is driven through the real route handler or the real
@@ -60,7 +62,8 @@ beforeEach(() => {
   process.env.MEDIA_WORKER_TOKEN = "journey-worker-token";
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await rm(uploadDir, { recursive: true, force: true });
   globalThis.fetch = originalFetch;
   for (const key of [
     "ORBA_UPLOAD_DIR",
@@ -73,7 +76,7 @@ afterEach(() => {
     "MEDIA_WORKER_URL",
     "MEDIA_WORKER_TOKEN",
   ]) {
-    if (savedEnv[key] === undefined) delete process.env[key];
+    if (savedEnv[key] === undefined) Reflect.deleteProperty(process.env, key);
     else process.env[key] = savedEnv[key];
   }
   cookieJar.clear();
@@ -99,6 +102,23 @@ function stubWorker() {
       } catch {
         // ignore non-JSON bodies
       }
+    }
+    if (url.endsWith("/api/generate/image")) {
+      const bytes = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+        "base64",
+      );
+      const dir = join(uploadDir, TENANT, "job_journey_image");
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, "image.png"), bytes);
+      return Response.json({
+        jobId: "job_journey_image",
+        status: "COMPLETED",
+        delivered: true,
+        artifact_url: `/api/artifacts/${TENANT}/job_journey_image/image.png`,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        kind: "image",
+      });
     }
     return new Response(
       JSON.stringify({
@@ -150,7 +170,16 @@ describe("authorised caller journey", () => {
     const imageJob = workerBodies.at(-1);
     expect(imageJob?.workspace).toBe(TENANT);
 
-    // 4. video generation likewise
+    // 4. video generation: since 993f6a7 ("remove Wan/LTX/Skyreels
+    // GPU routing; video is HeyGen via Langdock only") the
+    // GPU-worker video tool is an intentional refusal stub — Orba
+    // video is submitted to HeyGen Video Studio through the chat
+    // route's Langdock path, never through this tool. The journey
+    // asserts the refusal contract: the call fails truthfully with
+    // the VIDEO_GPU_PROVIDER_REMOVED code, names the approved
+    // HeyGen path, and dispatches nothing — the worker receives no
+    // video job.
+    const workerCallsBeforeVideo = workerBodies.length;
     const videoTool = new MediaVideoGenerateTool();
     const videoResult = await videoTool.execute({ prompt: "a red ball rolling" }, {
       workspaceDir: uploadDir,
@@ -158,8 +187,13 @@ describe("authorised caller journey", () => {
       userId: "u-journey",
       agentRunId: "run-1",
     } as never);
-    expect(videoResult.success).toBe(true);
-    expect(workerBodies.at(-1)?.workspace).toBe(TENANT);
+    expect(videoResult.success).toBe(false);
+    expect(videoResult.metadata).toMatchObject({
+      status: "UNAVAILABLE",
+      code: "VIDEO_GPU_PROVIDER_REMOVED",
+    });
+    expect(videoResult.error).toContain("HeyGen");
+    expect(workerBodies).toHaveLength(workerCallsBeforeVideo);
 
     // 5. upload
     // A browser always sends Origin on a same-origin POST; the CSRF check
@@ -181,7 +215,7 @@ describe("authorised caller journey", () => {
     // 6. artifact retrieval
     const [, bundle, ...rest] = artifactUrl.split("/api/artifacts/")[1].split("/");
     const artifact = await artifactGet(
-      new Request("https://orbaagent.dev" + artifactUrl) as never,
+      new Request(`https://orbaagent.dev${artifactUrl}`) as never,
       { params: Promise.resolve({ workspace: TENANT, bundle, relPath: rest }) },
     );
     expect(artifact.status).toBe(200);

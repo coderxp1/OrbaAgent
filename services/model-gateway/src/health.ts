@@ -152,62 +152,27 @@ export class ModelHealthTracker {
  * Returns provider configuration/authentication status and eligible model counts without exposing secrets.
  * Performs lightweight auth checks against provider /models endpoint where available.
  */
-export async function getProvidersAuthStatus(): Promise<{
-  langdockConfigured: boolean;
-  openrouterConfigured: boolean;
-  langdockAuth: "PASS" | "FAIL" | "UNKNOWN";
-  openrouterAuth: "PASS" | "FAIL" | "UNKNOWN";
-  eligibleLangdockModels: number;
-  eligibleOpenRouterModels: number;
-}> {
-  const langdockKey = process.env.LANGDOCK_API_KEY || process.env.Langdock_API_KEY || "";
-  const openrouterKey = process.env.OPENROUTER_API_KEY || process.env.OPENROUTER_API || "";
-  const langdockConfigured = Boolean(langdockKey && langdockKey !== "undefined");
-  const openrouterConfigured = Boolean(openrouterKey && openrouterKey !== "undefined");
-
-  const eligibleLangdockModels = Object.values(MODEL_CATALOG).filter(
-    (m) => m.enabled && m.provider === "langdock",
-  ).length;
-  const eligibleOpenRouterModels = Object.values(MODEL_CATALOG).filter(
-    (m) => m.enabled && m.provider === "openrouter",
-  ).length;
-
-  async function check(baseUrl: string, key: string): Promise<"PASS" | "FAIL" | "UNKNOWN"> {
+export async function getProvidersAuthStatus() {
+  const openrouterKey = process.env.ORBA_OPENROUTER_ENABLED === "true" &&
+    (process.env.OPENROUTER_API_KEY || process.env.OPENROUTER_API);
+  let ionosKey: string | undefined;
+  try {
+    const file = process.env.IONOS_API_KEY_FILE || process.env.IONOS_TOKEN_FILE;
+    ionosKey = file ? (await import("node:fs/promises").then(fs => fs.readFile(file,"utf8"))).trim()
+      : process.env.IONOS_API_TOKEN || process.env.IONOS_API_KEY || process.env.IONOS_TOKEN;
+  } catch { /* an unreadable credential leaves the provider unconfigured */ }
+  async function check(base: string, key: string | false | undefined) {
+    if (!key) return "UNCONFIGURED";
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3000);
-      const res = await fetch(`${baseUrl}/models`, {
-        headers: { Authorization: `Bearer ${key}` },
-        signal: controller.signal,
+      const response = await fetch(base.replace(/\/$/,"")+"/models", {
+        headers:{Authorization:"Bearer "+key}, signal:AbortSignal.timeout(3000),
       });
-      clearTimeout(timer);
-      if (res.status === 200) return "PASS";
-      if (res.status === 401 || res.status === 403) return "FAIL";
-      return "UNKNOWN";
-    } catch {
-      return "UNKNOWN";
-    }
+      return response.ok ? "PASS" : response.status === 401 || response.status === 403 ? "FAIL" : "UNKNOWN";
+    } catch { return "UNKNOWN"; }
   }
-
-  const langdockBase =
-    process.env.LANGDOCK_BASE_URL ||
-    process.env.LANGDOCK_ENDPOINT_URL ||
-    "https://api.langdock.com/openai/eu/v1";
-  const openrouterBase = process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1";
-
-  const [langdockAuth, openrouterAuth] = await Promise.all([
-    langdockConfigured ? check(langdockBase, langdockKey) : Promise.resolve("UNKNOWN" as const),
-    openrouterConfigured
-      ? check(openrouterBase, openrouterKey)
-      : Promise.resolve("UNKNOWN" as const),
+  const [ionosAuth,openrouterAuth] = await Promise.all([
+    check(process.env.IONOS_BASE_URL || "https://openai.inference.de-txl.ionos.com/v1",ionosKey),
+    check(process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1",openrouterKey),
   ]);
-
-  return {
-    langdockConfigured,
-    openrouterConfigured,
-    langdockAuth,
-    openrouterAuth,
-    eligibleLangdockModels,
-    eligibleOpenRouterModels,
-  };
+  return {ionosConfigured:Boolean(ionosKey),ionosAuth,openrouterConfigured:Boolean(openrouterKey),openrouterAuth};
 }

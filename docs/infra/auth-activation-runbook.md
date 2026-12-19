@@ -1,6 +1,6 @@
 # Authentication Activation Runbook
 
-**Scope:** activating the OrbaAgent API authentication boundary (ADR-004) on the
+**Scope:** activating the Orba API authentication boundary (ADR-004) on the
 production deployment. This runbook changes **only** the `orba-web` container's
 environment and a restart of that container. It does not touch the GPU worker,
 GPU 0, Wan, FLUX, LTX, ComfyUI, Ollama, WireGuard, the firewall, the upload

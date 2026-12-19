@@ -5,7 +5,6 @@ import {
   AlertCircle,
   ArrowDownToLine,
   Bot,
-  Brain,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -24,7 +23,7 @@ import {
   MoreHorizontal,
   Play,
   RotateCcw,
-  Sparkles,
+  Circle,
   ThumbsDown,
   ThumbsUp,
   Upload,
@@ -34,10 +33,11 @@ import {
 } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
 import { FileChangesReview } from "./FileChangesReview";
-import { TerminalSession } from "./TerminalSession";
+import { ToolActivity } from "./ToolActivity";
 
 interface MessageItemProps {
   message: ChatMessage;
+  pending?: boolean;
   onAcceptChange?: (changeId: string, runId?: string) => void;
   onRejectChange?: (changeId: string, runId?: string) => void;
   onAcceptAllChanges?: (runId?: string) => void;
@@ -45,8 +45,57 @@ interface MessageItemProps {
   onReply?: (content: string) => void;
 }
 
+/** Measured run duration for the collapsed activity record heading:
+ *  "Worked for 6s" / "Worked for 2m 5s" / "Worked for 1h 2m". */
+function formatWorkedDuration(durationMs: number): string {
+  const totalSeconds = Math.max(1, Math.round(durationMs / 1000));
+  if (totalSeconds < 60) return `${totalSeconds}s`;
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes < 60) return `${minutes}m ${seconds}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+/** Collapsible execution-activity record for Langdock-primary runs
+ *  (paul, 2026-12-08): a compact "Worked for Ns" heading with the
+ *  measured duration. On expansion it shows the run's actual tool
+ *  activity timeline (the same steps that streamed live under
+ *  "Working"); when a run produced no tool steps, the agent's working
+ *  narration is shown instead. The message body below is the final
+ *  answer only. */
+function RunSummary({ summary, activity }: {
+  summary: { durationMs: number; narration?: string };
+  activity?: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const narration = summary.narration?.trim();
+  const expandable = Boolean(activity) || Boolean(narration);
+  return (
+    <div className="my-2 text-sm text-zinc-400">
+      <button
+        type="button"
+        onClick={() => { if (expandable) setOpen((value) => !value); }}
+        aria-expanded={expandable ? open : undefined}
+        className="inline-flex items-center gap-1 hover:text-zinc-200"
+      >
+        {expandable ? (
+          <ChevronRight aria-hidden className={`size-4 transition-transform ${open ? "rotate-90" : ""}`} />
+        ) : null}
+        <span>Worked for {formatWorkedDuration(summary.durationMs)}</span>
+      </button>
+      {open && activity}
+      {open && !activity && narration && (
+        <div className="mt-2 whitespace-pre-wrap border-l border-zinc-700 pl-3 text-[13px] leading-relaxed text-zinc-500">
+          {narration}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function MessageItem({
   message,
+  pending = false,
   onAcceptChange,
   onRejectChange,
   onAcceptAllChanges,
@@ -55,7 +104,6 @@ export function MessageItem({
 }: MessageItemProps) {
   const isUser = message.role === "user";
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
-  const [showThinking, setShowThinking] = useState<boolean>(true);
   const [messageCopied, setMessageCopied] = useState(false);
   const [feedback, setFeedback] = useState<"up" | "down" | null>(null);
 
@@ -86,7 +134,7 @@ export function MessageItem({
     }
   };
 
-  const terminalToolCalls = (message.toolCalls || []).filter(
+  const activityCalls = (message.toolCalls || []).filter(
     (c) => c.name !== "media_image_generate" && c.name !== "media_video_generate",
   );
   const mediaToolCalls = (message.toolCalls || []).filter(
@@ -139,8 +187,18 @@ export function MessageItem({
       <div className="group/msg flex w-full justify-end px-2 sm:px-0">
         <div className="flex flex-col items-end max-w-[85%] sm:max-w-[75%] gap-2">
           {cleanPrompt && (
-            <div className="rounded-3xl bg-[#2a2a2e] text-zinc-100 px-5 py-3 text-[15px] leading-relaxed shadow-sm border border-zinc-700/40 select-text whitespace-pre-wrap">
+            <div className="rounded-3xl bg-[#2a2a2e] text-zinc-100 px-5 py-3 text-[15px] leading-relaxed shadow-sm border border-zinc-700/40 select-text whitespace-pre-wrap [overflow-wrap:anywhere]">
               {cleanPrompt}
+            </div>
+          )}
+
+          {message.plugins && message.plugins.length > 0 && (
+            <div className="flex flex-wrap justify-end gap-1.5" aria-label="Attached plugins">
+              {message.plugins.map(({ id, name }) => (
+                <span key={id} className="rounded-md border border-zinc-700 px-2 py-1 text-xs text-zinc-300">
+                  {name}
+                </span>
+              ))}
             </div>
           )}
 
@@ -217,16 +275,12 @@ export function MessageItem({
     <div className="group/msg flex w-full gap-4 px-2 sm:px-0 py-2">
       {/* Orba Mascot Avatar */}
       <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 ring-1 ring-white/15 p-1.5 shadow-sm mt-0.5">
-        <img
-          src="/orba-mascot.svg"
-          alt="OrbaAgent Mascot"
-          className="h-full w-full object-contain"
-        />
+        <img src="/orba-mascot.svg" alt="Orba Mascot" className="h-full w-full object-contain" />
       </div>
 
       <div className="flex flex-1 flex-col gap-3 min-w-0 text-[15px] leading-relaxed text-zinc-200">
         <div className="flex items-center gap-2">
-          <span className="font-semibold text-xs tracking-tight text-white">OrbaAgent</span>
+          <span className="font-semibold text-xs tracking-tight text-white">Orba</span>
           {message.timestamp && (
             <time className="text-[11px] text-zinc-500 font-normal">
               {new Date(message.timestamp).toLocaleTimeString([], {
@@ -236,28 +290,6 @@ export function MessageItem({
             </time>
           )}
         </div>
-
-        {/* Thinking / Planning Block */}
-        {message.thinking && (
-          <div className="rounded-xl border border-indigo-900/50 bg-indigo-950/20 p-3 text-xs text-indigo-200">
-            <button
-              onClick={() => setShowThinking(!showThinking)}
-              type="button"
-              className="flex items-center gap-2 font-medium text-indigo-400 hover:text-indigo-300 transition-colors w-full text-left"
-            >
-              <Brain className="h-4 w-4 text-indigo-400 animate-pulse" />
-              <span>Agent Thought &amp; Planning Process</span>
-              <span className="ml-auto text-[10px] uppercase tracking-wider text-indigo-500 font-mono">
-                {showThinking ? "Hide" : "Show"}
-              </span>
-            </button>
-            {showThinking && (
-              <pre className="mt-2 whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-indigo-300/90 border-t border-indigo-900/40 pt-2">
-                {message.thinking}
-              </pre>
-            )}
-          </div>
-        )}
 
         {/* Media Generation Items (Images and Videos rendered directly, no terminal window) */}
         {mediaToolCalls.map((call) => {
@@ -274,16 +306,27 @@ export function MessageItem({
           );
         })}
 
-        {/* Legitimate Terminal Session (Only for actual shell / git / coding operations - hidden during media generation) */}
-        {terminalToolCalls.length > 0 && mediaToolCalls.length === 0 && (
-          <TerminalSession
-            toolCalls={terminalToolCalls}
-            toolResults={message.toolResults}
-            isLive={false}
+        {message.runSummary && (
+          <RunSummary
+            summary={message.runSummary}
+            activity={activityCalls.length > 0 ? (
+              <div className="mt-1.5 pl-1">
+                <ToolActivity bare calls={activityCalls} results={message.toolResults}
+                  pending={false} timestamp={message.timestamp} />
+              </div>
+            ) : undefined}
           />
         )}
 
+        {!message.runSummary && (pending || activityCalls.length > 0) && (
+          <ToolActivity calls={activityCalls} results={message.toolResults}
+            pending={Boolean(pending)} timestamp={message.timestamp} />
+        )}
+
         {/* Agent File Changes Review Panel */}
+        {message.activatedSkills && (
+          <p className="my-2 text-sm text-violet-300" aria-label="Activated skills">Skills used · {message.activatedSkills}</p>
+        )}
         {message.fileChanges && message.fileChanges.length > 0 && (
           <FileChangesReview
             changes={message.fileChanges}
@@ -362,10 +405,10 @@ export function MessageItem({
             );
           }
 
-          if (!message.thinking && (!message.toolCalls || message.toolCalls.length === 0)) {
+          if (pending && !message.toolCalls?.length) {
             return (
-              <span className="inline-block animate-pulse text-zinc-500 text-xs italic">
-                Thinking...
+              <span role="status" className="inline-block text-zinc-400 text-xs">
+                orba thinking
               </span>
             );
           }
@@ -375,7 +418,7 @@ export function MessageItem({
 
         {/* Message Action Bar — appears on hover / focus (hidden during generation) */}
         {!mediaToolCalls.some((c) => !message.toolResults?.find((r) => r.toolCallId === c.id)) &&
-          (message.content || message.thinking) && (
+          message.content && (
             <div className="flex items-center gap-1.5 pt-1 opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 transition-opacity duration-150">
               <ActionIconButton
                 onClick={handleCopyMessage}
@@ -640,7 +683,9 @@ function MarkdownBlock({
         flushList();
         currentList = { type: "ul", items: [] };
       }
-      currentList.items.push(renderInlineMarkdown(bulletMatch[1], hasMediaVideoTool, hasMediaImageTool));
+      currentList.items.push(
+        renderInlineMarkdown(bulletMatch[1], hasMediaVideoTool, hasMediaImageTool),
+      );
       continue;
     }
 
@@ -651,7 +696,9 @@ function MarkdownBlock({
         flushList();
         currentList = { type: "ol", items: [] };
       }
-      currentList.items.push(renderInlineMarkdown(numMatch[1], hasMediaVideoTool, hasMediaImageTool));
+      currentList.items.push(
+        renderInlineMarkdown(numMatch[1], hasMediaVideoTool, hasMediaImageTool),
+      );
       continue;
     }
 
@@ -744,8 +791,8 @@ function isSafeImageUrl(rawUrl: string): boolean {
 
 function renderInlineMarkdown(
   text: string,
-  hasMediaVideoTool: boolean = false,
-  hasMediaImageTool: boolean = false,
+  hasMediaVideoTool = false,
+  hasMediaImageTool = false,
 ): React.ReactNode {
   // Regex to match markdown images: ![alt](url) and links: [text](url)
   const pattern = /(!?\[[^\]]*\]\([^)]+\))/g;
@@ -833,87 +880,19 @@ function renderInlineMarkdown(
         );
       }
 
-      // Inline playable video player for video artifacts
-      const isVideoArtifact =
-        (href.startsWith("/api/artifacts/") ||
-          href.startsWith("http://") ||
-          href.startsWith("https://")) &&
-        (href.endsWith(".mp4") ||
-          href.endsWith(".webm") ||
+      // Videos are never presented in chat (paul, 2026-12-09):
+      // no player, no link, no download chip. The preview panel's
+      // media view is the only place a delivered video is shown.
+      // A markdown link to a video file renders as its plain label
+      // text (or nothing, when the label is itself a URL), so the
+      // sentence around it still reads naturally.
+      const isVideoLink =
+        /\.(mp4|webm|mov)(\?.*)?$/i.test(href) ||
+        ((href.startsWith("/api/artifacts/") || href.startsWith("http")) &&
           linkText.toLowerCase().includes("video"));
-
-      if (isVideoArtifact) {
-        if (hasMediaVideoTool) {
-          return (
-            <span key={i} className="my-1.5 inline-flex items-center gap-2">
-              <a
-                href={href}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-violet-400 hover:text-violet-300 underline font-medium inline-flex items-center gap-1.5 text-xs"
-              >
-                <Film className="h-3.5 w-3.5 text-violet-400 inline" />
-                <span>{linkText || "View Generated Video"}</span>
-                <ExternalLink className="h-3 w-3 inline" />
-              </a>
-              <a
-                href={href}
-                download
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-zinc-300 hover:text-white inline-flex items-center gap-1 text-[11px] bg-zinc-800 hover:bg-zinc-700 px-2 py-0.5 rounded border border-zinc-700 transition-colors"
-              >
-                Download <Download className="h-2.5 w-2.5" />
-              </a>
-            </span>
-          );
-        }
-        const filename = href.split("/").pop() || "video.mp4";
-        return (
-          <span key={i} className="my-3 block max-w-xl">
-            <span className="block overflow-hidden rounded-2xl border border-zinc-800/90 bg-[#121214] shadow-2xl">
-              <span className="px-4 py-2 bg-zinc-900/95 border-b border-zinc-800/80 flex items-center justify-between text-xs text-zinc-400 select-none">
-                <span className="flex items-center gap-2 font-medium text-zinc-200">
-                  <Film className="h-3.5 w-3.5 text-violet-400" />
-                  <span className="truncate max-w-[280px]">{linkText || "Cinematic Video"}</span>
-                </span>
-                <span className="inline-flex items-center gap-1 rounded bg-zinc-800/90 px-2 py-0.5 text-[10px] font-mono text-zinc-300 border border-zinc-700">
-                  MP4
-                </span>
-              </span>
-              <video
-                src={href}
-                controls
-                className="max-h-80 w-full object-contain bg-black"
-                preload="metadata"
-              >
-                <track kind="captions" />
-              </video>
-              <span className="p-3 flex items-center justify-between border-t border-zinc-800/80 bg-zinc-900/90 text-[11px] text-zinc-400">
-                <span className="font-mono truncate max-w-[200px] text-zinc-300">{filename}</span>
-                <span className="flex items-center gap-3">
-                  <a
-                    href={href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-violet-400 hover:text-violet-300 inline-flex items-center gap-1 font-sans"
-                  >
-                    Open artifact <ExternalLink className="h-3 w-3" />
-                  </a>
-                  <a
-                    href={href}
-                    download
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-zinc-200 hover:text-white inline-flex items-center gap-1 font-sans bg-zinc-800/80 hover:bg-zinc-700/80 px-2.5 py-1 rounded-md border border-zinc-700/60 transition-colors"
-                  >
-                    Download <Download className="h-3 w-3" />
-                  </a>
-                </span>
-              </span>
-            </span>
-          </span>
-        );
+      if (isVideoLink) {
+        const label = /^https?:\/\//i.test(linkText.trim()) ? "" : linkText;
+        return label ? <span key={i}>{label}</span> : <React.Fragment key={i} />;
       }
 
       return (
@@ -1165,7 +1144,7 @@ function MediaToolItem({
         typeof messageTimestamp === "string"
           ? new Date(messageTimestamp).getTime()
           : Number(messageTimestamp);
-      if (!isNaN(ts) && ts > 0) {
+      if (!Number.isNaN(ts) && ts > 0) {
         return Math.max(0, Math.floor((Date.now() - ts) / 1000));
       }
     }
@@ -1197,7 +1176,9 @@ function MediaToolItem({
               </span>
             </div>
             <p className="mt-1 text-amber-300/90 leading-relaxed text-[11px]">
-              Generation took longer than expected ({elapsed}s) without receiving final video frames from the media processing service. The processing job may have restarted or been under contention.
+              Generation took longer than expected ({elapsed}s) without receiving final video frames
+              from the media processing service. The processing job may have restarted or been under
+              contention.
             </p>
             {onReply && (
               <button
@@ -1242,13 +1223,9 @@ function MediaToolItem({
               <div className="flex items-center justify-between text-zinc-300">
                 <div className="flex items-center gap-2.5">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span className="text-zinc-300">
-                    Read brand assets & scene parameters
-                  </span>
+                  <span className="text-zinc-300">Read brand assets & scene parameters</span>
                 </div>
-                <span className="text-[10px] text-zinc-500 font-mono">
-                  Verified
-                </span>
+                <span className="text-[10px] text-zinc-500 font-mono">Verified</span>
               </div>
 
               {/* Stage 2: Video Generation (Active) */}
@@ -1268,35 +1245,25 @@ function MediaToolItem({
               <div className="flex items-center justify-between text-zinc-500">
                 <div className="flex items-center gap-2.5">
                   <Clock className="w-4 h-4 text-zinc-600 shrink-0" />
-                  <span>
-                    Synthesize background soundtrack & logo outro
-                  </span>
+                  <span>Synthesize background soundtrack & logo outro</span>
                 </div>
-                <span className="text-[10px] font-mono text-zinc-600">
-                  Queued
-                </span>
+                <span className="text-[10px] font-mono text-zinc-600">Queued</span>
               </div>
 
               {/* Stage 4: Final Packaging (Pending) */}
               <div className="flex items-center justify-between text-zinc-500">
                 <div className="flex items-center gap-2.5">
-                  <Sparkles className="w-4 h-4 text-zinc-600 shrink-0" />
-                  <span>
-                    Assemble final commercial video
-                  </span>
+                  <Circle className="w-3.5 h-3.5 text-zinc-600 shrink-0" />
+                  <span>Assemble final commercial video</span>
                 </div>
-                <span className="text-[10px] font-mono text-zinc-600">
-                  Pending
-                </span>
+                <span className="text-[10px] font-mono text-zinc-600">Pending</span>
               </div>
 
               {/* Footer Note */}
               <div className="flex items-center justify-between text-zinc-400 pt-2 border-t border-zinc-800/60 text-[11px]">
                 <div className="flex items-center gap-2 truncate">
                   <Clock className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-                  <span className="truncate">
-                    Executing neural synthesis pipeline...
-                  </span>
+                  <span className="truncate">Executing neural synthesis pipeline...</span>
                 </div>
               </div>
             </div>
@@ -1416,8 +1383,8 @@ function DotMatrixProgressCanvas({ elapsed, prompt }: { elapsed: number; prompt:
           const y = (r + 1) * spacingY;
 
           // Wave equation radiating diagonally
-          const wave = Math.sin((c * 0.32 + r * 0.32) - t * 2.8);
-          const intensity = Math.pow(Math.max(0, (wave + 1) / 2), 2.5);
+          const wave = Math.sin(c * 0.32 + r * 0.32 - t * 2.8);
+          const intensity = Math.max(0, (wave + 1) / 2) ** 2.5;
           const alpha = 0.12 + 0.85 * intensity;
 
           ctx.beginPath();
@@ -1443,9 +1410,7 @@ function DotMatrixProgressCanvas({ elapsed, prompt }: { elapsed: number; prompt:
 
   return (
     <div className="my-3 flex flex-col gap-2 max-w-sm sm:max-w-md select-none">
-      <div className="text-zinc-200 font-medium text-base tracking-tight mb-1">
-        {stageLabel}
-      </div>
+      <div className="text-zinc-200 font-medium text-base tracking-tight mb-1">{stageLabel}</div>
 
       <div className="relative rounded-3xl overflow-hidden border border-zinc-800/80 bg-[#0a0a0c] shadow-2xl flex items-center justify-center p-3">
         <canvas
@@ -1572,13 +1537,10 @@ function ImageResultCard({
               alt={prompt}
               className="max-w-full max-h-[85vh] object-contain rounded-2xl shadow-2xl"
             />
-            <div className="mt-3 text-xs text-zinc-300 font-medium truncate max-w-lg">
-              {prompt}
-            </div>
+            <div className="mt-3 text-xs text-zinc-300 font-medium truncate max-w-lg">{prompt}</div>
           </div>
         </div>
       )}
     </div>
   );
 }
-

@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AgentOrchestrator } from "./orchestrator.js";
 
 describe("AgentOrchestrator State Machine & Autonomous Execution", () => {
-  it("executes multi-step sequential tool calls to completion without stopping", async () => {
+  it("executes sequential calls but refuses unsupported completion claims", async () => {
     const mockGateway = new ModelGateway();
     let turn = 0;
 
@@ -67,7 +67,13 @@ describe("AgentOrchestrator State Machine & Autonomous Execution", () => {
       events.push(event);
     }
 
-    expect(turn).toBe(3);
+    expect(turn).toBe(5);
+    expect(
+      events
+        .filter((e) => e.toolResult?.name === "task_complete")
+        .every((e) => e.toolResult?.success === false),
+    ).toBe(true);
+    expect(events.some((e) => e.activity?.step === "Objective Completed")).toBe(false);
     const commandStartEvents = events.filter((e) => e.type === "terminal_command_start");
     expect(commandStartEvents.length).toBe(2);
 
@@ -269,7 +275,8 @@ describe("AgentOrchestrator State Machine & Autonomous Execution", () => {
       events.push(event);
     }
 
-    expect(turn).toBe(3);
+    expect(turn).toBe(5);
+    expect(events.some((e) => e.activity?.step === "Objective Completed")).toBe(false);
 
     // Turn 1 had ONLY core tools injected (task_plan, task_step, tools_search, environment_inspect, capabilities_inspect, task_complete)
     expect(toolsInEachTurn[0]).toBe(6);

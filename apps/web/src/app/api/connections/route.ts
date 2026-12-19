@@ -1,110 +1,63 @@
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
-import { IntegrationsManager } from "@orbaagent/agent-runtime";
-import type { IntegrationStatus } from "@orbaagent/shared";
-import { cookies } from "next/headers";
-
+import { connectionUnavailable, disconnectedCatalog } from "@/lib/auth/connection-boundary";
+import { isTrustedOrigin } from "@/lib/auth/session-cookie";
+import { isApp, managedApps } from "@/lib/managed-apps";
+const headers = { "Cache-Control": "no-store" };
 export async function GET(req: Request) {
   const { identity, mode } = await resolveRequestIdentity(req);
-  const unauthenticated = authorize(identity, mode, req);
-  if (unauthenticated) return unauthenticated;
-  const verifiedUserId = identity.userId;
-  const manager = IntegrationsManager.getInstance();
-
-  // Check if session has GitHub OAuth token cookie
+  const denied = authorize(identity, mode, req);
+  if (denied) return denied;
   try {
-    const cookieStore = await cookies();
-    const ghToken = cookieStore.get("orba_github_token")?.value;
-    if (ghToken) {
-      process.env.GITHUB_TOKEN = ghToken;
-      const current = manager.getIntegrations(verifiedUserId).find((i) => i.name === "github");
-      if (!current || !current.connected) {
-        manager.setIntegrationStatus(verifiedUserId, {
-          name: "github",
-          displayName: "GitHub",
-          connected: true,
-          accountName: current?.accountName || "GitHub User",
-          lastSyncedAt: new Date().toISOString(),
-          scopes: ["repo", "read:user", "user:email"],
-        });
-      }
-    }
-  } catch (e) {
-    // Ignore cookie read issues
+    const service = managedApps();
+    if (!service || !identity.authenticated)
+      return Response.json(
+        {
+          integrations: disconnectedCatalog().map((item) => ({ ...item, configured: false })),
+          status: "CREDENTIAL_STORE_UNAVAILABLE",
+          oauthConfigured: { github: false },
+        },
+        { headers },
+      );
+    const rows = await service.accounts(identity);
+    return Response.json(
+      {
+        integrations: disconnectedCatalog().map((item) => ({
+          ...item,
+          connected: rows.some((r) => r.app === item.name),
+          configured: isApp(item.name) && service.canConnect(identity, item.name),
+        })),
+      },
+      { headers },
+    );
+  } catch {
+    return Response.json({ error: "Connector service unavailable." }, { status: 503, headers });
   }
-
-  const integrations = manager.getIntegrations(verifiedUserId);
-  return Response.json({
-    integrations,
-    oauthConfigured: {
-      github: Boolean(process.env.GITHUB_CLIENT_ID),
-    },
-  });
 }
-
-export async function POST(request: Request) {
+export async function POST(req: Request) {
+  const { identity, mode } = await resolveRequestIdentity(req);
+  const denied = authorize(identity, mode, req);
+  if (denied) return denied;
   try {
-    const { identity, mode } = await resolveRequestIdentity(request);
-    const unauthenticated = authorize(identity, mode, request);
-    if (unauthenticated) return unauthenticated;
-    const verifiedUserId = identity.userId;
-    const body = (await request.json()) as {
-      status: IntegrationStatus;
-      token?: string;
-    };
-    if (!body || !body.status) {
-      return Response.json({ error: "Missing status payload" }, { status: 400 });
-    }
-
-    const manager = IntegrationsManager.getInstance();
-
-    if (body.status.name === "github") {
-      if (body.status.connected && body.token) {
-        // Verify GitHub token validity
-        let username = body.status.accountName || "GitHub User";
-        try {
-          const userRes = await fetch("https://api.github.com/user", {
-            headers: {
-              Authorization: `Bearer ${body.token.trim()}`,
-              Accept: "application/vnd.github.v3+json",
-              "User-Agent": "OrbaAgent-App",
-            },
-          });
-          if (userRes.ok) {
-            const userData = await userRes.json();
-            username = userData.login || userData.name || username;
-          } else {
-            return Response.json(
-              { error: "Invalid GitHub token: GitHub API returned unauthorized" },
-              { status: 401 },
-            );
-          }
-        } catch (fetchErr) {
-          console.warn("Could not verify GitHub token online:", fetchErr);
-        }
-
-        body.status.accountName = username;
-        process.env.GITHUB_TOKEN = body.token.trim();
-
-        const cookieStore = await cookies();
-        cookieStore.set("orba_github_token", body.token.trim(), {
-          httpOnly: true,
-          secure: process.env.NODE_ENV === "production",
-          sameSite: "lax",
-          maxAge: 60 * 60 * 24 * 30, // 30 days
-          path: "/",
-        });
-      } else if (!body.status.connected) {
-        process.env.GITHUB_TOKEN = "";
-        const cookieStore = await cookies();
-        cookieStore.delete("orba_github_token");
-      }
-    }
-
-    manager.setIntegrationStatus(verifiedUserId, body.status);
-
-    return Response.json({ success: true, updated: body.status });
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return Response.json({ error: msg }, { status: 500 });
+    const service = managedApps();
+    if (!service) return connectionUnavailable();
+    if (!identity.authenticated || (identity.source !== "api-key" && !isTrustedOrigin(req)))
+      return Response.json({ error: "Forbidden" }, { status: 403, headers });
+    const { app, action } = await req.json();
+    if (!isApp(app) || !["connect", "disconnect"].includes(action))
+      return Response.json({ error: "Unknown app or operation." }, { status: 400, headers });
+    if (!service.canConnect(identity, app))
+      return Response.json(
+        { error: "An administrator must configure this provider before connecting." },
+        { status: 503, headers },
+      );
+    if (action === "connect")
+      return Response.json({ url: await service.connect(identity, app) }, { headers });
+    await service.disconnect(identity, app);
+    return Response.json({ connected: false }, { headers });
+  } catch {
+    return Response.json(
+      { error: "Could not update this account connection." },
+      { status: 502, headers },
+    );
   }
 }

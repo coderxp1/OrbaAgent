@@ -46,7 +46,7 @@ describe("Phase 4A: Production Capability Verification & Autonomous Workflow", (
     tempWorkspace = await fs.mkdtemp(path.join(os.tmpdir(), "orbaagent-phase4a-test-"));
     await execAsync("git init", { cwd: tempWorkspace });
     await execAsync('git config user.email "test@orbaagent.dev"', { cwd: tempWorkspace });
-    await execAsync('git config user.name "OrbaAgent Test"', { cwd: tempWorkspace });
+    await execAsync('git config user.name "Orba Test"', { cwd: tempWorkspace });
 
     secretManager = SecretManager.getInstance();
     permissionEngine = PermissionEngine.getInstance();
@@ -167,7 +167,7 @@ describe("Phase 4A: Production Capability Verification & Autonomous Workflow", (
   });
 
   describe("2. Autonomous Software Workflow with Intentional Recoverable Failure", () => {
-    it("executes complete autonomous loop: discovery -> failure -> diagnosis -> fix -> retest -> browser verify -> git -> PR -> CI", async () => {
+    it("executes local repair and browser checks but blocks unapproved publishing", async () => {
       // Step 1: Start with core tools
       registry.resetActiveToolsToCore();
       expect(registry.getActiveToolNames()).toContain("capabilities_inspect");
@@ -298,61 +298,22 @@ describe("Phase 4A: Production Capability Verification & Autonomous Workflow", (
       expect(browserRes.result.success).toBe(true);
       expect(browserRes.result.output).toContain("Discount Calculator App");
 
-      // Step 10: Git commit changes
-      const addRes = await router.routeAndExecute(
-        "wf_git_add",
-        "execute_git",
-        { action: "add", filePath: "." },
-        makeCtx(),
-      );
-      expect(addRes.result.success).toBe(true);
-
-      const commitRes = await router.routeAndExecute(
-        "wf_git_commit",
-        "execute_git",
-        { action: "commit", commitMessage: "fix(calc): correct discount deduction formula" },
-        makeCtx(),
-      );
-      expect(commitRes.result.success).toBe(true);
-
-      // Step 11: Create GitHub PR via connector
+      // M0 never fabricates publishing or permits a boolean approval to authorize it.
       const prRes = await router.routeAndExecute(
         "wf_create_pr",
         "github_service",
-        {
-          action: "create_pull_request",
-          repo: "orbaagent/orbaagent",
-          title: "fix(calc): discount formula bug fix",
-          body: "Autonomous workflow: detected test failure, diagnosed AssertionError, repaired discount logic, retested 100% pass, verified via browser.",
-          head: "fix/discount-formula",
-          base: "main",
-        },
+        { action: "create_pull_request", repo: "owner/repo" },
         makeCtx({ isPreApproved: true }),
       );
-      expect(prRes.result.success).toBe(true);
-      const prData = JSON.parse(prRes.result.output);
-      expect(prData.prNumber).toBeDefined();
-
-      // Step 12: Monitor CI pipeline
-      const ciRes = await router.routeAndExecute(
-        "wf_ci_status",
-        "ci_action",
-        { action: "status", repo: "orbaagent/orbaagent" },
-        makeCtx(),
-      );
-      expect(ciRes.result.success).toBe(true);
-
-      // Step 13: Task complete
+      expect(prRes.result.success).toBe(false);
+      expect(prRes.result.error).toContain("APPROVAL_UNAVAILABLE");
       const doneRes = await router.routeAndExecute(
         "wf_task_complete",
         "task_complete",
-        {
-          summary: "Autonomous bug diagnosis and fix verified end-to-end.",
-          filesModified: ["src/discount.js"],
-        },
+        { summary: "Unverified publishing", verified: true, verificationEvidence: "wf_create_pr" },
         makeCtx(),
       );
-      expect(doneRes.result.success).toBe(true);
+      expect(doneRes.result.success).toBe(false);
     });
   });
 
@@ -374,7 +335,7 @@ All checks passed!`;
       // Copying the assistant message produces clean readable text
       expect(rawAssistantMarkdown).toContain("## Implementation Overview");
       expect(rawAssistantMarkdown).toContain("export function calculateDiscount");
-      expect(rawAssistantMarkdown).not.toContain("OrbaAgent Mascot");
+      expect(rawAssistantMarkdown).not.toContain("Orba Mascot");
       expect(rawAssistantMarkdown).not.toContain("3:44:13 PM");
       expect(rawAssistantMarkdown).not.toContain("Copy message");
     });

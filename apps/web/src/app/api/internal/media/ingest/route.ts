@@ -1,6 +1,11 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  UploadBoundaryError,
+  boundedFormData,
+  safeSegment,
+  writeArtifactExclusive,
+} from "@/lib/artifact-write";
+import { isAccountWorkspace } from "@/lib/auth/account-workspaces";
 import { servedWorkspaces } from "@/lib/auth/workspaces";
 import {
   currentWorkspace,
@@ -10,7 +15,9 @@ import {
   sniffMediaType,
   uploadBaseDir,
 } from "@/lib/media";
+import { getMediaJobStore } from "@/lib/media-jobs/store";
 import { resolveWithinBase } from "@orbaagent/shared";
+import { isValidAdminToken, verifyAdminAuthorization } from "@orbaagent/shared/admin-auth";
 
 /**
  * Internal artifact ingest.
@@ -30,49 +37,33 @@ import { resolveWithinBase } from "@orbaagent/shared";
 
 const INGEST_TOKEN_ENV = "ORBA_INTERNAL_INGEST_TOKEN";
 
-function ingestToken(): string {
-  return (process.env[INGEST_TOKEN_ENV] || "").trim();
-}
-
-function readBearer(header: string | null): string {
-  if (!header) return "";
-  const match = /^Bearer\s+(.+)$/i.exec(header.trim());
-  return match ? match[1].trim() : "";
-}
-
-function timingSafeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return diff === 0;
-}
-
 export async function POST(request: Request) {
-  const configured = ingestToken();
+  const configured = process.env[INGEST_TOKEN_ENV];
 
   // Inert until explicitly configured. Never falls back to the public model.
-  if (!configured) {
+  if (!isValidAdminToken(configured)) {
     return Response.json(
       { error: "Internal artifact ingest is not configured on this deployment" },
       { status: 503 },
     );
   }
 
-  const presented = readBearer(request.headers.get("authorization"));
+  const presented = request.headers.get("authorization");
   if (!presented) {
     return Response.json({ error: "Missing bearer token" }, { status: 401 });
   }
-  if (!timingSafeEqual(presented, configured)) {
+  if (!verifyAdminAuthorization(presented, { ORBA_ADMIN_TOKEN: configured })) {
     return Response.json({ error: "Invalid ingest token" }, { status: 403 });
   }
 
   let form: FormData;
   try {
-    form = await request.formData();
-  } catch {
-    return Response.json({ error: "Expected multipart/form-data" }, { status: 400 });
+    form = await boundedFormData(request, Math.min(maxArtifactBytes(), 256 * 1024 * 1024) + 65536);
+  } catch (error) {
+    return Response.json(
+      { error: "Rejected multipart body" },
+      { status: error instanceof UploadBoundaryError ? error.status : 400 },
+    );
   }
 
   const file = form.get("file");
@@ -101,12 +92,18 @@ export async function POST(request: Request) {
   // The worker must target a workspace this deployment serves.
   const requestedWorkspace = String(form.get("workspace") || "").trim();
   const workspace = requestedWorkspace || currentWorkspace();
-  if (!allowedWorkspaces.has(workspace)) {
+  // Account-backed tenants (Supabase user ids) are accepted when the id resolves
+  // to an existing auth user; see lib/auth/account-workspaces.ts.
+  if (
+    !safeSegment(workspace) ||
+    (!allowedWorkspaces.has(workspace) && !(await isAccountWorkspace(workspace)))
+  ) {
     return Response.json({ error: "Workspace mismatch" }, { status: 403 });
   }
 
   const rawBundle = String(form.get("bundle") || "").trim();
-  const bundle = isSafeFilename(rawBundle) ? rawBundle : `bundle-${randomUUID()}`;
+  const bundle =
+    isSafeFilename(rawBundle) && safeSegment(rawBundle) ? rawBundle : `bundle-${randomUUID()}`;
 
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (bytes.byteLength > limit) {
@@ -127,19 +124,20 @@ export async function POST(request: Request) {
   const filename = `${randomUUID()}.${sniffed.extension}`;
 
   let baseDir: string;
-  let targetPath: string;
   try {
     baseDir = uploadBaseDir();
-    targetPath = resolveWithinBase(baseDir, [workspace, bundle, filename]);
+    resolveWithinBase(baseDir, [workspace, bundle, filename]);
   } catch {
     return Response.json({ error: "Invalid storage path" }, { status: 400 });
   }
 
   try {
-    await mkdir(join(baseDir, workspace, bundle), { recursive: true });
-    await writeFile(targetPath, bytes);
-  } catch {
-    return Response.json({ error: "Failed to store artifact" }, { status: 500 });
+    await writeArtifactExclusive(baseDir, workspace, bundle, filename, bytes);
+  } catch (error) {
+    return Response.json(
+      { error: "Failed to store artifact" },
+      { status: error instanceof UploadBoundaryError ? error.status : 500 },
+    );
   }
 
   const artifactId = encodeArtifactId(workspace, bundle, filename);
@@ -157,6 +155,51 @@ export async function POST(request: Request) {
     }
   }
 
+  // Durable media job linkage. The worker names its ingest bundle after its own
+  // job id and executes one job at a time, so this delivery belongs to the
+  // oldest open job of the same tenant and media kind. Recording it here (with
+  // our own digest of the stored bytes) is what makes a result recoverable
+  // after the chat connection, or the web process that owned it, is gone.
+  let mediaJobId: string | undefined;
+  try {
+    const store = getMediaJobStore();
+    const kind = sniffed.contentType.startsWith("video/")
+      ? "video"
+      : sniffed.contentType.startsWith("image/")
+        ? "image"
+        : undefined;
+    if (store && kind) {
+      const linked = store.linkDelivered({
+        tenantId: workspace,
+        kind,
+        workerJobId: bundle,
+        artifact: {
+          url,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+          bytes: bytes.byteLength,
+          mediaType: sniffed.contentType,
+        },
+        model:
+          metadata &&
+          typeof metadata === "object" &&
+          typeof (metadata as { model?: unknown }).model === "string"
+            ? String((metadata as { model: string }).model).slice(0, 120)
+            : null,
+        promptHint:
+          metadata && typeof metadata === "object"
+            ? String(
+                (metadata as { parameters?: { prompt?: unknown } }).parameters?.prompt ?? "",
+              ).slice(0, 4000) || null
+            : null,
+      });
+      mediaJobId = linked?.jobId;
+    }
+  } catch (error) {
+    console.warn(
+      `[MEDIA INGEST] media job linkage skipped: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+
   return Response.json(
     {
       artifactId,
@@ -167,6 +210,7 @@ export async function POST(request: Request) {
       type: sniffed.contentType,
       size: bytes.byteLength,
       metadata,
+      ...(mediaJobId ? { mediaJobId } : {}),
     },
     { status: 201 },
   );

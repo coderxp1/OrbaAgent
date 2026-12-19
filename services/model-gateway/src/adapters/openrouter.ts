@@ -76,7 +76,7 @@ export class OpenRouterAdapter implements IModelProviderAdapter {
             "Content-Type": "application/json",
             Authorization: `Bearer ${this.apiKey}`,
             "HTTP-Referer": "https://orbaagent.dev",
-            "X-Title": "OrbaAgent Intelligence Gateway",
+            "X-Title": "Orba Intelligence Gateway",
           },
           signal: controller.signal,
           body: JSON.stringify({
@@ -224,6 +224,7 @@ export class OpenRouterAdapter implements IModelProviderAdapter {
 
     resetStreamTimer();
 
+    let upstreamModel: string | undefined;
     const toolCallAccumulator: Record<number, { id: string; name: string; args: string }> = {};
 
     try {
@@ -270,6 +271,8 @@ export class OpenRouterAdapter implements IModelProviderAdapter {
           if (trimmed.startsWith("data: ")) {
             try {
               const parsed = JSON.parse(trimmed.slice(6));
+              if (typeof parsed.model === "string" && /^[a-zA-Z0-9._:/-]{1,160}$/.test(parsed.model) &&
+                  !["openrouter/auto", "openrouter/free"].includes(parsed.model)) upstreamModel = parsed.model;
               const delta = parsed.choices?.[0]?.delta;
               if (delta?.content) {
                 yield {
@@ -345,6 +348,7 @@ export class OpenRouterAdapter implements IModelProviderAdapter {
       yield {
         type: "done",
         traceId: request.trace.traceId,
+        upstreamModel,
         finishReason: Object.keys(toolCallAccumulator).length > 0 ? "tool_calls" : "stop",
       };
     } finally {
@@ -363,11 +367,10 @@ export class OpenRouterAdapter implements IModelProviderAdapter {
     yield {
       type: "thinking_delta",
       traceId: request.trace.traceId,
-      thinkingDelta:
-        "[OrbaAgent Engine] Operating fallback intelligence route for OrbaAgent task...",
+      thinkingDelta: "[Orba Engine] Operating fallback intelligence route for Orba task...",
     };
 
-    const responseText = "OrbaAgent executing task via OpenRouter fallback provider pipeline.";
+    const responseText = "Orba executing task via OpenRouter fallback provider pipeline.";
     for (const char of responseText) {
       yield {
         type: "text_delta",

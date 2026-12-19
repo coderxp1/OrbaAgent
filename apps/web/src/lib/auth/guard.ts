@@ -1,12 +1,18 @@
+import { isPrivateStageAccount, supabaseAuthEnabled } from "@/lib/supabase/env";
+import { findSupabaseSession } from "@/lib/supabase/identity";
+import { nextCookieJar } from "@/lib/supabase/server";
 import {
   type AuthMode,
   type CallerIdentity,
   type CookieReader,
   type CredentialStore,
+  type FeatureKey,
   type HeaderReader,
   type SessionIdentity,
   canAccessTenant,
+  denyFeature,
   deploymentIdentityFromEnv,
+  hasFeature,
   readAuthMode,
   readPresentedApiKey,
   readPresentedSession,
@@ -30,6 +36,12 @@ import { isTrustedOrigin, sessionCookieNames } from "./session-cookie";
 export interface IdentitySources {
   headers: HeaderReader;
   cookies?: CookieReader | undefined;
+  /**
+   * Resolver for an identity-provider session (Supabase). Invoked only when
+   * no Orba session or API key authenticated the request. Kept injectable so
+   * the guard stays unit-testable without network access.
+   */
+  providerSession?: (() => Promise<SessionIdentity | null>) | undefined;
 }
 
 /** The resolved identity plus the policy that applies to the deployment. */
@@ -61,18 +73,46 @@ export async function resolveIdentityFromSources(
     if (session) break;
   }
 
-  const identity = resolveCallerIdentity({
+  // Identity-provider session (Supabase). Consulted only when no Orba
+  // credential authenticated the request, so the operator credential keeps
+  // working during the transition.
+  if (!session && !apiKey && sources.providerSession) {
+    try {
+      session = await sources.providerSession();
+    } catch {
+      session = null;
+    }
+  }
+
+  const resolved = resolveCallerIdentity({
     session,
     apiKey,
     deployment: deploymentIdentityFromEnv(env),
   });
+  const pilotUser = env.ORBA_PRIVATE_STAGE_USER_ID;
+  // Private stage: only Supabase accounts admitted by the stage list
+  // (the owner, plus any ORBA_STAGE_TEST_USER_IDS test identities) keep
+  // their identity, and only in their own tenant (tenantId === userId).
+  // Owner-only surfaces re-check the exact owner id themselves, so an
+  // admitted test identity gains no administrator, MCP-key, platform or
+  // private-workspace access here.
+  const identity =
+    pilotUser === undefined ||
+    (resolved.source === "supabase" &&
+      resolved.tenantId === resolved.userId &&
+      isPrivateStageAccount(resolved.userId, env))
+      ? resolved
+      : resolveCallerIdentity({});
 
   return {
     identity,
     mode: resolveAuthMode({
-      // An explicit ORBA_AUTH_MODE wins; otherwise the mode is derived, and
-      // the presence of any credential makes authentication mandatory.
-      mode: readAuthMode(env.ORBA_AUTH_MODE),
+      // Production never permits anonymous callers, including missing or malformed
+      // configuration. Development retains the explicit local policy.
+      mode:
+        env.NODE_ENV === "production" || pilotUser !== undefined
+          ? "required"
+          : readAuthMode(env.ORBA_AUTH_MODE),
       hasCredentials: store.hasCredentials(),
     }),
   };
@@ -100,7 +140,42 @@ export async function resolveRequestIdentity(
     cookieStore = undefined;
   }
 
-  return resolveIdentityFromSources({ headers: request.headers, cookies: cookieStore }, store, env);
+  const providerSession = supabaseAuthEnabled(env)
+    ? async () => findSupabaseSession(await nextCookieJar())
+    : undefined;
+
+  return resolveIdentityFromSources(
+    { headers: request.headers, cookies: cookieStore, providerSession },
+    store,
+    env,
+  );
+}
+
+/** 402-style rejection for a missing subscription entitlement. */
+export function entitlementRequiredResponse(
+  identity: CallerIdentity,
+  feature: FeatureKey,
+): Response {
+  return Response.json(denyFeature(identity.entitlements, feature), { status: 403 });
+}
+
+/**
+ * Check a feature entitlement on the server. Credential-only identities (API
+ * key, deployment) carry no entitlement snapshot and keep the legacy
+ * behaviour; account identities are checked against their plan.
+ *
+ * @returns `null` when allowed, otherwise the rejection.
+ */
+export function authorizeFeature(identity: CallerIdentity, feature: FeatureKey): Response | null {
+  if (!identity.entitlements) return null;
+  if (hasFeature(identity.entitlements, feature)) return null;
+  return entitlementRequiredResponse(identity, feature);
+}
+
+/** Administrator check. */
+export function authorizeAdministrator(identity: CallerIdentity): Response | null {
+  if (identity.authenticated && identity.role === "administrator") return null;
+  return forbiddenResponse();
 }
 
 /** 401 for a request that must be authenticated but carries no valid credential. */
@@ -119,8 +194,10 @@ export function forbiddenResponse(): Response {
 /**
  * Apply the deployment's authentication policy.
  *
- * When the caller was authenticated by a session cookie, a state-changing
- * request must also come from a trusted origin. A request authenticated by an
+ * When the caller was authenticated by a cookie-based session - the Orba
+ * session cookie or the Supabase session cookies - a state-changing request
+ * must also come from a trusted origin: the browser attaches those cookies
+ * on its own, so the request is CSRF-able. A request authenticated by an
  * API key is not CSRF-able - the browser never attaches an Authorization
  * header on its own - so the origin check does not apply to it.
  *
@@ -132,10 +209,14 @@ export function authorize(
   request?: Request,
   env: Record<string, string | undefined> = process.env,
 ): Response | null {
-  if (mode === "required" && !identity.authenticated) {
+  if ((env.NODE_ENV === "production" || mode === "required") && !identity.authenticated) {
     return unauthorizedResponse();
   }
-  if (request && identity.source === "session" && !isTrustedOrigin(request, env)) {
+  if (
+    request &&
+    (identity.source === "session" || identity.source === "supabase") &&
+    !isTrustedOrigin(request, env)
+  ) {
     return forbiddenResponse();
   }
   return null;

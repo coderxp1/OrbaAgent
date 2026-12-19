@@ -322,7 +322,7 @@ describe("activation acceptance", () => {
       expect(setCookie).toContain("__Host-orba_session=");
       expect(setCookie).toContain("Secure");
     } finally {
-      if (savedNodeEnv === undefined) delete env.NODE_ENV;
+      if (savedNodeEnv === undefined) Reflect.deleteProperty(env, "NODE_ENV");
       else env.NODE_ENV = savedNodeEnv;
     }
   });

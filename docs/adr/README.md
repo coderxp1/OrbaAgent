@@ -1,6 +1,6 @@
 # Architecture Decision Records (ADRs)
 
-This directory records foundational architecture and engineering decisions for OrbaAgent using the MADR standard format.
+This directory records foundational architecture and engineering decisions for Orba using the MADR standard format.
 
 ## Index of Decisions
 

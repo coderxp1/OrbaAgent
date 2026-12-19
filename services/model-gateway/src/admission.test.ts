@@ -37,7 +37,7 @@ describe("GpuAdmissionController (Resource & VRAM Admission)", () => {
     expect(decisionBeforeMedia.admitted).toBe(true);
 
     // Media worker starts FLUX image generation (~24 GB reservation)
-    controller.setMediaActive(true, "image");
+    controller.setMediaActive(true);
     expect(controller.getMediaReservationMiB()).toBe(24576);
 
     // By default (allowConcurrentMediaAndLlm = false), concurrent execution is strictly blocked

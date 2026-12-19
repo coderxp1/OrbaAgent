@@ -68,13 +68,12 @@ export class GpuAdmissionController {
     return this.runtimeTelemetry;
   }
 
-  public setMediaActive(active: boolean, kind: "image" | "video" = "image"): void {
-    if (!active) {
-      this.mediaWorkerVramReservationMiB = 0;
-    } else {
-      // FLUX.1-schnell ~24 GB; LTX-Video ~14 GB
-      this.mediaWorkerVramReservationMiB = kind === "image" ? 24576 : 14336;
-    }
+  public setMediaActive(active: boolean): void {
+    // Image generation only (FLUX.1-schnell ~24 GB). The video branch
+    // (an LTX-era VRAM figure) was removed with Orba's GPU video
+    // routing (paul, 2026-12-08): video is provided by the HeyGen
+    // Video Studio / Langdock integration and reserves no local VRAM.
+    this.mediaWorkerVramReservationMiB = active ? 24576 : 0;
   }
 
   public getMediaReservationMiB(): number {

@@ -3,7 +3,7 @@
 **Target Server:** `85.215.156.241`  
 **OS Target:** Ubuntu 24.04 LTS (x86_64)
 
-This document defines the permanent access model, credential lifecycle, and separation of duties for OrbaAgent infrastructure.
+This document defines the permanent access model, credential lifecycle, and separation of duties for Orba infrastructure.
 
 ---
 

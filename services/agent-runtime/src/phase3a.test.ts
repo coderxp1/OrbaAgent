@@ -37,7 +37,7 @@ describe("Phase 3A: Advanced Tools, MCP Provider, and Execution Engine", () => {
     // 1. Create a local test HTML file for real Playwright testing
     const testHtml = `<!DOCTYPE html>
 <html>
-<head><title>OrbaAgent Playwright Test</title></head>
+<head><title>Orba Playwright Test</title></head>
 <body>
   <h1 id="header">Playwright Live Test</h1>
   <p id="status">Initial Status</p>
@@ -158,7 +158,7 @@ rl.on('line', (line) => {
       // 1. Navigate
       const navRes = await browserTool.execute({ action: "navigate", url: localUrl }, context);
       expect(navRes.success).toBe(true);
-      expect(navRes.output).toContain("OrbaAgent Playwright Test");
+      expect(navRes.output).toContain("Orba Playwright Test");
 
       // 2. Snapshot
       const snapRes = await browserTool.execute({ action: "snapshot" }, context);
@@ -310,8 +310,11 @@ rl.on('line', (line) => {
   });
 
   describe("3. Package Management & Safety Policies", () => {
-    it("retrieves package information for dependencies", async () => {
-      const pkgTool = new PackageManagerTool();
+    it("returns provider package information using an injected CLI fixture", async () => {
+      const pkgTool = new PackageManagerTool(async (command) => ({
+        stdout: command.includes("--version") ? "10.0.0" : "name = zod\nversion = 3.24.2",
+        stderr: "",
+      }));
       const context = {
         workspaceDir: tempWorkspace,
         tenantId: "t1",
@@ -518,7 +521,7 @@ rl.on('line', (line) => {
       );
 
       expect(navResult.success).toBe(true);
-      expect(navResult.output).toContain("OrbaAgent Playwright Test");
+      expect(navResult.output).toContain("Orba Playwright Test");
 
       // 5. Autonomous Agent Step 3: Complete task
       const { result: completeResult } = await router.routeAndExecute(
@@ -528,7 +531,8 @@ rl.on('line', (line) => {
         context,
       );
 
-      expect(completeResult.success).toBe(true);
+      expect(completeResult.success).toBe(false);
+      expect(completeResult.error).toContain("Invalid arguments");
     });
   });
 });

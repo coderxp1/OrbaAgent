@@ -3,6 +3,7 @@ export * from "./tools/artifacts.js";
 export * from "./tools/documentParser.js";
 export * from "./tools/mediaWorkerConfig.js";
 export * from "./tools/mediaImageGenerate.js";
+export * from "./tools/inlineArtifactImages.js";
 export * from "./tools/mediaVideoGenerate.js";
 export * from "./tools/shell.js";
 export * from "./tools/filesystem.js";
@@ -34,6 +35,8 @@ export * from "./tools/ci.js";
 export * from "./tools/deployment.js";
 export * from "./tools/jobManager.js";
 export * from "./jobs/manager.js";
+export * from "./durable/taskPlanStore.js";
+export * from "./durable/jobStore.js";
 export * from "./connectors/types.js";
 export * from "./connectors/services.js";
 export * from "./connectors/provider.js";
@@ -42,3 +45,18 @@ export * from "./permissions.js";
 export * from "./router.js";
 export * from "./registry.js";
 export * from "./capabilities.js";
+
+export * from "./mcp/hub/http.js";
+export * from "./mcp/hub/store.js";
+export * from "./mcp/hub/hub.js";
+export * from "./mcp/hub/oauth.js";
+
+export * from "./mcp/hub/heygen.js";
+
+export { createWorkspaceText, readWorkspaceText } from "./tools/privateWorkspaceText.js";
+
+export * from "./mcp/hub/langdock.js";
+export * from "./mcp/hub/langdock-delivery.js";
+export * from "./mcp/hub/langdock-agent-api.js";
+export * from "./mcp/hub/langdock-execution.js";
+export { httpAgentDiscovery, inspectLangdockAgent, listLangdockAgents, mcpAgentDiscovery, readLangdockAgent, type LangdockAgentInspection } from "./mcp/hub/langdock-discovery.js";

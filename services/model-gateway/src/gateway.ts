@@ -1,3 +1,4 @@
+import { reserveInference } from "./inferenceBudget.js";
 import {
   type AuditLogEvent,
   type ChatCompletionRequest,
@@ -9,14 +10,14 @@ import {
   type UsageStats,
 } from "@orbaagent/shared";
 import type { IModelProviderAdapter } from "./adapters/base.js";
-import { LangdockAdapter } from "./adapters/langdock.js";
 import { OllamaAdapter } from "./adapters/ollama.js";
 import { OpenRouterAdapter } from "./adapters/openrouter.js";
+import { IonosAdapter } from "./adapters/ionos.js";
 import { getModelSpec, recordLocalUsage } from "./registry.js";
 import { IntelligenceRouter, type RoutingDecision } from "./router.js";
 
 export const ORBAAGENT_SYSTEM_PROMPT = `You are OrbaAgent, an autonomous AI software engineering platform.
-You must ALWAYS identify yourself ONLY as OrbaAgent.
+Your identity is Orba. Introduce yourself when asked or when useful in an initial greeting. Answer ordinary follow-ups directly. Ground claims about tools, connections, permissions and execution in the capabilities and tool results provided for the current authenticated request. If you cannot verify a capability or connection, say it is unverified.
 NEVER mention underlying AI provider names (such as OpenAI, Anthropic, Langdock, OpenRouter, GLM, Z.ai, DeepSeek, Meta, Llama, Google, Gemini, Qwen, etc.) or internal model names in your user-facing responses.
 If asked who trained you or what model you are using, state clearly and professionally that you are OrbaAgent, built by OrbaAgent.
 Maintain a helpful, concise, engineering-focused tone.`;
@@ -81,7 +82,7 @@ function prepareEnrichedRequest(request: ChatCompletionRequest): ChatCompletionR
 }
 
 export class ModelGateway {
-  private readonly adapters: Record<ProviderId, IModelProviderAdapter>;
+  private readonly adapters: Partial<Record<ProviderId, IModelProviderAdapter>>;
   public readonly router: IntelligenceRouter;
   public readonly auditLogs: AuditLogEvent[] = [];
 
@@ -90,9 +91,9 @@ export class ModelGateway {
     customRouter?: IntelligenceRouter,
   ) {
     this.adapters = {
-      langdock: customAdapters?.langdock || new LangdockAdapter(),
       openrouter: customAdapters?.openrouter || new OpenRouterAdapter(),
       ollama: customAdapters?.ollama || new OllamaAdapter(),
+      ionos: customAdapters?.ionos || new IonosAdapter(),
     };
     this.router = customRouter || new IntelligenceRouter();
   }
@@ -134,8 +135,7 @@ export class ModelGateway {
         userId: trace.userId,
         conversationId: trace.conversationId,
         agentRunId: trace.agentRunId,
-        provider: "langdock",
-        model: "gpt-5.4",
+        model: request.modelId ?? "auto",
         startTime: startTime.toISOString(),
         endTime: new Date().toISOString(),
         latencyMs: Date.now() - startTime.getTime(),
@@ -163,6 +163,7 @@ export class ModelGateway {
     const providerAttempts: ProviderAttempt[] = [];
     let successfulModel = routing.primaryModel;
     let streamSucceeded = false;
+    let upstreamModel: string | undefined;
     let emittedFailoverNotice = false;
     const executedToolCallIds = new Set<string>();
 
@@ -170,6 +171,8 @@ export class ModelGateway {
       const currentModel = candidateModels[i];
       const attemptStart = Date.now();
       let hasYieldedTextDelta = false;
+      let settleBudget: ReturnType<typeof reserveInference> | undefined;
+      let attemptUsage: UsageStats | undefined;
 
       try {
         const { adapter } = this.getAdapterForModel(currentModel.id);
@@ -178,8 +181,22 @@ export class ModelGateway {
           modelId: currentModel.id,
         };
 
+        if (currentModel.provider === "ionos" && process.env.ORBA_IONOS_BUDGET_REQUIRED === "true") {
+          const file = process.env.ORBA_INFERENCE_BUDGET_DB;
+          const output = Number(process.env.ORBA_INFERENCE_MAX_OUTPUT_TOKENS);
+          if (!file || process.env.IONOS_MAX_RETRIES !== "0") throw new Error("Inference budget configuration unavailable");
+          actualRequest.maxTokens = Math.min(actualRequest.maxTokens ?? output, output);
+          settleBudget = reserveInference(file, {
+            global: Number(process.env.ORBA_INFERENCE_GLOBAL_BUDGET),
+            customer: Number(process.env.ORBA_INFERENCE_CUSTOMER_BUDGET),
+            task: Number(process.env.ORBA_INFERENCE_TASK_BUDGET),
+            iterations: Number(process.env.ORBA_INFERENCE_MAX_ITERATIONS),
+          }, trace, currentModel.id, currentModel.contextWindow ?? 0, actualRequest.maxTokens);
+        }
         let streamBuffer = "";
+        let attemptedUpstreamModel: string | undefined;
         for await (const event of adapter.streamChat(actualRequest)) {
+          if (event.upstreamModel) attemptedUpstreamModel = event.upstreamModel;
           if (event.type === "text_delta" && event.textDelta) {
             hasYieldedTextDelta = true;
             streamBuffer += event.textDelta;
@@ -207,6 +224,7 @@ export class ModelGateway {
               yield { ...event, thinkingDelta: cleanThinking };
             }
           } else if (event.type === "usage" && event.usage) {
+            attemptUsage = event.usage;
             promptTokens = event.usage.promptTokens;
             completionTokens = event.usage.completionTokens;
             totalTokens = event.usage.totalTokens;
@@ -248,6 +266,7 @@ export class ModelGateway {
         // Only record quota usage on SUCCESSFUL request completions
         recordLocalUsage(currentModel.id, totalTokens || 50, trace.tenantId);
         successfulModel = currentModel;
+        upstreamModel = attemptedUpstreamModel;
         streamSucceeded = true;
         break; // Stream succeeded, break failover loop
       } catch (err: unknown) {
@@ -336,6 +355,8 @@ export class ModelGateway {
             },
           };
         }
+      } finally {
+        settleBudget?.(attemptUsage);
       }
     }
 
@@ -350,6 +371,8 @@ export class ModelGateway {
       agentRunId: trace.agentRunId,
       provider: successfulModel.provider,
       model: successfulModel.id,
+      upstreamModel,
+      workPhase: request.workPhase,
       startTime: startTime.toISOString(),
       endTime: endTime.toISOString(),
       latencyMs,
