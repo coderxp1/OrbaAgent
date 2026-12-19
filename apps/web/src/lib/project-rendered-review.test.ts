@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -84,10 +84,14 @@ describe("rendered review judgment", () => {
     // The Munich dental build's rendered shape: the control
     // exists and toggles, but the fixed nav is contained by the
     // backdrop-filtered header — near-zero rendered height, its
-    // items neither visible nor clickable at phone width.
+    // items neither visible nor clickable at phone width. The
+    // evidence is the post-activation measurement the phone
+    // path produces (the reviewer opened the control), so it
+    // records the activation.
     const problems = judgeViewportEvidence(
       cleanEvidence({
         nav: cleanNav({
+          menuActivated: true,
           navHeightPx: 1,
           items: [
             { href: "#leistungen", visible: false, clickable: false },
@@ -131,6 +135,85 @@ describe("rendered review judgment", () => {
     );
     expect(problems).toHaveLength(1);
     expect(problems[0]!.detail).toContain("no usable navigation");
+  });
+
+  it("cycle 149: the hidden-navigation refusal claims an activation only when one was performed", () => {
+    // Evidence measured exactly as the page loaded (no
+    // activation recorded): the refusal must describe what was
+    // actually measured — a navigation that is not visible as
+    // loaded — and must not claim the menu control was
+    // activated. (The pre-cycle-149 wording asserted the
+    // activation whenever a control was merely present, which
+    // at desktop width described an interaction the reviewer
+    // never performed.)
+    const asLoaded = judgeViewportEvidence(
+      cleanEvidence({
+        viewport: "desktop",
+        width: 1440,
+        nav: cleanNav({
+          menuButtonFound: true,
+          navVisible: false,
+          navHeightPx: 900,
+          items: [],
+          clickedHref: null,
+          scrollVerified: null,
+        }),
+      }),
+      entry,
+    );
+    expect(asLoaded).toHaveLength(1);
+    expect(asLoaded[0]!.detail).toContain("not visible as the page loads");
+    expect(asLoaded[0]!.detail).not.toContain("after activating the menu control");
+
+    // The same shape with an activation actually performed
+    // keeps the original wording — it is now a true statement
+    // about the interaction that produced the evidence.
+    const afterActivation = judgeViewportEvidence(
+      cleanEvidence({
+        viewport: "desktop",
+        width: 1440,
+        nav: cleanNav({
+          menuButtonFound: true,
+          menuActivated: true,
+          navVisible: false,
+          navHeightPx: 900,
+          items: [],
+          clickedHref: null,
+          scrollVerified: null,
+        }),
+      }),
+      entry,
+    );
+    expect(afterActivation).toHaveLength(1);
+    expect(afterActivation[0]!.detail).toContain("after activating the menu control");
+    expect(afterActivation[0]!.detail).toContain("never becomes visible");
+  });
+
+  it("cycle 149: items measured as loaded are not reported as an opened menu's items", () => {
+    const items = [
+      { href: "#leistungen", visible: false, clickable: false },
+      { href: "#faq", visible: true, clickable: false },
+    ];
+    const asLoaded = judgeViewportEvidence(
+      cleanEvidence({
+        nav: cleanNav({ items, clickedHref: null, scrollVerified: null }),
+      }),
+      entry,
+    );
+    expect(asLoaded).toHaveLength(1);
+    expect(asLoaded[0]!.detail).toContain("navigation items");
+    expect(asLoaded[0]!.detail).toContain("cannot be clicked");
+    expect(asLoaded[0]!.detail).not.toContain("opens, but");
+
+    const afterActivation = judgeViewportEvidence(
+      cleanEvidence({
+        nav: cleanNav({ items, menuActivated: true, clickedHref: null, scrollVerified: null }),
+      }),
+      entry,
+    );
+    expect(afterActivation).toHaveLength(1);
+    expect(afterActivation[0]!.detail).toContain("opens, but");
+    expect(afterActivation[0]!.detail).toContain("menu items");
   });
 
   it("refuses broken images, phone overflow, script errors and failed local requests, each by name", () => {
@@ -461,7 +544,10 @@ function fakeDriver(script: {
               return scripted.nav ?? cleanNav();
             },
             async openMenuAndMeasureNav() {
-              return scripted.nav ?? cleanNav();
+              // The scripted activation: this method IS the
+              // open-and-measure interaction, so its evidence
+              // records that the control was activated.
+              return { ...(scripted.nav ?? cleanNav()), menuActivated: true };
             },
             async clickAnchorAndVerify() {
               const nav = scripted.nav ?? cleanNav();
@@ -627,6 +713,122 @@ describe("rendered review harness (scripted driver)", () => {
   });
 });
 
+/** A scripted driver that records which interaction the
+ * harness chose at each viewport, returning different evidence
+ * for the as-loaded probe and for the post-activation
+ * measurement. What these tests prove is the routing: when the
+ * open-and-measure interaction runs, and when it must not. */
+function interactionDriver(script: {
+  probe: (viewport: { width: number; height: number }) => RenderedNavEvidence;
+  opened: (viewport: { width: number; height: number }) => RenderedNavEvidence;
+}): { driver: RenderedBrowserDriver; openedAt: number[] } {
+  const openedAt: number[] = [];
+  const driver: RenderedBrowserDriver = {
+    async launch() {
+      return {
+        async newPage(viewport) {
+          const page: RenderedBrowserPage = {
+            async load() {},
+            async measure() {
+              return {
+                images: [{ src: "/assets/hero.webp", loaded: true }],
+                externalImagesSkipped: 0,
+                horizontalOverflowPx: 0,
+                pageErrors: [],
+                consoleErrors: [],
+                failedLocalRequests: [],
+              };
+            },
+            async measureNav() {
+              return script.probe(viewport);
+            },
+            async openMenuAndMeasureNav() {
+              openedAt.push(viewport.width);
+              return script.opened(viewport);
+            },
+            async clickAnchorAndVerify() {
+              return {
+                verified: true,
+                target: { targetFound: true, visibleFraction: 1, obscured: false, settleMs: 0 },
+              };
+            },
+            async close() {},
+          };
+          return page;
+        },
+        async close() {},
+      };
+    },
+  };
+  return { driver, openedAt };
+}
+
+describe("rendered review harness (cycle 149 interaction routing, scripted driver)", () => {
+  it("opens the menu at desktop width when the navigation is not usable as loaded", async () => {
+    const { driver, openedAt } = interactionDriver({
+      probe: (viewport) =>
+        viewport.width === 1440
+          ? {
+              menuButtonFound: true,
+              navVisible: false,
+              navHeightPx: 900,
+              items: [],
+              clickedHref: null,
+              scrollVerified: null,
+            }
+          : cleanNav(),
+      opened: () => cleanNav({ menuActivated: true }),
+    });
+    const result = await runRenderedReview(siteFiles(), { driver });
+    expect(result.status).toBe("passed");
+    expect(openedAt).toContain(1440);
+    const desktop = result.evidence.find((item) => item.viewport === "desktop");
+    expect(desktop?.nav.menuActivated).toBe(true);
+    expect(desktop?.nav.navVisible).toBe(true);
+  });
+
+  it("does not activate a menu control at desktop width when the navigation is already usable as loaded", async () => {
+    const { driver, openedAt } = interactionDriver({
+      probe: () => cleanNav(),
+      opened: () => cleanNav({ menuActivated: true }),
+    });
+    const result = await runRenderedReview(siteFiles(), { driver });
+    expect(result.status).toBe("passed");
+    // The phone path still opens its control (unchanged); the
+    // desktop path leaves an already-usable navigation exactly
+    // as it stands.
+    expect(openedAt).toEqual([390]);
+    const desktop = result.evidence.find((item) => item.viewport === "desktop");
+    expect(desktop?.nav.menuActivated).toBeFalsy();
+  });
+
+  it("makes no activation attempt at desktop width when there is no menu control, and the as-loaded refusal stands", async () => {
+    const { driver, openedAt } = interactionDriver({
+      probe: (viewport) =>
+        viewport.width === 1440
+          ? {
+              menuButtonFound: false,
+              navVisible: false,
+              navHeightPx: null,
+              items: [],
+              clickedHref: null,
+              scrollVerified: null,
+            }
+          : cleanNav(),
+      opened: () => cleanNav({ menuActivated: true }),
+    });
+    const result = await runRenderedReview(siteFiles(), { driver });
+    expect(result.status).toBe("failed");
+    expect(openedAt).toEqual([390]);
+    if (result.status === "failed") {
+      const details = result.problems.map((problem) => problem.detail).join("\n");
+      expect(details).toContain("no usable navigation");
+      expect(details).toContain("desktop width");
+      expect(details).not.toContain("after activating");
+    }
+  });
+});
+
 /** A scripted driver whose pages implement the entry-dialog
  * seam with a fixed outcome: the harness plumbing (evidence
  * flags, judgment mapping, fail-closed status) is what these
@@ -653,7 +855,7 @@ function gateDriver(dialog: { present: boolean; dismissed: boolean }): RenderedB
               return cleanNav();
             },
             async openMenuAndMeasureNav() {
-              return cleanNav();
+              return { ...cleanNav(), menuActivated: true };
             },
             async clickAnchorAndVerify() {
               return {
@@ -1472,6 +1674,377 @@ describe("rendered review with a real browser (visitor-entry gates)", () => {
         expect(result.reason).toContain("visitor-entry dialog");
         for (const viewport of result.evidence)
           expect(viewport.nav.visitorEntryDialog).toBe("blocked");
+      }
+    },
+  );
+});
+
+/** Cycle 149 shapes: the reviewer's desktop navigation
+ * judgment. The refused Nordlys build (Attempt 21 build 9)
+ * carried BOTH a visible inline desktop nav and a menu button
+ * whose aria-controls target is a by-design-closed overlay;
+ * the reviewer judged the closed overlay and refused a working
+ * site, in wording that claimed an activation the desktop path
+ * never performed. The fixtures below pin the corrected
+ * judgment from both sides: the visible navigation is judged
+ * when one exists, a desktop menu is genuinely opened when the
+ * navigation lives only behind its control, and a menu that
+ * opens nothing — or a navigation that never opens at all —
+ * still refuses, with wording that matches what was done. */
+const overlayNavCss = `
+body{margin:0;font-family:sans-serif}
+.site-header{position:sticky;top:0;z-index:60;background:#fff;display:flex;gap:16px;align-items:center;padding:12px 16px}
+.overlay{position:fixed;inset:0;z-index:50;background:#123;color:#fff;padding:90px 24px;visibility:hidden;opacity:0;transition:opacity .2s ease}
+body.menu-open .overlay{visibility:visible;opacity:1}
+.overlay nav{display:flex;flex-direction:column;gap:12px}
+.overlay a{color:#fff;font-size:24px}
+.hero img{width:100%;max-width:600px}`;
+
+/** A site whose ONLY navigation is an overlay behind a menu
+ * control, at every width. The script decides whether the
+ * control actually opens it. */
+function overlayNavSite(script: string): Map<string, Uint8Array> {
+  return new Map<string, Uint8Array>([
+    [
+      "index.html",
+      Buffer.from(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OverlayNav</title><link rel="stylesheet" href="styles.css"></head>
+<body><header class="site-header"><span class="brand">OverlayNav</span>
+<button class="menu-btn" type="button" aria-expanded="false" aria-controls="overlayNav" aria-label="Menu">Menu</button></header>
+<div class="overlay" id="overlayNav"><nav aria-label="Site"><a href="#lessons">Lessons</a><a href="#faq">FAQ</a></nav></div>
+<main>
+<section class="hero"><h1>Overlay nav site</h1><img src="assets/hero.png" alt="Hero"></section>
+<section id="lessons" style="min-height:120vh"><h2>Lessons</h2></section>
+<section id="faq" style="min-height:60vh"><h2>FAQ</h2></section>
+</main><script src="main.js"></script></body></html>`),
+    ],
+    ["styles.css", Buffer.from(overlayNavCss)],
+    ["main.js", Buffer.from(script)],
+    ["assets/hero.png", tinyPng],
+  ]);
+}
+
+const workingOverlayScript = `
+var btn = document.querySelector('.menu-btn');
+btn.addEventListener('click', function () {
+  var open = document.body.classList.toggle('menu-open');
+  btn.setAttribute('aria-expanded', String(open));
+});
+document.querySelectorAll('.overlay a').forEach(function (a) {
+  a.addEventListener('click', function () { document.body.classList.remove('menu-open'); });
+});`;
+
+/** The broken-menu shape: the control is real and clickable,
+ * but its handler toggles a class no stylesheet rule answers
+ * to, so the overlay never becomes visible. */
+const brokenOverlayScript = `
+var btn = document.querySelector('.menu-btn');
+btn.addEventListener('click', function () {
+  var open = document.body.classList.toggle('nav-open');
+  btn.setAttribute('aria-expanded', String(open));
+});`;
+
+/** A site whose only navigation is a permanently closed
+ * overlay and which offers no menu control at all. */
+const closedOverlaySite = (): Map<string, Uint8Array> =>
+  new Map<string, Uint8Array>([
+    [
+      "index.html",
+      Buffer.from(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClosedOverlay</title><link rel="stylesheet" href="styles.css"></head>
+<body><header class="site-header"><span class="brand">ClosedOverlay</span></header>
+<div class="overlay" id="overlayNav" aria-hidden="true"><nav aria-label="Site"><a href="#lessons">Lessons</a><a href="#faq">FAQ</a></nav></div>
+<main>
+<section class="hero"><h1>Closed overlay site</h1><img src="assets/hero.png" alt="Hero"></section>
+<section id="lessons" style="min-height:120vh"><h2>Lessons</h2></section>
+<section id="faq" style="min-height:60vh"><h2>FAQ</h2></section>
+</main></body></html>`),
+    ],
+    ["styles.css", Buffer.from(overlayNavCss)],
+    ["assets/hero.png", tinyPng],
+  ]);
+
+/** QA cycle 149 regression shape 1 ("visiblenoclick"): a
+ * visible inline nav AND a menu control opening an overlay
+ * with DIFFERENT hrefs, the control's click hiding the inline
+ * nav. The as-loaded probe and the post-activation measurement
+ * legitimately judge different containers here — the probe the
+ * inline nav, the measurement the opened panel — which is
+ * exactly the divergent-selection shape the stale-tag defect
+ * needed: with two containers carrying the nav marker, the
+ * anchor step searched the inline nav for a panel href and
+ * reported a section missing that exists. */
+const visibleNavOverlayCss = `
+body{margin:0;font-family:sans-serif}
+.site-header{position:sticky;top:0;z-index:60;background:#fff;display:flex;gap:16px;align-items:center;padding:12px 16px}
+.inline-nav{display:flex;gap:12px}
+body.menu-open .inline-nav{display:none}
+.overlay{position:fixed;inset:0;z-index:50;background:#123;color:#fff;padding:90px 24px;visibility:hidden;opacity:0;transition:opacity .2s ease}
+body.menu-open .overlay{visibility:visible;opacity:1}
+.overlay nav{display:flex;flex-direction:column;gap:12px}
+.overlay a{color:#fff;font-size:24px}
+.hero img{width:100%;max-width:600px}`;
+
+const visibleNavOverlaySite = (): Map<string, Uint8Array> =>
+  new Map<string, Uint8Array>([
+    [
+      "index.html",
+      Buffer.from(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VisibleNavOverlay</title><link rel="stylesheet" href="styles.css"></head>
+<body><header class="site-header"><span class="brand">VisibleNav</span>
+<nav class="inline-nav" aria-label="Site"><a href="#a1">A one</a><a href="#a2">A two</a><a href="#a3">A three</a></nav>
+<button class="menu-btn" type="button" aria-expanded="false" aria-controls="overlayNav" aria-label="Menu">Menu</button></header>
+<div class="overlay" id="overlayNav"><nav aria-label="Menu"><a href="#z1">Z one</a><a href="#z2">Z two</a></nav></div>
+<main>
+<section class="hero"><h1>Visible nav + overlay site</h1><img src="assets/hero.png" alt="Hero"></section>
+<section id="a1" style="min-height:120vh"><h2>A one</h2></section>
+<section id="a2" style="min-height:60vh"><h2>A two</h2></section>
+<section id="a3" style="min-height:60vh"><h2>A three</h2></section>
+<section id="z1" style="min-height:120vh"><h2>Z one</h2></section>
+<section id="z2" style="min-height:60vh"><h2>Z two</h2></section>
+</main><script src="main.js"></script></body></html>`),
+    ],
+    ["styles.css", Buffer.from(visibleNavOverlayCss)],
+    ["main.js", Buffer.from(workingOverlayScript)],
+    ["assets/hero.png", tinyPng],
+  ]);
+
+/** QA cycle 149 regression shape 2 ("itemless"): a VISIBLE
+ * nav container whose only anchors sit inside an aria-hidden
+ * subtree — visible container, zero qualifying items — plus a
+ * working control opening a real panel whose links share the
+ * container's hrefs. This is the widened-trigger shape of
+ * change (b): the as-loaded evidence is unusable (zero items),
+ * so both widths activate. With a stale nav marker the anchor
+ * step found the panel's first href inside the aria-hidden
+ * container — by then covered by the opened fixed panel (the
+ * panel layers above the static header here) — and its click
+ * timed out, aborting the whole review as "unavailable"
+ * instead of judging the opened panel. The opened panel here
+ * carries one covered item, so the judged outcome is an
+ * ordinary refusal: the strictness companion QA named
+ * ("itemlessbrokenopen"). */
+const itemlessCss = `
+body{margin:0;font-family:sans-serif}
+.site-header{background:#fff;display:flex;gap:16px;align-items:center;padding:12px 16px}
+.brand-nav{display:flex;gap:12px}
+.overlay{position:fixed;inset:0;z-index:80;background:#123;color:#fff;padding:90px 24px;visibility:hidden;opacity:0;transition:opacity .2s ease}
+body.menu-open .overlay{visibility:visible;opacity:1}
+.overlay nav{display:flex;flex-direction:column;gap:12px}
+.overlay a{color:#fff;font-size:24px}
+.panel-badge{position:absolute;top:158px;left:0;right:0;height:44px;z-index:5;background:#c0392b;color:#fff;display:flex;align-items:center;padding:0 8px}
+.hero img{width:100%;max-width:600px}`;
+
+const itemlessSite = (): Map<string, Uint8Array> =>
+  new Map<string, Uint8Array>([
+    [
+      "index.html",
+      Buffer.from(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Itemless</title><link rel="stylesheet" href="styles.css"></head>
+<body><header class="site-header"><span class="brand">Itemless</span>
+<nav class="brand-nav" aria-label="Brand"><span aria-hidden="true"><a href="#s1">S one</a><a href="#s2">S two</a></span></nav>
+<button class="menu-btn" type="button" aria-expanded="false" aria-controls="sitePanel" aria-label="Menu">Menu</button></header>
+<div class="overlay" id="sitePanel"><nav aria-label="Site"><a href="#s1">S one</a><a href="#s2">S two</a><a href="#s3">S three</a></nav><div class="panel-badge">New</div></div>
+<main>
+<section class="hero"><h1>Itemless container site</h1><img src="assets/hero.png" alt="Hero"></section>
+<section id="s1" style="min-height:120vh"><h2>S one</h2></section>
+<section id="s2" style="min-height:60vh"><h2>S two</h2></section>
+<section id="s3" style="min-height:60vh"><h2>S three</h2></section>
+</main><script src="main.js"></script></body></html>`),
+    ],
+    ["styles.css", Buffer.from(itemlessCss)],
+    ["main.js", Buffer.from(workingOverlayScript)],
+    ["assets/hero.png", tinyPng],
+  ]);
+
+const B9X_DIR = join(homedir(), "workspace/orba-acceptance/a21/b9x");
+
+function readDirectoryFiles(root: string): Map<string, Uint8Array> {
+  const files = new Map<string, Uint8Array>();
+  const walk = (dir: string, prefix: string) => {
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      const relative = prefix ? `${prefix}/${name}` : name;
+      if (statSync(path).isDirectory()) walk(path, relative);
+      else files.set(relative, readFileSync(path));
+    }
+  };
+  walk(root, "");
+  return files;
+}
+
+describe("rendered review with a real browser (cycle 149 desktop navigation judgment)", () => {
+  const executablePath = discoverChromium();
+  let browserAvailable = false;
+  beforeAll(async () => {
+    if (!executablePath) return;
+    const probe = await runRenderedReview(passingSite(), {
+      driver: createPlaywrightDriver({ executablePath }),
+      budgetMs: 120_000,
+    });
+    browserAvailable = probe.status !== "unavailable";
+  }, 180_000);
+
+  it(
+    "negative control 1: the refused Nordlys artifact (a21/b9x) passes the desktop navigation judgment — the visible inline nav is judged, not the closed overlay",
+    { timeout: 300_000 },
+    async (ctx) => {
+      if (!browserAvailable || !existsSync(join(B9X_DIR, "index.html"))) return ctx.skip();
+      const result = await runRenderedReview(readDirectoryFiles(B9X_DIR), {
+        driver: createPlaywrightDriver({ executablePath: executablePath! }),
+        budgetMs: 180_000,
+      });
+      const desktop = result.evidence.find((item) => item.viewport === "desktop");
+      expect(desktop?.nav.menuButtonFound).toBe(true);
+      expect(desktop?.nav.navVisible).toBe(true);
+      expect(desktop?.nav.items.length).toBeGreaterThan(0);
+      expect(desktop?.nav.items.every((item) => item.visible && item.clickable)).toBe(true);
+      // No activation was needed or performed at desktop width:
+      // the navigation was usable exactly as it loaded.
+      expect(desktop?.nav.menuActivated).toBeFalsy();
+      const judgment = judgeViewportReview(desktop!, entry);
+      expect(
+        judgment.problems.filter((problem) => /navigation|menu/i.test(problem.detail)),
+      ).toEqual([]);
+    },
+  );
+
+  it(
+    "passes a site whose only navigation lives behind a menu control, opening it at desktop width too",
+    { timeout: 240_000 },
+    async (ctx) => {
+      if (!browserAvailable) return ctx.skip();
+      const result = await runRenderedReview(overlayNavSite(workingOverlayScript), {
+        driver: createPlaywrightDriver({ executablePath: executablePath! }),
+        budgetMs: 120_000,
+      });
+      expect(
+        result.status,
+        result.status === "unavailable" ? result.reason : "",
+      ).toBe("passed");
+      const desktop = result.evidence.find((item) => item.viewport === "desktop");
+      // The desktop navigation was not usable as loaded; the
+      // reviewer activated the control and judged the opened
+      // panel — and the evidence says so.
+      expect(desktop?.nav.menuActivated).toBe(true);
+      expect(desktop?.nav.navVisible).toBe(true);
+      expect(desktop?.nav.items.length).toBeGreaterThan(0);
+    },
+  );
+
+  it(
+    "negative control 2: a menu control that opens nothing still refuses, and the refusal truthfully reports the activation",
+    { timeout: 240_000 },
+    async (ctx) => {
+      if (!browserAvailable) return ctx.skip();
+      const result = await runRenderedReview(overlayNavSite(brokenOverlayScript), {
+        driver: createPlaywrightDriver({ executablePath: executablePath! }),
+        budgetMs: 120_000,
+      });
+      expect(result.status).toBe("failed");
+      const desktop = result.evidence.find((item) => item.viewport === "desktop");
+      expect(desktop?.nav.menuActivated).toBe(true);
+      expect(desktop?.nav.navVisible).toBe(false);
+      if (result.status === "failed") {
+        const details = result.problems.map((problem) => problem.detail).join("\n");
+        expect(details).toContain("desktop width (1440px)");
+        expect(details).toContain("after activating the menu control");
+        expect(details).toContain("never becomes visible");
+      }
+    },
+  );
+
+  it(
+    "negative control 3: a site whose only navigation is a closed overlay with no control still refuses, without claiming an activation",
+    { timeout: 240_000 },
+    async (ctx) => {
+      if (!browserAvailable) return ctx.skip();
+      const result = await runRenderedReview(closedOverlaySite(), {
+        driver: createPlaywrightDriver({ executablePath: executablePath! }),
+        budgetMs: 120_000,
+      });
+      expect(result.status).toBe("failed");
+      const desktop = result.evidence.find((item) => item.viewport === "desktop");
+      expect(desktop?.nav.menuButtonFound).toBe(false);
+      expect(desktop?.nav.navVisible).toBe(false);
+      if (result.status === "failed") {
+        const details = result.problems.map((problem) => problem.detail).join("\n");
+        expect(details).toContain("no usable navigation");
+        expect(details).toContain("desktop width (1440px)");
+        expect(details).not.toContain("after activating");
+      }
+    },
+  );
+
+  it(
+    "QA regression 1: phone judges the opened panel when the probe judged a different (visible) container — no false missing-section refusal",
+    { timeout: 240_000 },
+    async (ctx) => {
+      if (!browserAvailable) return ctx.skip();
+      const result = await runRenderedReview(visibleNavOverlaySite(), {
+        driver: createPlaywrightDriver({ executablePath: executablePath! }),
+        budgetMs: 120_000,
+      });
+      // On the defective code the phone viewport refused this
+      // site: the probe tagged the inline nav, the opened panel
+      // was tagged too, and the anchor step searched the inline
+      // nav for the panel's "#z1" — reporting a section missing
+      // that exists, in wording claiming a click that never
+      // happened. The whole site passes once the anchor step
+      // addresses the container the evidence was measured on.
+      expect(
+        result.status,
+        result.status === "unavailable" ? result.reason : "",
+      ).toBe("passed");
+      const phone = result.evidence.find((item) => item.viewport === "phone");
+      // Phone activated the control and judged the OPENED
+      // panel: its items are the panel's hrefs, and the anchor
+      // verification really clicked one and saw the scroll.
+      expect(phone?.nav.menuActivated).toBe(true);
+      expect(phone?.nav.items.map((item) => item.href)).toEqual(["#z1", "#z2"]);
+      expect(phone?.nav.clickedHref).toBe("#z1");
+      expect(phone?.nav.scrollVerified).toBe(true);
+      const desktop = result.evidence.find((item) => item.viewport === "desktop");
+      // Desktop judged the visible inline nav exactly as it
+      // loaded — no activation, the inline hrefs verified.
+      expect(desktop?.nav.menuActivated).toBeFalsy();
+      expect(desktop?.nav.items.map((item) => item.href)).toEqual(["#a1", "#a2", "#a3"]);
+      expect(desktop?.nav.clickedHref).toBe("#a1");
+      expect(desktop?.nav.scrollVerified).toBe(true);
+    },
+  );
+
+  it(
+    "QA regression 2: a visible-but-itemless container with a working control yields an ordinary refusal at both widths, never an aborted review",
+    { timeout: 240_000 },
+    async (ctx) => {
+      if (!browserAvailable) return ctx.skip();
+      const result = await runRenderedReview(itemlessSite(), {
+        driver: createPlaywrightDriver({ executablePath: executablePath! }),
+        budgetMs: 120_000,
+      });
+      // On the defective code this review ABORTED
+      // (status "unavailable"): the anchor step found "#s1"
+      // inside the stale-tagged aria-hidden container, by then
+      // covered by the opened panel, and its click timed out.
+      // Judged on the opened panel instead, the site's one
+      // covered item is an ordinary refusal at both widths.
+      expect(result.status).toBe("failed");
+      const phone = result.evidence.find((item) => item.viewport === "phone");
+      const desktop = result.evidence.find((item) => item.viewport === "desktop");
+      // Both widths activated (phone always; desktop because
+      // the as-loaded container presented zero usable items)
+      // and measured the opened panel's three items.
+      expect(phone?.nav.menuActivated).toBe(true);
+      expect(desktop?.nav.menuActivated).toBe(true);
+      expect(phone?.nav.items.map((item) => item.href)).toEqual(["#s1", "#s2", "#s3"]);
+      expect(desktop?.nav.items.map((item) => item.href)).toEqual(["#s1", "#s2", "#s3"]);
+      if (result.status === "failed") {
+        const details = result.problems.map((problem) => problem.detail).join("\n");
+        expect(details).toContain("phone width (390px)");
+        expect(details).toContain("desktop width (1440px)");
+        expect(details).toContain("opens, but 1 of 3 menu items are clipped or covered");
+        expect(details).not.toContain("does not exist");
       }
     },
   );

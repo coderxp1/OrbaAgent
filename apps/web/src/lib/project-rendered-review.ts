@@ -151,8 +151,19 @@ export interface RenderedNavItemEvidence {
 export interface RenderedNavEvidence {
   /** A menu/hamburger control is present and visible at this width. */
   menuButtonFound: boolean;
-  /** After activating the control (or, with no control, as loaded):
-   * the navigation the customer would use. */
+  /** The review activated the menu control and this evidence
+   * was measured on the navigation it opened (the
+   * open-and-measure interaction), as opposed to evidence
+   * measured exactly as the page loaded. Recorded so the
+   * judgment's wording describes the interaction that was
+   * actually performed — it must never claim an activation
+   * that did not happen. Absent (or false) when the navigation
+   * was judged as loaded. */
+  menuActivated?: boolean;
+  /** The navigation the customer would use at this width:
+   * measured after the open-and-measure interaction when one
+   * was performed (see menuActivated), otherwise exactly as
+   * the page loaded. */
   navVisible: boolean;
   /** The nav container's rendered height in CSS pixels, when a nav
    * container could be identified. A menu overlay collapsed into
@@ -261,8 +272,9 @@ export interface RenderedBrowserPage {
   load(url: string, timeoutMs: number): Promise<void>;
   /** Measure the loaded page at the current viewport. */
   measure(): Promise<Omit<RenderedViewportEvidence, "viewport" | "width" | "nav">>;
-  /** Measure the navigation as loaded (no menu control present,
-   * or desktop): the header nav's items and their clickability. */
+  /** Measure the navigation exactly as loaded, with no
+   * interaction: the navigation a visitor sees before touching
+   * any control, and its items' clickability. */
   measureNav(): Promise<RenderedNavEvidence>;
   /** Activate the menu control, then measure the navigation. */
   openMenuAndMeasureNav(timeoutMs: number): Promise<RenderedNavEvidence>;
@@ -545,11 +557,18 @@ export function judgeViewportReview(
         detail: `Rendered review: the navigation at ${at} could not be verified — a navigation control is visibly present, but it is not an element the review can identify or activate (it is not a button, a [role="button"], or a link), so the review cannot open the navigation to check it. This is a verification limit, not a finding that the navigation is broken. Build the menu control as a button (or give it role="button" and an accessible label) so the navigation can be verified.`,
       });
     else
+      // The wording names the interaction that actually
+      // produced this evidence (cycle 149): an activation is
+      // claimed only when one was performed and recorded. A
+      // control that was merely present, with the navigation
+      // measured as loaded, is reported as exactly that.
       functional({
         file: entry,
-        detail: nav.menuButtonFound
+        detail: nav.menuActivated
           ? `Rendered review: ${menuName} at ${at} does not open a usable navigation — after activating the menu control, the navigation never becomes visible. The menu must open over the page with its items visible and tappable.`
-          : `Rendered review: no usable navigation at ${at} — no menu control and no visible, clickable navigation links. The page must offer working navigation at this width.`,
+          : nav.menuButtonFound
+            ? `Rendered review: ${menuName} at ${at} does not provide a usable navigation — the navigation is not visible as the page loads at this width. The menu must open over the page with its items visible and tappable, or the navigation must be visible without opening a menu.`
+            : `Rendered review: no usable navigation at ${at} — no menu control and no visible, clickable navigation links. The page must offer working navigation at this width.`,
       });
   } else if (unusableItems.length) {
     // Every item the navigation presents must be usable. The
@@ -563,7 +582,7 @@ export function judgeViewportReview(
       .join(", ");
     functional({
       file: entry,
-      detail: nav.menuButtonFound
+      detail: nav.menuActivated
         ? `Rendered review: ${menuName} at ${at} opens, but ${unusableItems.length} of ${nav.items.length} menu items are clipped or covered and cannot be tapped (${names}). Every item in the opened menu must be visible and tappable.`
         : `Rendered review: ${unusableItems.length} of ${nav.items.length} navigation items at ${at} are clipped or covered and cannot be clicked (${names}). Every navigation item must be visible and clickable.`,
     });
@@ -659,12 +678,19 @@ async function collectViewportEvidence(
       };
     const measured = await page.measure();
     let nav: RenderedNavEvidence;
-    // The interaction the customer performs: at phone width a menu
-    // control, when one exists, is opened and an item activated;
-    // at desktop width (or with no control) the header navigation
-    // is used as it stands.
+    // The interaction the customer performs: a menu control,
+    // when one exists, is opened and the opened navigation
+    // judged — at phone width always (the navigation there
+    // lives behind the control), and at any width when the
+    // navigation as loaded is not usable, so a desktop menu
+    // whose only navigation sits behind its control is judged
+    // by what the control opens, not by the closed panel. When
+    // the navigation as loaded is already usable at desktop
+    // width, it is judged exactly as it stands and the control
+    // is left alone.
     const probe = await page.measureNav();
-    if (viewport.name === "phone" && probe.menuButtonFound) {
+    const asLoadedUnusable = !probe.navVisible || probe.items.length === 0;
+    if (probe.menuButtonFound && (viewport.name === "phone" || asLoadedUnusable)) {
       nav = await page.openMenuAndMeasureNav(Math.min(6_000, deadline.remaining()));
     } else {
       nav = probe;
@@ -1039,11 +1065,33 @@ class PlaywrightRenderedPage implements RenderedBrowserPage {
   }
 
   /** Locate the navigation the customer would use: the menu
-   * control's target when one is declared, else the first <nav>,
-   * else the header's link list. Tags the container and (when
-   * present) the control for the interaction methods. */
+   * control's target when one is declared, else the page's
+   * <nav> elements, else the header's link list — among those
+   * candidates, the first one actually visible at this width.
+   * Tags the container and (when present) the control for the
+   * interaction methods. */
   private async tagNav(menuButtonOnly: boolean): Promise<RenderedNavEvidence> {
     return this.page.evaluate((onlyButton) => {
+      // Every tagging pass starts from a clean slate. Container
+      // selection is visibility-dependent (cycle 149): the
+      // as-loaded probe and the post-activation measurement can
+      // legitimately judge DIFFERENT containers — the probe the
+      // first visible candidate, the measurement the panel the
+      // control opened. The anchor step scopes its search to the
+      // first element carrying the nav marker, so a marker left
+      // by an earlier pass would send it to a container the
+      // current evidence was not measured on (it would report a
+      // section missing that exists, or spend its click budget
+      // on an anchor the opened panel now covers). Clearing both
+      // markers here means only the most recently judged
+      // container — and, within the anchor step, only the anchor
+      // it just chose — ever carries one.
+      for (const el of document.querySelectorAll(
+        "[data-orba-rendered-nav='1'], [data-orba-rendered-anchor='1']",
+      )) {
+        el.removeAttribute("data-orba-rendered-nav");
+        el.removeAttribute("data-orba-rendered-anchor");
+      }
       const visible = (el: Element | null): boolean => {
         if (!el) return false;
         const style = getComputedStyle(el as HTMLElement);
@@ -1139,18 +1187,33 @@ class PlaywrightRenderedPage implements RenderedBrowserPage {
           menuControlUnidentified,
           accessibilityObservations,
         };
-      let nav: HTMLElement | null = null;
+      // Candidate containers, in the order they have always
+      // been preferred: the menu control's declared target,
+      // then every <nav> in document order, then (only when
+      // neither exists) the header's link list. The container
+      // judged is the first candidate that is actually visible
+      // at this width; only when none is visible does the
+      // historical first candidate stand. A hidden panel the
+      // control points at — a closed overlay or dropdown is
+      // hidden by design — must not shadow a navigation a
+      // visitor can see and use, and when every candidate is
+      // hidden the refusal evidence still names the container
+      // the page put forward first.
+      const navCandidates: HTMLElement[] = [];
       const controls = button?.getAttribute("aria-controls");
       if (controls) {
         const controlled = document.getElementById(controls) as HTMLElement | null;
         if (controlled && (controlled.tagName === "NAV" || controlled.querySelector("a[href]")))
-          nav = controlled;
+          navCandidates.push(controlled);
       }
-      if (!nav) nav = document.querySelector("nav");
-      if (!nav) {
+      for (const element of document.querySelectorAll("nav"))
+        if (!navCandidates.includes(element)) navCandidates.push(element as HTMLElement);
+      if (!navCandidates.length) {
         const header = document.querySelector("header");
-        if (header?.querySelectorAll("a[href]").length) nav = header as HTMLElement;
+        if (header?.querySelectorAll("a[href]").length) navCandidates.push(header as HTMLElement);
       }
+      const nav: HTMLElement | null =
+        navCandidates.find((candidate) => visible(candidate)) ?? navCandidates[0] ?? null;
       if (!nav)
         return {
           menuButtonFound: !!button,
@@ -1422,7 +1485,7 @@ class PlaywrightRenderedPage implements RenderedBrowserPage {
       .evaluate(() => scrollTo({ top: 0, behavior: "instant" as ScrollBehavior }))
       .catch(() => undefined);
     await this.page.waitForTimeout(150);
-    return this.tagNav(false);
+    return { ...(await this.tagNav(false)), menuActivated: false };
   }
 
   async openMenuAndMeasureNav(timeoutMs: number): Promise<RenderedNavEvidence> {
@@ -1471,7 +1534,12 @@ class PlaywrightRenderedPage implements RenderedBrowserPage {
     await this.page.click("[data-orba-rendered-menu-button='1']", { timeout: timeoutMs });
     // Menu transitions settle before measurement.
     await this.page.waitForTimeout(450);
-    return this.tagNav(false);
+    // The click above is the activation the evidence must
+    // record: the judgment may only speak of an activated
+    // control because this path actually activated one. (The
+    // no-button fallback above returns measureNav's evidence,
+    // which records that no activation happened.)
+    return { ...(await this.tagNav(false)), menuActivated: true };
   }
 
   async clickAnchorAndVerify(
