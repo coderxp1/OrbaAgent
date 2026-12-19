@@ -509,9 +509,56 @@ export function validateProjectAnchors(
  */
 export const LEFTOVER_BUILD_MARKERS: readonly string[] = ["@@END@@"];
 
+/**
+ * The sentinel family (cycle 147, item 5): an uppercase token
+ * wrapped in a pair of double at-signs. @@END@@ was the only
+ * evidenced member at cycle 129; battery attempt 20 build 3
+ * evidenced the sibling — the agent scaffolded around
+ * @@SLOT@@, and the delivered stylesheet WAS the bare token
+ * while the entry page ended with it, invisible to every
+ * validator because the literal list held only @@END@@.
+ * The shape stays deliberately narrow so legitimate content
+ * cannot collide with it: the token must be uppercase-led
+ * (spec-notation names like @@iterator carry no closing pair
+ * and are lowercase besides), must be closed by a second @@
+ * immediately after the token (an email-style "name @@ host"
+ * or a bare "@@" in prose has no such pair), and template
+ * delimiters ({{ }} and friends) are a different alphabet
+ * entirely. A token that matches is a scaffold sentinel the
+ * agent left standing, in whatever file it stands in.
+ */
+export const LEFTOVER_BUILD_MARKER_PATTERN = /@@([A-Z][A-Z0-9_]{1,30})@@/g;
+
+/**
+ * A file whose ENTIRE content is one placeholder token (cycle
+ * 147, item 5): the whole-file form of the same unfinished
+ * state — the cycle-121 entry page that was the bare marker,
+ * attempt 20 build 3's 9-byte @@SLOT@@ stylesheet, and the
+ * Munich qualification shape, six deliverable files created
+ * as literal FILL_<basename> stubs and never filled. Two
+ * evidenced spellings: a sentinel token from the family
+ * above, and FILL_ followed by the name the scaffold was
+ * standing in for. The match is against the trimmed content,
+ * so a trailing newline does not rescue a stub; anything
+ * longer, or carrying any second token, is judged by the
+ * standing-marker scan and the other gates instead — a real
+ * file that merely MENTIONS a placeholder is not a stub.
+ */
+const PLACEHOLDER_FILE_PATTERN = /^(@@[A-Z][A-Z0-9_]{1,30}@@|FILL_[A-Za-z0-9][A-Za-z0-9._-]{0,120})$/;
+
+/** The placeholder token a file consists of, or null when the
+ *  file carries any real content alongside it. */
+export function placeholderFileToken(text: string): string | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  return PLACEHOLDER_FILE_PATTERN.test(trimmed) ? trimmed : null;
+}
+
 const textAssetPattern = /\.(?:html?|css|m?js|cjs|json|svg|xml|txt|webmanifest)$/i;
 
-/** Delivered text assets must not carry a leftover build marker. */
+/** Delivered text assets must not carry a leftover build
+ *  marker, and no delivered text asset may consist of a
+ *  single placeholder token. */
 export function validateProjectMarkers(
   files: ReadonlyMap<string, Uint8Array>,
 ): ProjectProblem[] {
@@ -520,12 +567,32 @@ export function validateProjectMarkers(
   for (const [name, data] of files) {
     if (!textAssetPattern.test(name)) continue;
     const text = decoder.decode(data);
+    const placeholder = placeholderFileToken(text);
+    if (placeholder) {
+      problems.push({
+        file: name,
+        detail: `Unresolved placeholder: the file's entire content is the single placeholder token "${placeholder}" — the file was scaffolded but never written. Write the complete file.`,
+      });
+      continue;
+    }
+    const reported = new Set<string>();
     for (const marker of LEFTOVER_BUILD_MARKERS) {
-      if (text.includes(marker))
+      if (text.includes(marker)) {
+        reported.add(marker);
         problems.push({
           file: name,
           detail: `Leftover build marker "${marker}" — the file was left unfinished where the marker stands. Complete the file and remove the marker.`,
         });
+      }
+    }
+    for (const match of text.matchAll(LEFTOVER_BUILD_MARKER_PATTERN)) {
+      const marker = match[0];
+      if (reported.has(marker)) continue;
+      reported.add(marker);
+      problems.push({
+        file: name,
+        detail: `Leftover build marker "${marker}" — the file was left unfinished where the marker stands. Complete the file and remove the marker.`,
+      });
     }
   }
   return problems;

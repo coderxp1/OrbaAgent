@@ -5,7 +5,6 @@ import { authorizeBridgeTool } from "./permissions";
 import {
   getToolCallOutcome,
   permissionRequestPayload,
-  permissionSummaryHash,
   recordToolCallOutcome,
   type PermissionRequestRecord,
 } from "./permissions-store";
@@ -244,6 +243,44 @@ async function runWorker(
 }
 
 /**
+ * The canonical execution identity of one bridge call (cycle
+ * 147, item 19): a SHA-256 over the tool name and the call's
+ * canonical arguments — for a command, the exact argv array;
+ * for a patch, the path and every replacement's find AND
+ * replace text; for a write, the path and the full content.
+ * This digest, never the human-readable summary, is the
+ * authoritative identity the recorded-outcome replay keys on:
+ * the summary of a patch named only its path and replacement
+ * COUNT, so two different edits to one file shared an identity
+ * and the second could be answered with the first's recorded
+ * success without executing (battery attempt 20 build 3).
+ * Canonicalization is by construction — the digest input is a
+ * fixed-shape JSON array built here, so argument objects with
+ * extra caller-supplied fields hash by their operative fields
+ * only, and no key-order or whitespace normalization can merge
+ * two different operations into one identity.
+ */
+export function toolExecutionIdentityHash(
+  tool: string,
+  operation:
+    | { kind: "command"; argv: readonly string[] }
+    | { kind: "patch"; path: string; replacements: ReadonlyArray<{ find: string; replace: string }> }
+    | { kind: "write"; path: string; content: string },
+): string {
+  const canonical =
+    operation.kind === "command"
+      ? JSON.stringify(["command", ...operation.argv])
+      : operation.kind === "patch"
+        ? JSON.stringify([
+            "patch",
+            operation.path,
+            operation.replacements.map((replacement) => [replacement.find, replacement.replace]),
+          ])
+        : JSON.stringify(["write", operation.path, operation.content]);
+  return createHash("sha256").update(`${tool}\n${canonical}`, "utf8").digest("hex");
+}
+
+/**
  * Internal call context (cycle 126). `toolCallId` is the caller's
  * own identity for this call (the MCP request id, threaded by the
  * route): when present, an executed call's outcome is recorded
@@ -306,26 +343,38 @@ export async function callMcpExecutionTool(
   const identity = { tenantId: scope.tenantId, userId: scope.userId };
   // R5: a retried call carrying the caller's tool-call identity
   // replays the recorded outcome of the first execution instead
-  // of running the operation a second time. The summary hash
-  // must also match, so a recycled id on a different operation
-  // never replays the wrong outcome.
-  const replayRecordedOutcome = (tool: string, summary: string): object | null => {
+  // of running the operation a second time. Cycle 147 (item
+  // 19): the replay answers only when the call's FULL identity
+  // matches the recorded one — the authenticated workspace scope
+  // (tenant, user, and this conversation: the workspace key),
+  // the caller's invocation id, the tool, and the canonical
+  // argument digest from toolExecutionIdentityHash, content
+  // included. A distinct call that recycles the invocation id
+  // (the bridge's JSON-RPC ids are connection-scoped and repeat)
+  // or merely resembles the recorded operation misses on the
+  // digest and executes on its own; a call with no invocation
+  // id at all is never replayed and never recorded. When the
+  // identity cannot be proven identical, the call executes —
+  // the honest outcome — rather than receiving a success it
+  // did not earn.
+  const replayRecordedOutcome = (tool: string, identityHash: string): object | null => {
     if (!internal?.toolCallId) return null;
-    const recorded = getToolCallOutcome(identity, tool, internal.toolCallId);
-    if (!recorded || recorded.summaryHash !== permissionSummaryHash(tool, summary)) return null;
+    const recorded = getToolCallOutcome(identity, conversationId, tool, internal.toolCallId, identityHash);
+    if (!recorded) return null;
     try {
       return JSON.parse(recorded.outcomeJson) as object;
     } catch {
       return null;
     }
   };
-  const recordOutcome = (tool: string, summary: string, outcome: object): void => {
+  const recordOutcome = (tool: string, identityHash: string, outcome: object): void => {
     if (!internal?.toolCallId) return;
     recordToolCallOutcome(
       identity,
+      conversationId,
       tool,
       internal.toolCallId,
-      permissionSummaryHash(tool, summary),
+      identityHash,
       JSON.stringify(outcome),
     );
   };
@@ -335,7 +384,8 @@ export async function callMcpExecutionTool(
       if (!Array.isArray(argv) || !argv.length || argv.some((a) => typeof a !== "string"))
         return textResult("Invalid argv: a non-empty array of strings is required.", true);
       const summary = (argv as string[]).join(" ");
-      const replayed = replayRecordedOutcome(name, summary);
+      const identityHash = toolExecutionIdentityHash(name, { kind: "command", argv: argv as string[] });
+      const replayed = replayRecordedOutcome(name, identityHash);
       if (replayed) {
         console.info(`[MCP] tool=project_run_command owner=${scope.userId} conversation=${conversationId} replayed recorded outcome for toolCallId=${internal?.toolCallId}`);
         return replayed;
@@ -363,7 +413,7 @@ export async function callMcpExecutionTool(
       const run = await runWorker(scope, conversationId, argv as string[], internal?.toolCallId);
       console.info(`[MCP] tool=project_run_command owner=${scope.userId} conversation=${conversationId} exit=${run.exitCode} ok=${run.success}`);
       const outcome = textResult(JSON.stringify(run, null, 1), !run.success);
-      recordOutcome(name, summary, outcome);
+      recordOutcome(name, identityHash, outcome);
       return outcome;
     }
     if (name === "project_patch_file") {
@@ -374,7 +424,17 @@ export async function callMcpExecutionTool(
           replacements.some((r) => !r || typeof r !== "object" || typeof (r as { find?: unknown }).find !== "string" || typeof (r as { replace?: unknown }).replace !== "string"))
         return textResult("Invalid replacements: a non-empty array of {find, replace} string pairs is required.", true);
       const summary = `Edit ${path} (${replacements.length} replacement${replacements.length === 1 ? "" : "s"})`;
-      const replayed = replayRecordedOutcome(name, summary);
+      // Cycle 147 (item 19): the summary above is display text
+      // for the permission card only — two different edits to
+      // one file share it exactly. The replay identity is the
+      // canonical digest, which covers every replacement's
+      // find and replace text.
+      const identityHash = toolExecutionIdentityHash(name, {
+        kind: "patch",
+        path,
+        replacements: replacements as Array<{ find: string; replace: string }>,
+      });
+      const replayed = replayRecordedOutcome(name, identityHash);
       if (replayed) {
         console.info(`[MCP] tool=project_patch_file owner=${scope.userId} conversation=${conversationId} replayed recorded outcome for toolCallId=${internal?.toolCallId}`);
         return replayed;
@@ -413,7 +473,7 @@ export async function callMcpExecutionTool(
       );
       console.info(`[MCP] tool=project_patch_file owner=${scope.userId} conversation=${conversationId} path=${path} ok=${result.success}`);
       const outcome = textResult(result.success ? result.output || "Patch applied." : result.error ?? "Patch failed.", !result.success);
-      recordOutcome(name, summary, outcome);
+      recordOutcome(name, identityHash, outcome);
       return outcome;
     }
     if (name === "project_write_file") {
@@ -424,13 +484,17 @@ export async function callMcpExecutionTool(
         return textResult("Invalid content: the complete file content as a string is required.", true);
       if (Buffer.byteLength(content, "utf8") > WRITE_FILE_MAX_BYTES)
         return textResult(`Invalid content: a single write is limited to ${WRITE_FILE_MAX_BYTES} bytes; split the file or write it in parts with project_patch_file edits after creating it.`, true);
-      // The summary carries a short content hash: the recorded-
-      // outcome replay and the permission join both key on the
-      // summary, and two different writes to the same path must
-      // never share one.
+      // The summary carries a short content hash: the permission
+      // join keys on the summary, and two different writes to
+      // the same path must never share one. The recorded-outcome
+      // replay does NOT key on the summary (cycle 147, item 19):
+      // it keys on the canonical execution identity below, whose
+      // digest covers the full content rather than an 8-character
+      // prefix of its hash.
       const contentHash = createHash("sha256").update(content, "utf8").digest("hex");
       const summary = `Write ${path} (${Buffer.byteLength(content, "utf8")} bytes, sha256 ${contentHash.slice(0, 8)})`;
-      const replayed = replayRecordedOutcome(name, summary);
+      const identityHash = toolExecutionIdentityHash(name, { kind: "write", path, content });
+      const replayed = replayRecordedOutcome(name, identityHash);
       if (replayed) {
         console.info(`[MCP] tool=project_write_file owner=${scope.userId} conversation=${conversationId} replayed recorded outcome for toolCallId=${internal?.toolCallId}`);
         return replayed;
@@ -465,7 +529,7 @@ export async function callMcpExecutionTool(
       );
       console.info(`[MCP] tool=project_write_file owner=${scope.userId} conversation=${conversationId} path=${path} ok=${result.success}`);
       const outcome = textResult(result.success ? result.output || "File written." : result.error ?? "Write failed.", !result.success);
-      recordOutcome(name, summary, outcome);
+      recordOutcome(name, identityHash, outcome);
       return outcome;
     }
     if (name === "project_list_files") {

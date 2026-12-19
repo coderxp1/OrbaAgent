@@ -7,6 +7,7 @@ import {
   formatProjectProblems,
   isBackupCopyPath,
   parseSrcsetCandidates,
+  placeholderFileToken,
   selectDeliverableFiles,
   selectSiteEntry,
   validateProjectAnchors,
@@ -460,6 +461,85 @@ describe("leftover build markers (cycle 129)", () => {
       ["assets/hero.jpg", Buffer.from([0x89, 0x50, 0x40, 0x40, 0x45, 0x4e, 0x44, 0x40, 0x40])],
     ]);
     expect(validateProjectMarkers(snapshot)).toEqual([]);
+  });
+});
+
+describe("unresolved scaffold placeholders (cycle 147, item 5)", () => {
+  it("refuses the attempt 20 build 3 shape: a stylesheet that IS the @@SLOT@@ token", () => {
+    const snapshot = files({
+      "index.html": page('<link rel="stylesheet" href="styles.css">'),
+      "styles.css": "@@SLOT@@",
+    });
+    const problems = validateProjectMarkers(snapshot);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatchObject({ file: "styles.css" });
+    expect(problems[0]!.detail).toContain("entire content is the single placeholder token");
+    expect(problems[0]!.detail).toContain('"@@SLOT@@"');
+  });
+
+  it("refuses @@SLOT@@ left standing in the entry page and in a script", () => {
+    const snapshot = files({
+      "index.html": `${page('<script src="main.js"></script>')}\n@@SLOT@@`,
+      "main.js": 'console.log("ready");\n// @@SLOT@@',
+      "script.js": "// test\n@@SLOT@@",
+    });
+    const problems = validateProjectMarkers(snapshot);
+    expect(problems.map((problem) => problem.file).sort()).toEqual(["index.html", "main.js", "script.js"]);
+    for (const problem of problems) expect(problem.detail).toContain('"@@SLOT@@"');
+  });
+
+  it("refuses the Munich shape: a deliverable file whose whole content is a FILL_ stub", () => {
+    const snapshot = files({
+      "index.html": "FILL_index.html",
+      "styles.css": "FILL_styles.css\n",
+    });
+    const problems = validateProjectMarkers(snapshot);
+    expect(problems.map((problem) => problem.file).sort()).toEqual(["index.html", "styles.css"]);
+    for (const problem of problems) {
+      expect(problem.detail).toContain("entire content is the single placeholder token");
+      expect(problem.detail).toContain("FILL_");
+    }
+  });
+
+  it("reports a repeated family marker once per file, alongside the literal list", () => {
+    const snapshot = files({
+      "index.html": page("<p>one @@SLOT@@ two @@SLOT@@ three @@END@@</p>"),
+    });
+    const problems = validateProjectMarkers(snapshot);
+    expect(problems).toHaveLength(2);
+    expect(problems.map((problem) => problem.detail).join("\n")).toContain('"@@SLOT@@"');
+    expect(problems.map((problem) => problem.detail).join("\n")).toContain('"@@END@@"');
+  });
+
+  it("accepts legitimate content the family shape must not touch", () => {
+    const snapshot = files({
+      // Spec-notation well-known symbols: lowercase, and no
+      // closing @@ pair — polyfill-style code must pass.
+      "main.js":
+        'const iter = obj[Symbol.iterator] ?? obj["@@iterator"];\nconst label = "reach us @@ the market stall";\nconst tpl = "{{title}} — ${"@@".length} at-signs";',
+      // Prose with an email-style at-sign pair and a mustache
+      // template in copy; a stylesheet of ordinary @-rules.
+      "index.html": page("<p>Write to team @@ example dot com, or use {{name}} in the template.</p>"),
+      "styles.css": '@media (max-width: 600px) { body { margin: 0; } }\n@font-face { font-family: "Site"; src: url(site.woff2); }',
+      // A real one-line text file and an empty file are content
+      // states other gates judge; neither is a placeholder stub.
+      "robots.txt": "User-agent: *\nAllow: /",
+      "notes.txt": "",
+    });
+    expect(validateProjectMarkers(snapshot)).toEqual([]);
+  });
+
+  it("placeholderFileToken names only the whole-file stub shapes", () => {
+    expect(placeholderFileToken("@@SLOT@@")).toBe("@@SLOT@@");
+    expect(placeholderFileToken("  @@END@@\n")).toBe("@@END@@");
+    expect(placeholderFileToken("FILL_index.html")).toBe("FILL_index.html");
+    expect(placeholderFileToken("FILL_styles.css\n")).toBe("FILL_styles.css");
+    expect(placeholderFileToken("body { color: red; } /* @@END@@ */")).toBeNull();
+    expect(placeholderFileToken("FILL_")).toBeNull();
+    expect(placeholderFileToken("FILL_ the form below")).toBeNull();
+    expect(placeholderFileToken("@@slot@@")).toBeNull();
+    expect(placeholderFileToken("")).toBeNull();
+    expect(placeholderFileToken("Coming soon")).toBeNull();
   });
 });
 

@@ -196,8 +196,11 @@ export async function POST(request: Request) {
         // Cycle 126 (R5): thread the request's own identity into
         // the call so a retried tools/call replays the recorded
         // outcome instead of executing twice. Callers whose ids
-        // are not stable across retries get no dedupe — the
-        // outcome is keyed on (tool, id, operation hash), so a
+        // are not stable across retries get no dedupe. Cycle 147
+        // (item 19): the id alone is never trusted as the call's
+        // identity — the replay keys on the full identity
+        // (workspace scope, conversation, tool, id, and the
+        // canonical argument digest, content included), so a
         // recycled id on a different operation never replays.
         return reply(
           await callMcpExecutionTool(scope, body.params.name, toolArgs as Record<string, unknown>, {

@@ -186,16 +186,32 @@ function open(): DatabaseSync | null {
     // Cycle 126 (R5): recorded outcomes for tool calls that carry
     // a caller-supplied identity, so a retried tools/call returns
     // the recorded outcome instead of executing twice.
+    //
+    // Cycle 147 (item 19): the v1 table's primary key was the
+    // defect — (tenant, user, tool, tool_call_id) with a
+    // content-blind summary hash as the only operation check let
+    // a distinct call that recycled the caller's id replay an
+    // earlier call's recorded SUCCESS without executing (battery
+    // attempt 20 build 3). The v2 key carries the full replay
+    // identity: the authenticated workspace scope (tenant, user,
+    // conversation — workspaces are keyed by conversation), the
+    // caller's invocation id, the tool, and a digest of the
+    // canonical arguments including the actual content. A
+    // primary key cannot be altered in place, so v2 is a new
+    // table; v1 rows were a 24-hour replay cache and are simply
+    // left unread to age out with the deployment that wrote
+    // them.
     db.exec(
-      `CREATE TABLE IF NOT EXISTS tool_call_outcomes (
+      `CREATE TABLE IF NOT EXISTS tool_call_outcomes_v2 (
         tenant_id TEXT NOT NULL,
         user_id TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
         tool TEXT NOT NULL,
         tool_call_id TEXT NOT NULL,
-        summary_hash TEXT NOT NULL,
+        identity_hash TEXT NOT NULL,
         outcome_json TEXT NOT NULL,
         created_at INTEGER NOT NULL,
-        PRIMARY KEY (tenant_id, user_id, tool, tool_call_id)
+        PRIMARY KEY (tenant_id, user_id, conversation_id, tool, tool_call_id, identity_hash)
       )`,
     );
     return db;
@@ -792,33 +808,45 @@ export function countPendingPermissionRequestsByConversation(
 const TOOL_CALL_OUTCOME_TTL_MS = PERMISSION_REQUEST_TTL_MS;
 
 export interface ToolCallOutcome {
-  summaryHash: string;
+  identityHash: string;
   outcomeJson: string;
 }
 
 /**
- * The recorded outcome of an executed tool call, keyed by the
- * caller-supplied tool-call identity. A hit counts only when the
- * summary hash also matches — callers that recycle ids across
- * different operations never replay the wrong outcome.
+ * The recorded outcome of an executed tool call, addressed by
+ * the call's full replay identity (cycle 147, item 19): the
+ * authenticated workspace scope (tenant, user, conversation),
+ * the tool, the caller-supplied invocation id, and the digest
+ * of the call's canonical arguments — content included. A hit
+ * is therefore possible only for a call that is provably the
+ * same invocation of the same operation in the same workspace:
+ * a genuine retry. Every other combination — a recycled id, a
+ * different conversation, different content under a lookalike
+ * summary — misses and executes on its own. Distinct calls that
+ * share an invocation id coexist as separate rows (the digest
+ * is part of the key), so recording one never overwrites
+ * another's outcome and a later genuine retry of either still
+ * finds its own.
  */
 export function getToolCallOutcome(
   identity: Identity,
+  conversationId: string,
   tool: string,
   toolCallId: string,
+  identityHash: string,
 ): ToolCallOutcome | null {
   const db = open();
   if (!db) return null;
   try {
     const row = db
       .prepare(
-        `SELECT summary_hash, outcome_json FROM tool_call_outcomes
-         WHERE tenant_id = ? AND user_id = ? AND tool = ? AND tool_call_id = ?`,
+        `SELECT identity_hash, outcome_json FROM tool_call_outcomes_v2
+         WHERE tenant_id = ? AND user_id = ? AND conversation_id = ? AND tool = ? AND tool_call_id = ? AND identity_hash = ?`,
       )
-      .get(identity.tenantId, identity.userId, tool, toolCallId) as
-      | { summary_hash: string; outcome_json: string }
+      .get(identity.tenantId, identity.userId, conversationId, tool, toolCallId, identityHash) as
+      | { identity_hash: string; outcome_json: string }
       | undefined;
-    return row ? { summaryHash: String(row.summary_hash), outcomeJson: String(row.outcome_json) } : null;
+    return row ? { identityHash: String(row.identity_hash), outcomeJson: String(row.outcome_json) } : null;
   } finally {
     db.close();
   }
@@ -826,22 +854,23 @@ export function getToolCallOutcome(
 
 export function recordToolCallOutcome(
   identity: Identity,
+  conversationId: string,
   tool: string,
   toolCallId: string,
-  summaryHash: string,
+  identityHash: string,
   outcomeJson: string,
 ): void {
   const db = open();
   if (!db) return;
   try {
     const now = Date.now();
-    db.prepare("DELETE FROM tool_call_outcomes WHERE created_at <= ?").run(now - TOOL_CALL_OUTCOME_TTL_MS);
+    db.prepare("DELETE FROM tool_call_outcomes_v2 WHERE created_at <= ?").run(now - TOOL_CALL_OUTCOME_TTL_MS);
     db.prepare(
-      `INSERT INTO tool_call_outcomes (tenant_id, user_id, tool, tool_call_id, summary_hash, outcome_json, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (tenant_id, user_id, tool, tool_call_id)
-       DO UPDATE SET summary_hash = excluded.summary_hash, outcome_json = excluded.outcome_json, created_at = excluded.created_at`,
-    ).run(identity.tenantId, identity.userId, tool, toolCallId, summaryHash, outcomeJson, now);
+      `INSERT INTO tool_call_outcomes_v2 (tenant_id, user_id, conversation_id, tool, tool_call_id, identity_hash, outcome_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (tenant_id, user_id, conversation_id, tool, tool_call_id, identity_hash)
+       DO UPDATE SET outcome_json = excluded.outcome_json, created_at = excluded.created_at`,
+    ).run(identity.tenantId, identity.userId, conversationId, tool, toolCallId, identityHash, outcomeJson, now);
   } finally {
     db.close();
   }
