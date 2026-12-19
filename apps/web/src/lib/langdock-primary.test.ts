@@ -43,6 +43,30 @@ describe("Orba project workspace protocol (Layer B)", () => {
     expect(ORBA_WORKSPACE_PROTOCOL).toContain("cannot prove from the files");
   });
 
+  it("pins the functional-completeness clause (cycle 148)", () => {
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain("Completeness is functional as well as textual");
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain("Every form you deliver must work");
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain(
+      "a real submission target or a submit handler bound in a script",
+    );
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain(
+      "resolves to an element that exists in the delivered page",
+    );
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain(
+      "Parse every script you deliver with a real syntax check",
+    );
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain("a script that does not parse is unfinished");
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain(
+      "at every viewport width the delivery supports, desktop included",
+    );
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain(
+      "must open a visible navigation whose items a visitor can see and use",
+    );
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain(
+      "is a defect to fix, not a delivery to report as working",
+    );
+  });
+
   it("pins verify-before-reporting and the never-report-undelivered rule", () => {
     expect(ORBA_WORKSPACE_PROTOCOL).toContain("Before reporting a modification complete, verify");
     expect(ORBA_WORKSPACE_PROTOCOL).toContain("canonical deliverable");

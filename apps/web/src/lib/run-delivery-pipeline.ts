@@ -639,6 +639,13 @@ export async function runPostStreamDelivery(args: {
     // refusal.
     let correctivePassesUsed = 0;
     let completionPassUsed = false;
+    // Cycle 148: set when the corrective loop itself died on an
+    // exception (a pass call or a re-review threw past the loop's
+    // own handling). The terminal re-review below judges a run
+    // whose passes ran their course; a loop that threw leaves the
+    // run's state too unsettled for one more judgment, and the
+    // refusal on record closes the run exactly as before.
+    let repairLoopFailed = false;
     // The bridge state the next pass's re-review compares
     // against (its `before`): the run's own post-run state
     // for the first pass, then the state after each pass —
@@ -942,9 +949,120 @@ export async function runPostStreamDelivery(args: {
         stateBeforePass = stateAfterPass;
       }
     } catch (repairError) {
+      repairLoopFailed = true;
       console.info(
         `[CHAT] run ${agentRunId} repair continuation failed: ${repairError instanceof Error ? repairError.message : String(repairError)}`,
       );
+    }
+    // Cycle 148 (ChatGPT reply #17; battery attempt 21 build 9,
+    // run_6f6e61e2): the bounded terminal re-review. Build 9's
+    // corrective passes were consumed by three defect families
+    // in one run — a form with no handler, a script syntax
+    // error, a menu control hidden at desktop width — and the
+    // agent's last pass DID fix the refusing defect, but the
+    // fix landed in a dispatch that settled after the final
+    // re-review had already judged an earlier snapshot (the
+    // cycle-132 shape: a detached execution outliving the pass
+    // that issued it), so the run closed as a delivery failure
+    // on a verdict rendered against an artifact the workspace
+    // no longer held. Local verification proved the final
+    // workspace state passed the very check that refused it.
+    // The platform must not declare a delivery unsuccessful on
+    // a review of an earlier artifact when the deliverable has
+    // since changed — and the remedy is a REVIEW, never another
+    // corrective opportunity:
+    // - exactly ONE terminal re-review, and only when the run
+    //   is closing on a publication refusal (never on an
+    //   incomplete verdict or a capture / transport error, and
+    //   never against a class S boundary);
+    // - it judges the FRESH artifact: the review re-runs its
+    //   settle wait, asks the worker for its checkpoint anew
+    //   and snapshots the dispatch that checkpoint names now,
+    //   under every existing gate at unchanged strictness;
+    // - the trigger is the deliverable's own fingerprint: the
+    //   review is handed the refused state's digest as
+    //   `refusedDigest`, and a fresh snapshot byte-identical
+    //   to it short-circuits with the no-progress verdict —
+    //   item 17's protection, unchanged — so an unchanged
+    //   deliverable earns NO terminal re-review and closes
+    //   exactly as it did before this cycle. A refusal that
+    //   carried no fingerprint forward (a rendered verdict
+    //   that could not run or could not verify, per the
+    //   item-17 refinement) likewise earns none: change since
+    //   the refused state cannot be established, and an extra
+    //   review of possibly identical bytes is not this
+    //   mechanism's to grant;
+    // - NO agent call follows it, whatever it decides: a pass
+    //   publishes through the review's own promotion, exactly
+    //   as a re-review pass inside the loop publishes; a
+    //   refusal replaces the run's verdict wholesale, so the
+    //   honest close below records the ACTUAL final verdict,
+    //   not the stale one. The corrective hard cap is
+    //   untouched — this is a review, not a fourth pass.
+    // A terminal review that returns a no-new-work token
+    // (unchanged / skipped / not-a-website / unavailable /
+    // unchanged-unattested) rendered no verdict on the final
+    // artifact; the refusal on record then stays the run's
+    // verdict, so a refused run can never be silently
+    // reclassified by a review that judged nothing.
+    if (
+      !repairLoopFailed &&
+      noProgressRepairAttempts === 0 &&
+      reviewOutcome !== null &&
+      reviewOutcome.startsWith("error:Project publication refused") &&
+      reviewRefusalCategory !== "S" &&
+      reviewDigest !== null &&
+      !runAbort.signal.aborted
+    ) {
+      try {
+        const stateAtTerminalReview = bridgeProjectState(
+          bridgeDbPath,
+          identity.tenantId,
+          identity.userId,
+          bridgeConversationId,
+        );
+        const terminalReview = await reviewBridgeProjectAfterRun({
+          tenantId: identity.tenantId,
+          userId: identity.userId,
+          conversationId: bridgeConversationId,
+          runId: agentRunId,
+          before: stateBeforePass,
+          preferredDispatch: stateAtTerminalReview?.publishable ?? null,
+          refusedDigest: reviewDigest,
+          signal: AbortSignal.timeout(150_000),
+        });
+        if (terminalReview.noRepairProgress === true) {
+          console.info(
+            `[CHAT] run ${agentRunId} terminal re-review not triggered: the deliverable is unchanged since the refusal (${reviewOutcome}) — the gates were not re-run against identical bytes and the run closes with the refusal recorded`,
+          );
+        } else if (
+          terminalReview.outcome === "reviewed" ||
+          terminalReview.outcome === "already-reviewed" ||
+          terminalReview.outcome === "incomplete" ||
+          terminalReview.outcome.startsWith("error:")
+        ) {
+          console.info(
+            `[CHAT] run ${agentRunId} terminal re-review outcome=${terminalReview.outcome} — the deliverable changed after the final reviewed state, so the run's one terminal re-review judged the fresh artifact under all gates; no corrective pass follows it`,
+          );
+          reviewOutcome = terminalReview.outcome;
+          reviewProblems = terminalReview.problems;
+          reviewReason = terminalReview.reason ?? null;
+          reviewRefusalCategory = terminalReview.refusalCategory ?? null;
+          reviewDigest = terminalReview.digest ?? reviewDigest;
+          if (reviewRefusalCategory === "S")
+            console.info(
+              `[CHAT] run ${agentRunId} terminal re-review refused on security grounds (class ${terminalReview.refusalClass ?? "unknown"}); the boundary stays enforced and the run closes with the refusal recorded`,
+            );
+        } else {
+          console.info(
+            `[CHAT] run ${agentRunId} terminal re-review produced no new verdict (${terminalReview.outcome}); the run closes with the refusal recorded`,
+          );
+        }
+      } catch (terminalReviewError) {
+        console.info(
+          `[CHAT] run ${agentRunId} terminal re-review failed: ${terminalReviewError instanceof Error ? terminalReviewError.message : String(terminalReviewError)}; the run closes with the refusal recorded`,
+        );
+      }
     }
   }
   // Cycle 112: the delivery check can PASS while the

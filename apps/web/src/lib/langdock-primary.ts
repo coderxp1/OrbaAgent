@@ -70,9 +70,10 @@ export function langdockProfileAgent(profile: string): {
  * files, no full-site backup copies in the publishable workspace,
  * scratch only in qa/, rollback through the platform's version
  * history, statically verifiable element bindings and overlay
- * structure (cycle 146), and verification of the canonical
- * deliverable before any completion report. Exported so a test
- * can pin its presence
+ * structure (cycle 146), functional completeness of delivered
+ * forms, anchors, navigation and scripts (cycle 148), and
+ * verification of the canonical deliverable before any
+ * completion report. Exported so a test can pin its presence
  * (langdock-primary.test.ts) — if this text is ever shortened,
  * the pinned commitments must survive.
  */
@@ -104,7 +105,19 @@ export const ORBA_WORKSPACE_PROTOCOL =
   "layer element rather than an ancestor of the fixed element, and do not rely on " +
   "switching the property off at runtime in the open state, because a state the " +
   "platform cannot prove from the files is judged as if the property still " +
-  "applied. Before reporting a " +
+  "applied. Completeness is functional as well as textual, and it is yours to " +
+  "establish before you report a delivery complete. Every form you deliver " +
+  "must work: it carries a real submission target or a submit handler bound " +
+  "in a script, and every in-page reference — a link, an anchor, a form " +
+  "action — that names an element resolves to an element that exists in the " +
+  "delivered page. Parse every script you deliver with a real syntax check " +
+  "before you finish, not by re-reading it: a script that does not parse is " +
+  "unfinished, however complete the rest of the site is. Verify the " +
+  "navigation at every viewport width the delivery supports, desktop " +
+  "included: a menu control present in the page must open a visible " +
+  "navigation whose items a visitor can see and use at that width — a " +
+  "control that is hidden at a supported width, or that opens nothing " +
+  "usable, is a defect to fix, not a delivery to report as working. Before reporting a " +
   "modification complete, verify with the tools that the requested change is " +
   "present in the canonical deliverable — the entry page and the files it " +
   "references. Never report a modification as delivered when the published site " +
