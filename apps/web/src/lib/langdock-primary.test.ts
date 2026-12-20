@@ -67,6 +67,26 @@ describe("Orba project workspace protocol (Layer B)", () => {
     );
   });
 
+  it("pins the anchor-arrival clause (cycle 150)", () => {
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain(
+      "An anchor that resolves is not necessarily an anchor that arrives",
+    );
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain(
+      "must bring the section it names meaningfully into view",
+    );
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain(
+      "at every viewport width the delivery supports, phone included",
+    );
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain("scroll-margin or an equivalent offset");
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain(
+      "a fixed or sticky header cannot cover the section once scrolling settles",
+    );
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain("Verify arrival, not just resolution");
+    expect(ORBA_WORKSPACE_PROTOCOL).toContain(
+      "activate each navigation item and confirm the named section is visibly presented",
+    );
+  });
+
   it("pins verify-before-reporting and the never-report-undelivered rule", () => {
     expect(ORBA_WORKSPACE_PROTOCOL).toContain("Before reporting a modification complete, verify");
     expect(ORBA_WORKSPACE_PROTOCOL).toContain("canonical deliverable");

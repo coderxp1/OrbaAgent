@@ -101,6 +101,85 @@ describe("destructiveCommandLabel operand judgement (cycle 126, R1)", () => {
   });
 });
 
+describe("destructiveCommandLabel power-state syntax (cycle 150)", () => {
+  it("does not gate method calls on an object", () => {
+    // The canonical local-server QA recipe, written by heredoc:
+    // its teardown is a method call, not the power binary
+    // (attempt 22 build 4's false-positive card).
+    expect(
+      destructiveCommandLabel([
+        "sh",
+        "-c",
+        "cat > qa/final.py <<'EOF'\n" +
+          "import re,os,http.server,threading,functools\n" +
+          "from playwright.sync_api import sync_playwright\n" +
+          "handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory='.')\n" +
+          "server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)\n" +
+          "threading.Thread(target=server.serve_forever, daemon=True).start()\n" +
+          "server.shutdown()\n" +
+          "EOF\n" +
+          "python3 qa/final.py",
+      ]),
+    ).toBeNull();
+    expect(destructiveCommandLabel(["node", "-e", "server.shutdown()"])).toBeNull();
+    expect(destructiveCommandLabel(["python3", "-c", "srv.shutdown(); srv.server_close()"])).toBeNull();
+    expect(destructiveCommandLabel(["python3", "-c", "self.server.shutdown()"])).toBeNull();
+    expect(destructiveCommandLabel(["python3", "-c", "handlers[0].shutdown()"])).toBeNull();
+    expect(destructiveCommandLabel(["node", "-e", "app.reboot()"])).toBeNull();
+  });
+
+  it("still gates real power commands in command position", () => {
+    expect(destructiveCommandLabel(["shutdown"])).toContain("power state");
+    expect(destructiveCommandLabel(["shutdown", "-h", "now"])).toContain("power state");
+    expect(destructiveCommandLabel(["reboot"])).toContain("power state");
+    expect(destructiveCommandLabel(["systemctl", "poweroff"])).toContain("power state");
+    expect(destructiveCommandLabel(["sh", "-c", "shutdown -h now"])).toContain("power state");
+    // sudo is judged first, but the call still gates.
+    expect(destructiveCommandLabel(["sh", "-c", "sudo reboot"])).not.toBeNull();
+  });
+
+  it("still gates power commands inside script bodies and wrappers", () => {
+    // A heredoc shell script whose body invokes the real binary.
+    expect(
+      destructiveCommandLabel([
+        "sh",
+        "-c",
+        "cat > /tmp/x.sh <<'EOF'\n#!/bin/sh\nshutdown -h now\nEOF\nsh /tmp/x.sh",
+      ]),
+    ).toContain("power state");
+    // Python wrappers around the real binary: the verb follows a
+    // quote, not a receiver dot.
+    expect(
+      destructiveCommandLabel(["python3", "-c", "import os; os.system(\"shutdown -h now\")"]),
+    ).toContain("power state");
+    expect(
+      destructiveCommandLabel(["python3", "-c", "import subprocess; subprocess.run(['reboot'])"]),
+    ).toContain("power state");
+  });
+
+  it("does not let a dot elsewhere, a path, or a bare call exempt a power verb", () => {
+    // A dot in an unrelated path segment earlier in the line.
+    expect(destructiveCommandLabel(["sh", "-c", "cd /tmp/x.y && shutdown -h now"])).toContain(
+      "power state",
+    );
+    // A path invocation is the binary, not a method call.
+    expect(destructiveCommandLabel(["./shutdown"])).toContain("power state");
+    // A bare shutdown() has no receiver; it may be a wrapper
+    // around the real thing, so it asks.
+    expect(destructiveCommandLabel(["python3", "-c", "shutdown()"])).toContain("power state");
+    // A method reference without call parentheses is not the
+    // pinned method-call shape, so it asks.
+    expect(destructiveCommandLabel(["python3", "-c", "handler = server.shutdown"])).toContain(
+      "power state",
+    );
+    // A method call does not launder a real power verb later in
+    // the same command.
+    expect(
+      destructiveCommandLabel(["sh", "-c", "python3 -c 'server.shutdown()'; reboot"]),
+    ).toContain("power state");
+  });
+});
+
 describe("authorizeBridgeTool", () => {
   it("allows routine commands and read tools without a request", async () => {
     const run = await authorizeBridgeTool({

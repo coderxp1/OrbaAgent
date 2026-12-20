@@ -26,6 +26,7 @@ import {
   EmptySnapshotError,
   fetchProjectCheckpoint,
   fetchProjectSnapshot,
+  isSnapshotUnavailableError,
   snapshotDigest,
 } from "./project-worker-snapshot";
 import {
@@ -443,6 +444,22 @@ export async function reviewBridgeProjectAfterRun(args: {
    *  outcome token is "no-repair-progress" and the gates were
    *  NOT re-run. */
   noRepairProgress?: boolean;
+  /** Cycle 150: true when the review's terminal failure is the
+   *  snapshot-unavailability INFRASTRUCTURE failure — the
+   *  worker's bare refusal that carries no verdict on the
+   *  workspace (a stale checkpoint, an auth or lease failure) —
+   *  as opposed to a content refusal, a structured snapshot
+   *  refusal, an integrity failure, or a judged verdict. The
+   *  delivery pipeline keys its cycle-150 terminal recovery on
+   *  this flag, never on the outcome text: an infrastructure
+   *  failure is not a content refusal and consumes no agent
+   *  corrective slot. */
+  infrastructureFailure?: boolean;
+  /** Cycle 150: true when the snapshot this review judged was
+   *  obtained through the one bounded infrastructure recovery
+   *  (the checkpoint recapture below) rather than through a
+   *  recorded anchor. */
+  snapshotRecovered?: boolean;
 }> {
   const dbPath = process.env.ORBA_PROJECT_WORKER_STATE_DB;
   if (!dbPath) return { outcome: "skipped", problems: [] };
@@ -464,6 +481,12 @@ export async function reviewBridgeProjectAfterRun(args: {
   // post-repair re-review judges in full instead of
   // short-circuiting on a verdict the bytes never determined.
   let renderedUnverified = false;
+  // Cycle 150: set when the snapshot this review judged was
+  // obtained through the one bounded infrastructure recovery
+  // (the checkpoint recapture in the anchor loop below).
+  // Declared with the other cross-path review state: the
+  // artifact-review return after the anchor block reports it.
+  let snapshotRecovered = false;
   try {
     // The review's one authoritative clock starts here; the
     // settle wait and the rendered review below both draw
@@ -686,7 +709,10 @@ export async function reviewBridgeProjectAfterRun(args: {
       // existing immutable version is the review's subject and no
       // new revision is manufactured for an unchanged workspace
       // (paul, 2026-12-09).
-      const attempt = async (anchor: string): Promise<SnapshotAttemptResult> => {
+      const attempt = async (
+        anchor: string,
+        attemptOptions?: { retryFetch?: boolean },
+      ): Promise<SnapshotAttemptResult> => {
         // The digest of this attempt's fetched snapshot, recorded
         // before any publication try: the cycle-134 seal below
         // requires the post-seal snapshot to match it exactly.
@@ -1047,6 +1073,12 @@ export async function reviewBridgeProjectAfterRun(args: {
               );
             if (sealed) return sealed;
           }
+          // Cycle 150: the checkpoint-recapture attempt (the
+          // anchor loop's one bounded infrastructure recovery)
+          // fetches exactly once — it IS the bounded retry, and
+          // this materialization retry does not stack on top of
+          // it.
+          if (attemptOptions?.retryFetch === false) throw error;
           // The worker may still be materializing the snapshot when
           // the run ends; one short retry before moving on.
           await new Promise((resolve) => setTimeout(resolve, 3_000));
@@ -1062,12 +1094,115 @@ export async function reviewBridgeProjectAfterRun(args: {
       // which the catch below surfaces in the returned problems.
       let publicationError: PublicationError | null = null;
       let snapshotted = false;
-      for (const anchor of anchors) {
+      // Cycle 150 (ChatGPT reply #23, decision A): the one
+      // bounded infrastructure recovery. When every recorded
+      // anchor fails at the fetch with the snapshot-unavailability
+      // failure — the worker's bare refusal that carries no
+      // verdict on the workspace (a stale checkpoint's 409, an
+      // auth or lease failure) — and no content verdict of any
+      // kind was reached, the review may recapture the intended
+      // deliverable ONCE: ask the worker for its checkpoint again
+      // (the answer the anchor selection holds predates the
+      // failed fetches, and the failure's own shapes — the
+      // checkpoint advancing past the anchor while the fetch was
+      // in flight, a lease refusal on a checkpoint that has since
+      // settled — mean the current answer can name the dispatch
+      // whose snapshot IS the run's deliverable now) and attempt
+      // that dispatch through the same gates. The candidate is
+      // accepted only under all of:
+      // - ownership: the dispatch is recorded in THIS
+      //   conversation's dispatch journal (projectDispatchRecord
+      //   is scoped by tenant/owner/conversation; a dispatch of
+      //   any other conversation is unknown here and is never
+      //   substituted for the run's deliverable);
+      // - currency: it is one of the anchors already attempted
+      //   (the same immutable dispatch, recaptured under a fresh
+      //   request), or it is the journal's newest completed
+      //   dispatch, or it is newer in the journal's order than
+      //   that dispatch — never an earlier workspace state
+      //   substituted for the intended one;
+      // - the pre-run exclusion the anchors themselves observe:
+      //   the run's `before` publishable pointer is not a
+      //   candidate (snapshotting it would judge pre-run work).
+      // Content integrity is enforced where it always is: the
+      // fetch verifies the worker's result signature and every
+      // file's sha256 before a single byte is judged, an
+      // integrity failure is not this failure class and earns
+      // no recovery, and the recovered snapshot then faces the
+      // full gate unchanged. A candidate that fails any check
+      // earns no attempt at all. The recovery is spent at most
+      // once per review, and the recovery attempt itself fetches
+      // exactly once (see the attempt's retryFetch option): the
+      // bound is structural, not a counter that can be reset.
+      let snapshotRecoveryUsed = false;
+      const snapshotRecoveryAnchor = async (): Promise<string | null> => {
+        let current: string | null | undefined;
         try {
-          const result = await attempt(anchor);
+          current = await fetchCheckpoint(scope, args.signal);
+        } catch {
+          return null;
+        }
+        if (!current) return null;
+        if (current === (args.before?.publishable ?? null)) return null;
+        let record: ReturnType<typeof projectDispatchRecord>;
+        try {
+          record = projectDispatchRecord(
+            dbPath, args.tenantId, args.userId, args.conversationId, current,
+          );
+        } catch {
+          return null;
+        }
+        if (!record) {
+          console.info(
+            `[BRIDGE-REVIEW] run ${args.runId} snapshot recovery refused: the worker checkpoint names dispatch ${current}, which is not recorded for this conversation — a foreign dispatch is never substituted for the run's deliverable`,
+          );
+          return null;
+        }
+        if (!anchors.includes(current)) {
+          const newestCompleted = projectLatestCompletedDispatch(
+            dbPath, args.tenantId, args.userId, args.conversationId,
+          );
+          const isNewest =
+            newestCompleted?.dispatch === current ||
+            (newestCompleted !== undefined &&
+              projectDispatchNewerThan(
+                dbPath, args.tenantId, args.userId, args.conversationId,
+                current, newestCompleted.dispatch,
+              ));
+          if (!isNewest) {
+            console.info(
+              `[BRIDGE-REVIEW] run ${args.runId} snapshot recovery refused: the worker checkpoint names dispatch ${current}, which is older than this conversation's newest completed dispatch — an earlier workspace state is never substituted for the intended deliverable`,
+            );
+            return null;
+          }
+        }
+        console.info(
+          `[BRIDGE-REVIEW] run ${args.runId} snapshot unavailable for the attempted anchors (${anchors.join(",")}); infrastructure recovery: recapturing the intended deliverable under the worker checkpoint's current dispatch ${current}`,
+        );
+        return current;
+      };
+      let anchorIndex = 0;
+      while (anchorIndex < anchors.length) {
+        const anchor = anchors[anchorIndex];
+        anchorIndex += 1;
+        // The recovery attempt is the one appended by the
+        // injection below (it is always the list's last entry
+        // when it runs); it fetches exactly once.
+        const isRecoveryAttempt =
+          snapshotRecoveryUsed && anchorIndex === anchors.length;
+        try {
+          const result = await attempt(
+            anchor,
+            isRecoveryAttempt ? { retryFetch: false } : undefined,
+          );
+          if (isRecoveryAttempt) snapshotRecovered = true;
           if (result === "unchanged-verified") {
             clearDeliveryFailure();
-            return { outcome: "already-reviewed", problems: [] };
+            return {
+              outcome: "already-reviewed",
+              problems: [],
+              ...(snapshotRecovered ? { snapshotRecovered: true } : {}),
+            };
           }
           if (result === "unchanged-unattested") {
             // Not a delivery success, and deliberately NOT a
@@ -1082,7 +1217,11 @@ export async function reviewBridgeProjectAfterRun(args: {
             // what made the attempt-16 build-2 non-delivery
             // silent (the record is the panel's only surface
             // for "the latest work is not in the preview").
-            return { outcome: "unchanged-unattested", problems: [] };
+            return {
+              outcome: "unchanged-unattested",
+              problems: [],
+              ...(snapshotRecovered ? { snapshotRecovered: true } : {}),
+            };
           }
           snapshotted = true;
           break;
@@ -1130,6 +1269,28 @@ export async function reviewBridgeProjectAfterRun(args: {
             continue;
           }
           snapshotError = error;
+        }
+        // Cycle 150: the recorded anchors are exhausted with no
+        // snapshot in hand, no publication verdict reached, and
+        // the standing failure is the snapshot-unavailability
+        // infrastructure failure — spend the one recovery: append
+        // the recapture candidate (when it verifies) as the
+        // loop's final anchor. Any other standing failure — a
+        // structured snapshot refusal (a verdict on the
+        // workspace), an integrity failure, a transport error —
+        // is not this failure class and earns no recovery; a
+        // fetched-and-refused publication (publicationError set)
+        // is a content verdict and is never substituted around.
+        if (
+          !snapshotted &&
+          anchorIndex >= anchors.length &&
+          !snapshotRecoveryUsed &&
+          !publicationError &&
+          isSnapshotUnavailableError(snapshotError)
+        ) {
+          snapshotRecoveryUsed = true;
+          const recoveryAnchor = await snapshotRecoveryAnchor();
+          if (recoveryAnchor) anchors.push(recoveryAnchor);
         }
       }
       if (!snapshotted) {
@@ -1218,6 +1379,7 @@ export async function reviewBridgeProjectAfterRun(args: {
       // domain as a fetched closure's fingerprint (the digest
       // reviewBridgeArtifact recorded for it).
       digest: judgedDigest ?? target.reviewManifest ?? undefined,
+      ...(snapshotRecovered ? { snapshotRecovered: true } : {}),
     };
   } catch (error) {
     // Item 17: the no-progress short-circuit is a verdict, not a
@@ -1319,6 +1481,17 @@ export async function reviewBridgeProjectAfterRun(args: {
       // re-check may legitimately short-circuit on.
       ...(judgedDigest !== null && !renderedUnverified
         ? { digest: judgedDigest }
+        : {}),
+      // Cycle 150: the terminal failure's class, carried
+      // structurally like the refusal class above. The snapshot-
+      // unavailability failure is infrastructure — it judged no
+      // bytes and refused nothing — and the delivery pipeline's
+      // cycle-150 terminal recovery keys on exactly this flag.
+      // A PublicationError is a verdict on fetched bytes even
+      // when its message happens to resemble the string, so it
+      // is excluded by construction.
+      ...(isSnapshotUnavailableError(error) && !(error instanceof PublicationError)
+        ? { infrastructureFailure: true }
         : {}),
     };
   }

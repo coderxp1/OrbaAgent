@@ -71,9 +71,11 @@ export function langdockProfileAgent(profile: string): {
  * scratch only in qa/, rollback through the platform's version
  * history, statically verifiable element bindings and overlay
  * structure (cycle 146), functional completeness of delivered
- * forms, anchors, navigation and scripts (cycle 148), and
- * verification of the canonical deliverable before any
- * completion report. Exported so a test can pin its presence
+ * forms, anchors, navigation and scripts (cycle 148), anchor
+ * targets that arrive meaningfully in view when activated
+ * (cycle 150), and verification of the canonical deliverable
+ * before any completion report. Exported so a test can pin
+ * its presence
  * (langdock-primary.test.ts) — if this text is ever shortened,
  * the pinned commitments must survive.
  */
@@ -117,7 +119,17 @@ export const ORBA_WORKSPACE_PROTOCOL =
   "included: a menu control present in the page must open a visible " +
   "navigation whose items a visitor can see and use at that width — a " +
   "control that is hidden at a supported width, or that opens nothing " +
-  "usable, is a defect to fix, not a delivery to report as working. Before reporting a " +
+  "usable, is a defect to fix, not a delivery to report as working. An anchor " +
+  "that resolves is not necessarily an anchor that arrives. Activating a " +
+  "navigation item must bring the section it names meaningfully into view at " +
+  "every viewport width the delivery supports, phone included: give every " +
+  "anchored target the scroll offset it needs — scroll-margin or an " +
+  "equivalent offset — so a fixed or sticky header cannot cover the section " +
+  "once scrolling settles, and let no target rest off-screen or effectively " +
+  "invisible after the scroll comes to rest. Verify arrival, not just " +
+  "resolution: activate each navigation item and confirm the named section " +
+  "is visibly presented, rather than trusting that a resolving href " +
+  "guarantees a visitor can see where the link took them. Before reporting a " +
   "modification complete, verify with the tools that the requested change is " +
   "present in the canonical deliverable — the entry page and the files it " +
   "references. Never report a modification as delivered when the published site " +

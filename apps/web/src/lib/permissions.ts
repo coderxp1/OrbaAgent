@@ -41,7 +41,6 @@ const DESTRUCTIVE_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
   { pattern: /(^|\s)sudo(\s|$)/, label: "elevates privileges with sudo" },
   { pattern: /\bmkfs(\.|\s)/i, label: "formats a filesystem" },
   { pattern: /\bdd\s+[^|]*\bof=\/dev\//i, label: "writes directly to a device" },
-  { pattern: /\b(shutdown|poweroff|reboot)\b/i, label: "changes the machine's power state" },
   { pattern: /\bgit\s+push\s+[^|]*--force/i, label: "force-pushes git history" },
   { pattern: /\bgit\s+reset\s+--hard/i, label: "discards work with git reset --hard" },
   { pattern: /\b(drop\s+table|drop\s+database|truncate\s+table)\b/i, label: "drops or truncates database data" },
@@ -405,11 +404,59 @@ export function destructiveCoreKey(tool: string, command: string): string | null
   return `core:${createHash("sha256").update(`${tool}\n${normalized.join("\n")}`).digest("hex")}`;
 }
 
+/**
+ * Power-state verbs (cycle 150). shutdown/poweroff/reboot used
+ * to be verb-only patterns, but a bare \b match cannot tell the
+ * power binary in command position from a method call on an
+ * object — and the canonical local-server QA recipe an agent
+ * writes by heredoc (http.server + Playwright) ends with
+ * server.shutdown(), so a routine self-check carded as "changes
+ * the machine's power state" (attempt 22 build 4: the card landed
+ * on the final completion pass's last verification step, with the
+ * tab closed). Each standalone occurrence is now judged on its
+ * own syntax, the way cycle 126 taught the classifier to judge
+ * recursive deletes on their operands:
+ *
+ *  - a method call — a receiver immediately before the verb
+ *    (server.shutdown(), this.reboot()) — operates on that
+ *    object; it cannot power off the machine, and does not gate;
+ *  - every other standalone occurrence still gates: command
+ *    position (shutdown -h now, sudo reboot, systemctl
+ *    poweroff), quoted or wrapped invocations
+ *    (os.system("shutdown -h"), subprocess.run(["reboot"])),
+ *    script bodies, and paths (./shutdown). A dot anywhere else
+ *    in the line does not exempt anything, and neither does a
+ *    bare shutdown() with no receiver — when in doubt, the
+ *    command asks.
+ */
+function powerStateLabel(command: string): string | null {
+  for (const match of command.matchAll(/\b(shutdown|poweroff|reboot)\b/gi)) {
+    if (!isPowerMethodCall(command, match.index, match.index + match[0].length)) {
+      return "changes the machine's power state";
+    }
+  }
+  return null;
+}
+
+/**
+ * True only for method-call syntax: a receiver ending right
+ * before the dot (an identifier character, or a call/index close
+ * — server…, foo()…, handlers[0]…) and call parentheses right
+ * after the verb.
+ */
+function isPowerMethodCall(command: string, start: number, end: number): boolean {
+  if (start < 2 || command[start - 1] !== ".") return false;
+  if (!/[\w$)\]]/.test(command[start - 2])) return false;
+  return /^\s*\(/.test(command.slice(end));
+}
+
 export function destructiveCommandLabel(argv: string[]): string | null {
   const command = argv.join(" ");
   for (const { pattern, label } of DESTRUCTIVE_PATTERNS) {
     if (pattern.test(command)) return label;
   }
+  const power = powerStateLabel(command);
+  if (power) return power;
   const judged = operandJudgedLabel(command);
   if (judged) return judged;
   const force = forceDeleteLabel(command);

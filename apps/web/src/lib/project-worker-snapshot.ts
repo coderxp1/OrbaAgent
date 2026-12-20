@@ -62,6 +62,42 @@ export class SnapshotRefusedError extends Error {
   }
 }
 
+/**
+ * The snapshot fetch failed as INFRASTRUCTURE, not as a verdict
+ * on the workspace (cycle 150, ChatGPT reply #23): the worker
+ * answered the fetch with a bare refusal that carries no reason
+ * (a stale checkpoint's 409, an auth or lease failure). Kept as
+ * its own class so the bridge review can tell this failure apart
+ * from a structured refusal (SnapshotRefusedError — a concrete,
+ * agent-actionable verdict on the workspace) and from an
+ * integrity failure (a signature/scope/sha mismatch inside
+ * verifySnapshot — a hard stop the recovery must never retry
+ * past). The message is the historical string, unchanged: the
+ * review's outcome token and the repair prompts quote it.
+ */
+export class SnapshotUnavailableError extends Error {
+  constructor() {
+    super("Snapshot unavailable for this dispatch");
+    this.name = "SnapshotUnavailableError";
+  }
+}
+
+/** Whether an error thrown out of a snapshot fetch is the
+ * infrastructure unavailability above. The class is what
+ * production throws; a bare Error carrying the exact message is
+ * accepted too, because the review's test seams (and older
+ * fakes) throw the message without the class. Any other error —
+ * a structured refusal, an integrity failure, a transport
+ * error — is NOT this failure and earns no infrastructure
+ * recovery. */
+export function isSnapshotUnavailableError(error: unknown): boolean {
+  return (
+    error instanceof SnapshotUnavailableError ||
+    (error instanceof Error &&
+      error.message === "Snapshot unavailable for this dispatch")
+  );
+}
+
 export function verifySnapshot(key: Buffer, body: string, signature: string | null,
   scope: SnapshotScope, dispatchId: string, requestId: string) {
   const expected = createHmac("sha256", key).update("RESULT /v1/project-snapshot\n").update(body).digest();
@@ -110,7 +146,7 @@ export async function fetchProjectSnapshot(scope: SnapshotScope, dispatchId: str
       refusal = undefined;
     }
     if (isProjectSnapshotErrorBody(refusal)) throw new SnapshotRefusedError(response.status, refusal);
-    throw new Error("Snapshot unavailable for this dispatch");
+    throw new SnapshotUnavailableError();
   }
   return verifySnapshot(key, await response.text(), response.headers.get(projectResultSignatureHeader), scope, dispatchId, requestId);
 }

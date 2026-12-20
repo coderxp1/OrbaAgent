@@ -448,6 +448,43 @@ export async function runPostStreamDelivery(args: {
   // can tell a repair that changed the deliverable from one that
   // left it byte-identical to the refused state.
   let reviewDigest: string | null = null;
+  // Cycle 150: the most recent CONTENT refusal this run's
+  // reviews produced — a publication-refusal verdict together
+  // with the fingerprint of the deliverable it judged — and
+  // whether the most recent review's terminal failure was the
+  // snapshot infrastructure failure. The cycle-150 terminal
+  // recovery further down keys on the pair: a delivery-failure
+  // close (the final review died on infrastructure before it
+  // could judge) is eligible for the one terminal re-review
+  // only when an earlier content review refused, the refusal
+  // was not a class S boundary, and the deliverable has since
+  // changed — the change itself proven by the same fingerprint
+  // hand-off cycle 148 uses, inside the terminal review. A
+  // class S refusal is never recorded here: the boundary stays
+  // enforced and no recovery machinery of any cycle engages
+  // against it.
+  let lastContentRefusal: {
+    outcome: string;
+    digest: string;
+  } | null = null;
+  let reviewInfrastructureFailure = false;
+  const noteReviewVerdict = (
+    verdict: {
+      outcome: string;
+      refusalCategory?: PublicationRefusalCategory;
+      digest?: string;
+      infrastructureFailure?: boolean;
+    },
+    effectiveDigest: string | null,
+  ) => {
+    reviewInfrastructureFailure = verdict.infrastructureFailure === true;
+    if (
+      verdict.outcome.startsWith("error:Project publication refused") &&
+      effectiveDigest !== null &&
+      (verdict.refusalCategory ?? null) !== "S"
+    )
+      lastContentRefusal = { outcome: verdict.outcome, digest: effectiveDigest };
+  };
   if (
     bridgeDbPath &&
     /^session_[0-9]{13}$/.test(bridgeConversationId) &&
@@ -467,6 +504,7 @@ export async function runPostStreamDelivery(args: {
     reviewReason = review.reason ?? null;
     reviewRefusalCategory = review.refusalCategory ?? null;
     reviewDigest = review.digest ?? null;
+    noteReviewVerdict(review, reviewDigest);
     if (reviewOutcome !== "unchanged" && reviewOutcome !== "skipped")
       console.info(
         `[CHAT] run ${agentRunId} bridge project review outcome=${reviewOutcome}`,
@@ -892,6 +930,7 @@ export async function runPostStreamDelivery(args: {
             `[CHAT] run ${agentRunId} repair progress check: the repair pass changed the deliverable since the refusal; the re-review judged the new state`,
           );
         reviewDigest = reviewAfterPass.digest ?? reviewDigest;
+        noteReviewVerdict(reviewAfterPass, reviewDigest);
         console.info(
           `[CHAT] run ${agentRunId} bridge project review after ${useCompletionForm ? "final completion pass" : "repair"} outcome=${reviewOutcome}`,
         );
@@ -1005,15 +1044,59 @@ export async function runPostStreamDelivery(args: {
     // artifact; the refusal on record then stays the run's
     // verdict, so a refused run can never be silently
     // reclassified by a review that judged nothing.
+    //
+    // Cycle 150 (ChatGPT reply #23, decision B): the SAME one
+    // terminal re-review also serves a delivery-failure close.
+    // Build 4 of attempt 22 (run_049fa022) closed exactly
+    // there: the last content review refused (the "#top"
+    // navigation finding), the final completion pass changed
+    // the deliverable, and the re-review of that changed
+    // deliverable died on "Snapshot unavailable for this
+    // dispatch" — an infrastructure failure that judged no
+    // bytes — so the run closed as a delivery failure with the
+    // fresh artifact never authoritatively reviewed, and the
+    // refusal-only trigger above could not fire. Eligibility
+    // for the delivery-failure shape is the recorded pair: the
+    // most recent review's terminal failure IS the snapshot
+    // infrastructure failure (the review's structural flag,
+    // never its outcome text), and an earlier content review
+    // in this same run refused with a fingerprint. The
+    // fingerprint handed in is that refusal's, so an unchanged
+    // deliverable short-circuits with the no-progress verdict
+    // exactly as it does for a refusal close, and the standing
+    // infrastructure failure remains the run's verdict. The
+    // two shapes share this ONE terminal review — the bound is
+    // the block itself: it runs at most once per run under
+    // whichever eligibility fired, nothing inside it can mint
+    // another, and no agent corrective pass follows it under
+    // either shape. The terminal review's own snapshot fetch
+    // carries the review's one bounded infrastructure
+    // recovery (cycle 150 decision A), so a still-unavailable
+    // snapshot closes the run on the same infrastructure
+    // failure — never a second terminal review.
+    const terminalRefusalClose =
+      reviewOutcome !== null &&
+      reviewOutcome.startsWith("error:Project publication refused") &&
+      reviewDigest !== null;
+    const terminalDeliveryFailureClose =
+      reviewInfrastructureFailure && lastContentRefusal !== null;
     if (
       !repairLoopFailed &&
       noProgressRepairAttempts === 0 &&
-      reviewOutcome !== null &&
-      reviewOutcome.startsWith("error:Project publication refused") &&
       reviewRefusalCategory !== "S" &&
-      reviewDigest !== null &&
+      (terminalRefusalClose || terminalDeliveryFailureClose) &&
       !runAbort.signal.aborted
     ) {
+      const terminalRefusedDigest = terminalRefusalClose
+        ? reviewDigest
+        : lastContentRefusal!.digest;
+      const standingClose = terminalRefusalClose
+        ? "the refusal recorded"
+        : "the infrastructure failure recorded";
+      if (terminalDeliveryFailureClose && !terminalRefusalClose)
+        console.info(
+          `[CHAT] run ${agentRunId} delivery-failure close: an infrastructure failure prevented the authoritative review of the changed deliverable (last content verdict: ${lastContentRefusal!.outcome}); the run's one terminal re-review judges the fresh artifact under all gates; no corrective pass follows it`,
+        );
       try {
         const stateAtTerminalReview = bridgeProjectState(
           bridgeDbPath,
@@ -1028,12 +1111,12 @@ export async function runPostStreamDelivery(args: {
           runId: agentRunId,
           before: stateBeforePass,
           preferredDispatch: stateAtTerminalReview?.publishable ?? null,
-          refusedDigest: reviewDigest,
+          refusedDigest: terminalRefusedDigest,
           signal: AbortSignal.timeout(150_000),
         });
         if (terminalReview.noRepairProgress === true) {
           console.info(
-            `[CHAT] run ${agentRunId} terminal re-review not triggered: the deliverable is unchanged since the refusal (${reviewOutcome}) — the gates were not re-run against identical bytes and the run closes with the refusal recorded`,
+            `[CHAT] run ${agentRunId} terminal re-review not triggered: the deliverable is unchanged since the refusal (${reviewOutcome}) — the gates were not re-run against identical bytes and the run closes with ${standingClose}`,
           );
         } else if (
           terminalReview.outcome === "reviewed" ||
@@ -1049,18 +1132,19 @@ export async function runPostStreamDelivery(args: {
           reviewReason = terminalReview.reason ?? null;
           reviewRefusalCategory = terminalReview.refusalCategory ?? null;
           reviewDigest = terminalReview.digest ?? reviewDigest;
+          noteReviewVerdict(terminalReview, reviewDigest);
           if (reviewRefusalCategory === "S")
             console.info(
               `[CHAT] run ${agentRunId} terminal re-review refused on security grounds (class ${terminalReview.refusalClass ?? "unknown"}); the boundary stays enforced and the run closes with the refusal recorded`,
             );
         } else {
           console.info(
-            `[CHAT] run ${agentRunId} terminal re-review produced no new verdict (${terminalReview.outcome}); the run closes with the refusal recorded`,
+            `[CHAT] run ${agentRunId} terminal re-review produced no new verdict (${terminalReview.outcome}); the run closes with ${standingClose}`,
           );
         }
       } catch (terminalReviewError) {
         console.info(
-          `[CHAT] run ${agentRunId} terminal re-review failed: ${terminalReviewError instanceof Error ? terminalReviewError.message : String(terminalReviewError)}; the run closes with the refusal recorded`,
+          `[CHAT] run ${agentRunId} terminal re-review failed: ${terminalReviewError instanceof Error ? terminalReviewError.message : String(terminalReviewError)}; the run closes with ${standingClose}`,
         );
       }
     }
