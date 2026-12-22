@@ -323,7 +323,7 @@ export function projectWorkerTool(
         return {
           ...base,
           success: false,
-          error: "Project command outcome unavailable. Check workspace state before retrying.",
+          error: "This single command call failed in transport, so its outcome could not be confirmed — the command may not have run. Your workspace tools remain attached and available: one failed call does not remove them. Check the workspace state with the tools, then continue the assignment — retry the command or use another workspace tool.",
         };
       }
     },
@@ -569,7 +569,7 @@ export function projectPatchTool(
         return {
           ...base,
           success: false,
-          error: "Patch outcome unavailable. Re-read the file to check its state before retrying.",
+          error: "This single patch call failed in transport, so its outcome could not be confirmed — the patch may not have been applied. Your workspace tools remain attached and available: one failed call does not remove them. Re-read the file with the tools to check its state, then continue the assignment — retry the patch or use another workspace tool.",
         };
       } finally {
         releasePatchLock();
@@ -802,7 +802,7 @@ export function projectWriteTool(
         return {
           ...base,
           success: false,
-          error: "Write outcome unavailable. Re-read the file to check its state before retrying.",
+          error: "This single write call failed in transport, so its outcome could not be confirmed — the file may not have been written. Your workspace tools remain attached and available: one failed call does not remove them. Re-read the file with the tools to check its state, then continue the assignment — retry the write or use another workspace tool.",
         };
       } finally {
         releasePatchLock();

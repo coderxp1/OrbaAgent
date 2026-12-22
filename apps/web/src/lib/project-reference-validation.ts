@@ -766,6 +766,39 @@ export function validateProjectResponsiveStyles(
   ];
 }
 
+/**
+ * Zero-rules stylesheet gate (cycle 151, battery attempt 23
+ * build 5): the CSS analogue of the scripts gate's
+ * zero-statements check (validateProjectScripts — a comment-only
+ * main.js "contains no executable code"). Build 5 delivered a
+ * styles.css holding a single placeholder comment line: every
+ * existing gate judged it by effect or not at all — the markers
+ * scan sees no sentinel in a plain comment, and the responsive
+ * gate fires only when a page declares a viewport — so no check
+ * named the file itself as unwritten. A delivered stylesheet
+ * whose entire content is comments or whitespace (an empty file
+ * included) carries no style rules and is not a deliverable;
+ * anything carrying at least one real rule, at-rule or other
+ * content is judged by the other gates instead.
+ */
+export function validateProjectStyles(
+  files: ReadonlyMap<string, Uint8Array>,
+): ProjectProblem[] {
+  const problems: ProjectProblem[] = [];
+  const decoder = new TextDecoder();
+  for (const [name, data] of files) {
+    if (!/\.css$/i.test(name)) continue;
+    const text = decoder.decode(data);
+    if (text.replace(/\/\*[\s\S]*?\*\//g, "").trim()) continue;
+    problems.push({
+      file: name,
+      detail:
+        "The stylesheet contains no style rules — its entire content is comments or whitespace, so the file was scaffolded but never written. Write the complete stylesheet.",
+    });
+  }
+  return problems;
+}
+
 /** Basic document sanity for the managed website path: every HTML page must be a complete document. */
 export function validateProjectHtml(
   files: ReadonlyMap<string, Uint8Array>,

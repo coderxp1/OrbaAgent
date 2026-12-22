@@ -380,7 +380,8 @@ export async function POST(request: Request) {
                 // One retry after a short wait: the observed failure
                 // mode is a transient dispatch clash while the agent
                 // is running its own commands against the same
-                // workspace ("Project command outcome unavailable").
+                // workspace (the command call fails in transport and
+                // its outcome could not be confirmed).
                 for (let attempt = 0; attempt < 2; attempt++) {
                   if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 5_000));
                   if (ingestedImages.has(safeName)) return true;

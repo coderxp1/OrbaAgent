@@ -37,7 +37,7 @@ const categoryIcons = {
 function operationStatus(result: ToolExecutionResult | undefined, pending: boolean): Status {
   if (!result) return pending ? "Running" : "Interrupted";
   const interrupted = result.metadata?.executionStatus === "interrupted" ||
-    /outcome unavailable|connection closed before receiving|stopped before a result/i.test(result.error ?? "");
+    /outcome could not be confirmed|connection closed before receiving|stopped before a result/i.test(result.error ?? "");
   return result.success ? "Succeeded" : interrupted ? "Interrupted" : "Failed";
 }
 

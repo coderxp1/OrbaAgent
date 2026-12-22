@@ -302,6 +302,18 @@ describe("chat run whose delivery review cannot capture the workspace (cycle 116
       expect(scenario.prompts[1]).toContain("did not pass yet");
       expect(scenario.prompts[1]).toContain("Snapshot unavailable for this dispatch");
       expect(scenario.prompts[1]).toContain("could not capture the workspace");
+      // Cycle 151: the repair prompt BODY asserts tool
+      // availability unconditionally. The mocked primary result
+      // carries no tool results, so the toolResultsContext
+      // header is absent here — only the body assertion can
+      // satisfy this (attempt 23 build 5: the agent concluded
+      // its toolset was gone and the repair pass repeated it).
+      expect(scenario.prompts[1]).toContain(
+        "a tool call that fails is a single failed call",
+      );
+      expect(scenario.prompts[1]).toContain(
+        "Your Orba project tools are attached to this conversation",
+      );
       // The repaired summary closes the turn; no platform note.
       expect(body).toContain("The clinic site is finished");
       expect(body).not.toContain("Delivery note from Orba");
@@ -338,6 +350,19 @@ describe("chat run whose delivery review cannot capture the workspace (cycle 116
       expect(scenario.prompts[1]).toContain("did not pass yet");
       expect(scenario.prompts[2]).toContain("still did not pass after a repair pass");
       expect(scenario.prompts[2]).toContain("favicon.svg");
+      // Cycle 151: the completion-pass prompt body carries the
+      // same unconditional tool-availability assertion as the
+      // repair body (again with an empty toolResults record, so
+      // the conditional header cannot be what satisfies this).
+      expect(scenario.prompts[1]).toContain(
+        "a tool call that fails is a single failed call",
+      );
+      expect(scenario.prompts[2]).toContain(
+        "a tool call that fails is a single failed call",
+      );
+      expect(scenario.prompts[2]).toContain(
+        "Your Orba project tools are attached to this conversation",
+      );
       expect(scenario.prompts[3]).toContain("Write a concise final summary");
       // The agent's declaring summary is present but is not the
       // last word: the honest close records it and the platform

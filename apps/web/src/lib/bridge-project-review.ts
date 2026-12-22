@@ -40,6 +40,7 @@ import {
   validateProjectMarkers,
   validateProjectReferences,
   validateProjectResponsiveStyles,
+  validateProjectStyles,
   type ProjectProblem,
 } from "./project-reference-validation";
 import {
@@ -329,6 +330,13 @@ export function reviewBridgeArtifact(
     // CSS lost its width-based @media rules before delivery
     // is judged incomplete on this path too.
     ...validateProjectResponsiveStyles(files).map(
+      (problem) => `${problem.file}: ${problem.detail}`,
+    ),
+    // Cycle 151: the review applies the zero-rules stylesheet
+    // check beside the scripts gate, so a comment-only
+    // stylesheet is named as unwritten on this path too
+    // (attempt 23 build 5).
+    ...validateProjectStyles(files).map(
       (problem) => `${problem.file}: ${problem.detail}`,
     ),
     // Backlog item 12 (cycle 135): the review applies the
@@ -755,6 +763,7 @@ export async function reviewBridgeProjectAfterRun(args: {
             ...validateProjectMarkers(deliverable),
             ...validateProjectForms(deliverable),
             ...validateProjectResponsiveStyles(deliverable),
+            ...validateProjectStyles(deliverable),
             ...validateProjectFixedOverlayComposition(deliverable),
           ];
           if (staticProblems.length)

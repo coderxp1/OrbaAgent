@@ -17,6 +17,7 @@ import {
   validateProjectMarkers,
   validateProjectReferences,
   validateProjectResponsiveStyles,
+  validateProjectStyles,
 } from "./project-reference-validation";
 
 const digest = "a".repeat(64);
@@ -685,6 +686,51 @@ describe("validateProjectResponsiveStyles — cycle 131 (Costa Azul re-proof)", 
       "styles.css": `nav { display: flex; } @media print { nav { display: none; } }`,
     });
     expect(validateProjectResponsiveStyles(snapshot)).toHaveLength(1);
+  });
+});
+
+describe("validateProjectStyles — cycle 151 (attempt 23 build 5: comment-only stylesheet)", () => {
+  it("refuses a stylesheet whose entire content is one placeholder comment, and names the file", () => {
+    const snapshot = files({
+      "index.html": page(`<link rel="stylesheet" href="css/styles.css">`),
+      // The build 5 shape: the scaffold's one-line marker comment,
+      // the real rules never written.
+      "css/styles.css": `/* Viña Altamira styles */`,
+    });
+    const problems = validateProjectStyles(snapshot);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]!.file).toBe("css/styles.css");
+    expect(problems[0]!.detail).toContain("no style rules");
+  });
+
+  it("refuses whitespace-only and empty stylesheets", () => {
+    const snapshot = files({
+      "css/styles.css": "  \n\t\n",
+      "css/empty.css": "",
+      "css/comments.css": "/* header */\n/* TODO: rules */\n",
+    });
+    const problems = validateProjectStyles(snapshot);
+    expect(problems.map((problem) => problem.file)).toEqual([
+      "css/styles.css",
+      "css/empty.css",
+      "css/comments.css",
+    ]);
+  });
+
+  it("accepts a stylesheet carrying real rules alongside comments", () => {
+    const snapshot = files({
+      "index.html": page(`<link rel="stylesheet" href="styles.css">`),
+      "styles.css": `/* Vineyard palette */\nbody { margin: 0; background: #f7f2ea; }\n@media (max-width: 700px) { body { font-size: 15px; } }`,
+    });
+    expect(validateProjectStyles(snapshot)).toEqual([]);
+  });
+
+  it("does not judge non-stylesheet files", () => {
+    const snapshot = files({
+      "js/main.js": `/* only a comment */`,
+      "index.html": page(""),
+    });
+    expect(validateProjectStyles(snapshot)).toEqual([]);
   });
 });
 

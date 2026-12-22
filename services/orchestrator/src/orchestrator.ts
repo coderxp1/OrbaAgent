@@ -1061,7 +1061,7 @@ This is an executable project task. Treat the latest reply as part of the projec
         }
         // Recovery rule (reconciles 1faca49 with the repair loop): a failed
         // state-changing tool stops the run at once only when continuing is
-        // unsafe — its outcome is unknown ("outcome unavailable"), so a
+        // unsafe — its outcome is unknown ("outcome could not be confirmed"), so a
         // retry could apply the change twice, or it never ran under an
         // approval (auditEvent.approved === false: permission denied,
         // run-scope conflict, or authorization audit unavailable). A clean,
@@ -1095,7 +1095,7 @@ This is an executable project task. Treat the latest reply as part of the projec
               failedWriteSignatures.set(signature, repeats);
               consecutiveFailedWrites += 1;
             }
-            if (result.error?.includes("outcome unavailable") ||
+            if (result.error?.includes("outcome could not be confirmed") ||
                 auditEvent?.approved === false ||
                 consecutiveFailedWrites >= 3 || repeats >= 3) {
               stoppedAfterFailedWrite = true;

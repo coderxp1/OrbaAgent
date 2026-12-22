@@ -547,7 +547,7 @@ export async function callMcpExecutionTool(
     return textResult(run.success ? run.stdout : run.error ?? run.stderr, !run.success);
   } catch {
     console.warn(`[MCP] tool=${name} owner=${scope.userId} conversation=${conversationId} outcome=unavailable`);
-    return textResult("The execution outcome is unavailable. Inspect the workspace state before retrying.", true);
+    return textResult("This single tool call failed and its outcome could not be confirmed. Your workspace tools remain attached and available: one failed call does not remove them. Inspect the workspace state with the tools, then continue the assignment — retry the call or use another workspace tool.", true);
   }
 }
 

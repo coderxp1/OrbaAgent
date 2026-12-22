@@ -190,7 +190,8 @@ export async function runLangdockPrimaryChat(input: {
       const bridge =
         "\n\n[Orba execution bridge — system context for this run]\n" +
         "You have Orba project tools attached (project_run_command, project_patch_file, " +
-        "project_list_files, project_read_file). They execute inside this user's Orba " +
+        "project_write_file, delegate_task, project_list_files, project_read_file). " +
+        "They execute inside this user's Orba " +
         "workspace, which persists across calls. When the assignment requires creating, " +
         "changing, building or inspecting anything real, use them instead of describing " +
         "the work. Questions about the environment, privileges, files or installed " +

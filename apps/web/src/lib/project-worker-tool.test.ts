@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { projectCapabilitiesEndpoint, projectCommandSignature, projectResultSignature, projectResultSignatureHeader, projectWorkerResultSignature, projectWorkerSignature } from "@orbaagent/shared/project-worker-protocol";
 import { expect, it, vi } from "vitest";
-import { projectWorkerTool } from "./project-worker-tool.js";
+import { projectPatchTool, projectWorkerTool, projectWriteTool } from "./project-worker-tool.js";
 
 it("signs a command from the scoped Chat tool and preserves failed exit status", async () => {
   const root = await mkdtemp(join(tmpdir(), "orba-chat-worker-"));
@@ -235,6 +235,83 @@ it("write applier refuses content corrupted in transit and writes nothing", asyn
     expect(result.stdout).toBe("WRITE_MISMATCH");
     expect(await readFile(file, "utf8")).toBe(original);
   } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+// Cycle 151 (battery attempt 23 build 5): the dispatch-throw
+// catches used to report "outcome unavailable" and nothing else.
+// Two of those in a row read to the agent as the whole toolset
+// being gone; it stopped writing files and the repair pass
+// repeated the conclusion. The reworded texts classify the event
+// as ONE failed call whose outcome could not be confirmed and
+// state that the tools remain attached. The transport below
+// answers capabilities normally and throws on every command
+// dispatch, which is exactly the transport-failure shape.
+it("a transport-failed dispatch is reported as a single unconfirmed call, tools still attached (cycle 151)", async () => {
+  const root = await mkdtemp(join(tmpdir(), "orba-worker-transport-failure-"));
+  const key = randomBytes(32);
+  const keyFile = join(root, "secret");
+  await writeFile(keyFile, key);
+  const transport = vi.fn(async (url: URL, init: RequestInit) => {
+    const body = String(init.body);
+    const command = JSON.parse(body);
+    if (String(url) === "https://worker.example" + projectCapabilitiesEndpoint) {
+      const payload = JSON.stringify({
+        requestId: command.requestId,
+        capabilities: { executables: ["node", "python3", "base64"], versions: { node: "v22.11.0" } },
+      });
+      return new Response(payload, { headers: {
+        [projectResultSignatureHeader]: projectWorkerResultSignature(key, projectCapabilitiesEndpoint, payload).toString("hex"),
+      } });
+    }
+    throw new Error("socket reset by peer");
+  });
+  vi.stubGlobal("fetch", transport);
+  try {
+    const identity = { authenticated: true, tenantId: "tenant", userId: "owner" };
+    const env = {
+      ORBA_PROJECT_WORKER_ENABLED: "true",
+      ORBA_PROJECT_WORKER_ORIGIN: "https://worker.example",
+      ORBA_PROJECT_WORKER_KEY_FILE: keyFile,
+      ORBA_PROJECT_WORKER_STATE_DB: join(root, "state.db"),
+      ORBA_PROJECT_WORKER_TENANT: "tenant",
+      ORBA_PROJECT_WORKER_USER: "owner",
+    };
+    const signal = new AbortController().signal;
+    const context = { ...identity, agentRunId: "run", workspaceDir: "/unused" };
+
+    const commandTool = projectWorkerTool(identity, "run", "session_1760000000000", signal, env)!;
+    const commandResult = await commandTool.execute({ argv: ["node", "--version"], _toolCallId: "call" }, context);
+    expect(commandResult.success).toBe(false);
+    expect(commandResult.error).toContain("This single command call failed in transport");
+    expect(commandResult.error).toContain("outcome could not be confirmed");
+    expect(commandResult.error).toContain("remain attached and available");
+    expect(commandResult.error).not.toContain("outcome unavailable");
+
+    const patchTool = projectPatchTool(identity, "run", "session_1760000000000", signal, env)!;
+    const patchResult = await patchTool.execute(
+      { path: "css/styles.css", replacements: [{ find: "a", replace: "b" }], _toolCallId: "call" },
+      context,
+    );
+    expect(patchResult.success).toBe(false);
+    expect(patchResult.error).toContain("This single patch call failed in transport");
+    expect(patchResult.error).toContain("outcome could not be confirmed");
+    expect(patchResult.error).toContain("remain attached and available");
+    expect(patchResult.error).not.toContain("outcome unavailable");
+
+    const writeTool = projectWriteTool(identity, "run", "session_1760000000000", signal, env)!;
+    const writeResult = await writeTool.execute(
+      { path: "css/styles.css", content: "body { margin: 0; }", _toolCallId: "call" },
+      context,
+    );
+    expect(writeResult.success).toBe(false);
+    expect(writeResult.error).toContain("This single write call failed in transport");
+    expect(writeResult.error).toContain("outcome could not be confirmed");
+    expect(writeResult.error).toContain("remain attached and available");
+    expect(writeResult.error).not.toContain("outcome unavailable");
+  } finally {
+    vi.unstubAllGlobals();
     await rm(root, { force: true, recursive: true });
   }
 });
