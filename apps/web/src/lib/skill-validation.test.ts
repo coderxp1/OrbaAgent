@@ -2,17 +2,24 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  projectResultSignature,
+  projectResultSignatureHeader,
+} from "@orbaagent/shared/project-worker-protocol";
 import { expect, it, vi } from "vitest";
 import {
-  projectResultSignatureHeader,
-  projectResultSignature,
-} from "@orbaagent/shared/project-worker-protocol";
-import {
-  getSkillEnablement, installSkill, latestSkillValidation, listSkills, parseSkill, setSkillEnabled,
+  getSkillEnablement,
+  installSkill,
+  latestSkillValidation,
+  listSkills,
+  parseSkill,
+  setSkillEnabled,
 } from "./personal-skills";
 import {
-  createWorkerSandboxExecutor, resolveSkillDependencies, validateSkillVersion,
   type SkillSandboxExecutor,
+  createWorkerSandboxExecutor,
+  resolveSkillDependencies,
+  validateSkillVersion,
 } from "./skill-validation";
 
 const owner = { tenant: "tenant", user: "owner" };
@@ -56,8 +63,10 @@ function installDraft(file: string) {
 it("resolves dependencies against the measured inventory only, naming what is missing", () => {
   const manifest = parseSkill(execDraft).manifest;
   expect(resolveSkillDependencies(manifest, inventory)).toEqual({ satisfied: true, missing: [] });
-  expect(resolveSkillDependencies(manifest, { executables: ["git"] }))
-    .toEqual({ satisfied: false, missing: ["python3"] });
+  expect(resolveSkillDependencies(manifest, { executables: ["git"] })).toEqual({
+    satisfied: false,
+    missing: ["python3"],
+  });
 });
 
 it("records a dependency failure without running tests or installing anything", async () => {
@@ -69,19 +78,27 @@ it("records a dependency failure without running tests or installing anything", 
       fetchCapabilities: async () => ({ executables: ["git"], versions: {} }),
       execute,
     });
-    expect(outcome).toMatchObject({ kind: "recorded", status: "failed", missingDependencies: ["python3"] });
+    expect(outcome).toMatchObject({
+      kind: "recorded",
+      status: "failed",
+      missingDependencies: ["python3"],
+    });
     // The tests never ran: there is no execution path that could have
     // installed the missing executable or worked around its absence.
     expect(execute).not.toHaveBeenCalled();
     expect(latestSkillValidation(file, owner, id, 1, draft.sha256)).toMatchObject({
-      status: "failed", results: { stage: "dependencies", missingDependencies: ["python3"] },
+      status: "failed",
+      results: { stage: "dependencies", missingDependencies: ["python3"] },
     });
     expect(getSkillEnablement(file, owner, id)).toMatchObject({
-      enableable: false, missingDependencies: ["python3"],
+      enableable: false,
+      missingDependencies: ["python3"],
       reasons: ["Missing worker executables: python3."],
     });
     expect(setSkillEnabled(file, owner, id, true)).toBe(false);
-  } finally { rmSync(temp, { recursive: true, force: true }); }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 });
 
 it("runs the declared tests, records per-test results, and opens the gate on a pass", async () => {
@@ -89,7 +106,7 @@ it("runs the declared tests, records per-test results, and opens the gate on a p
   try {
     const { draft, id } = installDraft(file);
     const seen: { argv: string[]; files: { path: string; content: string }[] }[] = [];
-    const execute: SkillSandboxExecutor = async request => {
+    const execute: SkillSandboxExecutor = async (request) => {
       seen.push(request);
       return request.argv.includes("--fail")
         ? { code: 2, stdout: "", stderr: "no input" }
@@ -102,7 +119,7 @@ it("runs the declared tests, records per-test results, and opens the gate on a p
     });
     expect(outcome).toMatchObject({ kind: "recorded", status: "passed", missingDependencies: [] });
     // Each test ran with the version's own file set as its workspace.
-    expect(seen.map(request => request.argv)).toEqual([
+    expect(seen.map((request) => request.argv)).toEqual([
       ["reconcile.py", "--dry-run"],
       ["reconcile.py", "--fail"],
     ]);
@@ -118,7 +135,9 @@ it("runs the declared tests, records per-test results, and opens the gate on a p
     });
     expect(setSkillEnabled(file, owner, id, true)).toBe(true);
     expect(listSkills(file, owner)[0]).toMatchObject({ id, enabled: 1 });
-  } finally { rmSync(temp, { recursive: true, force: true }); }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 });
 
 it("records a failure when a test's exit code differs, and keeps the gate closed", async () => {
@@ -132,13 +151,17 @@ it("records a failure when a test's exit code differs, and keeps the gate closed
     expect(outcome).toMatchObject({ kind: "recorded", status: "failed" });
     expect(latestSkillValidation(file, owner, id, 1, draft.sha256)).toMatchObject({
       status: "failed",
-      results: { tests: [
-        { name: "dry-run-fixture", exitCode: 1, passed: false },
-        { name: "missing-input", exitCode: 1, passed: false },
-      ] },
+      results: {
+        tests: [
+          { name: "dry-run-fixture", exitCode: 1, passed: false },
+          { name: "missing-input", exitCode: 1, passed: false },
+        ],
+      },
     });
     expect(setSkillEnabled(file, owner, id, true)).toBe(false);
-  } finally { rmSync(temp, { recursive: true, force: true }); }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 });
 
 it("records errors for an unreachable worker and a failing dispatch, never a pass", async () => {
@@ -146,34 +169,48 @@ it("records errors for an unreachable worker and a failing dispatch, never a pas
   try {
     const { draft, id } = installDraft(file);
     const noWorker = await validateSkillVersion(file, owner, id, {
-      fetchCapabilities: async () => { throw new Error("Worker capabilities unavailable"); },
+      fetchCapabilities: async () => {
+        throw new Error("Worker capabilities unavailable");
+      },
       execute: async () => ({ code: 0, stdout: "", stderr: "" }),
     });
     expect(noWorker).toMatchObject({ kind: "recorded", status: "error" });
     expect(latestSkillValidation(file, owner, id, 1, draft.sha256)).toMatchObject({
-      status: "error", results: { stage: "capabilities" },
+      status: "error",
+      results: { stage: "capabilities" },
     });
     const noDispatch = await validateSkillVersion(file, owner, id, {
       fetchCapabilities: async () => inventory,
-      execute: async () => { throw new Error("transport down"); },
+      execute: async () => {
+        throw new Error("transport down");
+      },
     });
     expect(noDispatch).toMatchObject({ kind: "recorded", status: "error" });
     expect(latestSkillValidation(file, owner, id, 1, draft.sha256)).toMatchObject({
-      status: "error", results: { stage: "execution" },
+      status: "error",
+      results: { stage: "execution" },
     });
     expect(setSkillEnabled(file, owner, id, true)).toBe(false);
-    expect(await validateSkillVersion(file, owner, "missing-id", {
-      fetchCapabilities: async () => inventory,
-      execute: async () => ({ code: 0, stdout: "", stderr: "" }),
-    })).toBeUndefined();
-  } finally { rmSync(temp, { recursive: true, force: true }); }
+    expect(
+      await validateSkillVersion(file, owner, "missing-id", {
+        fetchCapabilities: async () => inventory,
+        execute: async () => ({ code: 0, stdout: "", stderr: "" }),
+      }),
+    ).toBeUndefined();
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 });
 
 it("does not validate instruction-only skills and never consults the worker for them", async () => {
   const { temp, file } = tempRegistry();
   try {
-    const id = installSkill(file, owner,
-      parseSkill("---\nname: plain-notes\ndescription: Instruction only.\n---\nTake notes."), "upload")!;
+    const id = installSkill(
+      file,
+      owner,
+      parseSkill("---\nname: plain-notes\ndescription: Instruction only.\n---\nTake notes."),
+      "upload",
+    )!;
     const fetchCapabilities = vi.fn(async () => inventory);
     const outcome = await validateSkillVersion(file, owner, id, {
       fetchCapabilities,
@@ -181,7 +218,9 @@ it("does not validate instruction-only skills and never consults the worker for 
     });
     expect(outcome).toEqual({ kind: "instruction-only", version: 1 });
     expect(fetchCapabilities).not.toHaveBeenCalled();
-  } finally { rmSync(temp, { recursive: true, force: true }); }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 });
 
 it("dispatches validation only through the sandbox-shaped executor, whatever the deployment profile", async () => {
@@ -201,7 +240,9 @@ it("dispatches validation only through the sandbox-shaped executor, whatever the
       });
       return new Response(body, {
         status: 200,
-        headers: { [projectResultSignatureHeader]: projectResultSignature(key, body).toString("hex") },
+        headers: {
+          [projectResultSignatureHeader]: projectResultSignature(key, body).toString("hex"),
+        },
       });
     };
     const env = {
@@ -212,8 +253,12 @@ it("dispatches validation only through the sandbox-shaped executor, whatever the
       ORBA_PROJECT_WORKER_PROFILE: "vm-direct",
       ORBA_PROJECT_WORKER_GIT_TOKEN_FILE: join(temp, "git-token"),
     };
-    const execute = createWorkerSandboxExecutor(env, "tenant",
-      new AbortController().signal, transport as never)!;
+    const execute = createWorkerSandboxExecutor(
+      env,
+      "tenant",
+      new AbortController().signal,
+      transport as never,
+    )!;
     expect(execute).toBeTypeOf("function");
     const result = await execute({
       argv: ["reconcile.py", "--dry-run"],
@@ -223,7 +268,7 @@ it("dispatches validation only through the sandbox-shaped executor, whatever the
     // One dispatch wrote the file set, one ran the test, both into the
     // same scratch task workspace.
     expect(bodies).toHaveLength(2);
-    expect(new Set(bodies.map(body => body.taskId)).size).toBe(1);
+    expect(new Set(bodies.map((body) => body.taskId)).size).toBe(1);
     for (const body of bodies) {
       // Sandbox lease, not the engineering profile's long lease; and
       // no per-command environment, the channel its credentials use.
@@ -233,17 +278,21 @@ it("dispatches validation only through the sandbox-shaped executor, whatever the
       expect(body).not.toHaveProperty("env");
       expect((body.argv as string[]).slice(0, 2)).toEqual(["python3", "-c"]);
     }
-    const jobs = bodies.map(body => {
+    const jobs = bodies.map((body) => {
       const argv = body.argv as string[];
       return JSON.parse(Buffer.from(argv.slice(3).join(""), "base64").toString("utf8"));
     });
     expect(jobs[0].mode).toBe("write");
     expect(jobs[0].files[0].path).toBe("reconcile.py");
-    expect(Buffer.from(jobs[0].files[0].content, "base64").toString("utf8")).toBe(component.content);
+    expect(Buffer.from(jobs[0].files[0].content, "base64").toString("utf8")).toBe(
+      component.content,
+    );
     expect(jobs[1]).toEqual({ mode: "run", argv: ["reconcile.py", "--dry-run"] });
     // Without a worker key there is no executor at all.
     expect(createWorkerSandboxExecutor({}, "tenant", new AbortController().signal)).toBeUndefined();
-  } finally { rmSync(temp, { recursive: true, force: true }); }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 });
 
 it("keeps the other execution profile unreachable from the validation module by construction", () => {
@@ -251,7 +300,12 @@ it("keeps the other execution profile unreachable from the validation module by 
   // The module contains no reference to the deployment profile
   // setting, the alternate executor, or the credential channel: there
   // is nothing in it that could select or reach them.
-  for (const forbidden of ["vm-direct", "vmDirect", "ORBA_PROJECT_WORKER_PROFILE",
-      "projectCommandVm", "ORBA_GIT_TOKEN"])
+  for (const forbidden of [
+    "vm-direct",
+    "vmDirect",
+    "ORBA_PROJECT_WORKER_PROFILE",
+    "projectCommandVm",
+    "ORBA_GIT_TOKEN",
+  ])
     expect(source).not.toContain(forbidden);
 });

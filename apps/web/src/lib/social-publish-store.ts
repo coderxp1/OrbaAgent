@@ -98,7 +98,7 @@ interface Identity {
 
 function dbPath(): string | null {
   const path = process.env.ORBA_PROJECT_WORKER_STATE_DB;
-  return path && path.trim() ? path : null;
+  return path?.trim() ? path : null;
 }
 
 function open(): DatabaseSync | null {
@@ -147,9 +147,7 @@ function open(): DatabaseSync | null {
     // four and takes no ALTER.
     const publicationColumns = new Set(
       (
-        db.prepare("PRAGMA table_info(social_publications)").all() as Array<
-          Record<string, unknown>
-        >
+        db.prepare("PRAGMA table_info(social_publications)").all() as Array<Record<string, unknown>>
       ).map((row) => String(row.name)),
     );
     for (const [column, type] of [
@@ -212,8 +210,7 @@ function publicationFromRow(row: Record<string, unknown>): SocialPublicationReco
     providerUserId: typeof row.provider_user_id === "string" ? row.provider_user_id : null,
     quotaWarning: typeof row.quota_warning === "string" ? row.quota_warning : null,
     status: String(row.status) as SocialPublicationStatus,
-    providerObjectId:
-      typeof row.provider_object_id === "string" ? row.provider_object_id : null,
+    providerObjectId: typeof row.provider_object_id === "string" ? row.provider_object_id : null,
     verifiedUrl: typeof row.verified_url === "string" ? row.verified_url : null,
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
@@ -378,10 +375,7 @@ export function revokeSocialPublishPoliciesForAccount(
 
 /** The default account for a platform, when the user marked
  *  one (§5). Expired policies do not count as defaults. */
-export function defaultSocialAccount(
-  identity: Identity,
-  platform: SocialPlatform,
-): string | null {
+export function defaultSocialAccount(identity: Identity, platform: SocialPlatform): string | null {
   const db = open();
   if (!db) return null;
   try {
@@ -677,9 +671,7 @@ export function getSocialPublishArgs(
   if (!db) return null;
   try {
     const row = db
-      .prepare(
-        "SELECT * FROM social_publish_args WHERE ref = ? AND tenant_id = ? AND user_id = ?",
-      )
+      .prepare("SELECT * FROM social_publish_args WHERE ref = ? AND tenant_id = ? AND user_id = ?")
       .get(ref, identity.tenantId, identity.userId) as Record<string, unknown> | undefined;
     if (!row) return null;
     let args: Record<string, unknown>;

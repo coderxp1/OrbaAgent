@@ -10,18 +10,15 @@ import type {
   OperationIntent,
   RouteRequest,
 } from "./capability-methods/method-source";
-import { getRouteCheckpointByCard, listRouterDecisions } from "./capability-router-store";
 import {
   reevaluateRouteCheckpoint,
   routeOperation,
   routeReevaluationForRecord,
 } from "./capability-router";
-import { getChatRunStore, type ChatRunStore } from "./chat-runs";
+import { getRouteCheckpointByCard, listRouterDecisions } from "./capability-router-store";
+import { type ChatRunStore, getChatRunStore } from "./chat-runs";
 import { connectorOwner } from "./managed-apps";
-import {
-  dispatchPermissionRequest,
-  type PermissionResumptionDeps,
-} from "./permission-resumption";
+import { type PermissionResumptionDeps, dispatchPermissionRequest } from "./permission-resumption";
 import {
   createPermissionRequest,
   createTaskGrant,
@@ -66,9 +63,10 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  if (previousStateDb === undefined) delete process.env.ORBA_PROJECT_WORKER_STATE_DB;
+  if (previousStateDb === undefined)
+    Reflect.deleteProperty(process.env, "ORBA_PROJECT_WORKER_STATE_DB");
   else process.env.ORBA_PROJECT_WORKER_STATE_DB = previousStateDb;
-  if (previousRunsDb === undefined) delete process.env.ORBA_CHAT_RUNS_DB_FILE;
+  if (previousRunsDb === undefined) Reflect.deleteProperty(process.env, "ORBA_CHAT_RUNS_DB_FILE");
   else process.env.ORBA_CHAT_RUNS_DB_FILE = previousRunsDb;
   rmSync(dir, { recursive: true, force: true });
 });
@@ -128,8 +126,12 @@ describe("capability router: denied means denied", () => {
 
     const outcome = await routeOperation(makeRequest(userId, { summary: "rm -rf vault" }), {
       sources: [
-        fakeSource(1, [cand({ methodId: "connector:gmail:fetch", rung: 1, provider: "connector" })]),
-        fakeSource(2, [cand({ methodId: "bridge:project_run_command", tool: "project_run_command" })]),
+        fakeSource(1, [
+          cand({ methodId: "connector:gmail:fetch", rung: 1, provider: "connector" }),
+        ]),
+        fakeSource(2, [
+          cand({ methodId: "bridge:project_run_command", tool: "project_run_command" }),
+        ]),
       ],
     });
 
@@ -145,7 +147,11 @@ describe("capability router: denied means denied", () => {
     setToolPolicy(identity, "project_run_command", "deny");
     try {
       const outcome = await routeOperation(makeRequest(userId), {
-        sources: [fakeSource(2, [cand({ methodId: "bridge:project_run_command", tool: "project_run_command" })])],
+        sources: [
+          fakeSource(2, [
+            cand({ methodId: "bridge:project_run_command", tool: "project_run_command" }),
+          ]),
+        ],
       });
       expect(outcome.outcome).toBe("denied");
       if (outcome.outcome === "denied") expect(outcome.filters).toContain("standing_deny");
@@ -170,7 +176,11 @@ describe("capability router: denied means denied", () => {
       mode: "deny",
     });
     const outcome = await routeOperation(makeRequest(userId, {}, "run_router_deny"), {
-      sources: [fakeSource(2, [cand({ methodId: "bridge:project_run_command", tool: "project_run_command" })])],
+      sources: [
+        fakeSource(2, [
+          cand({ methodId: "bridge:project_run_command", tool: "project_run_command" }),
+        ]),
+      ],
     });
     expect(outcome.outcome).toBe("denied");
     if (outcome.outcome === "denied") expect(outcome.filters).toContain("task_deny_grant");
@@ -193,7 +203,9 @@ describe("capability router: denied means denied", () => {
             },
           }),
         ]),
-        fakeSource(2, [cand({ methodId: "bridge:project_run_command", tool: "project_run_command" })]),
+        fakeSource(2, [
+          cand({ methodId: "bridge:project_run_command", tool: "project_run_command" }),
+        ]),
       ],
     });
     expect(outcome.outcome).toBe("denied");
@@ -216,7 +228,9 @@ describe("capability router: denied means denied", () => {
             },
           }),
         ]),
-        fakeSource(2, [cand({ methodId: "bridge:project_run_command", tool: "project_run_command" })]),
+        fakeSource(2, [
+          cand({ methodId: "bridge:project_run_command", tool: "project_run_command" }),
+        ]),
       ],
     });
     expect(outcome.outcome).toBe("routed");
@@ -233,7 +247,12 @@ describe("capability router: ranking", () => {
       sources: [
         fakeSource(1, [
           cand({ methodId: "connector:a:weak", rung: 1, provider: "connector", reliability: 0.1 }),
-          cand({ methodId: "connector:a:strong", rung: 1, provider: "connector", reliability: 0.9 }),
+          cand({
+            methodId: "connector:a:strong",
+            rung: 1,
+            provider: "connector",
+            reliability: 0.9,
+          }),
           cand({ methodId: "bridge:perfect", rung: 2, reliability: 1 }),
         ]),
       ],

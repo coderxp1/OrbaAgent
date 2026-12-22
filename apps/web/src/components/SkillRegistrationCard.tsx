@@ -44,10 +44,9 @@ export function SkillRegistrationCard({ conversationId }: { conversationId: stri
 
   const load = useCallback(async () => {
     try {
-      const response = await fetch(
-        `/api/skills/drafts?c=${encodeURIComponent(conversationId)}`,
-        { cache: "no-store" },
-      );
+      const response = await fetch(`/api/skills/drafts?c=${encodeURIComponent(conversationId)}`, {
+        cache: "no-store",
+      });
       if (!response.ok) return;
       const data = (await response.json()) as { drafts: SkillDraftView[] };
       setDrafts(data.drafts ?? []);
@@ -103,9 +102,7 @@ export function SkillRegistrationCard({ conversationId }: { conversationId: stri
   );
 
   const pending = drafts.filter((draft) => draft.status === "pending");
-  const registered = drafts.filter(
-    (draft) => draft.status === "approved" && justDecided[draft.id],
-  );
+  const registered = drafts.filter((draft) => draft.status === "approved" && justDecided[draft.id]);
   if (!pending.length && !registered.length) return null;
 
   return (
@@ -132,8 +129,8 @@ export function SkillRegistrationCard({ conversationId }: { conversationId: stri
                   </p>
                 ) : null}
                 <p className="mt-1 text-[11px] text-zinc-500">
-                  Authored by an agent run. Approving registers the skill under your account;
-                  it does not grant any permission.
+                  Authored by an agent run. Approving registers the skill under your account; it
+                  does not grant any permission.
                   {draft.manifest.executables.length
                     ? " This skill carries executable components and stays disabled until it passes sandbox validation."
                     : ""}

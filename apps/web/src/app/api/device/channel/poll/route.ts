@@ -1,8 +1,5 @@
 import { authenticateDeviceRequest } from "@/lib/auth/device-auth";
-import {
-  getDeviceChannelTracker,
-  MAX_POLL_WAIT_MS,
-} from "@/lib/auth/device-channel";
+import { MAX_POLL_WAIT_MS, getDeviceChannelTracker } from "@/lib/auth/device-channel";
 import { getDeviceStore } from "@/lib/auth/device-store";
 import { jsonError } from "@/lib/auth/flows";
 

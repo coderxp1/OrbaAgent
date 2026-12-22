@@ -1,15 +1,20 @@
 import { createHash, randomUUID } from "node:crypto";
-import { verifyRunToken, type RunTokenScope } from "./auth/run-token";
+import { type RunTokenScope, verifyRunToken } from "./auth/run-token";
 import { getRegisteredRunSignal } from "./chat-runs";
 import { executeDelegation } from "./delegation";
 import { authorizeBridgeTool } from "./permissions";
 import {
+  type PermissionRequestRecord,
   getToolCallOutcome,
   permissionRequestPayload,
   recordToolCallOutcome,
-  type PermissionRequestRecord,
 } from "./permissions-store";
-import { projectPatchTool, projectWorkerTool, projectWriteTool, WRITE_FILE_MAX_BYTES } from "./project-worker-tool";
+import {
+  WRITE_FILE_MAX_BYTES,
+  projectPatchTool,
+  projectWorkerTool,
+  projectWriteTool,
+} from "./project-worker-tool";
 
 /**
  * The Langdock execution bridge (paul, 2026-12-08): Orba's MCP
@@ -61,12 +66,17 @@ const EXECUTION_TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        conversation_id: { type: "string", description: "The Orba conversation id, format session_<13 digits>." },
+        conversation_id: {
+          type: "string",
+          description: "The Orba conversation id, format session_<13 digits>.",
+        },
         ...RUN_TOKEN_PROPERTY,
         argv: {
-          type: "array", minItems: 1, maxItems: 64,
+          type: "array",
+          minItems: 1,
+          maxItems: 64,
           items: { type: "string", maxLength: 4096 },
-          description: "Command and arguments, e.g. [\"git\",\"status\"] or [\"sh\",\"-c\",\"npm test\"].",
+          description: 'Command and arguments, e.g. ["git","status"] or ["sh","-c","npm test"].',
         },
       },
       required: ["conversation_id", "argv"],
@@ -83,9 +93,15 @@ const EXECUTION_TOOLS = [
       properties: {
         conversation_id: { type: "string" },
         ...RUN_TOKEN_PROPERTY,
-        path: { type: "string", maxLength: 512, description: "Path relative to the workspace root." },
+        path: {
+          type: "string",
+          maxLength: 512,
+          description: "Path relative to the workspace root.",
+        },
         replacements: {
-          type: "array", minItems: 1, maxItems: 50,
+          type: "array",
+          minItems: 1,
+          maxItems: 50,
           items: {
             type: "object",
             properties: { find: { type: "string" }, replace: { type: "string" } },
@@ -108,8 +124,16 @@ const EXECUTION_TOOLS = [
       properties: {
         conversation_id: { type: "string" },
         ...RUN_TOKEN_PROPERTY,
-        path: { type: "string", maxLength: 512, description: "Path relative to the workspace root." },
-        content: { type: "string", maxLength: WRITE_FILE_MAX_BYTES, description: "The complete file content, written byte-exact." },
+        path: {
+          type: "string",
+          maxLength: 512,
+          description: "Path relative to the workspace root.",
+        },
+        content: {
+          type: "string",
+          maxLength: WRITE_FILE_MAX_BYTES,
+          description: "The complete file content, written byte-exact.",
+        },
       },
       required: ["conversation_id", "path", "content"],
       additionalProperties: false,
@@ -119,11 +143,14 @@ const EXECUTION_TOOLS = [
   {
     name: "delegate_task",
     description:
-      "Delegate a self-contained subtask to a sibling Orba profile, which executes it in THIS SAME workspace and conversation and reports back: profile \"image\" (Orba Image) for original photography and illustration, \"video\" (Orba Video) for rendered video (subject to workspace authorization), \"light\" / \"pro\" / \"max\" for a second specialist's engineering, research, writing or analysis. The delegated agent's generated assets are saved into this workspace and their paths are returned with its summary. Use it when the specialist's craft is the point of the subtask; do routine work yourself. Delegation is recorded, bounded, and cannot recurse.",
+      'Delegate a self-contained subtask to a sibling Orba profile, which executes it in THIS SAME workspace and conversation and reports back: profile "image" (Orba Image) for original photography and illustration, "video" (Orba Video) for rendered video (subject to workspace authorization), "light" / "pro" / "max" for a second specialist\'s engineering, research, writing or analysis. The delegated agent\'s generated assets are saved into this workspace and their paths are returned with its summary. Use it when the specialist\'s craft is the point of the subtask; do routine work yourself. Delegation is recorded, bounded, and cannot recurse.',
     inputSchema: {
       type: "object",
       properties: {
-        conversation_id: { type: "string", description: "The Orba conversation id, format session_<13 digits>." },
+        conversation_id: {
+          type: "string",
+          description: "The Orba conversation id, format session_<13 digits>.",
+        },
         ...RUN_TOKEN_PROPERTY,
         profile: {
           type: "string",
@@ -131,8 +158,10 @@ const EXECUTION_TOOLS = [
           description: "The Orba profile to delegate to.",
         },
         task: {
-          type: "string", maxLength: 8000,
-          description: "A complete, self-contained brief for the specialist: what to produce, requirements, and where the result belongs. The specialist sees this brief and the shared workspace, not your conversation.",
+          type: "string",
+          maxLength: 8000,
+          description:
+            "A complete, self-contained brief for the specialist: what to produce, requirements, and where the result belongs. The specialist sees this brief and the shared workspace, not your conversation.",
         },
       },
       required: ["conversation_id", "profile", "task"],
@@ -142,13 +171,18 @@ const EXECUTION_TOOLS = [
   },
   {
     name: "project_list_files",
-    description: "List files in the Orba project workspace for a conversation (ls -la of a relative directory, default the workspace root).",
+    description:
+      "List files in the Orba project workspace for a conversation (ls -la of a relative directory, default the workspace root).",
     inputSchema: {
       type: "object",
       properties: {
         conversation_id: { type: "string" },
         ...RUN_TOKEN_PROPERTY,
-        path: { type: "string", maxLength: 512, description: "Relative directory path; omit for the workspace root." },
+        path: {
+          type: "string",
+          maxLength: 512,
+          description: "Relative directory path; omit for the workspace root.",
+        },
       },
       required: ["conversation_id"],
       additionalProperties: false,
@@ -157,13 +191,18 @@ const EXECUTION_TOOLS = [
   },
   {
     name: "project_read_file",
-    description: "Read a text file from the Orba project workspace for a conversation. Output is truncated at 24000 characters.",
+    description:
+      "Read a text file from the Orba project workspace for a conversation. Output is truncated at 24000 characters.",
     inputSchema: {
       type: "object",
       properties: {
         conversation_id: { type: "string" },
         ...RUN_TOKEN_PROPERTY,
-        path: { type: "string", maxLength: 512, description: "Path relative to the workspace root." },
+        path: {
+          type: "string",
+          maxLength: 512,
+          description: "Path relative to the workspace root.",
+        },
       },
       required: ["conversation_id", "path"],
       additionalProperties: false,
@@ -227,19 +266,30 @@ async function runWorker(
   const signal = AbortSignal.timeout(560_000);
   const identity = { tenantId: scope.tenantId, userId: scope.userId, authenticated: true };
   const tool = projectWorkerTool(identity, runId, conversationId, signal);
-  if (!tool) return { exitCode: null, stdout: "", stderr: "", success: false, error: "Execution is not available for this account." };
+  if (!tool)
+    return {
+      exitCode: null,
+      stdout: "",
+      stderr: "",
+      success: false,
+      error: "Execution is not available for this account.",
+    };
   const result = await tool.execute(
     { argv, _toolCallId: toolCallId ?? randomUUID() },
     { ...identity, agentRunId: runId, workspaceDir: "/unused" },
   );
   let parsed: { code?: number | null; stdout?: { text?: string }; stderr?: { text?: string } } = {};
-  try { parsed = JSON.parse(result.output || "{}"); } catch { /* keep raw error path */ }
+  try {
+    parsed = JSON.parse(result.output || "{}");
+  } catch {
+    /* keep raw error path */
+  }
   return {
     exitCode: typeof parsed.code === "number" ? parsed.code : null,
     stdout: (parsed.stdout?.text ?? "").slice(0, OUTPUT_CAP),
     stderr: (parsed.stderr?.text ?? "").slice(0, OUTPUT_CAP),
     success: result.success,
-    error: result.success ? undefined : result.error ?? "Command failed.",
+    error: result.success ? undefined : (result.error ?? "Command failed."),
   };
 }
 
@@ -265,7 +315,11 @@ export function toolExecutionIdentityHash(
   tool: string,
   operation:
     | { kind: "command"; argv: readonly string[] }
-    | { kind: "patch"; path: string; replacements: ReadonlyArray<{ find: string; replace: string }> }
+    | {
+        kind: "patch";
+        path: string;
+        replacements: ReadonlyArray<{ find: string; replace: string }>;
+      }
     | { kind: "write"; path: string; content: string },
 ): string {
   const canonical =
@@ -366,16 +420,25 @@ export async function callMcpExecutionTool(
 ): Promise<object> {
   const conversationId = args.conversation_id;
   if (typeof conversationId !== "string" || !CONVERSATION_PATTERN.test(conversationId))
-    return textResult("Invalid conversation_id: expected the Orba conversation id in the form session_<13 digits>, exactly as given in the assignment.", true);
+    return textResult(
+      "Invalid conversation_id: expected the Orba conversation id in the form session_<13 digits>, exactly as given in the assignment.",
+      true,
+    );
   // Platform connections execute as the run token's user, in the
   // token's conversation — never as the connection itself.
   let verifiedToken: (RunTokenScope & { expiresAt: number }) | null = null;
   if (scope.platform) {
     const verified = verifyRunToken(args.run_token);
     if (!verified)
-      return textResult("A valid run_token is required on the platform connection: pass the run_token given in the assignment, exactly as provided.", true);
+      return textResult(
+        "A valid run_token is required on the platform connection: pass the run_token given in the assignment, exactly as provided.",
+        true,
+      );
     if (verified.conversationId !== conversationId)
-      return textResult("The run_token is bound to a different conversation than conversation_id.", true);
+      return textResult(
+        "The run_token is bound to a different conversation than conversation_id.",
+        true,
+      );
     verifiedToken = verified;
     scope = { tenantId: verified.tenantId, userId: verified.userId };
   }
@@ -396,9 +459,15 @@ export async function callMcpExecutionTool(
   // — depth is exactly one, enforced here rather than by wording.
   if (name === "delegate_task") {
     if (!verifiedToken)
-      return textResult("delegate_task is available on the platform connection with a run_token.", true);
+      return textResult(
+        "delegate_task is available on the platform connection with a run_token.",
+        true,
+      );
     if (verifiedToken.delegated)
-      return textResult("Delegated runs cannot delegate further. Complete the task with your own tools and report back.", true);
+      return textResult(
+        "Delegated runs cannot delegate further. Complete the task with your own tools and report back.",
+        true,
+      );
     const outcome = await executeDelegation({
       tenantId: scope.tenantId,
       userId: scope.userId,
@@ -412,7 +481,9 @@ export async function callMcpExecutionTool(
       // parent run aborts the delegated execution too.
       signal: getRegisteredRunSignal(verifiedToken.runId),
     });
-    console.info(`[MCP] tool=delegate_task caller=${callerClass} owner=${scope.userId} conversation=${conversationId} target=${String(args.profile)} status=${outcome.status}`);
+    console.info(
+      `[MCP] tool=delegate_task caller=${callerClass} owner=${scope.userId} conversation=${conversationId} target=${String(args.profile)} status=${outcome.status}`,
+    );
     return textResult(JSON.stringify(outcome, null, 1), outcome.status === "failed");
   }
   const identity = { tenantId: scope.tenantId, userId: scope.userId };
@@ -434,7 +505,13 @@ export async function callMcpExecutionTool(
   // did not earn.
   const replayRecordedOutcome = (tool: string, identityHash: string): object | null => {
     if (!internal?.toolCallId) return null;
-    const recorded = getToolCallOutcome(identity, conversationId, tool, internal.toolCallId, identityHash);
+    const recorded = getToolCallOutcome(
+      identity,
+      conversationId,
+      tool,
+      internal.toolCallId,
+      identityHash,
+    );
     if (!recorded) return null;
     try {
       return JSON.parse(recorded.outcomeJson) as object;
@@ -459,10 +536,15 @@ export async function callMcpExecutionTool(
       if (!Array.isArray(argv) || !argv.length || argv.some((a) => typeof a !== "string"))
         return textResult("Invalid argv: a non-empty array of strings is required.", true);
       const summary = (argv as string[]).join(" ");
-      const identityHash = toolExecutionIdentityHash(name, { kind: "command", argv: argv as string[] });
+      const identityHash = toolExecutionIdentityHash(name, {
+        kind: "command",
+        argv: argv as string[],
+      });
       const replayed = replayRecordedOutcome(name, identityHash);
       if (replayed) {
-        console.info(`[MCP] tool=project_run_command caller=${callerClass} owner=${scope.userId} conversation=${conversationId} replayed recorded outcome for toolCallId=${internal?.toolCallId}`);
+        console.info(
+          `[MCP] tool=project_run_command caller=${callerClass} owner=${scope.userId} conversation=${conversationId} replayed recorded outcome for toolCallId=${internal?.toolCallId}`,
+        );
         return replayed;
       }
       // Permission enforcement (paul, 2026-12-08): destructive
@@ -481,12 +563,20 @@ export async function callMcpExecutionTool(
           runId: verifiedToken?.runId,
         });
         if (authorization.decision === "deny")
-          return textResult(`Permission denied: this command was not run. Reason: ${authorization.reason} Do not retry it or work around the refusal; tell the user what was blocked and continue with the rest of the assignment if you can.`, true);
+          return textResult(
+            `Permission denied: this command was not run. Reason: ${authorization.reason} Do not retry it or work around the refusal; tell the user what was blocked and continue with the rest of the assignment if you can.`,
+            true,
+          );
         if (authorization.decision === "pending")
-          return textResult("This command needs the user's permission first. A permission card is now showing in the user's conversation; the command has NOT run. Do not retry it in this run — tell the user the card is waiting for their decision, and continue with any work that does not need this command. The card stays valid for 24 hours, even after this run ends: if the user allows it, Orba will run the command once and post the result in the conversation. If they deny it or let it expire, it will not run.", true);
+          return textResult(
+            "This command needs the user's permission first. A permission card is now showing in the user's conversation; the command has NOT run. Do not retry it in this run — tell the user the card is waiting for their decision, and continue with any work that does not need this command. The card stays valid for 24 hours, even after this run ends: if the user allows it, Orba will run the command once and post the result in the conversation. If they deny it or let it expire, it will not run.",
+            true,
+          );
       }
       const run = await runWorker(scope, conversationId, argv as string[], internal?.toolCallId);
-      console.info(`[MCP] tool=project_run_command caller=${callerClass} owner=${scope.userId} conversation=${conversationId} exit=${run.exitCode} ok=${run.success}`);
+      console.info(
+        `[MCP] tool=project_run_command caller=${callerClass} owner=${scope.userId} conversation=${conversationId} exit=${run.exitCode} ok=${run.success}`,
+      );
       const outcome = textResult(JSON.stringify(run, null, 1), !run.success);
       recordOutcome(name, identityHash, outcome);
       return outcome;
@@ -495,9 +585,21 @@ export async function callMcpExecutionTool(
       const path = safeRelativePath(args.path);
       const replacements = args.replacements;
       if (!path) return textResult("Invalid path: a relative workspace path is required.", true);
-      if (!Array.isArray(replacements) || !replacements.length ||
-          replacements.some((r) => !r || typeof r !== "object" || typeof (r as { find?: unknown }).find !== "string" || typeof (r as { replace?: unknown }).replace !== "string"))
-        return textResult("Invalid replacements: a non-empty array of {find, replace} string pairs is required.", true);
+      if (
+        !Array.isArray(replacements) ||
+        !replacements.length ||
+        replacements.some(
+          (r) =>
+            !r ||
+            typeof r !== "object" ||
+            typeof (r as { find?: unknown }).find !== "string" ||
+            typeof (r as { replace?: unknown }).replace !== "string",
+        )
+      )
+        return textResult(
+          "Invalid replacements: a non-empty array of {find, replace} string pairs is required.",
+          true,
+        );
       const summary = `Edit ${path} (${replacements.length} replacement${replacements.length === 1 ? "" : "s"})`;
       // Cycle 147 (item 19): the summary above is display text
       // for the permission card only — two different edits to
@@ -511,7 +613,9 @@ export async function callMcpExecutionTool(
       });
       const replayed = replayRecordedOutcome(name, identityHash);
       if (replayed) {
-        console.info(`[MCP] tool=project_patch_file caller=${callerClass} owner=${scope.userId} conversation=${conversationId} replayed recorded outcome for toolCallId=${internal?.toolCallId}`);
+        console.info(
+          `[MCP] tool=project_patch_file caller=${callerClass} owner=${scope.userId} conversation=${conversationId} replayed recorded outcome for toolCallId=${internal?.toolCallId}`,
+        );
         return replayed;
       }
       // Same permission enforcement as commands; the default
@@ -533,21 +637,36 @@ export async function callMcpExecutionTool(
           runId: verifiedToken?.runId,
         });
         if (authorization.decision === "deny")
-          return textResult(`Permission denied: this edit was not applied. Reason: ${authorization.reason} Do not retry it or work around the refusal; tell the user what was blocked and continue with the rest of the assignment if you can.`, true);
+          return textResult(
+            `Permission denied: this edit was not applied. Reason: ${authorization.reason} Do not retry it or work around the refusal; tell the user what was blocked and continue with the rest of the assignment if you can.`,
+            true,
+          );
         if (authorization.decision === "pending")
-          return textResult("This edit needs the user's permission first. A permission card is now showing in the user's conversation; the edit has NOT been applied. Do not retry it in this run — tell the user the card is waiting for their decision, and continue with any work that does not need this edit. The card stays valid for 24 hours, even after this run ends: if the user allows it, Orba will apply the edit once and post the result in the conversation. If they deny it or let it expire, it will not be applied.", true);
+          return textResult(
+            "This edit needs the user's permission first. A permission card is now showing in the user's conversation; the edit has NOT been applied. Do not retry it in this run — tell the user the card is waiting for their decision, and continue with any work that does not need this edit. The card stays valid for 24 hours, even after this run ends: if the user allows it, Orba will apply the edit once and post the result in the conversation. If they deny it or let it expire, it will not be applied.",
+            true,
+          );
       }
       const runId = `mcp_${randomUUID()}`;
       const signal = AbortSignal.timeout(560_000);
-      const workerIdentity = { tenantId: scope.tenantId, userId: scope.userId, authenticated: true };
+      const workerIdentity = {
+        tenantId: scope.tenantId,
+        userId: scope.userId,
+        authenticated: true,
+      };
       const tool = projectPatchTool(workerIdentity, runId, conversationId, signal);
       if (!tool) return textResult("Execution is not available for this account.", true);
       const result = await tool.execute(
         { path, replacements, _toolCallId: internal?.toolCallId ?? randomUUID() },
         { ...workerIdentity, agentRunId: runId, workspaceDir: "/unused" },
       );
-      console.info(`[MCP] tool=project_patch_file caller=${callerClass} owner=${scope.userId} conversation=${conversationId} path=${path} ok=${result.success}`);
-      const outcome = textResult(result.success ? result.output || "Patch applied." : result.error ?? "Patch failed.", !result.success);
+      console.info(
+        `[MCP] tool=project_patch_file caller=${callerClass} owner=${scope.userId} conversation=${conversationId} path=${path} ok=${result.success}`,
+      );
+      const outcome = textResult(
+        result.success ? result.output || "Patch applied." : (result.error ?? "Patch failed."),
+        !result.success,
+      );
       recordOutcome(name, identityHash, outcome);
       return outcome;
     }
@@ -556,9 +675,15 @@ export async function callMcpExecutionTool(
       const content = args.content;
       if (!path) return textResult("Invalid path: a relative workspace path is required.", true);
       if (typeof content !== "string")
-        return textResult("Invalid content: the complete file content as a string is required.", true);
+        return textResult(
+          "Invalid content: the complete file content as a string is required.",
+          true,
+        );
       if (Buffer.byteLength(content, "utf8") > WRITE_FILE_MAX_BYTES)
-        return textResult(`Invalid content: a single write is limited to ${WRITE_FILE_MAX_BYTES} bytes; split the file or write it in parts with project_patch_file edits after creating it.`, true);
+        return textResult(
+          `Invalid content: a single write is limited to ${WRITE_FILE_MAX_BYTES} bytes; split the file or write it in parts with project_patch_file edits after creating it.`,
+          true,
+        );
       // The summary carries a short content hash: the permission
       // join keys on the summary, and two different writes to
       // the same path must never share one. The recorded-outcome
@@ -571,7 +696,9 @@ export async function callMcpExecutionTool(
       const identityHash = toolExecutionIdentityHash(name, { kind: "write", path, content });
       const replayed = replayRecordedOutcome(name, identityHash);
       if (replayed) {
-        console.info(`[MCP] tool=project_write_file caller=${callerClass} owner=${scope.userId} conversation=${conversationId} replayed recorded outcome for toolCallId=${internal?.toolCallId}`);
+        console.info(
+          `[MCP] tool=project_write_file caller=${callerClass} owner=${scope.userId} conversation=${conversationId} replayed recorded outcome for toolCallId=${internal?.toolCallId}`,
+        );
         return replayed;
       }
       // Same permission enforcement as edits; the default policy
@@ -589,21 +716,36 @@ export async function callMcpExecutionTool(
           runId: verifiedToken?.runId,
         });
         if (authorization.decision === "deny")
-          return textResult(`Permission denied: this file was not written. Reason: ${authorization.reason} Do not retry it or work around the refusal; tell the user what was blocked and continue with the rest of the assignment if you can.`, true);
+          return textResult(
+            `Permission denied: this file was not written. Reason: ${authorization.reason} Do not retry it or work around the refusal; tell the user what was blocked and continue with the rest of the assignment if you can.`,
+            true,
+          );
         if (authorization.decision === "pending")
-          return textResult("This file write needs the user's permission first. A permission card is now showing in the user's conversation; the file has NOT been written. Do not retry it in this run — tell the user the card is waiting for their decision, and continue with any work that does not need this file. The card stays valid for 24 hours, even after this run ends: if the user allows it, Orba will write the file once and post the result in the conversation. If they deny it or let it expire, it will not be written.", true);
+          return textResult(
+            "This file write needs the user's permission first. A permission card is now showing in the user's conversation; the file has NOT been written. Do not retry it in this run — tell the user the card is waiting for their decision, and continue with any work that does not need this file. The card stays valid for 24 hours, even after this run ends: if the user allows it, Orba will write the file once and post the result in the conversation. If they deny it or let it expire, it will not be written.",
+            true,
+          );
       }
       const runId = `mcp_${randomUUID()}`;
       const signal = AbortSignal.timeout(560_000);
-      const workerIdentity = { tenantId: scope.tenantId, userId: scope.userId, authenticated: true };
+      const workerIdentity = {
+        tenantId: scope.tenantId,
+        userId: scope.userId,
+        authenticated: true,
+      };
       const tool = projectWriteTool(workerIdentity, runId, conversationId, signal);
       if (!tool) return textResult("Execution is not available for this account.", true);
       const result = await tool.execute(
         { path, content, _toolCallId: internal?.toolCallId ?? randomUUID() },
         { ...workerIdentity, agentRunId: runId, workspaceDir: "/unused" },
       );
-      console.info(`[MCP] tool=project_write_file caller=${callerClass} owner=${scope.userId} conversation=${conversationId} path=${path} ok=${result.success}`);
-      const outcome = textResult(result.success ? result.output || "File written." : result.error ?? "Write failed.", !result.success);
+      console.info(
+        `[MCP] tool=project_write_file caller=${callerClass} owner=${scope.userId} conversation=${conversationId} path=${path} ok=${result.success}`,
+      );
+      const outcome = textResult(
+        result.success ? result.output || "File written." : (result.error ?? "Write failed."),
+        !result.success,
+      );
       recordOutcome(name, identityHash, outcome);
       return outcome;
     }
@@ -611,18 +753,27 @@ export async function callMcpExecutionTool(
       const path = args.path === undefined ? "." : safeRelativePath(args.path);
       if (!path) return textResult("Invalid path: a relative workspace path is required.", true);
       const run = await runWorker(scope, conversationId, ["ls", "-la", "--", path]);
-      console.info(`[MCP] tool=project_list_files caller=${callerClass} owner=${scope.userId} conversation=${conversationId} path=${path} ok=${run.success}`);
-      return textResult(run.success ? run.stdout : run.error ?? run.stderr, !run.success);
+      console.info(
+        `[MCP] tool=project_list_files caller=${callerClass} owner=${scope.userId} conversation=${conversationId} path=${path} ok=${run.success}`,
+      );
+      return textResult(run.success ? run.stdout : (run.error ?? run.stderr), !run.success);
     }
     // project_read_file
     const path = safeRelativePath(args.path);
     if (!path) return textResult("Invalid path: a relative workspace path is required.", true);
     const run = await runWorker(scope, conversationId, ["cat", "--", path]);
-    console.info(`[MCP] tool=project_read_file caller=${callerClass} owner=${scope.userId} conversation=${conversationId} path=${path} ok=${run.success}`);
-    return textResult(run.success ? run.stdout : run.error ?? run.stderr, !run.success);
+    console.info(
+      `[MCP] tool=project_read_file caller=${callerClass} owner=${scope.userId} conversation=${conversationId} path=${path} ok=${run.success}`,
+    );
+    return textResult(run.success ? run.stdout : (run.error ?? run.stderr), !run.success);
   } catch {
-    console.warn(`[MCP] tool=${name} caller=${callerClass} owner=${scope.userId} conversation=${conversationId} outcome=unavailable`);
-    return textResult("This single tool call failed and its outcome could not be confirmed. Your workspace tools remain attached and available: one failed call does not remove them. Inspect the workspace state with the tools, then continue the assignment — retry the call or use another workspace tool.", true);
+    console.warn(
+      `[MCP] tool=${name} caller=${callerClass} owner=${scope.userId} conversation=${conversationId} outcome=unavailable`,
+    );
+    return textResult(
+      "This single tool call failed and its outcome could not be confirmed. Your workspace tools remain attached and available: one failed call does not remove them. Inspect the workspace state with the tools, then continue the assignment — retry the call or use another workspace tool.",
+      true,
+    );
   }
 }
 
@@ -652,7 +803,11 @@ export async function executePermissionPayload(input: {
       ? { conversation_id: record.conversationId, argv: payload.argv }
       : payload.kind === "write"
         ? { conversation_id: record.conversationId, path: payload.path, content: payload.content }
-        : { conversation_id: record.conversationId, path: payload.path, replacements: payload.replacements };
+        : {
+            conversation_id: record.conversationId,
+            path: payload.path,
+            replacements: payload.replacements,
+          };
   const result = (await callMcpExecutionTool(
     input.scope,
     record.tool as McpExecutionToolName,
@@ -662,7 +817,11 @@ export async function executePermissionPayload(input: {
   const text = result.content?.[0]?.text ?? "";
   if (payload.kind === "command") {
     let parsed: { exitCode?: number | null } = {};
-    try { parsed = JSON.parse(text) as { exitCode?: number | null }; } catch { /* fall through */ }
+    try {
+      parsed = JSON.parse(text) as { exitCode?: number | null };
+    } catch {
+      /* fall through */
+    }
     return {
       ok: !result.isError,
       text: result.isError

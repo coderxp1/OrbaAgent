@@ -2,43 +2,58 @@ import { randomUUID } from "node:crypto";
 import * as path from "node:path";
 import { containedArtifactPath } from "@/lib/artifact-path";
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
-import { connectedAppTool } from "@/lib/managed-apps";
-import { socialPublishTool } from "@/lib/social-publish-tool";
-import { desktopBridgeTool } from "@/lib/desktop-bridge-tool";
-import { PROFILE_DEFINITIONS, resolveIntelligenceRoute } from "@/lib/intelligence/profiles";
-import { langdockPrimaryEnabled, runLangdockPrimaryChat } from "@/lib/langdock-primary";
-import { callMcpExecutionTool } from "@/lib/mcp-execution";
-import { captureRunDeliveryBaseline, runPostStreamDelivery } from "@/lib/run-delivery-pipeline";
+import { chatAssetUrl, persistChatImage } from "@/lib/chat-assets";
 import {
   chatPluginGrants,
   parsePluginIds,
   routeChatPluginSelection,
   selectChatPluginGrants,
 } from "@/lib/chat-plugins";
-import { externalMcpJobTool } from "@/lib/mcp-hub/jobs";
-import { formFoldSpecialistTool } from "@/lib/mcp-hub/form-fold-specialist";
-import { specialistExecutionTools } from "@/lib/mcp-hub/specialist-execution";
+import {
+  type ChatRunStore,
+  admitRun,
+  registerRunController,
+  resolveChatRunStore,
+  unregisterRunController,
+} from "@/lib/chat-runs";
+import { desktopBridgeTool } from "@/lib/desktop-bridge-tool";
 import { acceptanceGitHubTools } from "@/lib/github-acceptance-tools";
-import {projectUsesReviewGuest} from "@/lib/project-worker-state";
-import { managedProjectTools, projectConversationExists } from "@/lib/managed-project-task";
-import { projectPatchTool, projectWorkerTool, projectWriteTool } from "@/lib/project-worker-tool";
-import { admitRun, resolveChatRunStore, registerRunController, unregisterRunController, type ChatRunStore } from "@/lib/chat-runs";
-import { chatAssetUrl, persistChatImage } from "@/lib/chat-assets";
-import { getWorkerCapabilities, summarizeWorkerCapabilities } from "@/lib/project-worker-capabilities";
+import { PROFILE_DEFINITIONS, resolveIntelligenceRoute } from "@/lib/intelligence/profiles";
+import { getBackgroundJobStore } from "@/lib/jobs/store";
+import { langdockPrimaryEnabled, runLangdockPrimaryChat } from "@/lib/langdock-primary";
 import { loadChatSkills } from "@/lib/load-chat-skills";
-import { recordSkillActivation, skillsDatabasePath } from "@/lib/personal-skills";
-import { privateWorkspaceTools } from "@/lib/private-workspace";
+import { connectedAppTool } from "@/lib/managed-apps";
+import { managedProjectTools, projectConversationExists } from "@/lib/managed-project-task";
+import { callMcpExecutionTool } from "@/lib/mcp-execution";
+import { formFoldSpecialistTool } from "@/lib/mcp-hub/form-fold-specialist";
+import { externalMcpJobTool } from "@/lib/mcp-hub/jobs";
+import { specialistExecutionTools } from "@/lib/mcp-hub/specialist-execution";
 import { retainLangdockImageOutcome } from "@/lib/media-jobs/langdock-image-ingest";
 import { getMediaJobStore } from "@/lib/media-jobs/store";
+import { recordSkillActivation, skillsDatabasePath } from "@/lib/personal-skills";
 import { getTaskPlanStore } from "@/lib/plans/store";
-import { getBackgroundJobStore } from "@/lib/jobs/store";
+import { privateWorkspaceTools } from "@/lib/private-workspace";
+import {
+  getWorkerCapabilities,
+  summarizeWorkerCapabilities,
+} from "@/lib/project-worker-capabilities";
+import { projectUsesReviewGuest } from "@/lib/project-worker-state";
+import { projectPatchTool, projectWorkerTool, projectWriteTool } from "@/lib/project-worker-tool";
 import {
   MEDIA_TOOL_NAMES,
   openImageJournal,
   persistVerifiedImageOutcome,
 } from "@/lib/projects/image-journal";
+import { captureRunDeliveryBaseline, runPostStreamDelivery } from "@/lib/run-delivery-pipeline";
+import { socialPublishTool } from "@/lib/social-publish-tool";
 import { JobManager, ToolRegistry } from "@orbaagent/agent-runtime";
-import { AgentOrchestrator, explicitlyRequiresPremiumReview, explicitlyRequiresProjectPhotography, projectTaskIntent, routeUserIntent } from "@orbaagent/orchestrator";
+import {
+  AgentOrchestrator,
+  explicitlyRequiresPremiumReview,
+  explicitlyRequiresProjectPhotography,
+  projectTaskIntent,
+  routeUserIntent,
+} from "@orbaagent/orchestrator";
 import type { ChatCompletionRequest, NormalizedEvent } from "@orbaagent/shared";
 
 // Mutable tool discovery state is request-scoped, not shared across callers.
@@ -82,7 +97,11 @@ function attachedRunResponse(
   if (record?.text) {
     payload += `data: ${JSON.stringify({ type: "text_delta", traceId: runTraceId, textDelta: record.text })}\n\n`;
   }
-  if (record?.status === "completed" && record.result && typeof record.result.durationMs === "number") {
+  if (
+    record?.status === "completed" &&
+    record.result &&
+    typeof record.result.durationMs === "number"
+  ) {
     payload += `data: ${JSON.stringify({
       type: "agent_activity",
       traceId: runTraceId,
@@ -92,14 +111,21 @@ function attachedRunResponse(
     })}\n\n`;
   }
   const terminal =
-    !record || record.status === "completed" || record.status === "failed" || record.status === "cancelled";
+    !record ||
+    record.status === "completed" ||
+    record.status === "failed" ||
+    record.status === "cancelled";
   if (terminal) payload += "data: [DONE]\n\n";
   return new Response(payload, { headers: chatStreamHeaders });
 }
 
 export async function POST(request: Request) {
   try {
-    const body = (await request.json()) as ChatCompletionRequest & { pluginIds?: unknown; approvalMode?: unknown; intelligence?: unknown };
+    const body = (await request.json()) as ChatCompletionRequest & {
+      pluginIds?: unknown;
+      approvalMode?: unknown;
+      intelligence?: unknown;
+    };
 
     if (!body.messages || !Array.isArray(body.messages)) {
       return Response.json({ error: "Missing messages array" }, { status: 400 });
@@ -205,39 +231,62 @@ export async function POST(request: Request) {
     // agent on the Langdock-primary path below; the media pilot gate
     // must not intercept it with a provider error.
     const selectedProfile = resolveIntelligenceRoute(body.intelligence).selection.profile;
-    if (routeUserIntent(body.messages).intent === "media_video" && !projectBound && selectedProfile !== "video") {
-      if (process.env.ORBA_LANGDOCK_VIDEO_PILOT === "single-render" && identity.authenticated &&
-          verifiedTenantId === process.env.ORBA_PRIVATE_WORKSPACE_TENANT &&
-          verifiedUserId === process.env.ORBA_PRIVATE_WORKSPACE_USER) {
-        const { approvedVideoRequest, submitApprovedVideo } = await import("@/lib/media-jobs/langdock-video-dispatch");
+    if (
+      routeUserIntent(body.messages).intent === "media_video" &&
+      !projectBound &&
+      selectedProfile !== "video"
+    ) {
+      if (
+        process.env.ORBA_LANGDOCK_VIDEO_PILOT === "single-render" &&
+        identity.authenticated &&
+        verifiedTenantId === process.env.ORBA_PRIVATE_WORKSPACE_TENANT &&
+        verifiedUserId === process.env.ORBA_PRIVATE_WORKSPACE_USER
+      ) {
+        const { approvedVideoRequest, submitApprovedVideo } = await import(
+          "@/lib/media-jobs/langdock-video-dispatch"
+        );
         const latest = body.messages.at(-1);
         let detail = "The one-render pilot is reserved for the approved Orba promotional prompt.";
         const prompt = typeof latest?.content === "string" ? latest.content : undefined;
-        if (latest?.role === "user" && prompt?.trim() === approvedVideoRequest &&
-            rawAttachments.length === 0 && body.approvalMode !== "read-only") {
+        if (
+          latest?.role === "user" &&
+          prompt?.trim() === approvedVideoRequest &&
+          rawAttachments.length === 0 &&
+          body.approvalMode !== "read-only"
+        ) {
           detail = await submitApprovedVideo(
-            { tenantId: verifiedTenantId, userId: verifiedUserId }, clientRequestId,
+            { tenantId: verifiedTenantId, userId: verifiedUserId },
+            clientRequestId,
             typeof body.trace?.conversationId === "string" ? body.trace.conversationId : null,
           );
         }
         const event: NormalizedEvent = { type: "text_delta", traceId, textDelta: detail };
-        return new Response(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`, { headers: chatStreamHeaders });
+        return new Response(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`, {
+          headers: chatStreamHeaders,
+        });
       }
-      if (process.env.ORBA_LANGDOCK_VIDEO_PILOT === "discovery" && identity.authenticated &&
-          verifiedTenantId === process.env.ORBA_PRIVATE_WORKSPACE_TENANT &&
-          verifiedUserId === process.env.ORBA_PRIVATE_WORKSPACE_USER) {
+      if (
+        process.env.ORBA_LANGDOCK_VIDEO_PILOT === "discovery" &&
+        identity.authenticated &&
+        verifiedTenantId === process.env.ORBA_PRIVATE_WORKSPACE_TENANT &&
+        verifiedUserId === process.env.ORBA_PRIVATE_WORKSPACE_USER
+      ) {
         let detail: string;
         try {
-          const { checkLangdockVideoPilot } = await import("@/lib/media-jobs/langdock-video-preflight");
+          const { checkLangdockVideoPilot } = await import(
+            "@/lib/media-jobs/langdock-video-preflight"
+          );
           await checkLangdockVideoPilot();
-          detail = "Orba Video Studio is available to staging. Rendering is paused until the HeyGen connection and spending limit are verified.";
+          detail =
+            "Orba Video Studio is available to staging. Rendering is paused until the HeyGen connection and spending limit are verified.";
         } catch {
-          detail = "Orba Video Studio could not be verified with the staging workspace key. No render was submitted.";
+          detail =
+            "Orba Video Studio could not be verified with the staging workspace key. No render was submitted.";
         }
         const event: NormalizedEvent = {
           type: "text_delta",
           traceId,
-          textDelta: "Video provider setup incomplete.\n\n" + detail,
+          textDelta: `Video provider setup incomplete.\n\n${detail}`,
         };
         return new Response(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`, {
           headers: chatStreamHeaders,
@@ -252,7 +301,9 @@ export async function POST(request: Request) {
         } = await import("@/lib/media-jobs/langdock-video-general");
         const latest = body.messages.at(-1);
         const promptText =
-          latest?.role === "user" && typeof latest.content === "string" ? latest.content : undefined;
+          latest?.role === "user" && typeof latest.content === "string"
+            ? latest.content
+            : undefined;
         let detail: string;
         if (!promptText) {
           detail = "Describe the video you want, and Orba will submit it to Video Studio.";
@@ -289,9 +340,13 @@ export async function POST(request: Request) {
           headers: chatStreamHeaders,
         });
       }
-      return Response.json({
-        error: "No video provider is enabled for this chat. Open Orba Connectors to manage video provider access.",
-      }, { status: 409 });
+      return Response.json(
+        {
+          error:
+            "No video provider is enabled for this chat. Open Orba Connectors to manage video provider access.",
+        },
+        { status: 409 },
+      );
     }
     const agentRunId = `run_${randomUUID()}`;
     // Run lifecycle (2026-12-07): runs are DETACHED from the browser
@@ -319,7 +374,8 @@ export async function POST(request: Request) {
       return Response.json(
         {
           code: "RUN_JOURNAL_UNAVAILABLE",
-          error: "The run journal is unavailable, so Orba cannot safely start this turn. Please retry in a moment.",
+          error:
+            "The run journal is unavailable, so Orba cannot safely start this turn. Please retry in a moment.",
           traceId,
         },
         { status: 503 },
@@ -382,7 +438,8 @@ export async function POST(request: Request) {
       return Response.json(
         {
           code: "RUN_JOURNAL_UNAVAILABLE",
-          error: "The run journal is unavailable, so Orba cannot safely start this turn. Please retry in a moment.",
+          error:
+            "The run journal is unavailable, so Orba cannot safely start this turn. Please retry in a moment.",
           traceId,
         },
         { status: 503 },
@@ -403,7 +460,12 @@ export async function POST(request: Request) {
     // as itself — IONOS is never silently substituted.
     if (identity.authenticated && langdockPrimaryEnabled()) {
       const history = body.messages
-        .filter((m) => (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim())
+        .filter(
+          (m) =>
+            (m.role === "user" || m.role === "assistant") &&
+            typeof m.content === "string" &&
+            m.content.trim(),
+        )
         .map((m) => ({ role: m.role as "user" | "assistant", text: m.content as string }))
         .slice(-40);
       if (history.some((m) => m.role === "user")) {
@@ -433,7 +495,9 @@ export async function POST(request: Request) {
         // Cycle 103: journal the profile NOW, not at finalize — a
         // run killed mid-flight never finalizes, and the resume
         // driver needs the profile to re-drive it.
-        try { chatRunStore?.recordProfile(agentRunId, routeProfile); } catch {}
+        try {
+          chatRunStore?.recordProfile(agentRunId, routeProfile);
+        } catch {}
         // Publishing must never kill the run (paul's failed 21:05 run,
         // 2026-12-08): when the browser disconnects, the runtime
         // closes the stream controller and a bare enqueue throws
@@ -446,7 +510,9 @@ export async function POST(request: Request) {
         const stream = new ReadableStream<Uint8Array>({
           cancel() {
             streamClosed = true;
-            console.info(`[CHAT] run ${agentRunId} client disconnected; run continues in background`);
+            console.info(
+              `[CHAT] run ${agentRunId} client disconnected; run continues in background`,
+            );
           },
           async start(controller) {
             const encoder = new TextEncoder();
@@ -472,8 +538,14 @@ export async function POST(request: Request) {
               if (!reasoningStepOpen) return;
               reasoningStepOpen = false;
               send({
-                type: "tool_call_result", traceId,
-                toolResult: { toolCallId: reasoningCallId, name: "reasoning", success: true, output: "" },
+                type: "tool_call_result",
+                traceId,
+                toolResult: {
+                  toolCallId: reasoningCallId,
+                  name: "reasoning",
+                  success: true,
+                  output: "",
+                },
               } satisfies NormalizedEvent);
             };
             // Snapshot the conversation's project state so the
@@ -495,11 +567,15 @@ export async function POST(request: Request) {
               // benchmark lost all six photos when ingest waited
               // ~9 minutes for the end of the run.)
               const ingestedImages = new Set<string>();
-              const ingestAttempt = async (image: { url: string; name?: string }): Promise<boolean> => {
+              const ingestAttempt = async (image: {
+                url: string;
+                name?: string;
+              }): Promise<boolean> => {
                 const ingestConversation = followUpConversationId ?? traceId;
                 if (!/^session_[0-9]{13}$/.test(ingestConversation)) return false;
                 const rawName = (image.name ?? "generated.png").split("/").pop() ?? "generated.png";
-                const safeName = rawName.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 100) || "generated.png";
+                const safeName =
+                  rawName.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 100) || "generated.png";
                 if (ingestedImages.has(safeName)) return true;
                 // One retry after a short wait: the observed failure
                 // mode is a transient dispatch clash while the agent
@@ -511,19 +587,23 @@ export async function POST(request: Request) {
                   if (ingestedImages.has(safeName)) return true;
                   try {
                     const script = `mkdir -p assets/generated && curl -fsSL --max-time 120 '${image.url.replace(/'/g, "'\\\\''")}' -o 'assets/generated/${safeName}'`;
-                    const outcome = await callMcpExecutionTool(
+                    const outcome = (await callMcpExecutionTool(
                       { tenantId: identity.tenantId, userId: identity.userId },
                       "project_run_command",
                       { conversation_id: ingestConversation, argv: ["bash", "-lc", script] },
-                    ) as { isError?: boolean; content?: Array<{ text?: string }> };
+                    )) as { isError?: boolean; content?: Array<{ text?: string }> };
                     const ok = !outcome.isError;
                     if (ok) {
                       ingestedImages.add(safeName);
                       return true;
                     }
-                    console.warn(`[CHAT] run ${agentRunId} image ingest ${safeName} failed (attempt ${attempt + 1}): ${(outcome.content?.[0]?.text ?? "no detail").slice(0, 160)}`);
+                    console.warn(
+                      `[CHAT] run ${agentRunId} image ingest ${safeName} failed (attempt ${attempt + 1}): ${(outcome.content?.[0]?.text ?? "no detail").slice(0, 160)}`,
+                    );
                   } catch (error) {
-                    console.warn(`[CHAT] run ${agentRunId} image ingest ${safeName} failed (attempt ${attempt + 1}): ${error instanceof Error ? error.message.slice(0, 160) : "unknown"}`);
+                    console.warn(
+                      `[CHAT] run ${agentRunId} image ingest ${safeName} failed (attempt ${attempt + 1}): ${error instanceof Error ? error.message.slice(0, 160) : "unknown"}`,
+                    );
                   }
                 }
                 return false;
@@ -533,7 +613,10 @@ export async function POST(request: Request) {
               // dispatching its own commands into the same
               // workspace) produced the transient failures above.
               let ingestChain: Promise<unknown> = Promise.resolve();
-              const ingestGeneratedImage = (image: { url: string; name?: string }): Promise<boolean> => {
+              const ingestGeneratedImage = (image: {
+                url: string;
+                name?: string;
+              }): Promise<boolean> => {
                 const run = ingestChain.then(() => ingestAttempt(image));
                 ingestChain = run.then(
                   () => undefined,
@@ -552,7 +635,11 @@ export async function POST(request: Request) {
               // URL, so storage trouble never loses the image.
               const persistedChatImages = new Map<string, string>();
               const persistPromises: Array<Promise<void>> = [];
-              const persistChatImageForRun = async (image: { url: string; name?: string; mimeType?: string }): Promise<void> => {
+              const persistChatImageForRun = async (image: {
+                url: string;
+                name?: string;
+                mimeType?: string;
+              }): Promise<void> => {
                 const persistConversation = followUpConversationId ?? traceId;
                 if (!/^session_[0-9]{13}$/.test(persistConversation)) return;
                 for (let attempt = 0; attempt < 2; attempt++) {
@@ -570,7 +657,9 @@ export async function POST(request: Request) {
                     return;
                   }
                 }
-                console.warn(`[CHAT] run ${agentRunId} durable chat persist failed for ${image.name ?? "image"}; falling back to the provider URL`);
+                console.warn(
+                  `[CHAT] run ${agentRunId} durable chat persist failed for ${image.name ?? "image"}; falling back to the provider URL`,
+                );
               };
               // Durable outcome capture on the primary path (WS19
               // gap 57): with project persistence opted in
@@ -608,7 +697,9 @@ export async function POST(request: Request) {
               };
               const primaryCallbacks = {
                 onText: (delta: string) => {
-                  try { chatRunStore?.appendText(agentRunId, delta); } catch {}
+                  try {
+                    chatRunStore?.appendText(agentRunId, delta);
+                  } catch {}
                   send({ type: "text_delta", traceId, textDelta: delta } satisfies NormalizedEvent);
                 },
                 // Live execution activity (paul, 2026-12-08): the
@@ -619,11 +710,21 @@ export async function POST(request: Request) {
                 onReasoning: () => {
                   reasoningStepOpen = true;
                   send({
-                    type: "tool_call_start", traceId,
-                    toolCall: { id: reasoningCallId, name: "reasoning", arguments: {}, activity: { category: "planning" } },
+                    type: "tool_call_start",
+                    traceId,
+                    toolCall: {
+                      id: reasoningCallId,
+                      name: "reasoning",
+                      arguments: {},
+                      activity: { category: "planning" },
+                    },
                   } satisfies NormalizedEvent);
                 },
-                onToolCall: (toolCall: { id: string; name: string; arguments: Record<string, unknown> }) => {
+                onToolCall: (toolCall: {
+                  id: string;
+                  name: string;
+                  arguments: Record<string, unknown>;
+                }) => {
                   closeReasoningStep();
                   toolNamesById.set(toolCall.id, toolCall.name);
                   send({ type: "tool_call_start", traceId, toolCall } satisfies NormalizedEvent);
@@ -633,10 +734,14 @@ export async function POST(request: Request) {
                   persistPromises.push(persistChatImageForRun(image));
                   retainPrimaryImage(image);
                 },
-                onToolResult: ({ toolCallId, success }: { toolCallId: string; success: boolean }) => {
+                onToolResult: ({
+                  toolCallId,
+                  success,
+                }: { toolCallId: string; success: boolean }) => {
                   toolSuccessById.set(toolCallId, success);
                   send({
-                    type: "tool_call_result", traceId,
+                    type: "tool_call_result",
+                    traceId,
                     toolResult: {
                       toolCallId,
                       name: toolNamesById.get(toolCallId) ?? "tool",
@@ -677,7 +782,9 @@ export async function POST(request: Request) {
                 baseline: deliveryBaseline,
                 callbacks: primaryCallbacks,
                 emitNote: (note) => {
-                  try { chatRunStore?.appendText(agentRunId, note); } catch {}
+                  try {
+                    chatRunStore?.appendText(agentRunId, note);
+                  } catch {}
                   send({ type: "text_delta", traceId, textDelta: note } satisfies NormalizedEvent);
                 },
                 presentPrimaryImages: async (current) => {
@@ -697,10 +804,19 @@ export async function POST(request: Request) {
                       ]);
                     }
                     const markdown = current.images
-                      .map((image) => `\n\n![${(image.name ?? "Generated image").replace(/[\][\n\r]/g, " ").trim() || "Generated image"}](${persistedChatImages.get(image.url) ?? image.url})`)
+                      .map(
+                        (image) =>
+                          `\n\n![${(image.name ?? "Generated image").replace(/[\][\n\r]/g, " ").trim() || "Generated image"}](${persistedChatImages.get(image.url) ?? image.url})`,
+                      )
                       .join("");
-                    try { chatRunStore?.appendText(agentRunId, markdown); } catch {}
-                    send({ type: "text_delta", traceId, textDelta: markdown } satisfies NormalizedEvent);
+                    try {
+                      chatRunStore?.appendText(agentRunId, markdown);
+                    } catch {}
+                    send({
+                      type: "text_delta",
+                      traceId,
+                      textDelta: markdown,
+                    } satisfies NormalizedEvent);
                   }
                   // Orba-side ingest (paul, 2026-12-08): copy each
                   // generated image into the conversation's workspace
@@ -734,7 +850,8 @@ export async function POST(request: Request) {
               // as the message body.
               closeReasoningStep();
               send({
-                type: "agent_activity", traceId,
+                type: "agent_activity",
+                traceId,
                 activity: { step: "Completed", status: "completed" },
                 durationMs: Date.now() - primaryStartedAt,
                 ...(result.narration ? { narration: result.narration } : {}),
@@ -754,7 +871,10 @@ export async function POST(request: Request) {
                   ...(result.narration ? { narration: result.narration } : {}),
                   agentLabel: `${PROFILE_DEFINITIONS[routeProfile].label} · ${agent.agentName}`,
                 });
-                chatRunStore?.finish(agentRunId, runAbort.signal.aborted ? "cancelled" : "completed");
+                chatRunStore?.finish(
+                  agentRunId,
+                  runAbort.signal.aborted ? "cancelled" : "completed",
+                );
                 chatRunStore?.recordTrace(agentRunId, {
                   profile: routeProfile,
                   model: agent.model,
@@ -765,40 +885,61 @@ export async function POST(request: Request) {
                   })),
                 });
               } catch {}
-              console.info(`[CHAT] run ${agentRunId} engine=langdock agent=${agent.agentId} (${agent.agentName}) model=${agent.model} textChars=${result.text.length} images=${result.images?.length ?? 0} inputTokens=${result.inputTokens ?? "?"} outputTokens=${result.outputTokens ?? "?"}${result.inputTokens === undefined && result.usageChunkKeys ? ` usageChunkKeys=[${result.usageChunkKeys.join(",")}]` : ""}${result.chunkTypes ? ` chunkTypes=[${result.chunkTypes.join(",")}]` : ""}${result.toolOutputShapes?.length ? ` toolOutputShapes=[${result.toolOutputShapes.join(",")}]` : ""}${result.toolCalls?.length ? ` tools=[${result.toolCalls.map((entry) => entry.name).join(",")}]` : ""}${result.skippedStreamLines ? ` skippedSse=${result.skippedStreamLines}` : ""} finishReason=${result.finishReason ?? "?"}`);
+              console.info(
+                `[CHAT] run ${agentRunId} engine=langdock agent=${agent.agentId} (${agent.agentName}) model=${agent.model} textChars=${result.text.length} images=${result.images?.length ?? 0} inputTokens=${result.inputTokens ?? "?"} outputTokens=${result.outputTokens ?? "?"}${result.inputTokens === undefined && result.usageChunkKeys ? ` usageChunkKeys=[${result.usageChunkKeys.join(",")}]` : ""}${result.chunkTypes ? ` chunkTypes=[${result.chunkTypes.join(",")}]` : ""}${result.toolOutputShapes?.length ? ` toolOutputShapes=[${result.toolOutputShapes.join(",")}]` : ""}${result.toolCalls?.length ? ` tools=[${result.toolCalls.map((entry) => entry.name).join(",")}]` : ""}${result.skippedStreamLines ? ` skippedSse=${result.skippedStreamLines}` : ""} finishReason=${result.finishReason ?? "?"}`,
+              );
             } catch (error) {
               const code = error instanceof Error ? error.message : "LANGDOCK_AGENT_FAILED";
-              try { chatRunStore?.finish(agentRunId, runAbort.signal.aborted ? "cancelled" : "failed"); } catch {}
+              try {
+                chatRunStore?.finish(agentRunId, runAbort.signal.aborted ? "cancelled" : "failed");
+              } catch {}
               console.warn(`[CHAT] run ${agentRunId} engine=langdock failed: ${code}`);
               if (!runAbort.signal.aborted)
                 send({
-                  type: "text_delta", traceId,
+                  type: "text_delta",
+                  traceId,
                   textDelta: `The ${routeProfile === "light" ? "Orba Light" : routeProfile === "max" ? "Orba Max" : routeProfile === "image" ? "Orba Image" : routeProfile === "video" ? "Orba Video" : "Orba Pro"} agent could not be reached (${code}). No fallback model was used. Please try again.`,
                 } satisfies NormalizedEvent);
             }
-            try { primaryJournal?.close(); } catch {}
+            try {
+              primaryJournal?.close();
+            } catch {}
             if (!streamClosed) {
-              try { controller.enqueue(encoder.encode("data: [DONE]\n\n")); } catch {}
-              try { controller.close(); } catch {}
+              try {
+                controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+              } catch {}
+              try {
+                controller.close();
+              } catch {}
             }
           },
         });
         return new Response(stream, { headers: chatStreamHeaders });
       }
     }
-    if (body.approvalMode !== undefined && body.approvalMode !== "standard" && body.approvalMode !== "read-only")
+    if (
+      body.approvalMode !== undefined &&
+      body.approvalMode !== "standard" &&
+      body.approvalMode !== "read-only"
+    )
       return Response.json({ error: "Invalid tool permissions mode." }, { status: 400 });
     const selectedPluginIds = parsePluginIds(body.pluginIds);
     if (!selectedPluginIds)
       return Response.json({ error: "Invalid plugin selection." }, { status: 400 });
     const grants = await chatPluginGrants(identity, agentRunId).catch(() => undefined);
-    const selection = selectChatPluginGrants(grants ?? { apps: [], servers: [] }, selectedPluginIds);
+    const selection = selectChatPluginGrants(
+      grants ?? { apps: [], servers: [] },
+      selectedPluginIds,
+    );
     if (!selection) {
-      return Response.json({
-        error: grants
-          ? "A selected plugin is disconnected or no longer permitted in Chat."
-          : "Could not verify the selected plugins. Try again.",
-      }, { status: grants ? 403 : 503 });
+      return Response.json(
+        {
+          error: grants
+            ? "A selected plugin is disconnected or no longer permitted in Chat."
+            : "Could not verify the selected plugins. Try again.",
+        },
+        { status: grants ? 403 : 503 },
+      );
     }
     // Core engine F1 caller wiring: the selected grants pass
     // through the capability router before any tool is attached.
@@ -814,54 +955,113 @@ export async function POST(request: Request) {
       profile: selectedProfile,
     }).catch(() => selection);
     const hubTools = routedSelection.servers.flatMap(({ tools }) => tools);
-    const allowedAccounts = new Map(routedSelection.apps.map(({ app, connectionId }) => [app, connectionId]));
+    const allowedAccounts = new Map(
+      routedSelection.apps.map(({ app, connectionId }) => [app, connectionId]),
+    );
     const readOnly = body.approvalMode === "read-only";
-    const appTool = allowedAccounts.size ? connectedAppTool(identity, selectedPluginIds.length > 0 || readOnly ? allowedAccounts : undefined) : undefined;
-    const backgroundMcpTool = identity.authenticated && !readOnly && selectedPluginIds.length === 0
-      ? externalMcpJobTool(identity)
+    const appTool = allowedAccounts.size
+      ? connectedAppTool(
+          identity,
+          selectedPluginIds.length > 0 || readOnly ? allowedAccounts : undefined,
+        )
       : undefined;
-    const connectionTools = [...hubTools, ...privateWorkspaceTools(identity), ...acceptanceGitHubTools(identity)];
-    const baseCommand = projectWorkerTool(identity, agentRunId, body.trace?.conversationId, runAbort.signal);
-    const basePatch = projectPatchTool(identity, agentRunId, body.trace?.conversationId, runAbort.signal);
-    const baseWrite = projectWriteTool(identity, agentRunId, body.trace?.conversationId, runAbort.signal);
+    const backgroundMcpTool =
+      identity.authenticated && !readOnly && selectedPluginIds.length === 0
+        ? externalMcpJobTool(identity)
+        : undefined;
+    const connectionTools = [
+      ...hubTools,
+      ...privateWorkspaceTools(identity),
+      ...acceptanceGitHubTools(identity),
+    ];
+    const baseCommand = projectWorkerTool(
+      identity,
+      agentRunId,
+      body.trace?.conversationId,
+      runAbort.signal,
+    );
+    const basePatch = projectPatchTool(
+      identity,
+      agentRunId,
+      body.trace?.conversationId,
+      runAbort.signal,
+    );
+    const baseWrite = projectWriteTool(
+      identity,
+      agentRunId,
+      body.trace?.conversationId,
+      runAbort.signal,
+    );
     const conversation = body.trace?.conversationId;
     const existingProject = projectConversationExists(identity, conversation);
     const projectIntent = projectTaskIntent(body.messages, existingProject);
     const wantsReview = explicitlyRequiresPremiumReview(body.messages);
     const reviewConfig = process.env.ORBA_PROJECT_REVIEW_SSH_CONFIG_FILE;
-    const reviewGuest = baseCommand && !readOnly && typeof conversation === "string" &&
-      projectUsesReviewGuest(process.env.ORBA_PROJECT_WORKER_STATE_DB!,{
-        tenant:identity.tenantId,owner:identity.userId,conversation,
-      },Boolean(wantsReview && projectIntent==="execute" && reviewConfig &&
-        process.env.ORBA_PROJECT_VISUAL_REVIEW_ENABLED==="true"));
+    const reviewGuest =
+      baseCommand &&
+      !readOnly &&
+      typeof conversation === "string" &&
+      projectUsesReviewGuest(
+        process.env.ORBA_PROJECT_WORKER_STATE_DB!,
+        {
+          tenant: identity.tenantId,
+          owner: identity.userId,
+          conversation,
+        },
+        Boolean(
+          wantsReview &&
+            projectIntent === "execute" &&
+            reviewConfig &&
+            process.env.ORBA_PROJECT_VISUAL_REVIEW_ENABLED === "true",
+        ),
+      );
     const isolatedCommand = reviewGuest
-      ? reviewConfig ? projectWorkerTool(identity,agentRunId,conversation,request.signal,{
-          ...process.env,ORBA_PROJECT_WORKER_SSH_CONFIG_FILE:reviewConfig,
-        }) : undefined
+      ? reviewConfig
+        ? projectWorkerTool(identity, agentRunId, conversation, request.signal, {
+            ...process.env,
+            ORBA_PROJECT_WORKER_SSH_CONFIG_FILE: reviewConfig,
+          })
+        : undefined
       : baseCommand;
-    const projectTask = projectIntent === "execute" && (!isolatedCommand || readOnly) ? "unavailable" : projectIntent;
-    const projectTools = projectTask === "execute" && isolatedCommand && typeof conversation === "string"
-      ? managedProjectTools(isolatedCommand, identity, conversation, agentRunId, request.signal, {
-        required:wantsReview || Boolean(reviewGuest),
-        sshConfig:reviewGuest ? reviewConfig : undefined,
-        photography:explicitlyRequiresProjectPhotography(body.messages),
-      }) : [];
+    const projectTask =
+      projectIntent === "execute" && (!isolatedCommand || readOnly) ? "unavailable" : projectIntent;
+    const projectTools =
+      projectTask === "execute" && isolatedCommand && typeof conversation === "string"
+        ? managedProjectTools(isolatedCommand, identity, conversation, agentRunId, request.signal, {
+            required: wantsReview || Boolean(reviewGuest),
+            sshConfig: reviewGuest ? reviewConfig : undefined,
+            photography: explicitlyRequiresProjectPhotography(body.messages),
+          })
+        : [];
     if (projectTools.length && !readOnly) {
-      const specialistTool = formFoldSpecialistTool(identity, body.messages.at(-1),
-        agentRunId, request.signal);
+      const specialistTool = formFoldSpecialistTool(
+        identity,
+        body.messages.at(-1),
+        agentRunId,
+        request.signal,
+      );
       if (specialistTool) projectTools.push(specialistTool);
       // General specialist execution, beside the benchmark hook above: the
       // factory returns no tools unless execution is enabled, the caller is
       // the configured specialist owner, and the runtime has the service.
       const writeFile = projectTools.find((tool) => tool.definition.name === "project_write_file");
       if (writeFile) {
-        projectTools.push(...specialistExecutionTools({
-          identity, conversation, run: agentRunId, signal: request.signal,
-          writeFile, dbPath: process.env.ORBA_PROJECT_WORKER_STATE_DB!,
-          photographyRequired: explicitlyRequiresProjectPhotography(body.messages),
-          sshConfig: reviewGuest ? reviewConfig : undefined,
-          budget: { maxSpecialistCalls: resolveIntelligenceRoute(body.intelligence).budgets.maxSpecialistCalls },
-        }));
+        projectTools.push(
+          ...specialistExecutionTools({
+            identity,
+            conversation,
+            run: agentRunId,
+            signal: request.signal,
+            writeFile,
+            dbPath: process.env.ORBA_PROJECT_WORKER_STATE_DB!,
+            photographyRequired: explicitlyRequiresProjectPhotography(body.messages),
+            sshConfig: reviewGuest ? reviewConfig : undefined,
+            budget: {
+              maxSpecialistCalls: resolveIntelligenceRoute(body.intelligence).budgets
+                .maxSpecialistCalls,
+            },
+          }),
+        );
       }
     }
     if (projectTools.length && !readOnly) {
@@ -870,10 +1070,15 @@ export async function POST(request: Request) {
       // both direct the model to it for edits, but it was only added
       // on the non-project branch, so project runs met "not
       // registered" (staging, 2026-12-08).
-      const projectPatch = projectPatchTool(identity, agentRunId, conversation, runAbort.signal,
+      const projectPatch = projectPatchTool(
+        identity,
+        agentRunId,
+        conversation,
+        runAbort.signal,
         reviewGuest && reviewConfig
           ? { ...process.env, ORBA_PROJECT_WORKER_SSH_CONFIG_FILE: reviewConfig }
-          : process.env);
+          : process.env,
+      );
       if (projectPatch) projectTools.push(projectPatch);
     }
     if (projectTools.length) connectionTools.push(...projectTools);
@@ -894,7 +1099,8 @@ export async function POST(request: Request) {
     // authentication + connector configuration inside the
     // factory, not on allowedAccounts — and never offered in
     // read-only mode.
-    const publishTool = identity.authenticated && !readOnly ? socialPublishTool(identity) : undefined;
+    const publishTool =
+      identity.authenticated && !readOnly ? socialPublishTool(identity) : undefined;
     if (publishTool) connectionTools.push(publishTool);
     // Desktop computer-use bridge (core engine slice 5): the
     // run path onto /api/desktop/bridge/*. Creation is a
@@ -902,13 +1108,14 @@ export async function POST(request: Request) {
     // an unregistered/unconnected desktop creates nothing and
     // is reported as such. Same assembly gate as the publish
     // tool: authenticated, never in read-only mode.
-    const bridgeTool = identity.authenticated && !readOnly
-      ? desktopBridgeTool(identity, {
-          conversationId: body.trace?.conversationId ?? agentRunId,
-          runId: agentRunId,
-          profile: selectedProfile,
-        })
-      : undefined;
+    const bridgeTool =
+      identity.authenticated && !readOnly
+        ? desktopBridgeTool(identity, {
+            conversationId: body.trace?.conversationId ?? agentRunId,
+            runId: agentRunId,
+            profile: selectedProfile,
+          })
+        : undefined;
     if (bridgeTool) connectionTools.push(bridgeTool);
     if (backgroundMcpTool) connectionTools.push(backgroundMcpTool);
     const registry = new ToolRegistry({
@@ -928,7 +1135,7 @@ export async function POST(request: Request) {
     });
     for (const tool of connectionTools) registry.registerTool(tool);
     const skillFile = skillsDatabasePath();
-    const installedSkills = loadChatSkills(identity,body.messages);
+    const installedSkills = loadChatSkills(identity, body.messages);
     // Durable task plan journal. When configured it must be available:
     // without it an accepted plan could not be restored after a restart.
     let planStore: ReturnType<typeof getTaskPlanStore>;
@@ -943,14 +1150,24 @@ export async function POST(request: Request) {
     // fails visibly at execution time rather than guessing.
     let workerCapabilitySummary: string | undefined;
     if (projectTask === "execute" && isolatedCommand) {
-      const workerEnv = reviewGuest && reviewConfig
-        ? { ...process.env, ORBA_PROJECT_WORKER_SSH_CONFIG_FILE: reviewConfig }
-        : process.env;
-      workerCapabilitySummary = await getWorkerCapabilities(workerEnv, identity.tenantId, request.signal)
+      const workerEnv =
+        reviewGuest && reviewConfig
+          ? { ...process.env, ORBA_PROJECT_WORKER_SSH_CONFIG_FILE: reviewConfig }
+          : process.env;
+      workerCapabilitySummary = await getWorkerCapabilities(
+        workerEnv,
+        identity.tenantId,
+        request.signal,
+      )
         .then(summarizeWorkerCapabilities)
         .catch(() => undefined);
     }
-    const orchestrator = new AgentOrchestrator({ registry, readOnly, projectTask, existingProject, installedSkills,
+    const orchestrator = new AgentOrchestrator({
+      registry,
+      readOnly,
+      projectTask,
+      existingProject,
+      installedSkills,
       // The intelligence profile's step budget IS the run's iteration
       // budget (Light 12, Pro 40, Max 120). Until 2026-12-07 the route
       // never passed it, so every run silently inherited the
@@ -960,9 +1177,27 @@ export async function POST(request: Request) {
       signal: runAbort.signal,
       planStore,
       workerCapabilitySummary,
-      onSkillActivation: skillFile ? (skill,phase) => recordSkillActivation(skillFile,{tenant:verifiedTenantId,user:verifiedUserId},
-        {id:skill.id,name:skill.name,version:skill.version,ownership:skill.ownership,sha256:skill.sha256,traceId,runId:agentRunId,phase}) : undefined,
-      scopedToolNames: (projectTask === "execute" ? projectTools : connectionTools).map(tool => tool.definition.name) });
+      onSkillActivation: skillFile
+        ? (skill, phase) =>
+            recordSkillActivation(
+              skillFile,
+              { tenant: verifiedTenantId, user: verifiedUserId },
+              {
+                id: skill.id,
+                name: skill.name,
+                version: skill.version,
+                ownership: skill.ownership,
+                sha256: skill.sha256,
+                traceId,
+                runId: agentRunId,
+                phase,
+              },
+            )
+        : undefined,
+      scopedToolNames: (projectTask === "execute" ? projectTools : connectionTools).map(
+        (tool) => tool.definition.name,
+      ),
+    });
     const hydratedMessages = [...body.messages];
     const lastUserIdx = hydratedMessages.map((m) => m.role).lastIndexOf("user");
 
@@ -1160,7 +1395,8 @@ export async function POST(request: Request) {
         for await (const event of orchestrator.executeAgentLoop(fullRequest)) {
           if (event.type === "thinking_delta") continue;
           if (event.type === "tool_call_result" && event.toolResult?.name) {
-            const exitCode = (event.toolResult.metadata as { exitCode?: unknown } | undefined)?.exitCode;
+            const exitCode = (event.toolResult.metadata as { exitCode?: unknown } | undefined)
+              ?.exitCode;
             toolTrace.push({
               name: event.toolResult.name,
               success: event.toolResult.success === true,
@@ -1285,7 +1521,10 @@ export async function POST(request: Request) {
               }
             }
           }
-          if (event.type === "text_delta" && typeof (event as { textDelta?: unknown }).textDelta === "string") {
+          if (
+            event.type === "text_delta" &&
+            typeof (event as { textDelta?: unknown }).textDelta === "string"
+          ) {
             try {
               chatRunStore?.appendText(agentRunId, (event as { textDelta: string }).textDelta);
             } catch {}
@@ -1302,8 +1541,16 @@ export async function POST(request: Request) {
               tools: toolTrace,
             });
           } catch {}
-          const record = chatRunStore?.listForConversation(followUpConversationId ?? traceId, verifiedTenantId, verifiedUserId).find((r) => r.runId === agentRunId);
-          console.info(`[CHAT] run ${agentRunId} finished status=${record?.status ?? "unjournaled"} textChars=${record?.text.length ?? 0} tools=[${toolTrace.map((t) => `${t.name}:${t.success ? "ok" : "FAIL"}`).join(" ")}]`);
+          const record = chatRunStore
+            ?.listForConversation(
+              followUpConversationId ?? traceId,
+              verifiedTenantId,
+              verifiedUserId,
+            )
+            .find((r) => r.runId === agentRunId);
+          console.info(
+            `[CHAT] run ${agentRunId} finished status=${record?.status ?? "unjournaled"} textChars=${record?.text.length ?? 0} tools=[${toolTrace.map((t) => `${t.name}:${t.success ? "ok" : "FAIL"}`).join(" ")}]`,
+          );
         } catch {}
         publish("data: [DONE]\n\n");
       } catch (err: unknown) {

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
+import type { CommandEnvelope, ResultEnvelope } from "../shared/command-protocol";
+import type { PanelState } from "../shared/panel-protocol";
 import { ManualCommandTransport } from "./channel-client";
-import type { DeviceApi, KeyValueStorage } from "./pairing";
 import type { DeviceKeyProvider } from "./device-key";
+import type { DeviceApi, KeyValueStorage } from "./pairing";
 import type { TabInfo, TabsPort } from "./tabs-port";
 import { WorkerCore } from "./worker-core";
-import type { PanelState } from "../shared/panel-protocol";
-import type { CommandEnvelope, ResultEnvelope } from "../shared/command-protocol";
 
 /**
  * Worker-core panel tests (slice 4). The panel messages for tab
@@ -63,7 +63,10 @@ class FakeDeviceApi implements DeviceApi {
   }
 
   async me() {
-    return { device: { deviceId: "device", state: "active" }, account: { tenantId: "t", userId: "u" } };
+    return {
+      device: { deviceId: "device", state: "active" },
+      account: { tenantId: "t", userId: "u" },
+    };
   }
 
   async permissionCounts() {

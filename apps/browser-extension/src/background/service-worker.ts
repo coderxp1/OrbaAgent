@@ -84,8 +84,7 @@ const keys = new DeviceKeyManager(indexedDbDeviceKeyStore);
  */
 const core = new WorkerCore(
   {
-    createApi: (getTokens, sign) =>
-      new OrbaApiClient(ORIGIN, { getTokens, signPop: sign }),
+    createApi: (getTokens, sign) => new OrbaApiClient(ORIGIN, { getTokens, signPop: sign }),
     keys,
     sessionStore: storageAdapter(storageSession),
     localStore: storageAdapter(storageLocal),

@@ -31,7 +31,10 @@
       "index.html",
       "mascot.html",
       "orba-mascot.svg",
-      { "from": "../native/windows/build/Release/orba_native.node", "to": "native/orba_native.node" }
+      {
+        "from": "../native/windows/build/Release/orba_native.node",
+        "to": "native/orba_native.node"
+      }
     ]
   }
 }

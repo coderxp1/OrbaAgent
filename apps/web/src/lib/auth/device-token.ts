@@ -139,8 +139,15 @@ export function verifyDeviceToken(
   if (expected.length !== presented.length || !timingSafeEqual(expected, presented)) return null;
 
   let body: {
-    t?: unknown; u?: unknown; d?: unknown; ct?: unknown; aud?: unknown;
-    sc?: unknown; iat?: unknown; e?: unknown; jti?: unknown;
+    t?: unknown;
+    u?: unknown;
+    d?: unknown;
+    ct?: unknown;
+    aud?: unknown;
+    sc?: unknown;
+    iat?: unknown;
+    e?: unknown;
+    jti?: unknown;
   };
   try {
     body = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as typeof body;

@@ -143,17 +143,11 @@ function retargetManifest(manifestText, origin, displayLabel) {
   if (Array.isArray(parsed.host_permissions)) {
     parsed.host_permissions = parsed.host_permissions.map(mapMatch);
   }
-  if (
-    parsed.externally_connectable &&
-    Array.isArray(parsed.externally_connectable.matches)
-  ) {
-    parsed.externally_connectable.matches =
-      parsed.externally_connectable.matches.map(mapMatch);
+  if (parsed.externally_connectable && Array.isArray(parsed.externally_connectable.matches)) {
+    parsed.externally_connectable.matches = parsed.externally_connectable.matches.map(mapMatch);
   }
   if (rewritten === 0) {
-    fail(
-      `manifest.json carries no ${DEFAULT_ORIGIN}/* match pattern to retarget to ${origin}`,
-    );
+    fail(`manifest.json carries no ${DEFAULT_ORIGIN}/* match pattern to retarget to ${origin}`);
   }
   parsed.name = `${parsed.name} (${displayLabel})`;
   return { text: `${JSON.stringify(parsed, null, 2)}\n`, name: parsed.name };
@@ -294,11 +288,7 @@ function main() {
   let packageName = manifest.name;
   const packaged = [];
   if (variant) {
-    const retargeted = retargetManifest(
-      manifestText,
-      origin,
-      variant.displayLabel,
-    );
+    const retargeted = retargetManifest(manifestText, origin, variant.displayLabel);
     packageName = retargeted.name;
     packaged.push({
       name: "manifest.json",
@@ -311,10 +301,7 @@ function main() {
     const name = toArchiveName(abs);
     let data = readFileSync(abs);
     if (variant && name === "dist/background/service-worker.js") {
-      data = Buffer.from(
-        retargetServiceWorker(data.toString("utf8"), origin, name),
-        "utf8",
-      );
+      data = Buffer.from(retargetServiceWorker(data.toString("utf8"), origin, name), "utf8");
     }
     packaged.push({ name, data });
   }

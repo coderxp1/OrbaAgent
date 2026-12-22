@@ -1,9 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
 import { chatRunsDbFile } from "./chat-runs";
+import type { ConnectorRunLink } from "./connector-run-links";
+import { backgroundJobsDbFile } from "./jobs/store";
 import { connectorOwner } from "./managed-apps";
 import { skillsDatabasePath } from "./personal-skills";
-import { backgroundJobsDbFile } from "./jobs/store";
-import type { ConnectorRunLink } from "./connector-run-links";
 
 /**
  * The unified audit read model (core engine F3, design §3).
@@ -255,7 +255,12 @@ export function projectChatRunRows(rows: Row[]): AuditEvent[] {
       // projected; only its recorded lifecycle is.
     };
     events.push(
-      makeEvent({ ...base, action: "run_started", ts: num(row.created_at), summary: "Chat run started" }),
+      makeEvent({
+        ...base,
+        action: "run_started",
+        ts: num(row.created_at),
+        summary: "Chat run started",
+      }),
     );
     const finishedAt = optNum(row.finished_at);
     if (finishedAt !== undefined) {
@@ -496,7 +501,12 @@ export function projectBackgroundJobRows(rows: {
       location: recordedLocation(row.location),
     };
     events.push(
-      makeEvent({ ...base, action: "job_created", ts: num(row.created_at), summary: `Background job ${str(row.name)} created` }),
+      makeEvent({
+        ...base,
+        action: "job_created",
+        ts: num(row.created_at),
+        summary: `Background job ${str(row.name)} created`,
+      }),
     );
     const finishedAt = optNum(row.finished_at);
     if (finishedAt !== undefined) {
@@ -728,7 +738,9 @@ function collectEvents(
             ),
           );
         }
-      } catch { /* source contributes nothing */ } finally {
+      } catch {
+        /* source contributes nothing */
+      } finally {
         db.close();
       }
     }
@@ -843,7 +855,9 @@ function collectEvents(
             });
           }
         }
-      } catch { /* sources contribute nothing */ } finally {
+      } catch {
+        /* sources contribute nothing */
+      } finally {
         db.close();
       }
     }
@@ -884,7 +898,9 @@ function collectEvents(
             ),
           );
         }
-      } catch { /* source contributes nothing */ } finally {
+      } catch {
+        /* source contributes nothing */
+      } finally {
         db.close();
       }
     }
@@ -943,7 +959,9 @@ function collectEvents(
             }),
           );
         }
-      } catch { /* source contributes nothing */ } finally {
+      } catch {
+        /* source contributes nothing */
+      } finally {
         db.close();
       }
     }
@@ -1134,8 +1152,9 @@ export async function queryAuditEventsAsync(
 ): Promise<AuditPage> {
   const snapshots: AuditSnapshots = { ...(deps.snapshots ?? {}) };
   if (!snapshots.connectorExecutions) {
-    snapshots.connectorExecutions = await (deps.fetchConnectorExecutions ??
-      fetchConnectorExecutions)(query.identity).catch(() => []);
+    snapshots.connectorExecutions = await (
+      deps.fetchConnectorExecutions ?? fetchConnectorExecutions
+    )(query.identity).catch(() => []);
   }
   return queryAuditEvents(query, snapshots);
 }

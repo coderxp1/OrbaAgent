@@ -1,21 +1,21 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { digest } from "@/lib/auth/desktop-handoff";
 import { sqliteDesktopGrantStore } from "@/lib/auth/desktop-grant-store";
+import { digest } from "@/lib/auth/desktop-handoff";
 import { grantDesktopSession, redeemDesktopSession } from "@/lib/auth/desktop-handoff";
 import {
+  type DeviceKeyPair,
   generateDeviceKeyPair,
   popCanonicalString,
   signDevicePop,
-  type DeviceKeyPair,
 } from "@/lib/auth/device-pop";
 import { sqliteDeviceStore } from "@/lib/auth/device-store";
 import { extensionGrantStore, peekExtensionGrantByCode } from "@/lib/auth/extension-handoff";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { POST as desktopRedeemPOST } from "../desktop/redeem/route";
 import { GET as finishGET } from "./finish/route";
 import { POST as redeemPOST } from "./redeem/route";
-import { POST as desktopRedeemPOST } from "../desktop/redeem/route";
 
 /**
  * Route-level tests for the extension pairing flow
@@ -82,7 +82,7 @@ beforeAll(() => {
   };
   process.env.ORBA_SESSION_SECRET = SECRET;
   process.env.ORBA_PROJECT_WORKER_STATE_DB = dbFile;
-  delete process.env.ORBA_PRIVATE_STAGE_USER_ID;
+  Reflect.deleteProperty(process.env, "ORBA_PRIVATE_STAGE_USER_ID");
   hoisted.browserUser = USER;
   hoisted.browserSession = { ...SESSION, user: { id: USER.id } };
   hoisted.redeemUser = USER;
@@ -90,7 +90,7 @@ beforeAll(() => {
 
 afterAll(() => {
   for (const [name, value] of Object.entries(savedEnv)) {
-    if (value === undefined) delete process.env[name];
+    if (value === undefined) Reflect.deleteProperty(process.env, name);
     else process.env[name] = value;
   }
   rmSync(dir, { recursive: true, force: true });
@@ -143,7 +143,7 @@ function signedRedeemBody(
   fields: Record<string, unknown>,
   signer: DeviceKeyPair = keys,
   timestamp: number = Date.now(),
-  nonce: string = `nonce-${Math.random().toString(36).slice(2)}`,
+  nonce = `nonce-${Math.random().toString(36).slice(2)}`,
 ): Record<string, unknown> {
   const body = { ...fields, popTimestamp: timestamp, popNonce: nonce };
   const canonical = popCanonicalString({
@@ -187,7 +187,7 @@ describe("extension finish (M4/R1)", () => {
   });
 
   it("T2: finish without the session secret configured 503s", async () => {
-    delete process.env.ORBA_SESSION_SECRET;
+    Reflect.deleteProperty(process.env, "ORBA_SESSION_SECRET");
     try {
       const params = finishParams(freshVerifier());
       hoisted.jar.set(
@@ -264,9 +264,7 @@ describe("extension redeem (M1/R1.3–R1.5)", () => {
     const challenge = digest(verifier);
     const [byCode, byPoll] = await Promise.all([
       redeemPOST(redeemRequest(signedRedeemBody({ code, verifier, deviceId: DEVICE_ID }))),
-      redeemPOST(
-        redeemRequest(signedRedeemBody({ challenge, verifier, deviceId: DEVICE_ID })),
-      ),
+      redeemPOST(redeemRequest(signedRedeemBody({ challenge, verifier, deviceId: DEVICE_ID }))),
     ]);
     expect([byCode.status, byPoll.status].sort()).toEqual([200, 401]);
   });
@@ -314,7 +312,8 @@ describe("redeem proof-of-possession (T6)", () => {
     const verifier = freshVerifier();
     const code = await pair(verifier);
     const body = signedRedeemBody({ code, verifier, deviceId: DEVICE_ID });
-    body.popSignature = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    body.popSignature =
+      "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     const res = await redeemPOST(redeemRequest(body));
     expect(res.status).toBe(403);
     await expect(
@@ -355,7 +354,12 @@ describe("redeem proof-of-possession (T6)", () => {
     const nonce = "replay-nonce-123456";
     const first = await redeemPOST(
       redeemRequest(
-        signedRedeemBody({ code: code1, verifier: verifier1, deviceId: DEVICE_ID }, keys, Date.now(), nonce),
+        signedRedeemBody(
+          { code: code1, verifier: verifier1, deviceId: DEVICE_ID },
+          keys,
+          Date.now(),
+          nonce,
+        ),
       ),
     );
     expect(first.status).toBe(200);
@@ -363,7 +367,12 @@ describe("redeem proof-of-possession (T6)", () => {
     const code2 = await pair(verifier2);
     const replay = await redeemPOST(
       redeemRequest(
-        signedRedeemBody({ code: code2, verifier: verifier2, deviceId: DEVICE_ID }, keys, Date.now(), nonce),
+        signedRedeemBody(
+          { code: code2, verifier: verifier2, deviceId: DEVICE_ID },
+          keys,
+          Date.now(),
+          nonce,
+        ),
       ),
     );
     expect(replay.status).toBe(403);
@@ -405,7 +414,7 @@ describe("stage and identity gates (T9)", () => {
       );
       expect(res.status).toBe(401);
     } finally {
-      delete process.env.ORBA_PRIVATE_STAGE_USER_ID;
+      Reflect.deleteProperty(process.env, "ORBA_PRIVATE_STAGE_USER_ID");
     }
     // Redeem side: pair admitted, then close the stage gate.
     const verifier = freshVerifier();
@@ -417,7 +426,7 @@ describe("stage and identity gates (T9)", () => {
       );
       expect(res.status).toBe(401);
     } finally {
-      delete process.env.ORBA_PRIVATE_STAGE_USER_ID;
+      Reflect.deleteProperty(process.env, "ORBA_PRIVATE_STAGE_USER_ID");
     }
   });
 
@@ -443,9 +452,7 @@ describe("redeem rate limits (T10)", () => {
     // Ten failed attempts against a nonexistent code are tolerated…
     for (let i = 0; i < 10; i++) {
       const res = await redeemPOST(
-        redeemRequest(
-          signedRedeemBody({ code: "A".repeat(43), verifier, deviceId: DEVICE_ID }),
-        ),
+        redeemRequest(signedRedeemBody({ code: "A".repeat(43), verifier, deviceId: DEVICE_ID })),
       );
       expect(res.status).toBe(401);
     }

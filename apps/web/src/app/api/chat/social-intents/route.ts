@@ -1,16 +1,13 @@
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
 import { managedApps } from "@/lib/managed-apps";
 import { socialAccountLister } from "@/lib/social-accounts";
+import { type SocialConnectCardView, deriveSocialConnectCardView } from "@/lib/social-connect-card";
 import {
-  deriveSocialConnectCardView,
-  type SocialConnectCardView,
-} from "@/lib/social-connect-card";
-import {
+  type SocialIntentRecord,
   bindSocialIntentAccount,
   cancelSocialIntent,
   getSocialIntent,
   listSocialIntents,
-  type SocialIntentRecord,
 } from "@/lib/social-intents";
 import { checkSocialPublishAuthorization } from "@/lib/social-publish-store";
 import { dispatchSocialIntent, sweepSocialIntents } from "@/lib/social-resumption";
@@ -30,7 +27,9 @@ async function cardView(
   identity: { tenantId: string; userId: string },
   intent: SocialIntentRecord,
 ): Promise<SocialConnectCardView> {
-  let accounts: Awaited<ReturnType<NonNullable<ReturnType<typeof socialAccountLister>>["listAccounts"]>> = [];
+  let accounts: Awaited<
+    ReturnType<NonNullable<ReturnType<typeof socialAccountLister>>["listAccounts"]>
+  > = [];
   if (intent.status === "pending") {
     const lister = socialAccountLister();
     if (lister) {
@@ -113,7 +112,10 @@ export async function POST(request: Request) {
 
   if (intent.status !== "pending") {
     return Response.json(
-      { error: "This connection request is no longer active.", card: await cardView(scoped, intent) },
+      {
+        error: "This connection request is no longer active.",
+        card: await cardView(scoped, intent),
+      },
       { status: 409 },
     );
   }

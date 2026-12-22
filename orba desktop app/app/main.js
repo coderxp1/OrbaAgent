@@ -1,14 +1,15 @@
-const { app, BrowserWindow } = require('electron');
-const path = require('path');
-const fs = require('fs');
+const { app, BrowserWindow } = require("electron");
+const path = require("node:path");
+const fs = require("node:fs");
 
-const { installBackend } = require('./backend');
+const { installBackend } = require("./backend");
 app.disableHardwareAcceleration();
 
 function createWindow() {
-  const isScreenshot = process.argv.includes('--screenshot');
-  const shotIndex = process.argv.indexOf('--screenshot');
-  const shotFile = isScreenshot && shotIndex + 1 < process.argv.length ? process.argv[shotIndex + 1] : null;
+  const isScreenshot = process.argv.includes("--screenshot");
+  const shotIndex = process.argv.indexOf("--screenshot");
+  const shotFile =
+    isScreenshot && shotIndex + 1 < process.argv.length ? process.argv[shotIndex + 1] : null;
 
   const windowOptions = {
     width: isScreenshot ? 1254 : 1200,
@@ -20,25 +21,25 @@ function createWindow() {
     focusable: !isScreenshot,
     transparent: isScreenshot,
     frame: !isScreenshot,
-    backgroundColor: isScreenshot ? '#00000000' : '#09090b',
+    backgroundColor: isScreenshot ? "#00000000" : "#09090b",
     webPreferences: {
       nodeIntegration: false,
       sandbox: true,
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
-      backgroundThrottling: false
-    }
+      backgroundThrottling: false,
+    },
   };
 
-  if (isScreenshot && process.platform === 'win32') {
-    windowOptions.type = 'desktop';
+  if (isScreenshot && process.platform === "win32") {
+    windowOptions.type = "desktop";
   }
 
   const mainWindow = new BrowserWindow(windowOptions);
 
-  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  mainWindow.webContents.on('will-navigate', event => event.preventDefault());
-  mainWindow.once('ready-to-show', () => {
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  mainWindow.webContents.on("will-navigate", (event) => event.preventDefault());
+  mainWindow.once("ready-to-show", () => {
     if (isScreenshot) {
       mainWindow.setContentSize(1254, 1254);
       mainWindow.showInactive();
@@ -59,13 +60,13 @@ function createWindow() {
       } finally {
         app.quit();
       }
-    }, 2000); 
+    }, 2000);
   }
 
   if (isScreenshot) {
-    mainWindow.loadFile('mascot.html');
+    mainWindow.loadFile("mascot.html");
   } else {
-    mainWindow.loadFile('index.html');
+    mainWindow.loadFile("index.html");
   }
 }
 
@@ -74,8 +75,8 @@ app.whenReady().then(() => {
   setTimeout(createWindow, 500);
 });
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") {
     app.quit();
   }
 });

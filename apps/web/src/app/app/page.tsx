@@ -1,5 +1,7 @@
 "use client";
 
+import { VideoReviewDialog } from "@/components/VideoReview";
+import type { ChatPlugin } from "@/lib/chat-plugins";
 import { type ChatConnector, chatApps } from "@/lib/connector-directory";
 import type { ChatMessage } from "@orbaagent/shared";
 import {
@@ -22,6 +24,7 @@ import {
   MessageSquare,
   Mic,
   MoreHorizontal,
+  Network,
   Paperclip,
   PenSquare,
   Pencil,
@@ -31,17 +34,15 @@ import {
   Search,
   Settings,
   ShieldCheck,
-  Users,
   Square,
   Table,
   Trash2,
-  Network,
+  Users,
   X,
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AccountUsageCard } from "../../components/AccountUsageCard";
-import { ApprovalPicker } from "../../components/ApprovalPicker";
 import { AgentsModal } from "../../components/AgentsModal";
 import {
   AsanaIcon,
@@ -59,27 +60,26 @@ import {
   SlackIcon,
   TeamsIcon,
 } from "../../components/AppIcons";
-import { VideoReviewDialog } from "@/components/VideoReview";
-import {ProjectImportDialog} from "../../components/ProjectImportDialog";
-import {ProjectWorkspace} from "../../components/ProjectWorkspace";
-import {subscribeRefetchOnReturn} from "../../components/refetchOnReturn";
-import {ContextPanel} from "../../components/ContextPanel";
-import {PermissionCard} from "../../components/PermissionCard";
-import {SkillRegistrationCard} from "../../components/SkillRegistrationCard";
+import { ApprovalPicker } from "../../components/ApprovalPicker";
 import { type AttachedFile, AttachmentMenu } from "../../components/AttachmentMenu";
 import { ConnectionsModal } from "../../components/ConnectionsModal";
 import ConnectorDirectory from "../../components/ConnectorDirectory";
+import { ContextPanel } from "../../components/ContextPanel";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { HelpModal } from "../../components/HelpModal";
-import { LibraryModal } from "../../components/LibraryModal";
-import { PluginChips, PluginsPicker } from "../../components/PluginsPicker";
 import { IntelligencePicker } from "../../components/IntelligencePicker";
-import type { ChatPlugin } from "@/lib/chat-plugins";
+import { LibraryModal } from "../../components/LibraryModal";
 import { MessageItem } from "../../components/MessageItem";
+import { PermissionCard } from "../../components/PermissionCard";
+import { PluginChips, PluginsPicker } from "../../components/PluginsPicker";
+import { ProjectImportDialog } from "../../components/ProjectImportDialog";
+import { ProjectWorkspace } from "../../components/ProjectWorkspace";
 import { RecoveryBanner } from "../../components/RecoveryBanner";
+import { SkillRegistrationCard } from "../../components/SkillRegistrationCard";
 import { pendingRecovery } from "../../components/mediaRecovery";
-import { syncAccountPreferences } from "../../lib/preferences";
+import { subscribeRefetchOnReturn } from "../../components/refetchOnReturn";
 import { useAgentChat } from "../../components/useAgentChat";
+import { syncAccountPreferences } from "../../lib/preferences";
 
 const appShortcutClass =
   "relative shrink-0 rounded-sm focus-visible:ring-2 focus-visible:ring-blue-400 hover:bg-white/10 active:bg-blue-400/25 motion-safe:transition-transform motion-safe:hover:scale-110 motion-safe:active:scale-90";
@@ -103,7 +103,7 @@ export default function WorkspacePage() {
       ? new URLSearchParams(window.location.search).get("c")
       : null,
   );
-  const [importOpen,setImportOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [approvalMode, setApprovalMode] = useState<"standard" | "read-only">("standard");
   const {
     messages,
@@ -145,13 +145,23 @@ export default function WorkspacePage() {
   const [inputPrompt, setInputPrompt] = useState<string>("");
   const [selectedPlugins, setSelectedPlugins] = useState<ChatPlugin[]>([]);
   const approvalPicker = <ApprovalPicker value={approvalMode} onChange={setApprovalMode} />;
-  const pluginChips = <PluginChips selected={selectedPlugins} remove={(id) =>
-    setSelectedPlugins((current) => current.filter((plugin) => plugin.id !== id))} />;
+  const pluginChips = (
+    <PluginChips
+      selected={selectedPlugins}
+      remove={(id) => setSelectedPlugins((current) => current.filter((plugin) => plugin.id !== id))}
+    />
+  );
   const intelligencePicker = <IntelligencePicker conversationId={currentSessionId} />;
-  const pluginsPicker = <PluginsPicker selected={selectedPlugins} select={(plugin) =>
-    setSelectedPlugins((current) => current.some(({ id }) => id === plugin.id)
-      ? current
-      : [...current, plugin])} />;
+  const pluginsPicker = (
+    <PluginsPicker
+      selected={selectedPlugins}
+      select={(plugin) =>
+        setSelectedPlugins((current) =>
+          current.some(({ id }) => id === plugin.id) ? current : [...current, plugin],
+        )
+      }
+    />
+  );
   const [accountLabel, setAccountLabel] = useState("Workspace");
   const [accountPlan, setAccountPlan] = useState<string | null>(null);
   const [showAppsBar, setShowAppsBar] = useState<boolean>(true);
@@ -169,15 +179,19 @@ export default function WorkspacePage() {
 
   // Attachments & Speech state
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
-  const folderChips = [...new Map(attachedFiles.flatMap(({ folder }) =>
-    folder ? [[folder.id, folder] as const] : [],
-  )).values()].map((folder) => (
+  const folderChips = [
+    ...new Map(
+      attachedFiles.flatMap(({ folder }) => (folder ? [[folder.id, folder] as const] : [])),
+    ).values(),
+  ].map((folder) => (
     <button
       key={folder.id}
       type="button"
       aria-label={`Remove folder ${folder.name}`}
       title={`${folder.name} · Files are shared with Orba when you send`}
-      onClick={() => setAttachedFiles((files) => files.filter((file) => file.folder?.id !== folder.id))}
+      onClick={() =>
+        setAttachedFiles((files) => files.filter((file) => file.folder?.id !== folder.id))
+      }
       className="inline-flex max-w-48 items-center gap-1.5 rounded-full border border-zinc-700 px-2.5 py-1 text-xs text-zinc-200"
     >
       <span className="truncate">{folder.name}</span>
@@ -360,17 +374,13 @@ export default function WorkspacePage() {
   useEffect(() => {
     refreshHistoryRef.current = refreshHistory;
   }, [refreshHistory]);
-  useEffect(
-    () => subscribeRefetchOnReturn(() => refreshHistoryRef.current()),
-    [],
-  );
+  useEffect(() => subscribeRefetchOnReturn(() => refreshHistoryRef.current()), []);
   const activeCountRef = useRef<{ session: string; count: number } | null>(null);
   useEffect(() => {
     const count = pendingApprovals[currentSessionId] ?? 0;
     const previous = activeCountRef.current;
     activeCountRef.current = { session: currentSessionId, count };
-    if (!previous || previous.session !== currentSessionId || previous.count === count)
-      return;
+    if (!previous || previous.session !== currentSessionId || previous.count === count) return;
     refreshHistoryRef.current();
     const timer = setTimeout(() => refreshHistoryRef.current(), 3_500);
     return () => clearTimeout(timer);
@@ -535,7 +545,10 @@ export default function WorkspacePage() {
     const link = `${window.location.origin}/app?c=${session.id}`;
     void navigator.clipboard?.writeText(link).catch(() => {});
     setCopiedId(session.id);
-    window.setTimeout(() => setCopiedId((current) => (current === session.id ? null : current)), 2000);
+    window.setTimeout(
+      () => setCopiedId((current) => (current === session.id ? null : current)),
+      2000,
+    );
   };
 
   const commitRename = (session: ChatSession) => {
@@ -548,7 +561,7 @@ export default function WorkspacePage() {
   const handleStartNewChat = useCallback(() => {
     setCurrentSessionId(`session_${Date.now()}`);
     clearChat();
-      setSelectedPlugins([]);
+    setSelectedPlugins([]);
     setInputPrompt("");
     setAttachedFiles([]);
     setIsMobileSidebarOpen(false);
@@ -617,7 +630,9 @@ export default function WorkspacePage() {
   const handleSend = async (draft = inputPrompt) => {
     if ((!draft.trim() && attachedFiles.length === 0) || isGenerating || isUploading) return;
     if (attachedFiles.length > 32) {
-      setUploadError("Chat accepts up to 32 files per message. Remove a folder or some files and try again.");
+      setUploadError(
+        "Chat accepts up to 32 files per message. Remove a folder or some files and try again.",
+      );
       return;
     }
     const text = draft.trim();
@@ -676,11 +691,14 @@ export default function WorkspacePage() {
     voiceInput.current = { inputPrompt, handleSend };
   });
 
-  useEffect(() => () => {
-    const recognition = speechRecognitionRef.current;
-    speechRecognitionRef.current = null;
-    recognition?.abort();
-  }, []);
+  useEffect(
+    () => () => {
+      const recognition = speechRecognitionRef.current;
+      speechRecognitionRef.current = null;
+      recognition?.abort();
+    },
+    [],
+  );
 
   const toggleListening = () => {
     if (speechRecognitionRef.current) {
@@ -743,14 +761,20 @@ export default function WorkspacePage() {
       setIsListening(true);
     } catch {
       finish();
-      setVoiceError("Could not start the microphone. Check your browser permissions and try again.");
+      setVoiceError(
+        "Could not start the microphone. Check your browser permissions and try again.",
+      );
     }
   };
 
   const voiceStatus = (
     <>
       {voicePreview && <p className="px-1 text-xs text-zinc-400">{voicePreview}</p>}
-      {voiceError && <p role="alert" className="px-1 text-xs text-red-300">{voiceError}</p>}
+      {voiceError && (
+        <p role="alert" className="px-1 text-xs text-red-300">
+          {voiceError}
+        </p>
+      )}
     </>
   );
 
@@ -777,65 +801,67 @@ export default function WorkspacePage() {
 
         {attachedFiles.length > 0 && (
           <div className="flex flex-wrap gap-2.5">
-            {attachedFiles.filter((file) => !file.folder).map((file) => {
-              const isImg =
-                file.type?.startsWith("image/") || /\.(png|jpe?g|webp|gif|svg)$/i.test(file.name);
-              const previewSrc =
-                (file as any).previewUrl ||
-                ((file as any).file ? URL.createObjectURL((file as any).file) : null);
+            {attachedFiles
+              .filter((file) => !file.folder)
+              .map((file) => {
+                const isImg =
+                  file.type?.startsWith("image/") || /\.(png|jpe?g|webp|gif|svg)$/i.test(file.name);
+                const previewSrc =
+                  (file as any).previewUrl ||
+                  ((file as any).file ? URL.createObjectURL((file as any).file) : null);
 
-              return (
-                <div
-                  key={file.id}
-                  className="group/att relative flex items-center gap-2 p-1.5 pr-2.5 rounded-xl bg-[#28282c] border border-zinc-700/60 shadow-md transition-all hover:border-zinc-500/60"
-                >
-                  {isImg && previewSrc ? (
-                    <div className="relative w-12 h-12 rounded-lg overflow-hidden bg-black/40 border border-zinc-700/40 shrink-0">
-                      <img
-                        src={previewSrc}
-                        alt={file.name}
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
-                  ) : (
-                    <div className="flex items-center justify-center w-10 h-10 rounded-lg bg-zinc-800 border border-zinc-700/50 text-blue-400 shrink-0">
-                      <FileText className="w-5 h-5" />
-                    </div>
-                  )}
-
-                  <div className="flex flex-col min-w-0 pr-1">
-                    <span
-                      className="text-xs font-medium text-zinc-200 truncate max-w-[130px]"
-                      title={file.name}
-                    >
-                      {file.name}
-                    </span>
-                    <span className="text-[10px] text-zinc-400 font-mono">
-                      {isUploading
-                        ? "Uploading..."
-                        : file.size > 0
-                          ? file.size > 1024 * 1024
-                            ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
-                            : `${Math.round(file.size / 1024)} KB`
-                          : "Ready"}
-                    </span>
-                  </div>
-
-                  <button
-                    onClick={() => {
-                      setAttachedFiles((prev) => prev.filter((f) => f.id !== file.id));
-                      setUploadError(null);
-                    }}
-                    type="button"
-                    className="p-1 rounded-full text-zinc-400 hover:text-white hover:bg-zinc-700/80 transition-colors"
-                    title="Remove attachment"
-                    aria-label="Remove attachment"
+                return (
+                  <div
+                    key={file.id}
+                    className="group/att relative flex items-center gap-2 p-1.5 pr-2.5 rounded-xl bg-[#28282c] border border-zinc-700/60 shadow-md transition-all hover:border-zinc-500/60"
                   >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              );
-            })}
+                    {isImg && previewSrc ? (
+                      <div className="relative w-12 h-12 rounded-lg overflow-hidden bg-black/40 border border-zinc-700/40 shrink-0">
+                        <img
+                          src={previewSrc}
+                          alt={file.name}
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-center w-10 h-10 rounded-lg bg-zinc-800 border border-zinc-700/50 text-blue-400 shrink-0">
+                        <FileText className="w-5 h-5" />
+                      </div>
+                    )}
+
+                    <div className="flex flex-col min-w-0 pr-1">
+                      <span
+                        className="text-xs font-medium text-zinc-200 truncate max-w-[130px]"
+                        title={file.name}
+                      >
+                        {file.name}
+                      </span>
+                      <span className="text-[10px] text-zinc-400 font-mono">
+                        {isUploading
+                          ? "Uploading..."
+                          : file.size > 0
+                            ? file.size > 1024 * 1024
+                              ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
+                              : `${Math.round(file.size / 1024)} KB`
+                            : "Ready"}
+                      </span>
+                    </div>
+
+                    <button
+                      onClick={() => {
+                        setAttachedFiles((prev) => prev.filter((f) => f.id !== file.id));
+                        setUploadError(null);
+                      }}
+                      type="button"
+                      className="p-1 rounded-full text-zinc-400 hover:text-white hover:bg-zinc-700/80 transition-colors"
+                      title="Remove attachment"
+                      aria-label="Remove attachment"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                );
+              })}
           </div>
         )}
       </div>
@@ -882,7 +908,9 @@ export default function WorkspacePage() {
       ========================================================================= */}
       <aside
         className={`orba-chat-drawer fixed inset-y-0 left-0 z-50 w-72 bg-[#141414] border-r border-[#242424] flex flex-col justify-between h-full p-3.5 transition-transform duration-300 md:static md:w-64 md:translate-x-0 ${
-          isMobileSidebarOpen ? "translate-x-0 shadow-2xl" : "invisible -translate-x-full md:visible md:translate-x-0"
+          isMobileSidebarOpen
+            ? "translate-x-0 shadow-2xl"
+            : "invisible -translate-x-full md:visible md:translate-x-0"
         }`}
       >
         <div className="flex flex-col gap-4 overflow-y-auto pr-1">
@@ -914,7 +942,7 @@ export default function WorkspacePage() {
             <button
               onClick={() => {
                 clearChat();
-      setSelectedPlugins([]);
+                setSelectedPlugins([]);
                 setInputPrompt("");
                 setAttachedFiles([]);
               }}
@@ -972,12 +1000,18 @@ export default function WorkspacePage() {
             <span>Projects</span>
           </a>
 
-          <a href="/app/settings/skills" className="mx-1 mb-2 flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-zinc-400 hover:bg-white/5 hover:text-white">
+          <a
+            href="/app/settings/skills"
+            className="mx-1 mb-2 flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-zinc-400 hover:bg-white/5 hover:text-white"
+          >
             <Settings className="h-4 w-4" aria-hidden="true" />
             <span>Settings</span>
           </a>
 
-          <a href="/app/settings/permissions" className="mx-1 mb-2 flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-zinc-400 hover:bg-white/5 hover:text-white">
+          <a
+            href="/app/settings/permissions"
+            className="mx-1 mb-2 flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-zinc-400 hover:bg-white/5 hover:text-white"
+          >
             <ShieldCheck className="h-4 w-4" aria-hidden="true" />
             <span>Permissions</span>
           </a>
@@ -1029,7 +1063,9 @@ export default function WorkspacePage() {
                     >
                       <div className="flex items-center gap-2 truncate min-w-0">
                         <MessageSquare className="w-3.5 h-3.5 shrink-0 opacity-70 text-violet-400" />
-                        {s.pinned && <Pin className="w-3 h-3 shrink-0 text-zinc-400" aria-label="Pinned" />}
+                        {s.pinned && (
+                          <Pin className="w-3 h-3 shrink-0 text-zinc-400" aria-label="Pinned" />
+                        )}
                         {renamingId === s.id ? (
                           <input
                             autoFocus
@@ -1132,7 +1168,8 @@ export default function WorkspacePage() {
                               setMenuSessionId(null);
                             }}
                           >
-                            <Archive className="w-3.5 h-3.5" /> {s.archived ? "Unarchive" : "Archive"}
+                            <Archive className="w-3.5 h-3.5" />{" "}
+                            {s.archived ? "Unarchive" : "Archive"}
                           </button>
                         </div>
                       )}
@@ -1210,7 +1247,7 @@ export default function WorkspacePage() {
               onClick={() => {
                 if (window.confirm("Clear this workspace conversation?")) {
                   clearChat();
-      setSelectedPlugins([]);
+                  setSelectedPlugins([]);
                   setInputPrompt("");
                   setAttachedFiles([]);
                 }
@@ -1229,7 +1266,7 @@ export default function WorkspacePage() {
           <button
             onClick={() => {
               clearChat();
-      setSelectedPlugins([]);
+              setSelectedPlugins([]);
               setInputPrompt("");
               setAttachedFiles([]);
               textareaRef.current?.focus();
@@ -1280,7 +1317,7 @@ export default function WorkspacePage() {
           <button
             onClick={() => {
               clearChat();
-      setSelectedPlugins([]);
+              setSelectedPlugins([]);
               setInputPrompt("");
             }}
             type="button"
@@ -1292,7 +1329,11 @@ export default function WorkspacePage() {
         </div>
 
         {/* Messages Feed or Center Hero */}
-        <div ref={scrollRef} onScroll={handleScroll} className="orba-chat-scroll flex-1 overflow-y-auto p-3 sm:p-8 min-h-0 min-w-0 overflow-x-clip overscroll-y-contain [touch-action:pan-y_pinch-zoom]">
+        <div
+          ref={scrollRef}
+          onScroll={handleScroll}
+          className="orba-chat-scroll flex-1 overflow-y-auto p-3 sm:p-8 min-h-0 min-w-0 overflow-x-clip overscroll-y-contain [touch-action:pan-y_pinch-zoom]"
+        >
           {messages.length === 0 ? (
             <div className="flex flex-col items-center justify-center min-h-[75vh] max-w-2xl mx-auto text-center px-4">
               {/* Mascot Logo (Exact brand mascot circle) */}
@@ -1332,7 +1373,7 @@ export default function WorkspacePage() {
                   <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 pt-1">
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
                       <AttachmentMenu
-                        onImportProject={()=>setImportOpen(true)}
+                        onImportProject={() => setImportOpen(true)}
                         onCreateVideo={() => setVideoReviewOpen(true)}
                         onAttachFiles={(files) => setAttachedFiles((prev) => [...prev, ...files])}
                         onInsertSnippet={(s) =>
@@ -1354,11 +1395,7 @@ export default function WorkspacePage() {
                             ? "bg-red-950/80 border border-red-500/50 text-red-400 animate-pulse"
                             : "text-zinc-400 hover:text-white hover:bg-zinc-800"
                         }`}
-                        title={
-                          isListening
-                            ? "Listening... click to stop"
-                            : "Speak and send"
-                        }
+                        title={isListening ? "Listening... click to stop" : "Speak and send"}
                       >
                         <Mic className="w-4 h-4" />
                         {isListening && (
@@ -1657,7 +1694,10 @@ export default function WorkspacePage() {
         {/* Skill registration cards: an agent-authored draft skill
             registers only when the user approves it here. */}
         {messages.length > 0 && (
-          <SkillRegistrationCard key={`skillreg-${currentSessionId}`} conversationId={currentSessionId} />
+          <SkillRegistrationCard
+            key={`skillreg-${currentSessionId}`}
+            conversationId={currentSessionId}
+          />
         )}
 
         {/* Fixed Bottom Input when Conversation is Active */}
@@ -1683,7 +1723,7 @@ export default function WorkspacePage() {
                   <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 pt-1">
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
                       <AttachmentMenu
-                        onImportProject={()=>setImportOpen(true)}
+                        onImportProject={() => setImportOpen(true)}
                         onCreateVideo={() => setVideoReviewOpen(true)}
                         onAttachFiles={(files) => setAttachedFiles((prev) => [...prev, ...files])}
                         onInsertSnippet={(s) =>
@@ -1693,7 +1733,7 @@ export default function WorkspacePage() {
                       />
                       {pluginsPicker}
                       {folderChips}
-                    {approvalPicker}
+                      {approvalPicker}
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -1706,11 +1746,7 @@ export default function WorkspacePage() {
                             ? "bg-red-950/80 border border-red-500/50 text-red-400 animate-pulse"
                             : "text-zinc-400 hover:text-white hover:bg-zinc-800"
                         }`}
-                        title={
-                          isListening
-                            ? "Listening... click to stop"
-                            : "Speak and send"
-                        }
+                        title={isListening ? "Listening... click to stop" : "Speak and send"}
                       >
                         <Mic className="w-4 h-4" />
                         {isListening && (
@@ -1813,9 +1849,28 @@ export default function WorkspacePage() {
           </div>
         )}
       </main>
-      {importOpen && <ProjectImportDialog key={currentSessionId} conversation={currentSessionId} close={()=>setImportOpen(false)}/>}
-      {messages.length > 0 && <ProjectWorkspace key={currentSessionId} conversation={currentSessionId} busy={isGenerating}/>}
-      {messages.length > 0 && <ContextPanel key={"context-"+currentSessionId} conversation={currentSessionId} messages={messages} busy={isGenerating}/>}
+      {importOpen && (
+        <ProjectImportDialog
+          key={currentSessionId}
+          conversation={currentSessionId}
+          close={() => setImportOpen(false)}
+        />
+      )}
+      {messages.length > 0 && (
+        <ProjectWorkspace
+          key={currentSessionId}
+          conversation={currentSessionId}
+          busy={isGenerating}
+        />
+      )}
+      {messages.length > 0 && (
+        <ContextPanel
+          key={`context-${currentSessionId}`}
+          conversation={currentSessionId}
+          messages={messages}
+          busy={isGenerating}
+        />
+      )}
 
       {/* =========================================================================
           CONNECTIONS SETTINGS MODAL

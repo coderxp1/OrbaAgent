@@ -4,10 +4,10 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { approvedReadOperations } from "./managed-apps";
 import {
+  type SocialProviderClient,
   executeSocialPublish,
   isPublishSuccess,
   socialPublishIdempotencyKey,
-  type SocialProviderClient,
 } from "./social-publish";
 import { publishEntryFor, publishRegistry } from "./social-publish-policy";
 import {
@@ -38,7 +38,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  if (previousDb === undefined) delete process.env.ORBA_PROJECT_WORKER_STATE_DB;
+  if (previousDb === undefined) Reflect.deleteProperty(process.env, "ORBA_PROJECT_WORKER_STATE_DB");
   else process.env.ORBA_PROJECT_WORKER_STATE_DB = previousDb;
   rmSync(dir, { recursive: true, force: true });
 });
@@ -190,8 +190,12 @@ describe("scoped publishing authorization (five-field scope, revocation)", () =>
     const scope = { platform: "instagram" as const, operationClass: "publish" as const };
     expect(checkSocialPublishAuthorization(identity, { ...scope, accountId: ACCOUNT })).toBe("ask");
     allowPublishing(ACCOUNT);
-    expect(checkSocialPublishAuthorization(identity, { ...scope, accountId: ACCOUNT })).toBe("allow");
-    expect(checkSocialPublishAuthorization(identity, { ...scope, accountId: OTHER_ACCOUNT })).toBe("ask");
+    expect(checkSocialPublishAuthorization(identity, { ...scope, accountId: ACCOUNT })).toBe(
+      "allow",
+    );
+    expect(checkSocialPublishAuthorization(identity, { ...scope, accountId: OTHER_ACCOUNT })).toBe(
+      "ask",
+    );
     expect(
       checkSocialPublishAuthorization(identity, {
         platform: "facebook",

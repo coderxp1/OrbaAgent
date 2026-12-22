@@ -103,7 +103,9 @@ export interface PermissionRequestRecord {
   dispatchAt: number | null;
 }
 
-export function permissionRequestPayload(record: PermissionRequestRecord): PermissionPayload | null {
+export function permissionRequestPayload(
+  record: PermissionRequestRecord,
+): PermissionPayload | null {
   if (!record.payloadJson) return null;
   try {
     const parsed = JSON.parse(record.payloadJson) as PermissionPayload;
@@ -123,9 +125,7 @@ export function permissionRequestPayload(record: PermissionRequestRecord): Permi
         : null;
     }
     if (parsed.kind === "write") {
-      return typeof parsed.path === "string" && typeof parsed.content === "string"
-        ? parsed
-        : null;
+      return typeof parsed.path === "string" && typeof parsed.content === "string" ? parsed : null;
     }
     return null;
   } catch {
@@ -134,12 +134,14 @@ export function permissionRequestPayload(record: PermissionRequestRecord): Permi
 }
 
 export function permissionSummaryHash(tool: string, summary: string): string {
-  return createHash("sha256").update(`${tool}\n${summary.trim().replace(/\s+/g, " ")}`).digest("hex");
+  return createHash("sha256")
+    .update(`${tool}\n${summary.trim().replace(/\s+/g, " ")}`)
+    .digest("hex");
 }
 
 function dbPath(): string | null {
   const path = process.env.ORBA_PROJECT_WORKER_STATE_DB;
-  return path && path.trim() ? path : null;
+  return path?.trim() ? path : null;
 }
 
 function open(): DatabaseSync | null {
@@ -180,15 +182,27 @@ function open(): DatabaseSync | null {
     // Cycle 126: the operation checkpoint (R2), the creating run
     // (R2), and the resumption dispatch state (R4). Additive, in
     // the ALTER style chat-runs.ts uses for its journal columns.
-    try { db.exec("ALTER TABLE permission_requests ADD COLUMN payload_json TEXT"); } catch {}
-    try { db.exec("ALTER TABLE permission_requests ADD COLUMN run_id TEXT"); } catch {}
-    try { db.exec("ALTER TABLE permission_requests ADD COLUMN dispatch_status TEXT"); } catch {}
-    try { db.exec("ALTER TABLE permission_requests ADD COLUMN dispatch_outcome TEXT"); } catch {}
-    try { db.exec("ALTER TABLE permission_requests ADD COLUMN dispatch_at INTEGER"); } catch {}
+    try {
+      db.exec("ALTER TABLE permission_requests ADD COLUMN payload_json TEXT");
+    } catch {}
+    try {
+      db.exec("ALTER TABLE permission_requests ADD COLUMN run_id TEXT");
+    } catch {}
+    try {
+      db.exec("ALTER TABLE permission_requests ADD COLUMN dispatch_status TEXT");
+    } catch {}
+    try {
+      db.exec("ALTER TABLE permission_requests ADD COLUMN dispatch_outcome TEXT");
+    } catch {}
+    try {
+      db.exec("ALTER TABLE permission_requests ADD COLUMN dispatch_at INTEGER");
+    } catch {}
     // Cycle 128: the canonical destructive-core key, matched by
     // the core-join lookups when a re-issued command's text
     // differs from the original's only in read-only segments.
-    try { db.exec("ALTER TABLE permission_requests ADD COLUMN core_key TEXT"); } catch {}
+    try {
+      db.exec("ALTER TABLE permission_requests ADD COLUMN core_key TEXT");
+    } catch {}
     // Cycle 126 (R5): recorded outcomes for tool calls that carry
     // a caller-supplied identity, so a retried tools/call returns
     // the recorded outcome instead of executing twice.
@@ -263,7 +277,11 @@ interface Identity {
  * sweep uses the returned records to report the expiries it
  * caused. Returns the rows this call transitioned.
  */
-function expireStaleRows(db: DatabaseSync, identity: Identity, now: number): PermissionRequestRecord[] {
+function expireStaleRows(
+  db: DatabaseSync,
+  identity: Identity,
+  now: number,
+): PermissionRequestRecord[] {
   const cutoff = now - PERMISSION_REQUEST_TTL_MS;
   const rows = db
     .prepare(
@@ -276,7 +294,11 @@ function expireStaleRows(db: DatabaseSync, identity: Identity, now: number): Per
     `UPDATE permission_requests SET status = 'expired', decided_at = ?
      WHERE tenant_id = ? AND user_id = ? AND status = 'pending' AND created_at <= ?`,
   ).run(now, identity.tenantId, identity.userId, cutoff);
-  return rows.map((row) => ({ ...rowToRecord(row), status: "expired" as PermissionRequestStatus, decidedAt: now }));
+  return rows.map((row) => ({
+    ...rowToRecord(row),
+    status: "expired" as PermissionRequestStatus,
+    decidedAt: now,
+  }));
 }
 
 /**
@@ -304,7 +326,9 @@ export function getToolPolicy(identity: Identity, tool: string): ToolPolicy | nu
   if (!db) return null;
   try {
     const row = db
-      .prepare("SELECT tool, mode, updated_at FROM tool_policies WHERE tenant_id = ? AND user_id = ? AND tool = ?")
+      .prepare(
+        "SELECT tool, mode, updated_at FROM tool_policies WHERE tenant_id = ? AND user_id = ? AND tool = ?",
+      )
       .get(identity.tenantId, identity.userId, tool) as
       | { tool: string; mode: string; updated_at: number }
       | undefined;
@@ -320,9 +344,19 @@ export function listToolPolicies(identity: Identity): ToolPolicy[] {
   if (!db) return [];
   try {
     const rows = db
-      .prepare("SELECT tool, mode, updated_at FROM tool_policies WHERE tenant_id = ? AND user_id = ? ORDER BY tool")
-      .all(identity.tenantId, identity.userId) as Array<{ tool: string; mode: string; updated_at: number }>;
-    return rows.map((row) => ({ tool: row.tool, mode: row.mode as PolicyMode, updatedAt: row.updated_at }));
+      .prepare(
+        "SELECT tool, mode, updated_at FROM tool_policies WHERE tenant_id = ? AND user_id = ? ORDER BY tool",
+      )
+      .all(identity.tenantId, identity.userId) as Array<{
+      tool: string;
+      mode: string;
+      updated_at: number;
+    }>;
+    return rows.map((row) => ({
+      tool: row.tool,
+      mode: row.mode as PolicyMode,
+      updatedAt: row.updated_at,
+    }));
   } finally {
     db.close();
   }
@@ -333,8 +367,11 @@ export function setToolPolicy(identity: Identity, tool: string, mode: PolicyMode
   if (!db) return;
   try {
     if (mode === null) {
-      db.prepare("DELETE FROM tool_policies WHERE tenant_id = ? AND user_id = ? AND tool = ?")
-        .run(identity.tenantId, identity.userId, tool);
+      db.prepare("DELETE FROM tool_policies WHERE tenant_id = ? AND user_id = ? AND tool = ?").run(
+        identity.tenantId,
+        identity.userId,
+        tool,
+      );
     } else {
       db.prepare(
         `INSERT INTO tool_policies (tenant_id, user_id, tool, mode, updated_at) VALUES (?, ?, ?, ?, ?)
@@ -360,14 +397,16 @@ function rowToRecord(row: Record<string, unknown>): PermissionRequestRecord {
     decision: (row.decision as PermissionDecision | null) ?? null,
     consumed: Number(row.consumed) === 1,
     createdAt,
-    decidedAt: row.decided_at === null || row.decided_at === undefined ? null : Number(row.decided_at),
+    decidedAt:
+      row.decided_at === null || row.decided_at === undefined ? null : Number(row.decided_at),
     payloadJson: typeof row.payload_json === "string" ? row.payload_json : null,
     runId: typeof row.run_id === "string" ? row.run_id : null,
     coreKey: typeof row.core_key === "string" ? row.core_key : null,
     expiresAt: createdAt + PERMISSION_REQUEST_TTL_MS,
     dispatchStatus: (row.dispatch_status as PermissionDispatchStatus | null) ?? null,
     dispatchOutcome: typeof row.dispatch_outcome === "string" ? row.dispatch_outcome : null,
-    dispatchAt: row.dispatch_at === null || row.dispatch_at === undefined ? null : Number(row.dispatch_at),
+    dispatchAt:
+      row.dispatch_at === null || row.dispatch_at === undefined ? null : Number(row.dispatch_at),
   };
 }
 
@@ -415,9 +454,17 @@ export function createPermissionRequest(input: {
        (id, tenant_id, user_id, conversation_id, tool, summary, summary_hash, status, decision, consumed, created_at, decided_at, payload_json, run_id, core_key)
        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NULL, 0, ?, NULL, ?, ?, ?)`,
     ).run(
-      record.id, record.tenantId, record.userId, record.conversationId,
-      record.tool, record.summary, record.summaryHash, record.createdAt,
-      record.payloadJson, record.runId, record.coreKey,
+      record.id,
+      record.tenantId,
+      record.userId,
+      record.conversationId,
+      record.tool,
+      record.summary,
+      record.summaryHash,
+      record.createdAt,
+      record.payloadJson,
+      record.runId,
+      record.coreKey,
     );
     return record;
   } finally {
@@ -425,7 +472,10 @@ export function createPermissionRequest(input: {
   }
 }
 
-export function getPermissionRequest(identity: Identity, id: string): PermissionRequestRecord | null {
+export function getPermissionRequest(
+  identity: Identity,
+  id: string,
+): PermissionRequestRecord | null {
   const db = open();
   if (!db) return null;
   try {
@@ -453,7 +503,9 @@ export function listPermissionRequests(
           .prepare(
             "SELECT * FROM permission_requests WHERE tenant_id = ? AND user_id = ? AND conversation_id = ? ORDER BY created_at DESC LIMIT ?",
           )
-          .all(identity.tenantId, identity.userId, filter.conversationId, limit) as Array<Record<string, unknown>>)
+          .all(identity.tenantId, identity.userId, filter.conversationId, limit) as Array<
+          Record<string, unknown>
+        >)
       : (db
           .prepare(
             "SELECT * FROM permission_requests WHERE tenant_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT ?",
@@ -485,7 +537,8 @@ export function decidePermissionRequest(
     const current = db
       .prepare("SELECT * FROM permission_requests WHERE tenant_id = ? AND user_id = ? AND id = ?")
       .get(identity.tenantId, identity.userId, id) as Record<string, unknown> | undefined;
-    if (!current || String(current.status) !== "pending") return current ? rowToRecord(current) : null;
+    if (!current || String(current.status) !== "pending")
+      return current ? rowToRecord(current) : null;
     const status: PermissionRequestStatus =
       decision === "allow_once" || decision === "always_allow" || decision === "allow_task"
         ? "allowed"
@@ -537,7 +590,11 @@ export function decidePermissionRequest(
  * after the agent's call already timed out still authorizes the
  * agent's next identical call — and consumes it atomically.
  */
-export function consumeOneShotGrant(identity: Identity, tool: string, summaryHash: string): boolean {
+export function consumeOneShotGrant(
+  identity: Identity,
+  tool: string,
+  summaryHash: string,
+): boolean {
   const db = open();
   if (!db) return false;
   try {
@@ -608,13 +665,9 @@ export function findJoinablePermissionRequest(
            AND (status = 'pending' OR (status = 'allowed' AND decision = 'allow_once'))
          ORDER BY created_at ASC LIMIT 1`,
       )
-      .get(
-        identity.tenantId,
-        identity.userId,
-        filter.conversationId,
-        filter.tool,
-        keyValue,
-      ) as Record<string, unknown> | undefined;
+      .get(identity.tenantId, identity.userId, filter.conversationId, filter.tool, keyValue) as
+      | Record<string, unknown>
+      | undefined;
     return row ? rowToRecord(row) : null;
   } finally {
     db.close();
@@ -655,13 +708,9 @@ export function findDispatchedPermissionRequest(
            AND status = 'allowed' AND consumed = 1 AND dispatch_status IS NOT NULL
          ORDER BY created_at DESC LIMIT 1`,
       )
-      .get(
-        identity.tenantId,
-        identity.userId,
-        filter.conversationId,
-        filter.tool,
-        keyValue,
-      ) as Record<string, unknown> | undefined;
+      .get(identity.tenantId, identity.userId, filter.conversationId, filter.tool, keyValue) as
+      | Record<string, unknown>
+      | undefined;
     return row ? rowToRecord(row) : null;
   } finally {
     db.close();
@@ -720,7 +769,10 @@ export function findDeniedPermissionRequest(
  * the incident-replay tests. Requests already decided are
  * untouched. Returns the expired request ids.
  */
-export function expirePendingPermissionRequests(identity: Identity, conversationId: string): string[] {
+export function expirePendingPermissionRequests(
+  identity: Identity,
+  conversationId: string,
+): string[] {
   const db = open();
   if (!db) return [];
   try {
@@ -789,7 +841,9 @@ export function listDispatchablePermissionRequests(
       params.push(filter.conversationId);
     }
     const rows = db
-      .prepare(`SELECT * FROM permission_requests WHERE ${clauses.join(" AND ")} ORDER BY created_at ASC`)
+      .prepare(
+        `SELECT * FROM permission_requests WHERE ${clauses.join(" AND ")} ORDER BY created_at ASC`,
+      )
       .all(...params) as Array<Record<string, unknown>>;
     return rows.map(rowToRecord);
   } finally {
@@ -858,7 +912,9 @@ export function listClaimedPermissionRequests(): PermissionRequestRecord[] {
   if (!db) return [];
   try {
     const rows = db
-      .prepare("SELECT * FROM permission_requests WHERE dispatch_status = 'claimed' ORDER BY dispatch_at ASC")
+      .prepare(
+        "SELECT * FROM permission_requests WHERE dispatch_status = 'claimed' ORDER BY dispatch_at ASC",
+      )
       .all() as Array<Record<string, unknown>>;
     return rows.map(rowToRecord);
   } finally {
@@ -1026,7 +1082,9 @@ export function listTaskGrants(identity: Identity, runId?: string): TaskGrant[] 
           )
           .all(identity.tenantId, identity.userId, runId) as Array<Record<string, unknown>>)
       : (db
-          .prepare("SELECT * FROM task_grants WHERE tenant_id = ? AND user_id = ? ORDER BY run_id, tool")
+          .prepare(
+            "SELECT * FROM task_grants WHERE tenant_id = ? AND user_id = ? ORDER BY run_id, tool",
+          )
           .all(identity.tenantId, identity.userId) as Array<Record<string, unknown>>);
     const now = Date.now();
     return rows.map(rowToTaskGrant).filter((grant) => grant.expiresAt > now);
@@ -1102,7 +1160,9 @@ export function getToolCallOutcome(
       .get(identity.tenantId, identity.userId, conversationId, tool, toolCallId, identityHash) as
       | { identity_hash: string; outcome_json: string }
       | undefined;
-    return row ? { identityHash: String(row.identity_hash), outcomeJson: String(row.outcome_json) } : null;
+    return row
+      ? { identityHash: String(row.identity_hash), outcomeJson: String(row.outcome_json) }
+      : null;
   } finally {
     db.close();
   }
@@ -1120,13 +1180,24 @@ export function recordToolCallOutcome(
   if (!db) return;
   try {
     const now = Date.now();
-    db.prepare("DELETE FROM tool_call_outcomes_v2 WHERE created_at <= ?").run(now - TOOL_CALL_OUTCOME_TTL_MS);
+    db.prepare("DELETE FROM tool_call_outcomes_v2 WHERE created_at <= ?").run(
+      now - TOOL_CALL_OUTCOME_TTL_MS,
+    );
     db.prepare(
       `INSERT INTO tool_call_outcomes_v2 (tenant_id, user_id, conversation_id, tool, tool_call_id, identity_hash, outcome_json, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (tenant_id, user_id, conversation_id, tool, tool_call_id, identity_hash)
        DO UPDATE SET outcome_json = excluded.outcome_json, created_at = excluded.created_at`,
-    ).run(identity.tenantId, identity.userId, conversationId, tool, toolCallId, identityHash, outcomeJson, now);
+    ).run(
+      identity.tenantId,
+      identity.userId,
+      conversationId,
+      tool,
+      toolCallId,
+      identityHash,
+      outcomeJson,
+      now,
+    );
   } finally {
     db.close();
   }

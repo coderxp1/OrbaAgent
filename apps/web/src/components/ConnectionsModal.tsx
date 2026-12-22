@@ -50,10 +50,10 @@ import {
   ImportView,
   MailCalendarView,
   McpSettingsView,
-  PlatformConnectionView,
   MeetingNotesView,
   NotificationsView,
   PeopleView,
+  PlatformConnectionView,
   PreferencesView,
 } from "./SettingsViews";
 

@@ -113,8 +113,27 @@ export const PermissionTierSchema = z.enum([
 export type PermissionTier = z.infer<typeof PermissionTierSchema>;
 
 export const ExecutionActivitySchema = z.object({
-  category: z.enum(["planning","read","inspect","create","edit","design","image","video",
-    "install","build","test","repair","artifact","preview","research","document","data","connected","operations"]),
+  category: z.enum([
+    "planning",
+    "read",
+    "inspect",
+    "create",
+    "edit",
+    "design",
+    "image",
+    "video",
+    "install",
+    "build",
+    "test",
+    "repair",
+    "artifact",
+    "preview",
+    "research",
+    "document",
+    "data",
+    "connected",
+    "operations",
+  ]),
   subject: z.enum(["website"]).optional(),
 });
 export { executionActivity, normalizeToolName } from "./executionActivity.js";
@@ -240,13 +259,18 @@ export const ChatMessageSchema = z.object({
   timestamp: z.string().optional(),
   fileChanges: z.array(AgentFileChangeSchema).optional(),
   attachments: z.array(z.any()).optional(),
-  plugins: z.array(z.object({ id: z.string(), name: z.string() })).max(12).optional(),
+  plugins: z
+    .array(z.object({ id: z.string(), name: z.string() }))
+    .max(12)
+    .optional(),
   suggestions: z.array(z.string()).optional(),
   mediaRecovery: MediaRecoverySchema.optional(),
-  runSummary: z.object({
-    durationMs: z.number(),
-    narration: z.string().max(20_000).optional(),
-  }).optional(),
+  runSummary: z
+    .object({
+      durationMs: z.number(),
+      narration: z.string().max(20_000).optional(),
+    })
+    .optional(),
   /** Server-attested attribution for the turn, e.g. "Orba Max · Elite Execution Agent". */
   agentLabel: z.string().max(200).optional(),
 });
@@ -306,7 +330,13 @@ export const RoutingStrategySchema = z.enum([
 ]);
 export type RoutingStrategy = z.infer<typeof RoutingStrategySchema>;
 
-export const ModelWorkPhaseSchema = z.enum(["creative_design", "engineering", "reasoning", "routine", "visual_review"]);
+export const ModelWorkPhaseSchema = z.enum([
+  "creative_design",
+  "engineering",
+  "reasoning",
+  "routine",
+  "visual_review",
+]);
 export type ModelWorkPhase = z.infer<typeof ModelWorkPhaseSchema>;
 
 export const ChatCompletionRequestSchema = z.object({

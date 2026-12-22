@@ -14,11 +14,11 @@ import { PersonalSkillsMethodSource } from "./capability-methods/skills";
 import { getRouteCheckpointByCard, recordRouterDecision } from "./capability-router-store";
 import { liveTaskGrantForTool } from "./permissions";
 import {
+  type PermissionRequestRecord,
   createPermissionRequest,
   findDeniedPermissionRequest,
   getPermissionRequest,
   getToolPolicy,
-  type PermissionRequestRecord,
 } from "./permissions-store";
 
 export type {
@@ -142,12 +142,7 @@ function candidateDenial(req: RouteRequest, candidate: MethodCandidate): DenialV
         reason: `blocked by the user's permission settings for ${candidate.tool}`,
       };
     }
-    const grant = liveTaskGrantForTool(
-      req.identity,
-      req.conversationId,
-      req.runId,
-      candidate.tool,
-    );
+    const grant = liveTaskGrantForTool(req.identity, req.conversationId, req.runId, candidate.tool);
     if (grant?.mode === "deny") {
       return {
         filter: "task_deny_grant",
@@ -385,7 +380,10 @@ export async function routeReevaluationForRecord(
     ...options,
     approvedRequestId: record.id,
   });
-  if (outcome.outcome === "routed" && outcome.candidate.methodId === checkpoint.candidate.methodId) {
+  if (
+    outcome.outcome === "routed" &&
+    outcome.candidate.methodId === checkpoint.candidate.methodId
+  ) {
     return { action: "execute", text: "", outcome };
   }
   const text =

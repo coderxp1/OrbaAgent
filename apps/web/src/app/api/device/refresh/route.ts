@@ -1,12 +1,12 @@
 import { authenticateDeviceRequest } from "@/lib/auth/device-auth";
 import { getDeviceStore } from "@/lib/auth/device-store";
-import { jsonError, rateLimited } from "@/lib/auth/flows";
 import {
+  type DeviceScope,
   deviceTokenSecret,
   isDeviceScope,
   mintDeviceToken,
-  type DeviceScope,
 } from "@/lib/auth/device-token";
+import { jsonError, rateLimited } from "@/lib/auth/flows";
 
 /**
  * Device-token refresh (M1/R2.2). There is no refresh token: the
@@ -53,7 +53,8 @@ export async function POST(request: Request) {
     deviceId: auth.device.deviceId,
     scopes,
   });
-  if (!minted) return jsonError(503, "DEVICE_AUTH_NOT_CONFIGURED", "Device sign-in is not configured");
+  if (!minted)
+    return jsonError(503, "DEVICE_AUTH_NOT_CONFIGURED", "Device sign-in is not configured");
   getDeviceStore().recordAudit(
     {
       tenantId: auth.identity.tenantId,

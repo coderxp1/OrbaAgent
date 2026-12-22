@@ -34,7 +34,7 @@ export interface ConnectorRunLink {
 
 function dbPath(): string | null {
   const path = process.env.ORBA_PROJECT_WORKER_STATE_DB;
-  return path && path.trim() ? path : null;
+  return path?.trim() ? path : null;
 }
 
 function open(): DatabaseSync | null {
@@ -112,9 +112,9 @@ export function getConnectorJobRunLink(jobId: string): ConnectorRunLink | null {
   const db = open();
   if (!db) return null;
   try {
-    const row = db
-      .prepare("SELECT * FROM connector_run_links WHERE job_id = ?")
-      .get(jobId) as Record<string, unknown> | undefined;
+    const row = db.prepare("SELECT * FROM connector_run_links WHERE job_id = ?").get(jobId) as
+      | Record<string, unknown>
+      | undefined;
     return row ? rowToLink(row) : null;
   } catch {
     return null;

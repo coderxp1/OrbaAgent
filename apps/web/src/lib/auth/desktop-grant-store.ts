@@ -1,10 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { publicOrigin } from "@/lib/supabase/env";
-import type {
-  DesktopGrantRecord,
-  DesktopGrantStore,
-  GrantClientType,
-} from "./desktop-handoff";
+import type { DesktopGrantRecord, DesktopGrantStore, GrantClientType } from "./desktop-handoff";
 
 /**
  * Desktop sign-in grant storage in the web app's OWN database
@@ -42,7 +38,7 @@ export function grantEnvironment(env: Record<string, string | undefined> = proce
 
 function defaultDbFile(env: Record<string, string | undefined>): string | null {
   const path = env.ORBA_PROJECT_WORKER_STATE_DB;
-  return path && path.trim() ? path : null;
+  return path?.trim() ? path : null;
 }
 
 export interface SqliteGrantStoreOptions {
@@ -117,7 +113,7 @@ export function sqliteDesktopGrantStore(options: SqliteGrantStoreOptions = {}): 
     // new columns. Add them in place; the client_type default stamps
     // every pre-existing row as a desktop row (M3).
     const columns = new Set(
-      (db.prepare(`PRAGMA table_info(desktop_grants)`).all() as Array<{ name: string }>).map(
+      (db.prepare("PRAGMA table_info(desktop_grants)").all() as Array<{ name: string }>).map(
         (c) => c.name,
       ),
     );
@@ -160,7 +156,7 @@ export function sqliteDesktopGrantStore(options: SqliteGrantStoreOptions = {}): 
     async take(codeHash: string, challenge: string, nowIso: string) {
       const db = open();
       try {
-        db.prepare(`DELETE FROM desktop_grants WHERE expires_at <= ?`).run(nowIso);
+        db.prepare("DELETE FROM desktop_grants WHERE expires_at <= ?").run(nowIso);
         const row = db
           .prepare(
             `DELETE FROM desktop_grants
@@ -204,7 +200,7 @@ export function sqliteDesktopGrantStore(options: SqliteGrantStoreOptions = {}): 
     async takeByChallenge(challenge: string, nowIso: string) {
       const db = open();
       try {
-        db.prepare(`DELETE FROM desktop_grants WHERE expires_at <= ?`).run(nowIso);
+        db.prepare("DELETE FROM desktop_grants WHERE expires_at <= ?").run(nowIso);
         const row = db
           .prepare(
             `DELETE FROM desktop_grants
@@ -221,7 +217,7 @@ export function sqliteDesktopGrantStore(options: SqliteGrantStoreOptions = {}): 
       const db = open();
       try {
         db.prepare(
-          `DELETE FROM desktop_grants WHERE challenge = ? AND environment = ? AND client_type = ?`,
+          "DELETE FROM desktop_grants WHERE challenge = ? AND environment = ? AND client_type = ?",
         ).run(challenge, environment, clientType);
       } finally {
         db.close();
@@ -230,7 +226,7 @@ export function sqliteDesktopGrantStore(options: SqliteGrantStoreOptions = {}): 
     async purgeExpired(nowIso: string) {
       const db = open();
       try {
-        db.prepare(`DELETE FROM desktop_grants WHERE expires_at <= ?`).run(nowIso);
+        db.prepare("DELETE FROM desktop_grants WHERE expires_at <= ?").run(nowIso);
       } finally {
         db.close();
       }

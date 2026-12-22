@@ -1,6 +1,6 @@
 import { authorize, resolveRequestIdentity, unauthorizedResponse } from "@/lib/auth/guard";
 import { createDesktopBridgeTask } from "@/lib/desktop-bridge";
-import { listBridgeTasks, type BridgeTaskStatus } from "@/lib/desktop-bridge-store";
+import { type BridgeTaskStatus, listBridgeTasks } from "@/lib/desktop-bridge-store";
 
 /**
  * /api/desktop/bridge/tasks — the task lifecycle surface.

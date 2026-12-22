@@ -53,9 +53,11 @@ export default function ExtensionCallbackPage() {
   }, []);
 
   return (
-    <main style={{ fontFamily: "system-ui, sans-serif", padding: "3rem 1.5rem", textAlign: "center" }}>
+    <main
+      style={{ fontFamily: "system-ui, sans-serif", padding: "3rem 1.5rem", textAlign: "center" }}
+    >
       <h1 style={{ fontSize: "1.25rem", fontWeight: 600 }}>Orba extension pairing</h1>
-      <p role="status">{status}</p>
+      <output style={{ display: "block" }}>{status}</output>
     </main>
   );
 }

@@ -3,12 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  type ChannelResultEnvelope,
   DeviceChannelTracker,
   resultSigningPayload,
-  type ChannelResultEnvelope,
 } from "./device-channel";
-import { generateDeviceKeyPair, signDevicePop, type DeviceKeyPair } from "./device-pop";
-import { sqliteDeviceStore, type DeviceStore } from "./device-store";
+import { type DeviceKeyPair, generateDeviceKeyPair, signDevicePop } from "./device-pop";
+import { type DeviceStore, sqliteDeviceStore } from "./device-store";
 import { DEVICE_SCOPES } from "./device-token";
 
 /**
@@ -127,9 +127,9 @@ describe("server-side channel validation (T14)", () => {
       reason: "stale-epoch",
     });
     const audit = store.listAudit({ deviceId: DEVICE_A });
-    expect(
-      audit.some((e) => e.outcome === "protocol-error" && e.detail === "stale-epoch"),
-    ).toBe(true);
+    expect(audit.some((e) => e.outcome === "protocol-error" && e.detail === "stale-epoch")).toBe(
+      true,
+    );
   });
 
   it("rejects seq regression across results", () => {
@@ -186,7 +186,11 @@ describe("server-side channel validation (T14)", () => {
   it("rejects a result with an invalid signature as a protocol error, never an outcome", () => {
     const cmd = issue();
     const { result } = signedResult(cmd, keysA);
-    const outcome = tracker.submitResult(DEVICE_A, result, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+    const outcome = tracker.submitResult(
+      DEVICE_A,
+      result,
+      "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    );
     expect(outcome).toEqual({ accepted: false, reason: "bad-signature" });
     const audit = store.listAudit({ deviceId: DEVICE_A });
     const entry = audit.find((e) => e.detail === "bad-signature");
@@ -242,7 +246,11 @@ describe("server-side channel validation (T14)", () => {
     for (let i = 0; i < 5; i++) {
       const cmd = issue();
       const { result } = signedResult(cmd, keysA);
-      tracker.submitResult(DEVICE_A, result, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+      tracker.submitResult(
+        DEVICE_A,
+        result,
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      );
     }
     expect(store.getDevice(DEVICE_A)?.state).toBe("revoked");
   });
@@ -309,9 +317,9 @@ describe("abort closure", () => {
     // seq in the session high-water mark; the abort's own result
     // has not been recorded yet.
     const otherResult = signedResult(other, keysA);
-    expect(
-      tracker.submitResult(DEVICE_A, otherResult.result, otherResult.signature).accepted,
-    ).toBe(true);
+    expect(tracker.submitResult(DEVICE_A, otherResult.result, otherResult.signature).accepted).toBe(
+      true,
+    );
     // The target's aborted result is its legitimate terminal
     // outcome: accepted as the closer, not a seq regression.
     const own = signedResult(target, keysA, { status: "aborted" });
@@ -341,9 +349,9 @@ describe("abort closure", () => {
     const target = issue();
     const abort = issueAbort(target.commandId);
     const abortResult = signedResult(abort, keysA, { status: "error" });
-    expect(
-      tracker.submitResult(DEVICE_A, abortResult.result, abortResult.signature).accepted,
-    ).toBe(true);
+    expect(tracker.submitResult(DEVICE_A, abortResult.result, abortResult.signature).accepted).toBe(
+      true,
+    );
     expect(resultEntry(target.commandId)).toBeUndefined();
     // The abort was not applied, the work ran to completion, and
     // its authentic result (echoing its own seq, abort-marked) is
@@ -550,9 +558,7 @@ describe("client protocol-error reports (slice 5)", () => {
       reason: "malformed",
     });
     expect(
-      store
-        .listAudit({ deviceId: DEVICE_A })
-        .some((e) => e.action === "channel.rejection.report"),
+      store.listAudit({ deviceId: DEVICE_A }).some((e) => e.action === "channel.rejection.report"),
     ).toBe(false);
   });
 });
@@ -618,7 +624,13 @@ describe("cross-epoch late outcomes (slice 5)", () => {
     const cmd = issue();
     tracker.adoptEpoch(DEVICE_A, 2);
     const { result, signature } = signedResult(cmd, keysA);
-    expect(tracker.submitResult(DEVICE_A, result, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")).toEqual({
+    expect(
+      tracker.submitResult(
+        DEVICE_A,
+        result,
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      ),
+    ).toEqual({
       accepted: false,
       reason: "bad-signature",
     });

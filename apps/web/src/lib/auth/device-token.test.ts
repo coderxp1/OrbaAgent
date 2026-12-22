@@ -1,11 +1,7 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { DEVICE_SCOPES, mintDeviceToken, verifyDeviceToken } from "./device-token";
 import { signSessionToken } from "./session";
-import {
-  DEVICE_SCOPES,
-  mintDeviceToken,
-  verifyDeviceToken,
-} from "./device-token";
 
 const SECRET = "test-only-device-secret-at-least-32-chars";
 const INPUT = {
@@ -32,8 +28,15 @@ describe("device tokens (M1/R2)", () => {
     const [prefix, , signature] = (minted?.token ?? "").split(".");
     const forgedBody = Buffer.from(
       JSON.stringify({
-        t: "user-1", u: "user-1", d: "attacker-device", ct: "extension",
-        aud: "orba-device", sc: [...DEVICE_SCOPES], iat: 1, e: 9999999999, jti: "x",
+        t: "user-1",
+        u: "user-1",
+        d: "attacker-device",
+        ct: "extension",
+        aud: "orba-device",
+        sc: [...DEVICE_SCOPES],
+        iat: 1,
+        e: 9999999999,
+        jti: "x",
       }),
     ).toString("base64url");
     expect(verifyDeviceToken(SECRET, `${prefix}.${forgedBody}.${signature}`)).toBeNull();
@@ -67,9 +70,15 @@ describe("device tokens (M1/R2)", () => {
 
   it("T4: rejects a d1. token signed with the raw secret instead of the device derivation", () => {
     const body = {
-      t: "user-1", u: "user-1", d: INPUT.deviceId, ct: "extension", aud: "orba-device",
-      sc: [...DEVICE_SCOPES], iat: Math.floor(Date.now() / 1000),
-      e: Math.floor(Date.now() / 1000) + 3600, jti: "forged",
+      t: "user-1",
+      u: "user-1",
+      d: INPUT.deviceId,
+      ct: "extension",
+      aud: "orba-device",
+      sc: [...DEVICE_SCOPES],
+      iat: Math.floor(Date.now() / 1000),
+      e: Math.floor(Date.now() / 1000) + 3600,
+      jti: "forged",
     };
     const encoded = Buffer.from(JSON.stringify(body)).toString("base64url");
     const signingInput = `d1.${encoded}`;
@@ -87,9 +96,16 @@ describe("device tokens (M1/R2)", () => {
     const key = createHmac("sha256", SECRET).update("orba-device-token-v1").digest();
     const craft = (overrides: Record<string, unknown>) => {
       const body = {
-        t: "user-1", u: "user-1", d: INPUT.deviceId, ct: "extension", aud: "orba-device",
-        sc: [...DEVICE_SCOPES], iat: Math.floor(Date.now() / 1000),
-        e: Math.floor(Date.now() / 1000) + 3600, jti: "crafted", ...overrides,
+        t: "user-1",
+        u: "user-1",
+        d: INPUT.deviceId,
+        ct: "extension",
+        aud: "orba-device",
+        sc: [...DEVICE_SCOPES],
+        iat: Math.floor(Date.now() / 1000),
+        e: Math.floor(Date.now() / 1000) + 3600,
+        jti: "crafted",
+        ...overrides,
       };
       const encoded = Buffer.from(JSON.stringify(body)).toString("base64url");
       const signingInput = `d1.${encoded}`;

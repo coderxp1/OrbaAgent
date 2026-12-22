@@ -1,7 +1,7 @@
 import {
+  type SocialIntentRecord,
   consumeSocialIntent,
   getSocialIntent,
-  type SocialIntentRecord,
 } from "@/lib/social-intents";
 
 /**
@@ -105,15 +105,12 @@ export async function handleSocialReturn(input: {
     const consumed = consumeSocialIntent(input.identity, intent.id, wanted);
     if (!consumed) {
       const current = getSocialIntent(input.identity, input.intentId);
-      return current
-        ? { status: "already_consumed", intent: current }
-        : { status: "not_found" };
+      return current ? { status: "already_consumed", intent: current } : { status: "not_found" };
     }
     return { status: "consumed", intent: consumed, accountId: wanted };
   }
 
-  if (accounts.length > 1)
-    return { status: "account_selection_required", intent, accounts };
+  if (accounts.length > 1) return { status: "account_selection_required", intent, accounts };
 
   const only = accounts[0];
   const consumed = consumeSocialIntent(input.identity, intent.id, only.id);

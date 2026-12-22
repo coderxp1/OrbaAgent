@@ -23,13 +23,13 @@
  * `next start` proof; the OAuth leg remains staging-gated.
  */
 
-import { createServer, type Server } from "node:http";
+import { type Server, createServer } from "node:http";
 
 import { GET as finishGET } from "../../web/src/app/api/auth/extension/finish/route";
 import { POST as redeemPOST } from "../../web/src/app/api/auth/extension/redeem/route";
-import { GET as channelGET, POST as channelPOST } from "../../web/src/app/api/device/channel/route";
 import { GET as channelPollGET } from "../../web/src/app/api/device/channel/poll/route";
 import { POST as channelResultsPOST } from "../../web/src/app/api/device/channel/results/route";
+import { GET as channelGET, POST as channelPOST } from "../../web/src/app/api/device/channel/route";
 import { GET as meGET } from "../../web/src/app/api/device/me/route";
 import {
   GET as permissionsGET,
@@ -39,10 +39,10 @@ import { POST as refreshPOST } from "../../web/src/app/api/device/refresh/route"
 import { POST as revokePOST } from "../../web/src/app/api/device/revoke/route";
 import { GET as runsGET } from "../../web/src/app/api/device/runs/route";
 import {
-  getDeviceChannelTracker,
   type DeviceChannelTracker,
+  getDeviceChannelTracker,
 } from "../../web/src/lib/auth/device-channel";
-import { getDeviceStore, type DeviceStore } from "../../web/src/lib/auth/device-store";
+import { type DeviceStore, getDeviceStore } from "../../web/src/lib/auth/device-store";
 
 type Handler = (request: Request) => Promise<Response> | Response;
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DeviceApiError, type ChannelPollBatch } from "./api-client";
+import { type ChannelPollBatch, DeviceApiError } from "./api-client";
 import type { TransportHandlers } from "./channel-client";
 import { PollCommandTransport } from "./poll-transport";
 
@@ -108,10 +108,10 @@ describe("PollCommandTransport", () => {
   });
 
   it("backs off exponentially on transient errors, caps, and resets after a success", async () => {
-    const h = harness(
-      [transient(), transient(), transient(), transient(), EMPTY, transient()],
-      { initialBackoffMs: 100, maxBackoffMs: 250 },
-    );
+    const h = harness([transient(), transient(), transient(), transient(), EMPTY, transient()], {
+      initialBackoffMs: 100,
+      maxBackoffMs: 250,
+    });
     h.transport.open(h.handlers);
     await until(() => h.delays.length === 5, "five backoff sleeps");
     // 100 → 200 → 250 (capped) → 250, success resets → 100 again.

@@ -85,9 +85,10 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  if (previousStateDb === undefined) delete process.env.ORBA_PROJECT_WORKER_STATE_DB;
+  if (previousStateDb === undefined)
+    Reflect.deleteProperty(process.env, "ORBA_PROJECT_WORKER_STATE_DB");
   else process.env.ORBA_PROJECT_WORKER_STATE_DB = previousStateDb;
-  if (previousRunsDb === undefined) delete process.env.ORBA_CHAT_RUNS_DB_FILE;
+  if (previousRunsDb === undefined) Reflect.deleteProperty(process.env, "ORBA_CHAT_RUNS_DB_FILE");
   else process.env.ORBA_CHAT_RUNS_DB_FILE = previousRunsDb;
   rmSync(dir, { recursive: true, force: true });
 });
@@ -289,7 +290,9 @@ describe("task grants (core engine F2)", () => {
     const decided = decidePermissionRequest(identity, request.id, "allow_task");
     expect(decided?.status).toBe("allowed");
     expect(decided?.decision).toBe("allow_task");
-    expect(listTaskGrants(identity).filter((g) => g.conversationId === conversationId && g.runId === "")).toEqual([]);
+    expect(
+      listTaskGrants(identity).filter((g) => g.conversationId === conversationId && g.runId === ""),
+    ).toEqual([]);
     // No grant rows were minted for any run by this decision.
     expect(listTaskGrants(otherIdentity)).toEqual([]);
   });

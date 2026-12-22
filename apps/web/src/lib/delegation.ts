@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import {
+  type DelegationRecord,
   delegationTaskHash,
   findDelegation,
   finishDelegation,
   getDelegation,
   startDelegation,
-  type DelegationRecord,
 } from "./delegation-store";
 import { runLangdockDelegatedTask } from "./langdock-primary";
 import { projectWorkerTool } from "./project-worker-tool";
@@ -73,7 +73,10 @@ export interface DelegationOutcome {
   reason?: string;
 }
 
-function outcomeFromRecord(record: DelegationRecord, status: DelegationOutcome["status"]): DelegationOutcome {
+function outcomeFromRecord(
+  record: DelegationRecord,
+  status: DelegationOutcome["status"],
+): DelegationOutcome {
   return {
     status,
     profile: record.targetProfile,
@@ -105,13 +108,12 @@ async function ingestDelegatedImage(
     if (ingested.has(safeName)) return true;
     try {
       const signal = AbortSignal.timeout(180_000);
-      const toolIdentity = { tenantId: identity.tenantId, userId: identity.userId, authenticated: true };
-      const tool = projectWorkerTool(
-        toolIdentity,
-        `${childRunId}_ingest`,
-        conversationId,
-        signal,
-      );
+      const toolIdentity = {
+        tenantId: identity.tenantId,
+        userId: identity.userId,
+        authenticated: true,
+      };
+      const tool = projectWorkerTool(toolIdentity, `${childRunId}_ingest`, conversationId, signal);
       if (!tool) return false;
       const result = await tool.execute(
         { argv: ["bash", "-lc", script], _toolCallId: randomUUID() },
@@ -149,7 +151,11 @@ async function ingestDelegatedVideoUrl(
     if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 5_000));
     try {
       const signal = AbortSignal.timeout(300_000);
-      const toolIdentity = { tenantId: identity.tenantId, userId: identity.userId, authenticated: true };
+      const toolIdentity = {
+        tenantId: identity.tenantId,
+        userId: identity.userId,
+        authenticated: true,
+      };
       const tool = projectWorkerTool(toolIdentity, `${childRunId}_vingest`, conversationId, signal);
       if (!tool) return null;
       const result = await tool.execute(
@@ -174,7 +180,9 @@ export function videoUrlsInRunOutput(texts: Array<string | undefined>): string[]
   const found = new Set<string>();
   for (const text of texts) {
     if (!text) continue;
-    for (const match of text.matchAll(/https?:\/\/[^\s"'<>\\)]+?\.(?:mp4|webm|mov)(?:\?[^\s"'<>\\)]*)?/gi)) {
+    for (const match of text.matchAll(
+      /https?:\/\/[^\s"'<>\\)]+?\.(?:mp4|webm|mov)(?:\?[^\s"'<>\\)]*)?/gi,
+    )) {
       found.add(match[0]);
     }
   }
@@ -200,9 +208,17 @@ export async function executeDelegation(input: {
   const profile = typeof input.profile === "string" ? input.profile : "";
   const task = typeof input.task === "string" ? input.task.trim() : "";
   if (!(DELEGATION_PROFILES as readonly string[]).includes(profile))
-    return { status: "failed", profile, reason: `Unknown profile "${profile}". Use one of: ${DELEGATION_PROFILES.join(", ")}.` };
+    return {
+      status: "failed",
+      profile,
+      reason: `Unknown profile "${profile}". Use one of: ${DELEGATION_PROFILES.join(", ")}.`,
+    };
   if (task.length < 8 || task.length > 8000)
-    return { status: "failed", profile, reason: "The delegation task must be a self-contained brief of 8 to 8000 characters." };
+    return {
+      status: "failed",
+      profile,
+      reason: "The delegation task must be a self-contained brief of 8 to 8000 characters.",
+    };
   const target = profile as DelegationProfile;
   const identity = { tenantId: input.tenantId, userId: input.userId };
   const taskHash = delegationTaskHash(task);
@@ -235,7 +251,9 @@ export async function executeDelegation(input: {
       error: "Video rendering through Orba Video is disabled in this workspace.",
       durationMs: 0,
     });
-    console.info(`[DELEGATION] ${id} ${input.callerProfile}->video refused (disabled) conversation=${input.conversationId}`);
+    console.info(
+      `[DELEGATION] ${id} ${input.callerProfile}->video refused (disabled) conversation=${input.conversationId}`,
+    );
     return {
       status: "unavailable",
       profile: target,
@@ -253,7 +271,9 @@ export async function executeDelegation(input: {
   });
   if (existing) {
     if (existing.status === "completed") {
-      console.info(`[DELEGATION] duplicate of ${existing.id} returned (${input.callerProfile}->${target})`);
+      console.info(
+        `[DELEGATION] duplicate of ${existing.id} returned (${input.callerProfile}->${target})`,
+      );
       return outcomeFromRecord(existing, "duplicate");
     }
     if (existing.status === "running")
@@ -317,14 +337,24 @@ export async function executeDelegation(input: {
       onImage: (image) => {
         imageCount += 1;
         const run = ingestChain.then(async () => {
-          const ok = await ingestDelegatedImage(identity, input.conversationId, id, image, ingested);
+          const ok = await ingestDelegatedImage(
+            identity,
+            input.conversationId,
+            id,
+            image,
+            ingested,
+          );
           if (ok) {
             const rawName = (image.name ?? "generated.png").split("/").pop() ?? "generated.png";
-            const safeName = rawName.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 100) || "generated.png";
+            const safeName =
+              rawName.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 100) || "generated.png";
             assets.push(`assets/generated/${safeName}`);
           }
         });
-        ingestChain = run.then(() => undefined, () => undefined);
+        ingestChain = run.then(
+          () => undefined,
+          () => undefined,
+        );
       },
     });
     await ingestChain;
@@ -338,7 +368,13 @@ export async function executeDelegation(input: {
         ...(result.toolResults ?? []).map((entry) => entry.text),
       ]);
       for (const url of urls) {
-        const saved = await ingestDelegatedVideoUrl(identity, input.conversationId, id, url, ingested);
+        const saved = await ingestDelegatedVideoUrl(
+          identity,
+          input.conversationId,
+          id,
+          url,
+          ingested,
+        );
         if (saved && !assets.includes(saved)) assets.push(saved);
       }
       if (urls.length > 0)
@@ -363,7 +399,7 @@ export async function executeDelegation(input: {
     if (!applied && getDelegation(id)?.status === "cancelled") return cancelledOutcome(durationMs);
     console.info(
       `[DELEGATION] ${id} ${input.callerProfile}->${target} completed conversation=${input.conversationId} ` +
-      `tools=${result.toolCalls?.length ?? 0} images=${imageCount} assets=${assets.length} durationMs=${durationMs}`,
+        `tools=${result.toolCalls?.length ?? 0} images=${imageCount} assets=${assets.length} durationMs=${durationMs}`,
     );
     return {
       status: "completed",
@@ -383,10 +419,23 @@ export async function executeDelegation(input: {
     // (parent signal untouched) keeps the failure path below.
     if (input.signal?.aborted) return finishCancelled(durationMs);
     const code = (error as { code?: unknown })?.code;
-    const reason = typeof code === "string" ? code : error instanceof Error ? error.message.slice(0, 200) : "unknown error";
-    const applied = finishDelegation(id, { status: "failed", assets, images: imageCount, durationMs, error: reason });
+    const reason =
+      typeof code === "string"
+        ? code
+        : error instanceof Error
+          ? error.message.slice(0, 200)
+          : "unknown error";
+    const applied = finishDelegation(id, {
+      status: "failed",
+      assets,
+      images: imageCount,
+      durationMs,
+      error: reason,
+    });
     if (!applied && getDelegation(id)?.status === "cancelled") return cancelledOutcome(durationMs);
-    console.warn(`[DELEGATION] ${id} ${input.callerProfile}->${target} failed conversation=${input.conversationId}: ${reason}`);
+    console.warn(
+      `[DELEGATION] ${id} ${input.callerProfile}->${target} failed conversation=${input.conversationId}: ${reason}`,
+    );
     return {
       status: "failed",
       profile: target,

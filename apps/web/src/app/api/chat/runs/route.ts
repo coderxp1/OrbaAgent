@@ -17,7 +17,8 @@ export async function GET(request: Request) {
   const unauthenticated = authorize(identity, mode, request);
   if (unauthenticated) return unauthenticated;
   const conversationId = new URL(request.url).searchParams.get("conversationId") ?? "";
-  if (!conversationId) return Response.json({ error: "conversationId is required" }, { status: 400 });
+  if (!conversationId)
+    return Response.json({ error: "conversationId is required" }, { status: 400 });
   const store = getChatRunStore();
   if (!store) return Response.json({ runs: [] });
   const runs = store.listForConversation(conversationId, identity.tenantId, identity.userId);
@@ -35,7 +36,11 @@ export async function GET(request: Request) {
   // (once) in the background, and the client's polling follows the
   // resumed run under the same trace id instead of failing.
   try {
-    maybeResumeInterruptedRuns({ tenantId: identity.tenantId, userId: identity.userId, conversationId });
+    maybeResumeInterruptedRuns({
+      tenantId: identity.tenantId,
+      userId: identity.userId,
+      conversationId,
+    });
   } catch {}
   return Response.json({
     runs: runs.map((run) => ({
@@ -79,7 +84,9 @@ export async function POST(request: Request) {
   // legacy response below (cancelled: false).
   const record = store.getByRunId(runId);
   const ownedByCaller =
-    record !== undefined && record.tenantId === identity.tenantId && record.userId === identity.userId;
+    record !== undefined &&
+    record.tenantId === identity.tenantId &&
+    record.userId === identity.userId;
   if ((record !== undefined || hasRegisteredRun(runId)) && !ownedByCaller) {
     return Response.json({ error: "Run not found" }, { status: 404 });
   }

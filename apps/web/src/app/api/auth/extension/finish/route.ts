@@ -1,9 +1,9 @@
-import { clientKey, rateLimited } from "@/lib/auth/flows";
 import { digest, validCode } from "@/lib/auth/desktop-handoff";
-import { getDeviceStore, DeviceRegistrationConflict } from "@/lib/auth/device-store";
-import { DEVICE_SCOPES } from "@/lib/auth/device-token";
 import { validDeviceId, validDevicePublicKey, validExtensionId } from "@/lib/auth/device-pop";
+import { DeviceRegistrationConflict, getDeviceStore } from "@/lib/auth/device-store";
+import { DEVICE_SCOPES } from "@/lib/auth/device-token";
 import { grantExtensionSession } from "@/lib/auth/extension-handoff";
+import { clientKey, rateLimited } from "@/lib/auth/flows";
 import { publicOrigin } from "@/lib/supabase/env";
 import { allowsPrivateStageAccount, emailIsVerified } from "@/lib/supabase/identity";
 import { nextCookieJar, supabaseServerClient } from "@/lib/supabase/server";
@@ -55,9 +55,7 @@ export async function GET(request: Request) {
     const binding = jar.getAll().find((cookie) => cookie.name === BINDING_COOKIE);
     if (binding?.value !== digest(`${FINISH_PATH}?${params.toString()}`))
       return new Response("Start pairing from the Orba extension.", { status: 401 });
-    jar.setAll?.([
-      { name: BINDING_COOKIE, value: "", options: { path: FINISH_PATH, maxAge: 0 } },
-    ]);
+    jar.setAll?.([{ name: BINDING_COOKIE, value: "", options: { path: FINISH_PATH, maxAge: 0 } }]);
     const client = supabaseServerClient(jar);
     const user = await client?.auth.getUser();
     if (!user?.data.user || !emailIsVerified(user.data.user))

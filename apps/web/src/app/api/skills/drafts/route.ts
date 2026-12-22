@@ -25,9 +25,12 @@ async function drafts(request: Request) {
   if (!identity.authenticated || !identity.userId || !identity.tenantId)
     return reply({ error: "Sign in to review skill registrations." }, 401);
   const file = skillsDatabasePath();
-  if (!file || process.env.ORBA_PROJECT_WORKER_ENABLED !== "true" ||
-      identity.userId !== process.env.ORBA_PROJECT_WORKER_USER ||
-      identity.tenantId !== process.env.ORBA_PROJECT_WORKER_TENANT)
+  if (
+    !file ||
+    process.env.ORBA_PROJECT_WORKER_ENABLED !== "true" ||
+    identity.userId !== process.env.ORBA_PROJECT_WORKER_USER ||
+    identity.tenantId !== process.env.ORBA_PROJECT_WORKER_TENANT
+  )
     return reply({ error: "Skill registration review is available in the owner pilot." }, 404);
   if (request.method !== "GET" && !isTrustedOrigin(request))
     return reply({ error: "Untrusted request origin." }, 403);
@@ -50,8 +53,11 @@ async function drafts(request: Request) {
       if (!input || typeof input !== "object" || Array.isArray(input))
         return reply({ error: "Send a JSON registration decision." }, 400);
       const { draftId, decision } = input as Record<string, unknown>;
-      if (typeof draftId !== "string" || !/^[a-f0-9-]{36}$/.test(draftId) ||
-          (decision !== "approve" && decision !== "reject"))
+      if (
+        typeof draftId !== "string" ||
+        !/^[a-f0-9-]{36}$/.test(draftId) ||
+        (decision !== "approve" && decision !== "reject")
+      )
         return reply({ error: "Select a draft and a decision." }, 400);
       const outcome = decideSkillDraft(file, scope, draftId, decision);
       if (!outcome) return reply({ error: "Skill draft not found." }, 404);
@@ -76,14 +82,17 @@ async function drafts(request: Request) {
         },
       };
       const resumption = await resumeTaskAfterSkillRegistration(file, scope, draftId, ports);
-      return reply({
-        ok: true,
-        skillId: outcome.skillId,
-        version: outcome.version,
-        resumption: resumption
-          ? { status: resumption.status, note: resumption.note, replayed: resumption.replayed }
-          : null,
-      }, 201);
+      return reply(
+        {
+          ok: true,
+          skillId: outcome.skillId,
+          version: outcome.version,
+          resumption: resumption
+            ? { status: resumption.status, note: resumption.note, replayed: resumption.replayed }
+            : null,
+        },
+        201,
+      );
     }
     return reply({ error: "Unsupported method." }, 405);
   } catch (error) {

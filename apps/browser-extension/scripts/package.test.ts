@@ -18,13 +18,7 @@
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  appendFileSync,
-  cpSync,
-  mkdtempSync,
-  readFileSync,
-  symlinkSync,
-} from "node:fs";
+import { appendFileSync, cpSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -173,22 +167,19 @@ describe("extension packaging (scripts/package.mjs)", () => {
       // The packaged manifest is the source manifest, version included,
       // and the build is the production build: production origin only,
       // no staging literal anywhere.
-      const sourceManifest = JSON.parse(
-        readFileSync(join(appDir, "manifest.json"), "utf8"),
-      ) as { version: string; name: string };
+      const sourceManifest = JSON.parse(readFileSync(join(appDir, "manifest.json"), "utf8")) as {
+        version: string;
+        name: string;
+      };
       expect(first.summary.version).toBe(sourceManifest.version);
       expect(first.summary.origin).toBe(PRODUCTION_ORIGIN);
       expect(first.summary.name).toBe(sourceManifest.name);
-      expect(first.summary.zipName).toBe(
-        `orba-extension-${sourceManifest.version}.zip`,
-      );
-      const packagedManifest = JSON.parse(
-        zipEntryText(first.zipBytes, "manifest.json"),
-      ) as { version: string };
+      expect(first.summary.zipName).toBe(`orba-extension-${sourceManifest.version}.zip`);
+      const packagedManifest = JSON.parse(zipEntryText(first.zipBytes, "manifest.json")) as {
+        version: string;
+      };
       expect(packagedManifest.version).toBe(sourceManifest.version);
-      expect(packageUrlOrigins(first.zipBytes)).toEqual(
-        new Set([PRODUCTION_ORIGIN]),
-      );
+      expect(packageUrlOrigins(first.zipBytes)).toEqual(new Set([PRODUCTION_ORIGIN]));
       for (const name of EXPECTED_FILES) {
         expect(zipEntryText(first.zipBytes, name)).not.toContain(STAGING_ORIGIN);
       }
@@ -212,17 +203,13 @@ describe("extension packaging (scripts/package.mjs)", () => {
 
       // Confusion-proofing: the zip name and the manifest display name
       // both carry the staging marker.
-      const sourceManifest = JSON.parse(
-        readFileSync(join(appDir, "manifest.json"), "utf8"),
-      ) as { version: string };
-      expect(first.summary.zipName).toBe(
-        `orba-extension-staging-${sourceManifest.version}.zip`,
-      );
+      const sourceManifest = JSON.parse(readFileSync(join(appDir, "manifest.json"), "utf8")) as {
+        version: string;
+      };
+      expect(first.summary.zipName).toBe(`orba-extension-staging-${sourceManifest.version}.zip`);
       expect(first.summary.name).toBe("Orba (Staging)");
 
-      const packagedManifest = JSON.parse(
-        zipEntryText(first.zipBytes, "manifest.json"),
-      ) as {
+      const packagedManifest = JSON.parse(zipEntryText(first.zipBytes, "manifest.json")) as {
         name: string;
         version: string;
         host_permissions: string[];
@@ -230,30 +217,22 @@ describe("extension packaging (scripts/package.mjs)", () => {
       };
       expect(packagedManifest.name).toBe("Orba (Staging)");
       expect(packagedManifest.version).toBe(sourceManifest.version);
-      expect(packagedManifest.host_permissions).toEqual([
-        `${STAGING_ORIGIN}/*`,
-      ]);
-      expect(packagedManifest.externally_connectable.matches).toEqual([
-        `${STAGING_ORIGIN}/*`,
-      ]);
+      expect(packagedManifest.host_permissions).toEqual([`${STAGING_ORIGIN}/*`]);
+      expect(packagedManifest.externally_connectable.matches).toEqual([`${STAGING_ORIGIN}/*`]);
 
       // The compiled API base moved to staging.
-      expect(
-        zipEntryText(first.zipBytes, "dist/background/service-worker.js"),
-      ).toContain(`"${STAGING_ORIGIN}"`);
+      expect(zipEntryText(first.zipBytes, "dist/background/service-worker.js")).toContain(
+        `"${STAGING_ORIGIN}"`,
+      );
 
       // Hygiene, per origin: every concrete URL literal in the package
       // is the staging origin, and the bare production origin literal
       // appears in no packaged file at all. (The staging origin string
       // does not contain the production origin as a substring, so this
       // scan is exact.)
-      expect(packageUrlOrigins(first.zipBytes)).toEqual(
-        new Set([STAGING_ORIGIN]),
-      );
+      expect(packageUrlOrigins(first.zipBytes)).toEqual(new Set([STAGING_ORIGIN]));
       for (const name of EXPECTED_FILES) {
-        expect(zipEntryText(first.zipBytes, name)).not.toContain(
-          PRODUCTION_ORIGIN,
-        );
+        expect(zipEntryText(first.zipBytes, name)).not.toContain(PRODUCTION_ORIGIN);
       }
     },
   );
@@ -296,9 +275,7 @@ describe("extension packaging (scripts/package.mjs)", () => {
         { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
       );
       expect(result.status).not.toBe(0);
-      expect(result.stderr).toContain(
-        `endpoint other than ${STAGING_ORIGIN}`,
-      );
+      expect(result.stderr).toContain(`endpoint other than ${STAGING_ORIGIN}`);
       expect(result.stderr).toContain("command-protocol");
     },
   );

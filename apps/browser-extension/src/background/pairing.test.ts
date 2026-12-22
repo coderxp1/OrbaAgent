@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import type { PermissionRequestView } from "../shared/permission-contract";
 import { OrbaApiClient } from "./api-client";
 import type { DeviceKeyProvider } from "./device-key";
-import { PairingManager, type KeyValueStorage } from "./pairing";
+import { type KeyValueStorage, PairingManager } from "./pairing";
 import { WorkerCore } from "./worker-core";
-import type { PermissionRequestView } from "../shared/permission-contract";
 
 /**
  * Pairing-flow tests (slice 3). The REAL OrbaApiClient runs against
@@ -132,7 +132,12 @@ class FakeDeviceApi {
     return this.device;
   }
 
-  private mint(deviceId: string): { deviceToken: string; expiresAt: string; deviceId: string; scopes: string[] } {
+  private mint(deviceId: string): {
+    deviceToken: string;
+    expiresAt: string;
+    deviceId: string;
+    scopes: string[];
+  } {
     this.tokenCounter += 1;
     const token = `d1.fake-token-${this.tokenCounter}`;
     const scopes = this.device?.scopes ?? ["permissions.read", "permissions.decide", "device.self"];
@@ -348,10 +353,7 @@ describe("pairing flow (fake device-API transport)", () => {
 
     // No panel-facing payload — state, status, tabs — contains the
     // token or any token-shaped field beyond the expiry timestamp.
-    for (const message of [
-      { type: "orba.getPanelState" },
-      { type: "orba.listAuthorizedTabs" },
-    ]) {
+    for (const message of [{ type: "orba.getPanelState" }, { type: "orba.listAuthorizedTabs" }]) {
       const response = await h.core.handlePanelMessage(message);
       expect(JSON.stringify(response)).not.toContain(token);
       expect(JSON.stringify(response)).not.toContain("deviceToken");

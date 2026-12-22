@@ -58,7 +58,12 @@ function openDraft(capability: string, markdown: string) {
     file,
     scope,
     { conversationId: "conv-1", runId: `run-${capability}`, taskRef: "task-42" },
-    { capability, operationClass: "read", summary: `Serve ${capability}`, summaryHash: `hash-${capability}` },
+    {
+      capability,
+      operationClass: "read",
+      summary: `Serve ${capability}`,
+      summaryHash: `hash-${capability}`,
+    },
     {
       outcome: "unavailable",
       decisionId: `decision-${capability}`,
@@ -82,7 +87,8 @@ beforeAll(() => {
     "ORBA_PROJECT_WORKER_ENABLED",
     "ORBA_PROJECT_WORKER_USER",
     "ORBA_PROJECT_WORKER_TENANT",
-  ]) savedEnv[key] = process.env[key];
+  ])
+    savedEnv[key] = process.env[key];
   process.env.ORBA_PROJECT_WORKER_STATE_DB = join(dir, "state.db");
   process.env.ORBA_PROJECT_WORKER_ENABLED = "true";
   process.env.ORBA_PROJECT_WORKER_USER = "user-a";
@@ -93,7 +99,7 @@ beforeAll(() => {
 
 afterAll(() => {
   for (const [key, value] of Object.entries(savedEnv)) {
-    if (value === undefined) delete process.env[key];
+    if (value === undefined) Reflect.deleteProperty(process.env, key);
     else process.env[key] = value;
   }
   rmSync(dir, { recursive: true, force: true });
@@ -113,10 +119,10 @@ describe("skill drafts route", () => {
   });
 
   it("a rejection registers nothing and reports no resumption", async () => {
-    const draft = openDraft("harbor-depth-reading", instructionDraft.replace(
-      "tide-table-reader",
-      "harbor-depth-reader",
-    ));
+    const draft = openDraft(
+      "harbor-depth-reading",
+      instructionDraft.replace("tide-table-reader", "harbor-depth-reader"),
+    );
     const response = await POST(draftRequest({ draftId: draft.id, decision: "reject" }));
     expect(response.status).toBe(200);
     const body = await response.json();
@@ -124,10 +130,10 @@ describe("skill drafts route", () => {
   });
 
   it("the card remains readable through the same route", async () => {
-    const draft = openDraft("swell-forecast-reading", instructionDraft.replace(
-      "tide-table-reader",
-      "swell-forecast-reader",
-    ));
+    const draft = openDraft(
+      "swell-forecast-reading",
+      instructionDraft.replace("tide-table-reader", "swell-forecast-reader"),
+    );
     const response = await GET(
       new Request(`http://localhost/api/skills/drafts?id=${draft.id}`, { method: "GET" }),
     );

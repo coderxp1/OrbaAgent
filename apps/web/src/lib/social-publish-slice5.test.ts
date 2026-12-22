@@ -69,7 +69,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  if (previousDb === undefined) delete process.env.ORBA_PROJECT_WORKER_STATE_DB;
+  if (previousDb === undefined) Reflect.deleteProperty(process.env, "ORBA_PROJECT_WORKER_STATE_DB");
   else process.env.ORBA_PROJECT_WORKER_STATE_DB = previousDb;
   rmSync(dir, { recursive: true, force: true });
 });

@@ -16,11 +16,7 @@ import {
   submitBridgeStopNotification,
   submitInFlightReport,
 } from "./desktop-bridge";
-import {
-  findBridgeTask,
-  listBridgeJournal,
-  listStepResults,
-} from "./desktop-bridge-store";
+import { findBridgeTask, listBridgeJournal, listStepResults } from "./desktop-bridge-store";
 
 /**
  * End-to-end against the REAL desktop bridge client (core
@@ -89,8 +85,18 @@ interface FakeNativeState {
 
 function fakeNative(state: FakeNativeState) {
   const capabilities = [
-    "displays", "capture", "windows", "focusInfo", "ax", "apps", "launch",
-    "focus", "input", "fs", "pick", "term",
+    "displays",
+    "capture",
+    "windows",
+    "focusInfo",
+    "ax",
+    "apps",
+    "launch",
+    "focus",
+    "input",
+    "fs",
+    "pick",
+    "term",
   ];
   return {
     kind: "fake",
@@ -166,9 +172,10 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  if (previousStateDb === undefined) delete process.env.ORBA_PROJECT_WORKER_STATE_DB;
+  if (previousStateDb === undefined)
+    Reflect.deleteProperty(process.env, "ORBA_PROJECT_WORKER_STATE_DB");
   else process.env.ORBA_PROJECT_WORKER_STATE_DB = previousStateDb;
-  if (previousRunsDb === undefined) delete process.env.ORBA_CHAT_RUNS_DB_FILE;
+  if (previousRunsDb === undefined) Reflect.deleteProperty(process.env, "ORBA_CHAT_RUNS_DB_FILE");
   else process.env.ORBA_CHAT_RUNS_DB_FILE = previousRunsDb;
   rmSync(dir, { recursive: true, force: true });
 });

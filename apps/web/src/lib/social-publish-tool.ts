@@ -1,26 +1,23 @@
+import { approvedReadOperations } from "@/lib/managed-apps";
 import { socialAccountLister } from "@/lib/social-accounts";
 import { socialPlatformLabel } from "@/lib/social-connect-card";
 import {
-  createSocialIntent,
-  findPendingSocialIntent,
   SOCIAL_PLATFORMS,
   type SocialPlatform,
+  createSocialIntent,
+  findPendingSocialIntent,
 } from "@/lib/social-intents";
 import { socialProviderClient } from "@/lib/social-provider";
 import {
+  type SocialProviderClient,
+  type SocialPublishOutcome,
   executeSocialPublish,
   isPublishSuccess,
   retrySocialPublishVerification,
-  type SocialProviderClient,
-  type SocialPublishOutcome,
 } from "@/lib/social-publish";
-import { publishEntryFor } from "@/lib/social-publish-policy";
 import { validateSocialPublishArgs } from "@/lib/social-publish-contract";
-import { approvedReadOperations } from "@/lib/managed-apps";
-import {
-  defaultSocialAccount,
-  storeSocialPublishArgs,
-} from "@/lib/social-publish-store";
+import { publishEntryFor } from "@/lib/social-publish-policy";
+import { defaultSocialAccount, storeSocialPublishArgs } from "@/lib/social-publish-store";
 import type { SocialAccountLister, SocialAccountSummary } from "@/lib/social-return";
 import type { ITool } from "@orbaagent/agent-runtime";
 import type { CallerIdentity } from "@orbaagent/shared";
@@ -87,7 +84,7 @@ function outcomePayload(
         providerObjectId: outcome.providerObjectId,
         publicationKey: outcome.record.idempotencyKey,
         ...(outcome.record.quotaWarning ? { quotaWarning: outcome.record.quotaWarning } : {}),
-        note: "The provider accepted the post but it could not be verified yet, so it is NOT counted as published. Use action \"verify\" with this publicationKey to check again.",
+        note: 'The provider accepted the post but it could not be verified yet, so it is NOT counted as published. Use action "verify" with this publicationKey to check again.',
       };
     case "already_recorded":
       return outcome.record.status === "verified" && outcome.record.verifiedUrl
@@ -147,7 +144,8 @@ export function socialPublishTool(
         parameters: { type: "object" },
         publicationKey: {
           type: "string",
-          description: "For action \"verify\": the publicationKey returned by an earlier publish attempt.",
+          description:
+            'For action "verify": the publicationKey returned by an earlier publish attempt.',
         },
       },
       required: ["platform", "action"],
@@ -182,7 +180,9 @@ export function socialPublishTool(
 
         if (args.action === "describe") {
           if (!entry)
-            return fail(`No publish operation is registered for ${label}; publishing there is not available.`);
+            return fail(
+              `No publish operation is registered for ${label}; publishing there is not available.`,
+            );
           return {
             ...base,
             success: true,
@@ -203,12 +203,18 @@ export function socialPublishTool(
 
         const identity: Identity = { tenantId: p.tenantId, userId: p.userId };
         const client = deps.client !== undefined ? deps.client : socialProviderClient(identity);
-        if (!client) return fail("The connector service is not configured, so nothing can be published.");
+        if (!client)
+          return fail("The connector service is not configured, so nothing can be published.");
 
         if (args.action === "verify") {
           const publicationKey = typeof args.publicationKey === "string" ? args.publicationKey : "";
-          if (!publicationKey) return fail("A publicationKey from the earlier publish attempt is required to verify.");
-          const outcome = await retrySocialPublishVerification({ client, identity, idempotencyKey: publicationKey });
+          if (!publicationKey)
+            return fail("A publicationKey from the earlier publish attempt is required to verify.");
+          const outcome = await retrySocialPublishVerification({
+            client,
+            identity,
+            idempotencyKey: publicationKey,
+          });
           const payload = outcomePayload(outcome);
           return {
             ...base,
@@ -219,14 +225,20 @@ export function socialPublishTool(
 
         // action === "publish"
         if (!entry)
-          return fail(`No publish operation is registered for ${label}; publishing there is not available.`);
+          return fail(
+            `No publish operation is registered for ${label}; publishing there is not available.`,
+          );
 
         // Classification gate (CONN-RW-CLASS): a caller-named
         // operation must be THIS platform's registered publish
         // operation. A read-tier slug is refused as what it
         // is; anything else is refused as unregistered. No
         // account resolution, no provider call happens first.
-        if (args.operation !== undefined && args.operation !== null && String(args.operation) !== "") {
+        if (
+          args.operation !== undefined &&
+          args.operation !== null &&
+          String(args.operation) !== ""
+        ) {
           const requested = String(args.operation);
           if (requested !== entry.publishOperation) {
             const readOperations = new Set(Object.values(approvedReadOperations()));
@@ -270,7 +282,8 @@ export function socialPublishTool(
         }
 
         const lister = deps.lister !== undefined ? deps.lister : socialAccountLister();
-        if (!lister) return fail("The connector service is not configured, so nothing can be published.");
+        if (!lister)
+          return fail("The connector service is not configured, so nothing can be published.");
         const accounts = await lister.listAccounts({ identity, platform });
 
         // Blocked-task checkpoint (§2.2/§5): store the publish
@@ -312,7 +325,8 @@ export function socialPublishTool(
           });
         };
 
-        const requestedAccount = typeof args.accountId === "string" && args.accountId ? args.accountId : null;
+        const requestedAccount =
+          typeof args.accountId === "string" && args.accountId ? args.accountId : null;
         let accountId: string;
         let resolvedAccount: SocialAccountSummary | undefined;
         if (requestedAccount) {
@@ -358,9 +372,7 @@ export function socialPublishTool(
                 accounts: accounts.map((account) => ({
                   id: account.id,
                   label: account.label ?? null,
-                  ...(account.authConfigInconsistent
-                    ? { authConfigInconsistent: true }
-                    : {}),
+                  ...(account.authConfigInconsistent ? { authConfigInconsistent: true } : {}),
                 })),
                 note: `Several ${label} accounts are connected and none is the default. The user chooses one on the connect card; the task resumes with the chosen account.`,
               }),
@@ -406,7 +418,9 @@ export function socialPublishTool(
           output: JSON.stringify({ platform, accountId, ...payload }),
         };
       } catch {
-        return fail("Could not publish. Check the platform connection, its authorization, and the post parameters.");
+        return fail(
+          "Could not publish. Check the platform connection, its authorization, and the post parameters.",
+        );
       }
     },
   };

@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import type { SocialOperationClass, SocialPlatform } from "@/lib/social-intents";
-import { publishEntryFor, type SocialPublishEntry } from "@/lib/social-publish-policy";
+import { type SocialPublishEntry, publishEntryFor } from "@/lib/social-publish-policy";
 import {
+  type SocialPublicationRecord,
   checkSocialPublishAuthorization,
   claimSocialPublication,
   getSocialPublication,
   journalSocialPublicationStage,
   recordSocialPublicationOutcome,
-  type SocialPublicationRecord,
 } from "@/lib/social-publish-store";
 
 /**
@@ -124,7 +124,11 @@ export const SOCIAL_CONTAINER_TTL_MS = 24 * 60 * 60 * 1000;
 
 export type SocialPublishOutcome =
   | { status: "verified"; record: SocialPublicationRecord; url: string }
-  | { status: "published_unverified"; record: SocialPublicationRecord; providerObjectId: string | null }
+  | {
+      status: "published_unverified";
+      record: SocialPublicationRecord;
+      providerObjectId: string | null;
+    }
   | { status: "already_recorded"; record: SocialPublicationRecord }
   | { status: "in_progress"; record: SocialPublicationRecord }
   | { status: "failed"; record: SocialPublicationRecord | null; reason: string }
@@ -153,7 +157,9 @@ function canonicalArgsHash(args: Record<string, unknown>): string {
     }
     return value;
   };
-  return createHash("sha256").update(JSON.stringify(canonical(args))).digest("hex");
+  return createHash("sha256")
+    .update(JSON.stringify(canonical(args)))
+    .digest("hex");
 }
 
 /**
@@ -234,7 +240,8 @@ export async function executeSocialPublish(input: {
   if (authorization === "deny")
     return {
       status: "denied",
-      reason: "Publishing to this account is blocked by a saved authorization. Change it in Settings to publish.",
+      reason:
+        "Publishing to this account is blocked by a saved authorization. Change it in Settings to publish.",
     };
   if (authorization === "ask")
     return {
@@ -269,8 +276,7 @@ export async function executeSocialPublish(input: {
   });
   if (!claim.claimed) {
     const record = claim.record;
-    if (record.status !== "in_progress")
-      return { status: "already_recorded", record };
+    if (record.status !== "in_progress") return { status: "already_recorded", record };
     // Resumption: a staged attempt that journaled its
     // container before the interruption can safely continue
     // at the publish stage with THAT container (see
@@ -408,7 +414,11 @@ async function verifyAndRecord(input: {
     status: "published_unverified",
     providerObjectId: input.providerObjectId,
   });
-  return { status: "published_unverified", record: record!, providerObjectId: input.providerObjectId };
+  return {
+    status: "published_unverified",
+    record: record!,
+    providerObjectId: input.providerObjectId,
+  };
 }
 
 /** The publish operation polls for the staged object to
@@ -420,8 +430,7 @@ async function verifyAndRecord(input: {
  *  direction, so it always passes the extended wait. */
 function stagedMaxWaitSeconds(args: Record<string, unknown> | null): number | undefined {
   if (!args) return 120;
-  const isVideo =
-    args.video_url != null || args.video_file != null || args.media_type === "REELS";
+  const isVideo = args.video_url != null || args.video_file != null || args.media_type === "REELS";
   return isVideo ? 120 : undefined;
 }
 
@@ -466,9 +475,7 @@ async function publishStagedContainerAndVerify(input: {
       args: {
         [entry.providerUserIdArgument]: input.providerUserId,
         [entry.containerIdArgument]: input.containerId,
-        ...(input.maxWaitSeconds !== undefined
-          ? { max_wait_seconds: input.maxWaitSeconds }
-          : {}),
+        ...(input.maxWaitSeconds !== undefined ? { max_wait_seconds: input.maxWaitSeconds } : {}),
       },
     });
     providerObjectId = executed.providerObjectId;
@@ -560,8 +567,7 @@ async function runStagedPublish(input: {
     return {
       status: "failed",
       record,
-      reason:
-        "The account's provider user id could not be resolved, so nothing was posted.",
+      reason: "The account's provider user id could not be resolved, so nothing was posted.",
     };
   }
   journalSocialPublicationStage(input.idempotencyKey, { providerUserId });
@@ -665,8 +671,7 @@ export async function retrySocialPublishVerification(input: {
   if (!record)
     return { status: "not_found", reason: "No publication with that key exists for this user." };
   if (record.status === "in_progress") return { status: "in_progress", record };
-  if (record.status !== "published_unverified")
-    return { status: "already_recorded", record };
+  if (record.status !== "published_unverified") return { status: "already_recorded", record };
   const entry = publishEntryFor(record.platform);
   if (!entry || entry.publishOperation !== record.publishOperation || !record.providerObjectId)
     return { status: "published_unverified", record, providerObjectId: record.providerObjectId };

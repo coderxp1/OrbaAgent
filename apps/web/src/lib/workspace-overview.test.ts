@@ -1,9 +1,14 @@
 import type { CallerIdentity, Entitlements } from "@orbaagent/shared";
 import { describe, expect, it } from "vitest";
 import { completionRatePercent, formatDurationMs } from "./workspace-format";
-import { shapeWorkspaceOverview, type WorkspaceUsage } from "./workspace-overview";
+import { type WorkspaceUsage, shapeWorkspaceOverview } from "./workspace-overview";
 
-const noUsage: WorkspaceUsage = { conversations: null, runs: null, delegations: null, runJournal: "unconfigured" };
+const noUsage: WorkspaceUsage = {
+  conversations: null,
+  runs: null,
+  delegations: null,
+  runJournal: "unconfigured",
+};
 
 function identity(partial: Partial<CallerIdentity>): CallerIdentity {
   return {

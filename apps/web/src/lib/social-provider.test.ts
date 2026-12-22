@@ -1,8 +1,8 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { composioClient } from "@/lib/composio-platform";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { socialProviderClient } from "./social-provider";
 import { executeSocialPublish, isPublishSuccess } from "./social-publish";
 import { publishEntryFor } from "./social-publish-policy";
@@ -62,7 +62,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  if (previousDb === undefined) delete process.env.ORBA_PROJECT_WORKER_STATE_DB;
+  if (previousDb === undefined) Reflect.deleteProperty(process.env, "ORBA_PROJECT_WORKER_STATE_DB");
   else process.env.ORBA_PROJECT_WORKER_STATE_DB = previousDb;
   rmSync(dir, { recursive: true, force: true });
 });
@@ -100,9 +100,7 @@ function composioFake(handlers: Record<string, ExecuteHandler>) {
       },
     },
   };
-  vi.mocked(composioClient).mockReturnValue(
-    fake as unknown as ReturnType<typeof composioClient>,
-  );
+  vi.mocked(composioClient).mockReturnValue(fake as unknown as ReturnType<typeof composioClient>);
   return { calls };
 }
 

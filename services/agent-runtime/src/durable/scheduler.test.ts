@@ -78,14 +78,24 @@ describe("cron evaluation in an IANA timezone", () => {
   it("rejects invalid cron expressions and timezones at creation", async () => {
     const store = openStore();
     const scheduler = new Scheduler(store);
+    expect(() => scheduler.createSchedule({ ...scope, cron: "61 * * * *", jobKind: "k" })).toThrow(
+      /out of range/,
+    );
     expect(() =>
-      scheduler.createSchedule({ ...scope, cron: "61 * * * *", jobKind: "k" }),
-    ).toThrow(/out of range/);
-    expect(() =>
-      scheduler.createSchedule({ ...scope, cron: "0 9 * * *", timezone: "Not/AZone", jobKind: "k" }),
+      scheduler.createSchedule({
+        ...scope,
+        cron: "0 9 * * *",
+        timezone: "Not/AZone",
+        jobKind: "k",
+      }),
     ).toThrow(/invalid IANA timezone/);
     expect(() =>
-      scheduler.createSchedule({ ...scope, cron: "0 9 * * *", location: "device:desktop", jobKind: "k" }),
+      scheduler.createSchedule({
+        ...scope,
+        cron: "0 9 * * *",
+        location: "device:desktop",
+        jobKind: "k",
+      }),
     ).toThrow(/requires a deviceId/);
     store.close();
   });

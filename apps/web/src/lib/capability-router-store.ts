@@ -42,7 +42,7 @@ export interface RouterDecisionRecord {
 
 function dbPath(): string | null {
   const path = process.env.ORBA_PROJECT_WORKER_STATE_DB;
-  return path && path.trim() ? path : null;
+  return path?.trim() ? path : null;
 }
 
 function open(): DatabaseSync | null {

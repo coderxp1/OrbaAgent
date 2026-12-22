@@ -5,17 +5,17 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as auditRead from "./audit-read";
 import {
+  type AuditEvent,
+  type ConnectorExecutionSnapshot,
   auditLocationCompleteness,
   queryAuditEvents,
   queryAuditEventsAsync,
-  type AuditEvent,
-  type ConnectorExecutionSnapshot,
 } from "./audit-read";
-import { connectorOwner } from "./managed-apps";
-import { recordConnectorJobRunLink } from "./connector-run-links";
-import * as delegationStore from "./delegation-store";
 import * as capabilityRouterStore from "./capability-router-store";
+import { recordConnectorJobRunLink } from "./connector-run-links";
 import * as connectorRunLinks from "./connector-run-links";
+import * as delegationStore from "./delegation-store";
+import { connectorOwner } from "./managed-apps";
 
 vi.mock("./supabase/server", () => ({
   connectorDataClient: vi.fn(() => {
@@ -142,33 +142,121 @@ function seedWorkerState(file: string) {
         dispatch_status, dispatch_outcome, dispatch_at, core_key)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
     );
-    req.run("req-a1", A.tenantId, A.userId, "conv-a", "project_run_command", "Run rm -rf build",
-      "hash-a1", "allowed", "allow_once", 1100, 1200, "run-a1", "executed", "removed build/", 1300, "core-a1");
-    req.run("req-a2", A.tenantId, A.userId, "conv-a", "project_patch_file", "Patch index.html",
-      "hash-a2", "pending", null, 3100, null, "run-a2", null, null, null, null);
-    req.run("req-b1", B.tenantId, B.userId, "conv-b", "project_run_command", "Run ls",
-      "hash-b1", "pending", null, 1100, null, "run-b1", null, null, null, null);
+    req.run(
+      "req-a1",
+      A.tenantId,
+      A.userId,
+      "conv-a",
+      "project_run_command",
+      "Run rm -rf build",
+      "hash-a1",
+      "allowed",
+      "allow_once",
+      1100,
+      1200,
+      "run-a1",
+      "executed",
+      "removed build/",
+      1300,
+      "core-a1",
+    );
+    req.run(
+      "req-a2",
+      A.tenantId,
+      A.userId,
+      "conv-a",
+      "project_patch_file",
+      "Patch index.html",
+      "hash-a2",
+      "pending",
+      null,
+      3100,
+      null,
+      "run-a2",
+      null,
+      null,
+      null,
+      null,
+    );
+    req.run(
+      "req-b1",
+      B.tenantId,
+      B.userId,
+      "conv-b",
+      "project_run_command",
+      "Run ls",
+      "hash-b1",
+      "pending",
+      null,
+      1100,
+      null,
+      "run-b1",
+      null,
+      null,
+      null,
+      null,
+    );
     db.prepare("INSERT INTO tool_policies VALUES (?, ?, ?, ?, ?)").run(
-      A.tenantId, A.userId, "project_run_command", "ask", 900);
+      A.tenantId,
+      A.userId,
+      "project_run_command",
+      "ask",
+      900,
+    );
     db.prepare("INSERT INTO task_grants VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
-      A.tenantId, A.userId, "conv-a", "run-a1", "project_patch_file", "allow", 1150, 1150 + 86_400_000);
+      A.tenantId,
+      A.userId,
+      "conv-a",
+      "run-a1",
+      "project_patch_file",
+      "allow",
+      1150,
+      1150 + 86_400_000,
+    );
     db.prepare("INSERT INTO tool_call_outcomes VALUES (?, ?, ?, ?, ?, ?, ?)").run(
-      A.tenantId, A.userId, "project_run_command", "call-1", "hash-a1",
-      JSON.stringify({ status: "succeeded" }), 1250);
+      A.tenantId,
+      A.userId,
+      "project_run_command",
+      "call-1",
+      "hash-a1",
+      JSON.stringify({ status: "succeeded" }),
+      1250,
+    );
     db.prepare(
       `INSERT INTO delegations (id, tenant_id, user_id, conversation_id, parent_run_id,
         caller_profile, target_profile, task_hash, task, status, created_at, finished_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run("del-a1", A.tenantId, A.userId, "conv-a", "run-a1", "orba-light", "orba-video",
-      "taskhash-a", "Make a video", "completed", 1400, 1500);
+    ).run(
+      "del-a1",
+      A.tenantId,
+      A.userId,
+      "conv-a",
+      "run-a1",
+      "orba-light",
+      "orba-video",
+      "taskhash-a",
+      "Make a video",
+      "completed",
+      1400,
+      1500,
+    );
     db.prepare(
       `INSERT INTO router_decisions (decision_id, tenant_id, user_id, conversation_id, run_id,
         profile, intent_json, candidates_json, filters_json, source_errors_json, outcome,
         chosen_method_id, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, '[]', '[]', '[]', ?, ?, ?)`,
-    ).run("dec-a1", A.tenantId, A.userId, "conv-a", "run-a1", "orba-max",
+    ).run(
+      "dec-a1",
+      A.tenantId,
+      A.userId,
+      "conv-a",
+      "run-a1",
+      "orba-max",
       JSON.stringify({ summaryHash: "hash-a1", tool: "project_run_command" }),
-      "routed", "bridge:project_run_command", 1050);
+      "routed",
+      "bridge:project_run_command",
+      1050,
+    );
   });
 }
 
@@ -182,18 +270,41 @@ function seedChatRuns(file: string) {
     run.run("run-a2", "trace-a2", "conv-a", A.tenantId, A.userId, "running", 3000, 3000, null);
     run.run("run-b1", "trace-b1", "conv-b", B.tenantId, B.userId, "completed", 1000, 2000, 2000);
     db.prepare("INSERT INTO run_traces VALUES (?, ?, ?)").run(
-      "run-a1", JSON.stringify({ profile: "orba-max", tools: [] }), 2000);
+      "run-a1",
+      JSON.stringify({ profile: "orba-max", tools: [] }),
+      2000,
+    );
   });
 }
 
 function seedSkills(file: string) {
   createDb(file, SKILLS_SCHEMA, (db) => {
     db.prepare("INSERT INTO skill_activations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
-      A.tenantId, A.userId, "trace-a1", "run-a1", "skill-1", "pdf-tools", 2, "personal",
-      "sha-a", "loaded", 1600);
+      A.tenantId,
+      A.userId,
+      "trace-a1",
+      "run-a1",
+      "skill-1",
+      "pdf-tools",
+      2,
+      "personal",
+      "sha-a",
+      "loaded",
+      1600,
+    );
     db.prepare("INSERT INTO skill_activations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
-      B.tenantId, B.userId, "trace-b1", "run-b1", "skill-1", "pdf-tools", 2, "personal",
-      "sha-a", "loaded", 1600);
+      B.tenantId,
+      B.userId,
+      "trace-b1",
+      "run-b1",
+      "skill-1",
+      "pdf-tools",
+      2,
+      "personal",
+      "sha-a",
+      "loaded",
+      1600,
+    );
   });
 }
 
@@ -212,20 +323,76 @@ function seedJobs(file: string, legacy = false) {
         server_instance, created_at, updated_at, finished_at, location, schedule_id, occurrence_epoch)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
-    job.run("job-a1", A.tenantId, A.userId, "nightly-sync", "COMPLETED", "sched:sched-a:42",
-      "srv", 5000, 6000, 6000, "device:browser", "sched-a", 42);
-    job.run("job-a2", A.tenantId, A.userId, "plain-job", "QUEUED", null,
-      "srv", 7000, 7000, null, "cloud", null, null);
-    job.run("job-b1", B.tenantId, B.userId, "other-job", "COMPLETED", null,
-      "srv", 5000, 6000, 6000, "cloud", null, null);
+    job.run(
+      "job-a1",
+      A.tenantId,
+      A.userId,
+      "nightly-sync",
+      "COMPLETED",
+      "sched:sched-a:42",
+      "srv",
+      5000,
+      6000,
+      6000,
+      "device:browser",
+      "sched-a",
+      42,
+    );
+    job.run(
+      "job-a2",
+      A.tenantId,
+      A.userId,
+      "plain-job",
+      "QUEUED",
+      null,
+      "srv",
+      7000,
+      7000,
+      null,
+      "cloud",
+      null,
+      null,
+    );
+    job.run(
+      "job-b1",
+      B.tenantId,
+      B.userId,
+      "other-job",
+      "COMPLETED",
+      null,
+      "srv",
+      5000,
+      6000,
+      6000,
+      "cloud",
+      null,
+      null,
+    );
     db.prepare(
       `INSERT INTO schedules (schedule_id, tenant_id, user_id, cron, timezone, job_kind,
         payload_ref, location, next_run_at, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run("sched-a", A.tenantId, A.userId, "0 9 * * *", "UTC", "nightly-sync", "ref-1",
-      "device:browser", 9000, 4000, 4000);
+    ).run(
+      "sched-a",
+      A.tenantId,
+      A.userId,
+      "0 9 * * *",
+      "UTC",
+      "nightly-sync",
+      "ref-1",
+      "device:browser",
+      9000,
+      4000,
+      4000,
+    );
     db.prepare("INSERT INTO schedule_missed_occurrences VALUES (?, ?, ?, ?, ?, ?)").run(
-      "sched-a", A.tenantId, A.userId, 41, "device_absent_beyond_grace", 4500);
+      "sched-a",
+      A.tenantId,
+      A.userId,
+      41,
+      "device_absent_beyond_grace",
+      4500,
+    );
   });
 }
 
@@ -285,19 +452,36 @@ function hubSnapshots() {
   return {
     hubExecutions: [
       {
-        id: "he-1", connectionId: "conn-1", tenantId: A.tenantId, userId: A.userId,
-        tool: "create_video", argumentDigest: "dig-1", status: "succeeded",
-        startedAt: 1900, finishedAt: 1950,
+        id: "he-1",
+        connectionId: "conn-1",
+        tenantId: A.tenantId,
+        userId: A.userId,
+        tool: "create_video",
+        argumentDigest: "dig-1",
+        status: "succeeded",
+        startedAt: 1900,
+        finishedAt: 1950,
       },
       {
-        id: "he-b", connectionId: "conn-1", tenantId: B.tenantId, userId: B.userId,
-        tool: "create_video", status: "succeeded", startedAt: 1900, finishedAt: 1950,
+        id: "he-b",
+        connectionId: "conn-1",
+        tenantId: B.tenantId,
+        userId: B.userId,
+        tool: "create_video",
+        status: "succeeded",
+        startedAt: 1900,
+        finishedAt: 1950,
       },
     ],
     hubAudit: [
       {
-        id: "ha-1", tenantId: A.tenantId, userId: A.userId, connectionId: "conn-1",
-        event: "tool_approved", details: { digest: "dig-2" }, at: 950,
+        id: "ha-1",
+        tenantId: A.tenantId,
+        userId: A.userId,
+        connectionId: "conn-1",
+        event: "tool_approved",
+        details: { digest: "dig-2" },
+        at: 950,
       },
     ],
   };
@@ -327,7 +511,11 @@ describe("per-source projection", () => {
     );
 
     const runs = bySource(events, "chat_runs");
-    expect(runs.map((e) => e.action).sort()).toEqual(["run_finished", "run_started", "run_started"]);
+    expect(runs.map((e) => e.action).sort()).toEqual([
+      "run_finished",
+      "run_started",
+      "run_started",
+    ]);
     const finished = runs.find((e) => e.action === "run_finished")!;
     expect(finished).toMatchObject({
       id: "chat_runs:run-a1:run_finished",
@@ -344,42 +532,63 @@ describe("per-source projection", () => {
     const perms = bySource(events, "permissions");
     const decided = perms.find((e) => e.action === "permission_decided")!;
     expect(decided).toMatchObject({
-      ts: 1200, actor: "user", subject: "project_run_command",
-      operationIdentity: "hash-a1", digest: "core-a1", outcome: "allow_once", runId: "run-a1",
+      ts: 1200,
+      actor: "user",
+      subject: "project_run_command",
+      operationIdentity: "hash-a1",
+      digest: "core-a1",
+      outcome: "allow_once",
+      runId: "run-a1",
     });
     expect(perms.find((e) => e.action === "permission_dispatched")).toMatchObject({
-      ts: 1300, actor: "system", outcome: "executed",
+      ts: 1300,
+      actor: "system",
+      outcome: "executed",
     });
     expect(perms.find((e) => e.action === "policy_changed")).toMatchObject({
-      actor: "user", outcome: "ask",
+      actor: "user",
+      outcome: "ask",
     });
     expect(perms.find((e) => e.action === "task_grant_created")).toMatchObject({
-      runId: "run-a1", outcome: "allow",
+      runId: "run-a1",
+      outcome: "allow",
     });
     expect(perms.find((e) => e.action === "tool_executed")).toMatchObject({
-      operationIdentity: "hash-a1", outcome: "succeeded",
+      operationIdentity: "hash-a1",
+      outcome: "succeeded",
     });
     // The undecided request projects as requested only.
     expect(perms.filter((e) => e.sourceId === "req-a2").map((e) => e.action)).toEqual([
       "permission_requested",
     ]);
 
-    const delegation = bySource(events, "delegations").find((e) => e.action === "delegation_finished")!;
+    const delegation = bySource(events, "delegations").find(
+      (e) => e.action === "delegation_finished",
+    )!;
     expect(delegation).toMatchObject({
-      subject: "orba-video", operationIdentity: "taskhash-a", outcome: "completed", runId: "run-a1",
+      subject: "orba-video",
+      operationIdentity: "taskhash-a",
+      outcome: "completed",
+      runId: "run-a1",
     });
 
     const router = bySource(events, "router");
     expect(router).toHaveLength(1);
     expect(router[0]).toMatchObject({
-      action: "router_decision", actor: "system",
-      operationIdentity: "hash-a1", outcome: "routed", subject: "bridge:project_run_command",
+      action: "router_decision",
+      actor: "system",
+      operationIdentity: "hash-a1",
+      outcome: "routed",
+      subject: "bridge:project_run_command",
     });
 
     const skill = bySource(events, "skills");
     expect(skill).toHaveLength(1);
     expect(skill[0]).toMatchObject({
-      action: "skill_activated", subject: "pdf-tools", digest: "sha-a", runId: "run-a1",
+      action: "skill_activated",
+      subject: "pdf-tools",
+      digest: "sha-a",
+      runId: "run-a1",
     });
     // The activation journal records no conversation; none is invented.
     expect(skill[0].conversationId).toBeUndefined();
@@ -387,17 +596,21 @@ describe("per-source projection", () => {
     const hub = bySource(events, "mcp_hub");
     expect(hub.map((e) => e.action).sort()).toEqual(["hub_tool_approved", "hub_tool_executed"]);
     expect(hub.find((e) => e.action === "hub_tool_executed")).toMatchObject({
-      digest: "dig-1", outcome: "succeeded", actor: "agent",
+      digest: "dig-1",
+      outcome: "succeeded",
+      actor: "agent",
     });
 
     const jobs = bySource(events, "background_jobs");
     const jobFinished = jobs.find((e) => e.action === "job_finished" && e.sourceId === "job-a1")!;
     expect(jobFinished).toMatchObject({
-      operationIdentity: "sched:sched-a:42", outcome: "COMPLETED",
+      operationIdentity: "sched:sched-a:42",
+      outcome: "COMPLETED",
     });
     const missed = jobs.find((e) => e.action === "job_missed")!;
     expect(missed).toMatchObject({
-      operationIdentity: "sched:sched-a:41", outcome: "device_absent_beyond_grace",
+      operationIdentity: "sched:sched-a:41",
+      outcome: "device_absent_beyond_grace",
     });
   });
 
@@ -412,8 +625,12 @@ describe("per-source projection", () => {
     expect(connectors.map((e) => e.sourceId).sort()).toEqual(["exec-1", "exec-2"]);
     const joined = connectors.find((e) => e.sourceId === "exec-1")!;
     expect(joined).toMatchObject({
-      action: "connector_executed", runJoin: "present", runId: "run-a1", conversationId: "conv-a",
-      outcome: "succeeded", subject: "GMAIL_FETCH_EMAILS",
+      action: "connector_executed",
+      runJoin: "present",
+      runId: "run-a1",
+      conversationId: "conv-a",
+      outcome: "succeeded",
+      subject: "GMAIL_FETCH_EMAILS",
     });
     const unjoined = connectors.find((e) => e.sourceId === "exec-2")!;
     expect(unjoined.runJoin).toBe("absent");
@@ -431,7 +648,10 @@ describe("location discipline", () => {
     const { events } = queryAuditEvents({ identity: A, limit: 500 });
     const locationOf = (source: string, action: string, sourceId?: string) =>
       events.find(
-        (e) => e.sourceSystem === source && e.action === action && (!sourceId || e.sourceId === sourceId),
+        (e) =>
+          e.sourceSystem === source &&
+          e.action === action &&
+          (!sourceId || e.sourceId === sourceId),
       )?.location;
     // Recorded on the job row / schedule row, normalized.
     expect(locationOf("background_jobs", "job_finished", "job-a1")).toBe("browser");
@@ -543,7 +763,9 @@ describe("query surface", () => {
       expect(events.map((e) => e.sourceId)).not.toContain("req-b1");
     }
     // The conversation/run queries for B's ids return nothing for A.
-    expect(queryAuditEvents({ identity: A, conversationId: "conv-b" }, snapshots).events).toEqual([]);
+    expect(queryAuditEvents({ identity: A, conversationId: "conv-b" }, snapshots).events).toEqual(
+      [],
+    );
     expect(queryAuditEvents({ identity: A, runId: "run-b1" }, snapshots).events).toEqual([]);
   });
 
@@ -553,10 +775,11 @@ describe("query surface", () => {
       { identity: A, limit: 500 },
       { fetchConnectorExecutions: async () => connectorSnapshots() },
     );
-    expect(bySource(page.events, "connectors").map((e) => e.sourceId).sort()).toEqual([
-      "exec-1",
-      "exec-2",
-    ]);
+    expect(
+      bySource(page.events, "connectors")
+        .map((e) => e.sourceId)
+        .sort(),
+    ).toEqual(["exec-1", "exec-2"]);
     // The default fetcher hits the (mocked, throwing) Supabase
     // client and degrades to no connector events, never throws.
     const degraded = await queryAuditEventsAsync({ identity: A, limit: 500 });

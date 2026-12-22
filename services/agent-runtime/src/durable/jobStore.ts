@@ -326,17 +326,15 @@ export class BackgroundJobStore {
   }
 
   getSchedule(scheduleId: string): ScheduleRecord | undefined {
-    const row = this.db
-      .prepare("SELECT * FROM schedules WHERE schedule_id=?")
-      .get(scheduleId) as Row | undefined;
+    const row = this.db.prepare("SELECT * FROM schedules WHERE schedule_id=?").get(scheduleId) as
+      | Row
+      | undefined;
     return row ? toScheduleRecord(row) : undefined;
   }
 
   listSchedulesForOwner(scope: BackgroundJobScope): ScheduleRecord[] {
     const rows = this.db
-      .prepare(
-        "SELECT * FROM schedules WHERE tenant_id=? AND user_id=? ORDER BY created_at ASC",
-      )
+      .prepare("SELECT * FROM schedules WHERE tenant_id=? AND user_id=? ORDER BY created_at ASC")
       .all(scope.tenantId, scope.userId) as Row[];
     return rows.map(toScheduleRecord);
   }

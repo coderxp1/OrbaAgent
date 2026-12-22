@@ -27,9 +27,9 @@ import type {
 import { ChannelClient, type CommandTransport } from "./channel-client";
 import { ClientJournal } from "./client-journal";
 import { TabCommandExecutor } from "./command-executor";
-import { PairingManager, type PairingDeps } from "./pairing";
+import { type PairingDeps, PairingManager } from "./pairing";
 import { PollCommandTransport } from "./poll-transport";
-import { TabRegistry, type TabGrantScope } from "./tab-registry";
+import { type TabGrantScope, TabRegistry } from "./tab-registry";
 import type { TabsPort } from "./tabs-port";
 
 export interface WorkerExtras {

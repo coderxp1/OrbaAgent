@@ -6,10 +6,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { approvedReadOperations } from "./managed-apps";
 import { listSocialIntents } from "./social-intents";
 import {
+  type SocialProviderClient,
   executeSocialPublish,
   isPublishSuccess,
   socialPublishIdempotencyKey,
-  type SocialProviderClient,
 } from "./social-publish";
 import { validateSocialPublishArgs } from "./social-publish-contract";
 import {
@@ -70,7 +70,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  if (previousDb === undefined) delete process.env.ORBA_PROJECT_WORKER_STATE_DB;
+  if (previousDb === undefined) Reflect.deleteProperty(process.env, "ORBA_PROJECT_WORKER_STATE_DB");
   else process.env.ORBA_PROJECT_WORKER_STATE_DB = previousDb;
   rmSync(dir, { recursive: true, force: true });
 });

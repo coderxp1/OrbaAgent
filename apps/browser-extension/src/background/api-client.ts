@@ -15,8 +15,8 @@
  * /api/device/refresh (M5) — there is no refresh token.
  */
 
+import { type DevicePopSigner, buildPopCanonical, randomNonce } from "../shared/device-auth";
 import type { PermissionDecision, PermissionRequestView } from "../shared/permission-contract";
-import { buildPopCanonical, randomNonce, type DevicePopSigner } from "../shared/device-auth";
 
 export interface DeviceTokens {
   deviceToken: string;
@@ -194,10 +194,9 @@ export class OrbaApiClient {
 
   /** GET /api/device/runs?conversationId=<id> */
   async listRuns(conversationId: string): Promise<unknown> {
-    return this.request(
-      `/api/device/runs?conversationId=${encodeURIComponent(conversationId)}`,
-      { method: "GET" },
-    );
+    return this.request(`/api/device/runs?conversationId=${encodeURIComponent(conversationId)}`, {
+      method: "GET",
+    });
   }
 
   /** POST /api/device/runs/cancel {runId} — PoP-signed (§4.5: run-level stop). */

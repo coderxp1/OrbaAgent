@@ -100,14 +100,9 @@ it("refuses write-shaped configured operations for new apps (send, update, delet
 
 it("admits a read-shaped configured operation for a new app", () => {
   vi.stubEnv("ORBA_COMPOSIO_API_KEY", "test_key");
-  vi.stubEnv(
-    "ORBA_COMPOSIO_APPROVED_READS",
-    '{"example_toolkit":"EXAMPLE_TOOLKIT_LIST_ITEMS"}',
-  );
+  vi.stubEnv("ORBA_COMPOSIO_APPROVED_READS", '{"example_toolkit":"EXAMPLE_TOOLKIT_LIST_ITEMS"}');
   expect(isApp("example_toolkit")).toBe(true);
-  expect(managedApps()!.approvedOperation("example_toolkit")).toBe(
-    "EXAMPLE_TOOLKIT_LIST_ITEMS",
-  );
+  expect(managedApps()!.approvedOperation("example_toolkit")).toBe("EXAMPLE_TOOLKIT_LIST_ITEMS");
 });
 
 it("keeps malformed configured policy behavior unchanged (throws)", () => {

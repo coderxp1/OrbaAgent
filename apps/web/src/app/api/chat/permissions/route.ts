@@ -6,12 +6,12 @@ import {
   sweepConversationPermissions,
 } from "@/lib/permission-resumption";
 import {
+  type PermissionDecision,
+  type PermissionRequestRecord,
   countPendingPermissionRequestsByConversation,
   decidePermissionRequest,
   getPermissionRequest,
   listPermissionRequests,
-  type PermissionDecision,
-  type PermissionRequestRecord,
 } from "@/lib/permissions-store";
 
 /**

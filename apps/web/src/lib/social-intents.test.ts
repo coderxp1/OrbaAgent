@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   SOCIAL_INTENT_TTL_MS,
+  type SocialTaskRef,
   cancelSocialIntent,
   consumeSocialIntent,
   createSocialIntent,
@@ -13,7 +14,6 @@ import {
   getSocialIntent,
   listSocialIntents,
   socialIntentTaskRef,
-  type SocialTaskRef,
 } from "./social-intents";
 
 /**
@@ -46,7 +46,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  if (previousDb === undefined) delete process.env.ORBA_PROJECT_WORKER_STATE_DB;
+  if (previousDb === undefined) Reflect.deleteProperty(process.env, "ORBA_PROJECT_WORKER_STATE_DB");
   else process.env.ORBA_PROJECT_WORKER_STATE_DB = previousDb;
   rmSync(dir, { recursive: true, force: true });
 });
@@ -97,12 +97,8 @@ describe("create + read", () => {
   });
 
   it("rejects an unknown platform and an unknown operation class", () => {
-    expect(() =>
-      makeIntent({ platform: "myspace" as never }),
-    ).toThrow(TypeError);
-    expect(() =>
-      makeIntent({ operationClass: "delete" as never }),
-    ).toThrow(TypeError);
+    expect(() => makeIntent({ platform: "myspace" as never })).toThrow(TypeError);
+    expect(() => makeIntent({ operationClass: "delete" as never })).toThrow(TypeError);
   });
 
   it("returns null from socialIntentTaskRef for a corrupted stored ref", () => {
@@ -128,11 +124,13 @@ describe("join on create (cycle 127 semantics)", () => {
     const second = makeIntent({ conversationId: "session_join" });
     expect(second.id).toBe(first.id);
     expect(listSocialIntents(identity, { conversationId: "session_join" })).toHaveLength(1);
-    expect(findPendingSocialIntent(identity, {
-      conversationId: "session_join",
-      platform: "instagram",
-      operationClass: "publish",
-    })?.id).toBe(first.id);
+    expect(
+      findPendingSocialIntent(identity, {
+        conversationId: "session_join",
+        platform: "instagram",
+        operationClass: "publish",
+      })?.id,
+    ).toBe(first.id);
   });
 
   it("does not join across platform, conversation or operation class", () => {

@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  deriveSocialConnectCardView,
-  socialConnectDataPart,
-} from "./social-connect-card";
+import { deriveSocialConnectCardView, socialConnectDataPart } from "./social-connect-card";
 import type { SocialIntentRecord } from "./social-intents";
 
 /**

@@ -409,9 +409,7 @@ function configuredPublishes(): Record<string, SocialPublishEntry> {
       ...(inheritedVerifyIdArgument !== undefined
         ? { verifyIdArgument: inheritedVerifyIdArgument }
         : {}),
-      ...(inheritedVerifyUrlField !== undefined
-        ? { verifyUrlField: inheritedVerifyUrlField }
-        : {}),
+      ...(inheritedVerifyUrlField !== undefined ? { verifyUrlField: inheritedVerifyUrlField } : {}),
       ...(inheritedResolveUserOperation !== undefined
         ? { resolveUserOperation: inheritedResolveUserOperation }
         : {}),

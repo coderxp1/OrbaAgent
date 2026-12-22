@@ -24,7 +24,11 @@ export async function GET(request: Request) {
   if (!conversationId) return jsonError(400, "INVALID_CONVERSATION", "conversationId is required");
   const store = getChatRunStore();
   if (!store) return Response.json({ runs: [] });
-  const runs = store.listForConversation(conversationId, auth.identity.tenantId, auth.identity.userId);
+  const runs = store.listForConversation(
+    conversationId,
+    auth.identity.tenantId,
+    auth.identity.userId,
+  );
   getDeviceStore().recordAudit(
     {
       tenantId: auth.identity.tenantId,

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getChatRunStore, type ChatRunRecord } from "@/lib/chat-runs";
+import { type ChatRunRecord, getChatRunStore } from "@/lib/chat-runs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "./route";
 import { POST as POST_RUNS } from "./runs/route";
@@ -40,7 +40,9 @@ vi.mock("@/lib/langdock-primary", () => ({
     if (scenario.gated) {
       await new Promise<void>((resolve, reject) => {
         scenario.releases.push(resolve);
-        input.signal?.addEventListener("abort", () => reject(new Error("run aborted")), { once: true });
+        input.signal?.addEventListener("abort", () => reject(new Error("run aborted")), {
+          once: true,
+        });
       });
     }
     return {

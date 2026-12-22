@@ -112,7 +112,9 @@ describe("chat route run-journal degradation (GUARD-JOURNAL-DEGRADE)", () => {
     // The startup/health signal: instrumentation calls this once
     // at boot; the unconfigured state must be loud, not silent.
     expect(reportChatRunJournalStateAtStartup()).toBe("unconfigured");
-    expect(errorSpy.mock.calls.map((call) => String(call[0])).join("\n")).toContain("NOT CONFIGURED");
+    expect(errorSpy.mock.calls.map((call) => String(call[0])).join("\n")).toContain(
+      "NOT CONFIGURED",
+    );
 
     const res = await send("req-key-0001");
     expect(res.status).toBe(200);

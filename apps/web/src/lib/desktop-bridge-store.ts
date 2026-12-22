@@ -163,7 +163,7 @@ type Identity = { tenantId: string; userId: string };
 
 function dbPath(): string | null {
   const path = process.env.ORBA_PROJECT_WORKER_STATE_DB;
-  return path && path.trim() ? path : null;
+  return path?.trim() ? path : null;
 }
 
 function open(): DatabaseSync | null {
@@ -335,7 +335,7 @@ function rowToDevice(row: Record<string, unknown>): BridgeDeviceRecord {
     firstSeenAt: Number(row.first_seen_at),
     lastSeenAt: Number(row.last_seen_at),
     revokedAt: typeof row.revoked_at === "number" ? row.revoked_at : null,
-  }
+  };
 }
 
 /**
@@ -524,9 +524,9 @@ export function insertBridgeTask(
 }
 
 function getBridgeTaskById(db: DatabaseSync, taskId: string): BridgeTaskRecord | null {
-  const row = db
-    .prepare("SELECT * FROM desktop_bridge_tasks WHERE task_id = ?")
-    .get(taskId) as Record<string, unknown> | undefined;
+  const row = db.prepare("SELECT * FROM desktop_bridge_tasks WHERE task_id = ?").get(taskId) as
+    | Record<string, unknown>
+    | undefined;
   return row ? rowToTask(row) : null;
 }
 

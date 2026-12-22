@@ -2,12 +2,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { enqueueConnectorJob } from "./connector-jobs";
 import {
   getConnectorJobRunLink,
   listConnectorJobRunLinks,
   recordConnectorJobRunLink,
 } from "./connector-run-links";
-import { enqueueConnectorJob } from "./connector-jobs";
 import { managedApps } from "./managed-apps";
 import { connectorDataClient } from "./supabase/server";
 
@@ -106,10 +106,15 @@ describe("enqueue run-context wiring", () => {
 
   it("records the run-join key when the enqueueing caller knows the run", async () => {
     stubEnqueue("job-with-context");
-    const result = await enqueueConnectorJob(identity, "github", {}, {
-      conversationId: "conv-9",
-      runId: "run-9",
-    });
+    const result = await enqueueConnectorJob(
+      identity,
+      "github",
+      {},
+      {
+        conversationId: "conv-9",
+        runId: "run-9",
+      },
+    );
     expect(result).toEqual({ id: "job-with-context", status: "queued" });
     expect(getConnectorJobRunLink("job-with-context")).toMatchObject({
       tenantId: userId,

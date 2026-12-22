@@ -126,7 +126,11 @@ describe("CommandReceiver replay protection", () => {
     const r = receiver();
     const env = envelope({ seq: 1 });
     expect(r.receive(env).status).toBe("accepted");
-    r.complete(env, { status: "ok", result: { url: "https://example.com" }, completedAt: T0 + 500 });
+    r.complete(env, {
+      status: "ok",
+      result: { url: "https://example.com" },
+      completedAt: T0 + 500,
+    });
 
     const again = r.receive({ ...env });
     expect(again.status).toBe("duplicate");

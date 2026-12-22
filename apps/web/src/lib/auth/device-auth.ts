@@ -1,17 +1,17 @@
-import { jsonError } from "./flows";
 import {
   POP_TIMESTAMP_WINDOW_MS,
   popCanonicalString,
   verifyDevicePopSignature,
 } from "./device-pop";
-import { getDeviceStore, type DeviceRecord, type DeviceStore } from "./device-store";
+import { type DeviceRecord, type DeviceStore, getDeviceStore } from "./device-store";
 import {
   DEVICE_MAX_PAIRING_AGE_MS,
-  deviceTokenSecret,
-  verifyDeviceToken,
   type DeviceScope,
   type DeviceTokenClaims,
+  deviceTokenSecret,
+  verifyDeviceToken,
 } from "./device-token";
+import { jsonError } from "./flows";
 
 /**
  * Authentication for the /api/device/* family (EXTENSION-AUTH-DECISION
@@ -174,7 +174,8 @@ function verifyPop(
   const timestamp = body.popTimestamp;
   const nonce = body.popNonce;
   const signature = body.popSignature;
-  if (typeof timestamp !== "number" || !Number.isFinite(timestamp)) return fail("missing-timestamp");
+  if (typeof timestamp !== "number" || !Number.isFinite(timestamp))
+    return fail("missing-timestamp");
   if (typeof nonce !== "string" || nonce.length < 8 || nonce.length > 128)
     return fail("missing-nonce");
   if (typeof signature !== "string" || !signature) return fail("missing-signature");

@@ -1,8 +1,8 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
 import { MediaJobStore } from "@orbaagent/agent-runtime/durable-media-jobs";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   UNCONFIRMED_SUBMISSION_EXPIRY_MS,
   prepareLangdockVideo,
@@ -84,9 +84,7 @@ describe("Langdock unconfirmed submission expiry", () => {
       });
       expect(failed?.errorMessage).toContain("never confirmed");
       expect(readStatus).not.toHaveBeenCalled();
-      const events = store
-        .listJobEvents(job.jobId)
-        .filter((event) => event.eventType === "failed");
+      const events = store.listJobEvents(job.jobId).filter((event) => event.eventType === "failed");
       expect(events).toHaveLength(1);
       expect(events[0]?.detail).toMatchObject({
         errorCode: "SUBMISSION_UNCONFIRMED",

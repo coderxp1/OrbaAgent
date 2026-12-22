@@ -2,12 +2,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
-  createSocialIntent,
-  getSocialIntent,
-  type SocialTaskRef,
-} from "./social-intents";
-import { handleSocialReturn, type SocialAccountLister } from "./social-return";
+import { type SocialTaskRef, createSocialIntent, getSocialIntent } from "./social-intents";
+import { type SocialAccountLister, handleSocialReturn } from "./social-return";
 
 /**
  * Blueprint §1 slice 2: the social OAuth return handler.
@@ -38,7 +34,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  if (previousDb === undefined) delete process.env.ORBA_PROJECT_WORKER_STATE_DB;
+  if (previousDb === undefined) Reflect.deleteProperty(process.env, "ORBA_PROJECT_WORKER_STATE_DB");
   else process.env.ORBA_PROJECT_WORKER_STATE_DB = previousDb;
   rmSync(dir, { recursive: true, force: true });
 });

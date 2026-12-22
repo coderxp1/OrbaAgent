@@ -12,15 +12,12 @@ vi.mock("@/lib/mcp-hub/runtime", () => ({
 }));
 
 import type { CallerIdentity } from "@orbaagent/shared";
-import type {
-  MethodCandidate,
-  MethodSource,
-} from "./capability-methods/method-source";
+import type { MethodCandidate, MethodSource } from "./capability-methods/method-source";
 import { listRouterDecisions } from "./capability-router-store";
+import { type ChatPluginRouteContext, routeChatPluginSelection } from "./chat-plugins";
 import { getChatRunStore } from "./chat-runs";
-import { routeChatPluginSelection, type ChatPluginRouteContext } from "./chat-plugins";
-import { listCapabilityGaps, skillsDatabasePath } from "./personal-skills";
 import { listPermissionRequests, setToolPolicy } from "./permissions-store";
+import { listCapabilityGaps, skillsDatabasePath } from "./personal-skills";
 
 /**
  * Core engine F1 caller wiring (CORE-ENGINE-DESIGN.md §1.2,
@@ -48,9 +45,10 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  if (previousStateDb === undefined) delete process.env.ORBA_PROJECT_WORKER_STATE_DB;
+  if (previousStateDb === undefined)
+    Reflect.deleteProperty(process.env, "ORBA_PROJECT_WORKER_STATE_DB");
   else process.env.ORBA_PROJECT_WORKER_STATE_DB = previousStateDb;
-  if (previousRunsDb === undefined) delete process.env.ORBA_CHAT_RUNS_DB_FILE;
+  if (previousRunsDb === undefined) Reflect.deleteProperty(process.env, "ORBA_CHAT_RUNS_DB_FILE");
   else process.env.ORBA_CHAT_RUNS_DB_FILE = previousRunsDb;
   rmSync(dir, { recursive: true, force: true });
 });
@@ -60,8 +58,7 @@ function identityFor(userId: string): CallerIdentity {
 }
 
 type SelectionFixture = ReturnType<typeof import("./chat-plugins").selectChatPluginGrants>;
-type HubToolFixture =
-  NonNullable<SelectionFixture>["servers"][number]["tools"][number];
+type HubToolFixture = NonNullable<SelectionFixture>["servers"][number]["tools"][number];
 
 function selection(): NonNullable<SelectionFixture> {
   return {
@@ -194,11 +191,7 @@ describe("chat tool selection through the capability router", () => {
           ]
         : [],
     );
-    const result = await routeChatPluginSelection(
-      identity,
-      selection(),
-      context([approvalSource]),
-    );
+    const result = await routeChatPluginSelection(identity, selection(), context([approvalSource]));
     expect(result.apps).toEqual(selection().apps);
   });
 

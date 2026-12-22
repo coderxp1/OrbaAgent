@@ -41,7 +41,7 @@ export function delegationTaskHash(task: string): string {
 
 function dbPath(): string | null {
   const path = process.env.ORBA_PROJECT_WORKER_STATE_DB;
-  return path && path.trim() ? path : null;
+  return path?.trim() ? path : null;
 }
 
 function open(): DatabaseSync | null {
@@ -107,7 +107,9 @@ function toRecord(row: DelegationRow): DelegationRecord {
   try {
     const parsed = JSON.parse(row.assets) as unknown;
     if (Array.isArray(parsed)) assets = parsed.filter((a): a is string => typeof a === "string");
-  } catch { /* keep empty */ }
+  } catch {
+    /* keep empty */
+  }
   return {
     id: row.id,
     tenantId: row.tenant_id,
@@ -130,7 +132,19 @@ function toRecord(row: DelegationRow): DelegationRecord {
   };
 }
 
-export function startDelegation(record: Omit<DelegationRecord, "status" | "resultText" | "assets" | "toolCalls" | "images" | "durationMs" | "error" | "finishedAt"> & { status?: DelegationStatus }): boolean {
+export function startDelegation(
+  record: Omit<
+    DelegationRecord,
+    | "status"
+    | "resultText"
+    | "assets"
+    | "toolCalls"
+    | "images"
+    | "durationMs"
+    | "error"
+    | "finishedAt"
+  > & { status?: DelegationStatus },
+): boolean {
   const db = open();
   if (!db) return false;
   try {
@@ -139,9 +153,17 @@ export function startDelegation(record: Omit<DelegationRecord, "status" | "resul
         caller_profile, target_profile, task_hash, task, status, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
-      record.id, record.tenantId, record.userId, record.conversationId, record.parentRunId,
-      record.callerProfile, record.targetProfile, record.taskHash, record.task.slice(0, 8000),
-      record.status ?? "running", record.createdAt,
+      record.id,
+      record.tenantId,
+      record.userId,
+      record.conversationId,
+      record.parentRunId,
+      record.callerProfile,
+      record.targetProfile,
+      record.taskHash,
+      record.task.slice(0, 8000),
+      record.status ?? "running",
+      record.createdAt,
     );
     return true;
   } catch {
@@ -176,21 +198,23 @@ export function finishDelegation(
   const db = open();
   if (!db) return false;
   try {
-    const outcome = db.prepare(
-      `UPDATE delegations SET status = ?, result_text = ?, assets = ?, tool_calls = ?,
+    const outcome = db
+      .prepare(
+        `UPDATE delegations SET status = ?, result_text = ?, assets = ?, tool_calls = ?,
         images = ?, duration_ms = ?, error = ?, finished_at = ? WHERE id = ?
         AND status != 'cancelled' AND finished_at IS NULL`,
-    ).run(
-      patch.status,
-      patch.resultText ? patch.resultText.slice(0, 8000) : null,
-      JSON.stringify(patch.assets ?? []),
-      patch.toolCalls ?? 0,
-      patch.images ?? 0,
-      patch.durationMs ?? null,
-      patch.error ? patch.error.slice(0, 500) : null,
-      Date.now(),
-      id,
-    ) as { changes?: number };
+      )
+      .run(
+        patch.status,
+        patch.resultText ? patch.resultText.slice(0, 8000) : null,
+        JSON.stringify(patch.assets ?? []),
+        patch.toolCalls ?? 0,
+        patch.images ?? 0,
+        patch.durationMs ?? null,
+        patch.error ? patch.error.slice(0, 500) : null,
+        Date.now(),
+        id,
+      ) as { changes?: number };
     return (outcome.changes ?? 0) > 0;
   } catch {
     return false;
@@ -205,7 +229,9 @@ export function getDelegation(id: string): DelegationRecord | null {
   const db = open();
   if (!db) return null;
   try {
-    const row = db.prepare(`SELECT * FROM delegations WHERE id = ?`).get(id) as DelegationRow | undefined;
+    const row = db.prepare("SELECT * FROM delegations WHERE id = ?").get(id) as
+      | DelegationRow
+      | undefined;
     return row ? toRecord(row) : null;
   } catch {
     return null;
@@ -233,18 +259,20 @@ export function cancelRunningDelegations(input: {
   const db = open();
   if (!db) return 0;
   try {
-    const outcome = db.prepare(
-      `UPDATE delegations SET status = 'cancelled', error = ?, finished_at = ?
+    const outcome = db
+      .prepare(
+        `UPDATE delegations SET status = 'cancelled', error = ?, finished_at = ?
        WHERE tenant_id = ? AND user_id = ? AND conversation_id = ?
          AND parent_run_id = ? AND status = 'running'`,
-    ).run(
-      "Cancelled: the parent run was stopped.",
-      Date.now(),
-      input.tenantId,
-      input.userId,
-      input.conversationId,
-      input.parentRunId,
-    ) as { changes?: number };
+      )
+      .run(
+        "Cancelled: the parent run was stopped.",
+        Date.now(),
+        input.tenantId,
+        input.userId,
+        input.conversationId,
+        input.parentRunId,
+      ) as { changes?: number };
     return outcome.changes ?? 0;
   } catch {
     return 0;
@@ -269,11 +297,15 @@ export function findDelegation(input: {
   const db = open();
   if (!db) return null;
   try {
-    const row = db.prepare(
-      `SELECT * FROM delegations
+    const row = db
+      .prepare(
+        `SELECT * FROM delegations
        WHERE conversation_id = ? AND parent_run_id = ? AND target_profile = ? AND task_hash = ?
        ORDER BY created_at DESC LIMIT 1`,
-    ).get(input.conversationId, input.parentRunId, input.targetProfile, input.taskHash) as DelegationRow | undefined;
+      )
+      .get(input.conversationId, input.parentRunId, input.targetProfile, input.taskHash) as
+      | DelegationRow
+      | undefined;
     if (!row) return null;
     const record = toRecord(row);
     const staleAfterMs = input.staleAfterMs ?? 600_000;

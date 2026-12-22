@@ -90,8 +90,7 @@ export class TabRegistry {
   listAuthorized(): AuthorizedTab[] {
     const out: AuthorizedTab[] = [];
     for (const [tabId, origin] of this.onceTabs) out.push({ tabId, origin, scope: "once" });
-    for (const [tabId, origin] of this.sessionTabs)
-      out.push({ tabId, origin, scope: "session" });
+    for (const [tabId, origin] of this.sessionTabs) out.push({ tabId, origin, scope: "session" });
     for (const origin of this.originGrants) out.push({ tabId: -1, origin, scope: "origin" });
     return out;
   }

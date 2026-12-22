@@ -48,18 +48,18 @@ import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { OrbaApiClient } from "../src/background/api-client";
-import { DeviceKeyManager } from "../src/background/device-key";
-import { PollCommandTransport } from "../src/background/poll-transport";
-import { WorkerCore } from "../src/background/worker-core";
 import { digest } from "../../web/src/lib/auth/desktop-handoff";
 import {
   generateDeviceKeyPair,
   popCanonicalString,
   signDevicePop,
 } from "../../web/src/lib/auth/device-pop";
-import { FakeTabsPort, MemoryKeyStore, MemoryStorage, type FakeTab } from "./fakes";
-import { auditFor, startHarnessServer, waitFor, type HarnessServer } from "./server-harness";
+import { OrbaApiClient } from "../src/background/api-client";
+import { DeviceKeyManager } from "../src/background/device-key";
+import { PollCommandTransport } from "../src/background/poll-transport";
+import { WorkerCore } from "../src/background/worker-core";
+import { type FakeTab, FakeTabsPort, MemoryKeyStore, MemoryStorage } from "./fakes";
+import { type HarnessServer, auditFor, startHarnessServer, waitFor } from "./server-harness";
 
 // --- Supabase fixture (the app's own test pattern) ---------------------------
 
@@ -136,7 +136,6 @@ function buildClient(): ClientRig {
   const localStore = new MemoryStorage();
   const tabs = new FakeTabsPort();
   const openedUrls: string[] = [];
-  let core: WorkerCore;
   const transport = new PollCommandTransport({
     poll: (waitMs) => {
       const api = core.pairing.channelApi();
@@ -149,7 +148,7 @@ function buildClient(): ClientRig {
     maxBackoffMs: 1_000,
     emptyPollPaceMs: 50,
   });
-  core = new WorkerCore(
+  const core = new WorkerCore(
     {
       createApi: (getTokens, sign) =>
         new OrbaApiClient(harness.baseUrl, { getTokens, signPop: sign }),
@@ -166,7 +165,16 @@ function buildClient(): ClientRig {
     },
     { tabsPort: tabs, transport },
   );
-  const rig: ClientRig = { core, keys, keyStore, sessionStore, localStore, tabs, openedUrls, transport };
+  const rig: ClientRig = {
+    core,
+    keys,
+    keyStore,
+    sessionStore,
+    localStore,
+    tabs,
+    openedUrls,
+    transport,
+  };
   rigs.push(rig);
   return rig;
 }
@@ -253,7 +261,7 @@ beforeAll(async () => {
   process.env[SECRET_ENV] = randomBytes(32).toString("hex");
   process.env.ORBA_PROJECT_WORKER_STATE_DB = join(dir, "worker-state.db");
   process.env.ORBA_CHAT_RUNS_DB_FILE = join(dir, "chat-runs.db");
-  delete process.env.ORBA_PRIVATE_STAGE_USER_ID;
+  Reflect.deleteProperty(process.env, "ORBA_PRIVATE_STAGE_USER_ID");
   hoisted.browserUser = USER;
   hoisted.browserSession = SESSION;
   hoisted.redeemUser = USER;
@@ -264,7 +272,7 @@ afterAll(async () => {
   for (const rig of rigs) rig.transport.close();
   await harness.close();
   for (const [name, value] of Object.entries(savedEnv)) {
-    if (value === undefined) delete process.env[name];
+    if (value === undefined) Reflect.deleteProperty(process.env, name);
     else process.env[name] = value;
   }
   rmSync(dir, { recursive: true, force: true });
@@ -317,7 +325,13 @@ describe("extension ↔ device API end-to-end (local HTTP, real client + real ha
     };
     body.popSignature = signDevicePop(
       foreign.privateKey,
-      popCanonicalString({ method: "POST", path: "/api/auth/extension/redeem", body, timestamp, nonce }),
+      popCanonicalString({
+        method: "POST",
+        path: "/api/auth/extension/redeem",
+        body,
+        timestamp,
+        nonce,
+      }),
     );
     const rejected = await fetch(`${harness.baseUrl}/api/auth/extension/redeem`, {
       method: "POST",
@@ -376,9 +390,9 @@ describe("extension ↔ device API end-to-end (local HTTP, real client + real ha
     await waitFor(() => auditOutcome(deviceId1, command.commandId) === "ok");
     const journal = rig1.core.journal.forCommand(command.commandId);
     expect(journal.some((e) => e.event === "command-completed" && e.detail === "ok")).toBe(true);
-    expect(
-      rig1.tabs.tab(101).messages.filter((m) => m.type === "orba.extractPage"),
-    ).toHaveLength(1);
+    expect(rig1.tabs.tab(101).messages.filter((m) => m.type === "orba.extractPage")).toHaveLength(
+      1,
+    );
 
     // The command is closed server-side: a fresh poll returns nothing,
     // so the work can never be delivered (or executed) twice.
@@ -401,15 +415,16 @@ describe("extension ↔ device API end-to-end (local HTTP, real client + real ha
     });
     await waitFor(() => auditOutcome(deviceId1, command.commandId) === "denied");
     const journal = rig1.core.journal.forCommand(command.commandId);
-    expect(journal.some((e) => e.event === "command-denied" && e.detail === "tab-not-authorized")).toBe(
-      true,
-    );
+    expect(
+      journal.some((e) => e.event === "command-denied" && e.detail === "tab-not-authorized"),
+    ).toBe(true);
     // Zero page contact: the executor refused before any sendToTab.
     expect(rig1.tabs.tab(202).messages).toHaveLength(0);
     // The denial is also reported to the server as a rejection.
     await waitFor(() =>
       auditFor(harness.store, deviceId1).some(
-        (entry) => entry.action === "channel.rejection.report" && entry.commandId === command.commandId,
+        (entry) =>
+          entry.action === "channel.rejection.report" && entry.commandId === command.commandId,
       ),
     );
   });
@@ -425,15 +440,19 @@ describe("extension ↔ device API end-to-end (local HTTP, real client + real ha
     ).toBe(true);
     const tab = rig1.tabs.tab(101);
     // The executor described the field (read-only) but never sent a fill.
-    expect(tab.messages.some((m) => m.type === "orba.describeField" && m.selector === "#password")).toBe(
-      true,
-    );
+    expect(
+      tab.messages.some((m) => m.type === "orba.describeField" && m.selector === "#password"),
+    ).toBe(true);
     expect(tab.messages.some((m) => m.type === "orba.fillField")).toBe(false);
     expect(tab.fills).toHaveLength(0);
 
     // Control: the same path fills a non-sensitive field.
     const allowed = harness.tracker.issueCommand(deviceId1, {
-      action: { type: "fill_field", tabId: 101, args: { selector: "#email", value: "ada@example.test" } },
+      action: {
+        type: "fill_field",
+        tabId: 101,
+        args: { selector: "#email", value: "ada@example.test" },
+      },
     });
     await waitFor(() => auditOutcome(deviceId1, allowed.commandId) === "ok");
     expect(tab.fills).toEqual([{ selector: "#email", value: "ada@example.test" }]);
@@ -505,13 +524,12 @@ describe("extension ↔ device API end-to-end (local HTTP, real client + real ha
     // The client's own settle submits the target's result; it is
     // recorded as answered (result-submitted), never refused.
     await waitFor(() =>
-      rig1.core.journal
-        .forCommand(target.commandId)
-        .some((e) => e.event === "result-submitted"),
+      rig1.core.journal.forCommand(target.commandId).some((e) => e.event === "result-submitted"),
     );
     expect(
       auditFor(harness.store, deviceId1).some(
-        (entry) => entry.action === "channel.message.rejected" && entry.commandId === target.commandId,
+        (entry) =>
+          entry.action === "channel.message.rejected" && entry.commandId === target.commandId,
       ),
     ).toBe(false);
     expect(harness.store.signalCount(deviceId1, "seq-regression")).toBe(0);

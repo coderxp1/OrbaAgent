@@ -12,8 +12,8 @@
  * next action.
  */
 
-import type { PermissionDecision } from "../shared/permission-contract";
 import type { PanelMessage, PanelResponse, PanelState } from "../shared/panel-protocol";
+import type { PermissionDecision } from "../shared/permission-contract";
 import { isPanelState, panelError, presentStatus } from "./panel-client";
 import { createPermissionCard } from "./permission-card";
 
@@ -45,7 +45,13 @@ function render(response: PanelResponse): void {
   root.replaceChildren();
   const error = panelError(response);
   if (error || !isPanelState(response)) {
-    root.append(el("p", "status-line", `Something went wrong in the extension worker: ${error ?? "no response"}`));
+    root.append(
+      el(
+        "p",
+        "status-line",
+        `Something went wrong in the extension worker: ${error ?? "no response"}`,
+      ),
+    );
     return;
   }
   renderStatus(root, response);
@@ -115,7 +121,11 @@ function renderStatus(rootEl: HTMLElement, state: PanelState): void {
     });
     section.append(button);
   } else if (presentation.action === "disconnect") {
-    const button = el("button", "pair-action", presentation.actionLabel ?? "Disconnect this browser");
+    const button = el(
+      "button",
+      "pair-action",
+      presentation.actionLabel ?? "Disconnect this browser",
+    );
     button.type = "button";
     button.addEventListener("click", () => {
       void send({ type: "orba.disconnectDevice" }).then(render);
@@ -154,7 +164,9 @@ function renderActivity(rootEl: HTMLElement, state: PanelState): void {
   const section = el("section", "panel-activity");
   section.append(el("h2", "", "Recent activity"));
   if (state.activity.length === 0) {
-    section.append(el("p", "perm-note", "No recent runs in conversations with permission activity."));
+    section.append(
+      el("p", "perm-note", "No recent runs in conversations with permission activity."),
+    );
   }
   for (const run of state.activity) {
     const line = run.text ? `${run.status} — ${run.text}` : run.status;
@@ -206,11 +218,13 @@ function renderTabs(rootEl: HTMLElement, state: PanelState): void {
   }
   for (const tab of state.openTabs) {
     const row = el("p", "tab-row");
-    row.append(
-      document.createTextNode(`${tab.title ? `${tab.title} — ` : ""}${tab.origin} `),
-    );
+    row.append(document.createTextNode(`${tab.title ? `${tab.title} — ` : ""}${tab.origin} `));
     for (const scope of ["once", "session", "origin"] as const) {
-      const grant = el("button", "tab-action", scope === "origin" ? "Always" : scope === "once" ? "Once" : "Session");
+      const grant = el(
+        "button",
+        "tab-action",
+        scope === "origin" ? "Always" : scope === "once" ? "Once" : "Session",
+      );
       grant.type = "button";
       grant.addEventListener("click", () => {
         void send({ type: "orba.grantTab", tabId: tab.tabId, origin: tab.origin, scope }).then(

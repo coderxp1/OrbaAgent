@@ -231,7 +231,7 @@ export function sqliteDeviceStore(options: DeviceStoreOptions = {}): DeviceStore
 
   function getRow(db: DatabaseSync, deviceId: string): DeviceRow | undefined {
     return db
-      .prepare(`SELECT * FROM devices WHERE device_id = ? AND environment = ?`)
+      .prepare("SELECT * FROM devices WHERE device_id = ? AND environment = ?")
       .get(deviceId, environment) as DeviceRow | undefined;
   }
 
@@ -241,14 +241,14 @@ export function sqliteDeviceStore(options: DeviceStoreOptions = {}): DeviceStore
     state: DeviceState,
     now: number,
   ): DeviceRecord | null {
-    db.prepare(`UPDATE devices SET state = ? WHERE device_id = ? AND environment = ?`).run(
+    db.prepare("UPDATE devices SET state = ? WHERE device_id = ? AND environment = ?").run(
       state,
       deviceId,
       environment,
     );
     if (state === "revoked" || state === "expired") {
       db.prepare(
-        `UPDATE device_channels SET open = 0, upgrade_nonce_hash = NULL, updated_at = ? WHERE device_id = ?`,
+        "UPDATE device_channels SET open = 0, upgrade_nonce_hash = NULL, updated_at = ? WHERE device_id = ?",
       ).run(now, deviceId);
     }
     const row = getRow(db, deviceId);
@@ -337,7 +337,7 @@ export function sqliteDeviceStore(options: DeviceStoreOptions = {}): DeviceStore
       try {
         const rows = db
           .prepare(
-            `SELECT * FROM devices WHERE tenant_id = ? AND user_id = ? AND environment = ? ORDER BY created_at DESC`,
+            "SELECT * FROM devices WHERE tenant_id = ? AND user_id = ? AND environment = ? ORDER BY created_at DESC",
           )
           .all(tenantId, userId, environment) as unknown as DeviceRow[];
         return rows.map(rowToDevice);
@@ -350,7 +350,7 @@ export function sqliteDeviceStore(options: DeviceStoreOptions = {}): DeviceStore
       const db = open();
       try {
         db.prepare(
-          `UPDATE devices SET last_seen_at = ? WHERE device_id = ? AND environment = ?`,
+          "UPDATE devices SET last_seen_at = ? WHERE device_id = ? AND environment = ?",
         ).run(now, deviceId, environment);
       } finally {
         db.close();
@@ -422,9 +422,18 @@ export function sqliteDeviceStore(options: DeviceStoreOptions = {}): DeviceStore
       try {
         const clauses = ["environment = ?"];
         const params: Array<string> = [environment];
-        if (filter.deviceId) { clauses.push("device_id = ?"); params.push(filter.deviceId); }
-        if (filter.tenantId) { clauses.push("tenant_id = ?"); params.push(filter.tenantId); }
-        if (filter.userId) { clauses.push("user_id = ?"); params.push(filter.userId); }
+        if (filter.deviceId) {
+          clauses.push("device_id = ?");
+          params.push(filter.deviceId);
+        }
+        if (filter.tenantId) {
+          clauses.push("tenant_id = ?");
+          params.push(filter.tenantId);
+        }
+        if (filter.userId) {
+          clauses.push("user_id = ?");
+          params.push(filter.userId);
+        }
         const rows = db
           .prepare(`SELECT * FROM device_audit WHERE ${clauses.join(" AND ")} ORDER BY id ASC`)
           .all(...params) as Array<Record<string, unknown>>;
@@ -460,10 +469,10 @@ export function sqliteDeviceStore(options: DeviceStoreOptions = {}): DeviceStore
     consumePopNonce(deviceId, nonce, now) {
       const db = open();
       try {
-        db.prepare(`DELETE FROM device_pop_nonces WHERE expires_at <= ?`).run(now);
+        db.prepare("DELETE FROM device_pop_nonces WHERE expires_at <= ?").run(now);
         try {
           db.prepare(
-            `INSERT INTO device_pop_nonces (device_id, nonce, expires_at) VALUES (?, ?, ?)`,
+            "INSERT INTO device_pop_nonces (device_id, nonce, expires_at) VALUES (?, ?, ?)",
           ).run(deviceId, nonce, now + 2 * 60_000);
           return true;
         } catch {
@@ -482,7 +491,7 @@ export function sqliteDeviceStore(options: DeviceStoreOptions = {}): DeviceStore
            ON CONFLICT (device_id, signal) DO UPDATE SET count = count + 1, updated_at = excluded.updated_at`,
         ).run(deviceId, signal, now);
         const row = db
-          .prepare(`SELECT count FROM device_signals WHERE device_id = ? AND signal = ?`)
+          .prepare("SELECT count FROM device_signals WHERE device_id = ? AND signal = ?")
           .get(deviceId, signal) as { count: number };
         let autoRevoked = false;
         if (row.count >= COMPROMISE_SIGNAL_THRESHOLD) {
@@ -502,7 +511,7 @@ export function sqliteDeviceStore(options: DeviceStoreOptions = {}): DeviceStore
       const db = open();
       try {
         const row = db
-          .prepare(`SELECT count FROM device_signals WHERE device_id = ? AND signal = ?`)
+          .prepare("SELECT count FROM device_signals WHERE device_id = ? AND signal = ?")
           .get(deviceId, signal) as { count: number } | undefined;
         return row?.count ?? 0;
       } finally {
@@ -530,7 +539,9 @@ export function sqliteDeviceStore(options: DeviceStoreOptions = {}): DeviceStore
       const db = open();
       try {
         const row = db
-          .prepare(`SELECT epoch, upgrade_nonce_hash, upgrade_expires_at FROM device_channels WHERE device_id = ?`)
+          .prepare(
+            "SELECT epoch, upgrade_nonce_hash, upgrade_expires_at FROM device_channels WHERE device_id = ?",
+          )
           .get(deviceId) as
           | { epoch: number; upgrade_nonce_hash: string | null; upgrade_expires_at: number | null }
           | undefined;
@@ -540,7 +551,7 @@ export function sqliteDeviceStore(options: DeviceStoreOptions = {}): DeviceStore
         if (presented !== row.upgrade_nonce_hash) return null;
         const epoch = row.epoch + 1;
         db.prepare(
-          `UPDATE device_channels SET epoch = ?, open = 1, upgrade_nonce_hash = NULL, upgrade_expires_at = NULL, updated_at = ? WHERE device_id = ?`,
+          "UPDATE device_channels SET epoch = ?, open = 1, upgrade_nonce_hash = NULL, upgrade_expires_at = NULL, updated_at = ? WHERE device_id = ?",
         ).run(epoch, now, deviceId);
         return epoch;
       } finally {
@@ -552,7 +563,7 @@ export function sqliteDeviceStore(options: DeviceStoreOptions = {}): DeviceStore
       const db = open();
       try {
         db.prepare(
-          `UPDATE device_channels SET open = 0, upgrade_nonce_hash = NULL, updated_at = ? WHERE device_id = ?`,
+          "UPDATE device_channels SET open = 0, upgrade_nonce_hash = NULL, updated_at = ? WHERE device_id = ?",
         ).run(now, deviceId);
       } finally {
         db.close();
@@ -563,7 +574,7 @@ export function sqliteDeviceStore(options: DeviceStoreOptions = {}): DeviceStore
       const db = open();
       try {
         const row = db
-          .prepare(`SELECT epoch, open FROM device_channels WHERE device_id = ?`)
+          .prepare("SELECT epoch, open FROM device_channels WHERE device_id = ?")
           .get(deviceId) as { epoch: number; open: number } | undefined;
         return row ? { epoch: row.epoch, open: row.open === 1 } : null;
       } finally {

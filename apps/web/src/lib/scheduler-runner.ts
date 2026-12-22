@@ -1,7 +1,4 @@
-import {
-  Scheduler,
-  type ScheduleTickResult,
-} from "@orbaagent/agent-runtime/durable-scheduler";
+import { type ScheduleTickResult, Scheduler } from "@orbaagent/agent-runtime/durable-scheduler";
 import { type BackgroundJobStore, getBackgroundJobStore } from "./jobs/store";
 
 /**
@@ -50,7 +47,9 @@ const MAX_INTERVAL_MS = 30_000;
 const FIRST_TICK_DELAY_MS = 5_000;
 
 /** The loop starts only on the exact opt-in value "1". */
-export function schedulerEnabled(raw: string | undefined = process.env.ORBA_SCHEDULER_ENABLED): boolean {
+export function schedulerEnabled(
+  raw: string | undefined = process.env.ORBA_SCHEDULER_ENABLED,
+): boolean {
   return raw === "1";
 }
 

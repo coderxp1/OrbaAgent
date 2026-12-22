@@ -3,11 +3,11 @@ import { readFileSync } from "node:fs";
 import { sqliteDesktopGrantStore } from "./desktop-grant-store";
 import {
   DESKTOP_GRANT_TTL_MS,
-  digest,
-  validCode,
   type DesktopGrantRecord,
   type DesktopGrantStore,
   type DesktopSession,
+  digest,
+  validCode,
 } from "./desktop-handoff";
 
 /**
@@ -76,7 +76,9 @@ function defaultStore(): DesktopGrantStore {
   return extensionGrantStore();
 }
 
-function requireStoreOps(store: DesktopGrantStore): Required<
+function requireStoreOps(
+  store: DesktopGrantStore,
+): Required<
   Pick<DesktopGrantStore, "peek" | "peekByChallenge" | "takeByChallenge" | "burnByChallenge">
 > {
   if (!store.peek || !store.peekByChallenge || !store.takeByChallenge || !store.burnByChallenge)
@@ -115,7 +117,10 @@ export function createExtensionGrant(
 }
 
 /** Decrypt an extension grant's session (pure). Throws on tampering. */
-export function decryptExtensionSession(record: DesktopGrantRecord, secret: string): DesktopSession {
+export function decryptExtensionSession(
+  record: DesktopGrantRecord,
+  secret: string,
+): DesktopSession {
   const packed = Buffer.from(record.sessionCiphertext, "base64url");
   const decipher = createDecipheriv("aes-256-gcm", encryptionKey(secret), packed.subarray(0, 12));
   decipher.setAuthTag(packed.subarray(12, 28));
@@ -211,7 +216,10 @@ export async function takeExtensionGrantByChallenge(
   if (!validCode(challenge)) return null;
   const store = deps.store ?? defaultStore();
   const now = deps.now ?? Date.now();
-  const record = await requireStoreOps(store).takeByChallenge(challenge, new Date(now).toISOString());
+  const record = await requireStoreOps(store).takeByChallenge(
+    challenge,
+    new Date(now).toISOString(),
+  );
   return toTake(record, deps.secret ?? configuredSecret(process.env), now);
 }
 

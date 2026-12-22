@@ -48,13 +48,14 @@ export class PersonalSkillsMethodSource implements MethodSource {
     const wanted = new Set(
       [req.intent.capability, req.intent.tool]
         .filter((value): value is string => Boolean(value))
-        .flatMap(value => [value, value.replace(/^skill:/, "")]),
+        .flatMap((value) => [value, value.replace(/^skill:/, "")]),
     );
     if (!wanted.size) return [];
     const candidates: MethodCandidate[] = [];
     for (const meta of enabledSkillMetadata(file, scope)) {
       const skill = readSkill(file, scope, meta.id) as
-        { version: number; sha256: string; markdown: string } | undefined;
+        | { version: number; sha256: string; markdown: string }
+        | undefined;
       if (!skill) continue;
       const manifest = parseSkill(skill.markdown).manifest;
       // The capability this skill was created to fill, when it is
@@ -73,8 +74,12 @@ export class PersonalSkillsMethodSource implements MethodSource {
       // Declared scope narrows, never widens (§1.4 of the skills
       // design): a concrete tool intent outside an executable
       // skill's declared requirements is not this skill's method.
-      if (manifest.executables.length && manifest.requires.length && req.intent.tool &&
-          !manifest.requires.some(requirement => requirement.tool === req.intent.tool)) {
+      if (
+        manifest.executables.length &&
+        manifest.requires.length &&
+        req.intent.tool &&
+        !manifest.requires.some((requirement) => requirement.tool === req.intent.tool)
+      ) {
         continue;
       }
       candidates.push({
@@ -84,7 +89,7 @@ export class PersonalSkillsMethodSource implements MethodSource {
         label: `Skill: ${meta.name} (v${skill.version})`,
         status: "available",
         tool: manifest.executables.length
-          ? manifest.requires[0]?.tool ?? "project_run_command"
+          ? (manifest.requires[0]?.tool ?? "project_run_command")
           : undefined,
         toolDigest: skill.sha256,
       });
@@ -98,10 +103,14 @@ export class PersonalSkillsMethodSource implements MethodSource {
     // make a registered-but-disabled skill invisible to exactly
     // the capability-shaped routes its gap lineage describes.
     for (const row of listSkills(file, scope) as Array<{
-      id: string; name: string; version: number; sha256: string; enabled: number;
+      id: string;
+      name: string;
+      version: number;
+      sha256: string;
+      enabled: number;
     }>) {
       if (row.enabled) continue;
-      if (candidates.some(candidate => candidate.methodId === `skill:${row.name}`)) continue;
+      if (candidates.some((candidate) => candidate.methodId === `skill:${row.name}`)) continue;
       let gapCapability: string | undefined;
       const gapId = readSkillGapId(file, scope, row.id);
       if (gapId) {
@@ -115,8 +124,7 @@ export class PersonalSkillsMethodSource implements MethodSource {
         methodId: `skill:${row.name}`,
         label: `Skill: ${row.name} (v${row.version})`,
         status: "unavailable",
-        statusReason: enablement?.reasons[0] ??
-          "the skill is registered but not enabled",
+        statusReason: enablement?.reasons[0] ?? "the skill is registered but not enabled",
         toolDigest: row.sha256,
       });
     }

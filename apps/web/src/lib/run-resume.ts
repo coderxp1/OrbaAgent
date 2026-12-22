@@ -1,15 +1,15 @@
 import {
+  type ChatRunRecord,
+  type ChatRunStore,
   getChatRunStore,
   registerRunController,
   unregisterRunController,
-  type ChatRunRecord,
-  type ChatRunStore,
 } from "./chat-runs";
 import { getConversationStore } from "./conversations";
+import { type OrbaProfileId, PROFILE_DEFINITIONS } from "./intelligence/profiles";
 import { runLangdockPrimaryChat } from "./langdock-primary";
 import { retainLangdockImageOutcome } from "./media-jobs/langdock-image-ingest";
 import { openImageJournal } from "./projects/image-journal";
-import { PROFILE_DEFINITIONS, type OrbaProfileId } from "./intelligence/profiles";
 import { captureRunDeliveryBaseline, runPostStreamDelivery } from "./run-delivery-pipeline";
 
 /**
@@ -130,7 +130,9 @@ export function maybeResumeInterruptedRuns(input: {
     if (inFlight.has(run.runId)) continue;
     const profile = profileForInterruptedRun(records, run);
     if (!profile) {
-      console.info(`[CHAT] run ${run.runId} interrupted but no profile on record; not auto-resumed`);
+      console.info(
+        `[CHAT] run ${run.runId} interrupted but no profile on record; not auto-resumed`,
+      );
       continue;
     }
     if (!store.claimResume(run.runId)) continue;
@@ -147,12 +149,18 @@ export function maybeResumeInterruptedRuns(input: {
   }
 }
 
-async function resumeRun(store: ChatRunStore, interrupted: ChatRunRecord, profile: OrbaProfileId): Promise<void> {
+async function resumeRun(
+  store: ChatRunStore,
+  interrupted: ChatRunRecord,
+  profile: OrbaProfileId,
+): Promise<void> {
   const identity = { tenantId: interrupted.tenantId, userId: interrupted.userId };
   const conversation = getConversationStore()?.get(identity, interrupted.conversationId);
   const history = historyFromStoredMessages(conversation?.messages ?? []);
   if (!history.some((entry) => entry.role === "user")) {
-    console.info(`[CHAT] run ${interrupted.runId} interrupted but its conversation has no stored user request; not resumed`);
+    console.info(
+      `[CHAT] run ${interrupted.runId} interrupted but its conversation has no stored user request; not resumed`,
+    );
     return;
   }
   const runId = `run_${crypto.randomUUID()}`;
@@ -229,7 +237,9 @@ async function resumeRun(store: ChatRunStore, interrupted: ChatRunRecord, profil
     const toolSuccessById = new Map<string, boolean>();
     const callbacks = {
       onText: (delta: string) => {
-        try { store.appendText(runId, delta); } catch {}
+        try {
+          store.appendText(runId, delta);
+        } catch {}
       },
       onToolCall: (call: { id: string; name: string }) => {
         toolNamesById.set(call.id, call.name);
@@ -277,7 +287,9 @@ async function resumeRun(store: ChatRunStore, interrupted: ChatRunRecord, profil
       baseline,
       callbacks,
       emitNote: (note) => {
-        try { store.appendText(runId, note); } catch {}
+        try {
+          store.appendText(runId, note);
+        } catch {}
       },
       // WS19 FU-1: the delivery pipeline's image hooks carry
       // retention only — the resume driver has no client
@@ -326,6 +338,8 @@ async function resumeRun(store: ChatRunStore, interrupted: ChatRunRecord, profil
     // point), then close the journal — the same close a live
     // turn performs when its stream settles.
     await settleRetention();
-    try { resumeJournal?.close(); } catch {}
+    try {
+      resumeJournal?.close();
+    } catch {}
   }
 }

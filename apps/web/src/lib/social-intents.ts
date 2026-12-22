@@ -130,7 +130,11 @@ export function socialIntentTaskRef(record: SocialIntentRecord): SocialTaskRef |
     if (typeof parsed.summary !== "string") return null;
     const nullable = (value: unknown): value is string | null =>
       value === null || value === undefined || typeof value === "string";
-    if (!nullable(parsed.runId) || !nullable(parsed.toolCallId) || !nullable(parsed.publishArgsRef)) {
+    if (
+      !nullable(parsed.runId) ||
+      !nullable(parsed.toolCallId) ||
+      !nullable(parsed.publishArgsRef)
+    ) {
       return null;
     }
     return {
@@ -146,7 +150,7 @@ export function socialIntentTaskRef(record: SocialIntentRecord): SocialTaskRef |
 
 function dbPath(): string | null {
   const path = process.env.ORBA_PROJECT_WORKER_STATE_DB;
-  return path && path.trim() ? path : null;
+  return path?.trim() ? path : null;
 }
 
 function open(): DatabaseSync | null {
@@ -177,9 +181,15 @@ function open(): DatabaseSync | null {
     // Slice 3: the resumption dispatch state (§2.4). Additive,
     // in the ALTER style permissions-store.ts uses for its
     // cycle-126 dispatch columns.
-    try { db.exec("ALTER TABLE social_pending_intents ADD COLUMN dispatch_status TEXT"); } catch {}
-    try { db.exec("ALTER TABLE social_pending_intents ADD COLUMN dispatch_outcome TEXT"); } catch {}
-    try { db.exec("ALTER TABLE social_pending_intents ADD COLUMN dispatch_at INTEGER"); } catch {}
+    try {
+      db.exec("ALTER TABLE social_pending_intents ADD COLUMN dispatch_status TEXT");
+    } catch {}
+    try {
+      db.exec("ALTER TABLE social_pending_intents ADD COLUMN dispatch_outcome TEXT");
+    } catch {}
+    try {
+      db.exec("ALTER TABLE social_pending_intents ADD COLUMN dispatch_at INTEGER");
+    } catch {}
     return db;
   } catch {
     return null;
@@ -276,7 +286,11 @@ function assertOperationClass(value: string): asserts value is SocialOperationCl
  */
 export function findPendingSocialIntent(
   identity: Identity,
-  filter: { conversationId: string; platform: SocialPlatform; operationClass: SocialOperationClass },
+  filter: {
+    conversationId: string;
+    platform: SocialPlatform;
+    operationClass: SocialOperationClass;
+  },
 ): SocialIntentRecord | null {
   const db = open();
   if (!db) return null;
@@ -389,7 +403,9 @@ export function getSocialIntent(identity: Identity, id: string): SocialIntentRec
   try {
     expireStaleRows(db, identity, Date.now());
     const row = db
-      .prepare("SELECT * FROM social_pending_intents WHERE tenant_id = ? AND user_id = ? AND id = ?")
+      .prepare(
+        "SELECT * FROM social_pending_intents WHERE tenant_id = ? AND user_id = ? AND id = ?",
+      )
       .get(identity.tenantId, identity.userId, id) as Record<string, unknown> | undefined;
     return row ? rowToRecord(row) : null;
   } finally {
@@ -490,7 +506,9 @@ export function bindSocialIntentAccount(
        WHERE id = ? AND tenant_id = ? AND user_id = ? AND status = 'pending'`,
     ).run(accountId, id, identity.tenantId, identity.userId);
     const row = db
-      .prepare("SELECT * FROM social_pending_intents WHERE tenant_id = ? AND user_id = ? AND id = ?")
+      .prepare(
+        "SELECT * FROM social_pending_intents WHERE tenant_id = ? AND user_id = ? AND id = ?",
+      )
       .get(identity.tenantId, identity.userId, id) as Record<string, unknown> | undefined;
     return row ? rowToRecord(row) : null;
   } finally {
@@ -516,7 +534,9 @@ export function cancelSocialIntent(identity: Identity, id: string): SocialIntent
        WHERE id = ? AND tenant_id = ? AND user_id = ? AND status = 'pending'`,
     ).run(id, identity.tenantId, identity.userId);
     const row = db
-      .prepare("SELECT * FROM social_pending_intents WHERE tenant_id = ? AND user_id = ? AND id = ?")
+      .prepare(
+        "SELECT * FROM social_pending_intents WHERE tenant_id = ? AND user_id = ? AND id = ?",
+      )
       .get(identity.tenantId, identity.userId, id) as Record<string, unknown> | undefined;
     return row ? rowToRecord(row) : null;
   } finally {

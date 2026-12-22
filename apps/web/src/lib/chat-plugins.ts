@@ -34,7 +34,7 @@ export async function chatPluginGrants(identity: Principal, agentRunId: string) 
     const name = chatApps[app as keyof typeof chatApps]?.name ?? app;
     return [
       {
-        id: "app:" + createHash("sha256").update(connectionId).digest("hex"),
+        id: `app:${createHash("sha256").update(connectionId).digest("hex")}`,
         name,
         app,
         connectionId,
@@ -64,7 +64,7 @@ export async function chatPluginGrants(identity: Principal, agentRunId: string) 
       return tools.length > 0
         ? [
             {
-              id: "mcp:" + connection.id,
+              id: `mcp:${connection.id}`,
               name: new URL(connection.endpoint).hostname,
               tools,
             },

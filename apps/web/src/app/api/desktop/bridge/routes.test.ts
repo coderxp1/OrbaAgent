@@ -46,7 +46,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  if (previousDb === undefined) delete process.env.ORBA_PROJECT_WORKER_STATE_DB;
+  if (previousDb === undefined) Reflect.deleteProperty(process.env, "ORBA_PROJECT_WORKER_STATE_DB");
   else process.env.ORBA_PROJECT_WORKER_STATE_DB = previousDb;
   rmSync(dir, { recursive: true, force: true });
 });
@@ -69,9 +69,7 @@ describe("/api/desktop/bridge channel routes", () => {
     );
     expect(early.status).toBe(403);
 
-    const res = await reportPOST(
-      post("/api/desktop/bridge/report", { deviceId, inFlight: [] }),
-    );
+    const res = await reportPOST(post("/api/desktop/bridge/report", { deviceId, inFlight: [] }));
     expect(res.status).toBe(200);
     const body = (await res.json()) as { accepted: boolean; registered: boolean };
     expect(body.accepted).toBe(true);
@@ -200,9 +198,7 @@ describe("/api/desktop/bridge channel routes", () => {
       post("/api/desktop/bridge/devices/revoke", { deviceId }),
     );
     expect(revoked.status).toBe(200);
-    const report = await reportPOST(
-      post("/api/desktop/bridge/report", { deviceId, inFlight: [] }),
-    );
+    const report = await reportPOST(post("/api/desktop/bridge/report", { deviceId, inFlight: [] }));
     expect(report.status).toBe(403);
     expect(((await report.json()) as { code: string }).code).toBe("device-revoked");
   });

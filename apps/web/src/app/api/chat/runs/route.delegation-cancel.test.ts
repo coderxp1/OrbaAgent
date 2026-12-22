@@ -6,16 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
 
-import {
-  getChatRunStore,
-  registerRunController,
-  unregisterRunController,
-} from "@/lib/chat-runs";
-import {
-  delegationTaskHash,
-  getDelegation,
-  startDelegation,
-} from "@/lib/delegation-store";
+import { getChatRunStore, registerRunController, unregisterRunController } from "@/lib/chat-runs";
+import { delegationTaskHash, getDelegation, startDelegation } from "@/lib/delegation-store";
 import { POST } from "./route";
 
 /**
@@ -50,11 +42,14 @@ function request(runId: string, key = "one") {
 beforeEach(() => {
   const dir = tempDir();
   vi.stubEnv("ORBA_AUTH_MODE", "required");
-  delete process.env.ORBA_PRIVATE_STAGE_USER_ID;
+  Reflect.deleteProperty(process.env, "ORBA_PRIVATE_STAGE_USER_ID");
   const hash = (v: string) => createHash("sha256").update(v).digest("hex");
   vi.stubEnv(
     "ORBA_API_KEYS",
-    JSON.stringify({ [hash("one")]: { ...owner }, [hash("two")]: { tenantId: "tenant-b", userId: "user-b" } }),
+    JSON.stringify({
+      [hash("one")]: { ...owner },
+      [hash("two")]: { tenantId: "tenant-b", userId: "user-b" },
+    }),
   );
   vi.stubEnv("ORBA_CHAT_RUNS_DB_FILE", join(dir, "runs.sqlite"));
   vi.stubEnv("ORBA_PROJECT_WORKER_STATE_DB", join(dir, "worker-state.sqlite"));

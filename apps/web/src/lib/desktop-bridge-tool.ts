@@ -1,7 +1,4 @@
-import {
-  createDesktopBridgeTask,
-  type CreateBridgeTaskResult,
-} from "@/lib/desktop-bridge";
+import { type CreateBridgeTaskResult, createDesktopBridgeTask } from "@/lib/desktop-bridge";
 import type { BridgeTaskStep } from "@/lib/desktop-bridge-store";
 import type { ITool } from "@orbaagent/agent-runtime";
 import type { CallerIdentity } from "@orbaagent/shared";
@@ -94,11 +91,13 @@ export function desktopBridgeTool(
         },
         deviceId: {
           type: "string",
-          description: "Optional. The registered desktop device to target; omit to use the account's connected desktop.",
+          description:
+            "Optional. The registered desktop device to target; omit to use the account's connected desktop.",
         },
         idempotencyKey: {
           type: "string",
-          description: "Optional. A retry with the same key returns the existing task instead of creating a second.",
+          description:
+            "Optional. A retry with the same key returns the existing task instead of creating a second.",
         },
       },
       required: ["summary", "steps"],
@@ -123,8 +122,7 @@ export function desktopBridgeTool(
       try {
         if (toolContext.tenantId !== p.tenantId || toolContext.userId !== p.userId)
           return fail("The desktop bridge is not available for this run.");
-        if (toolContext.readOnly)
-          return fail("Desktop tasks are not available in read-only mode.");
+        if (toolContext.readOnly) return fail("Desktop tasks are not available in read-only mode.");
         const summary = typeof args.summary === "string" ? args.summary.trim() : "";
         if (!summary) return fail("A desktop task needs a summary of what it will do.");
         const steps = parseSteps(args.steps);
@@ -148,9 +146,7 @@ export function desktopBridgeTool(
             : {}),
         });
         if (!result.created) {
-          return fail(
-            `No desktop task was created (${result.outcome}): ${result.reason}`,
-          );
+          return fail(`No desktop task was created (${result.outcome}): ${result.reason}`);
         }
         return {
           ...base,

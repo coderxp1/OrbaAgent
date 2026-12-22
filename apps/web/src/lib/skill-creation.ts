@@ -1,18 +1,18 @@
-import type { RouteOutcome } from "./capability-router";
 import type { OperationIntent } from "./capability-methods/method-source";
+import type { RouteOutcome } from "./capability-router";
 import {
+  type CapabilityGapRecord,
+  InvalidSkill,
+  type SkillDraftRecord,
+  type SkillFileInput,
   approveSkillDraft,
   createSkillDraft,
   getCapabilityGap,
   getSkillDraft,
-  InvalidSkill,
   listSkillDrafts,
   parseSkill,
   recordCapabilityGap,
   rejectSkillDraft,
-  type CapabilityGapRecord,
-  type SkillDraftRecord,
-  type SkillFileInput,
 } from "./personal-skills";
 
 /**
@@ -111,8 +111,12 @@ export interface SkillCreationPort {
 
 function selectionRequest(gap: CapabilityGapRecord): SkillSelectionRequest {
   return {
-    gapId: gap.id, capability: gap.capability, description: gap.description,
-    taskRef: gap.taskRef, conversationId: gap.conversationId, runId: gap.runId,
+    gapId: gap.id,
+    capability: gap.capability,
+    description: gap.description,
+    taskRef: gap.taskRef,
+    conversationId: gap.conversationId,
+    runId: gap.runId,
   };
 }
 
@@ -148,7 +152,9 @@ export function reportRouteOutcome(
 }
 
 export function selectionRequestForGap(
-  file: string, scope: Scope, gapId: string,
+  file: string,
+  scope: Scope,
+  gapId: string,
 ): SkillSelectionRequest | undefined {
   const gap = getCapabilityGap(file, scope, gapId);
   return gap && gap.status !== "registered" ? selectionRequest(gap) : undefined;
@@ -183,15 +189,20 @@ export function recordRouteOutcomeGap(
   return reportRouteOutcome(file, scope, context, intent, {
     outcome: outcome.outcome,
     decisionId: outcome.decisionId,
-    reason: outcome.outcome === "denied" || outcome.outcome === "unavailable"
-      ? outcome.reason : undefined,
-    considered: outcome.outcome === "unavailable"
-      ? outcome.considered.map(candidate => ({
-          methodId: candidate.methodId, rung: candidate.rung,
-          provider: candidate.provider, status: candidate.status,
-          statusReason: candidate.statusReason,
-        }))
-      : undefined,
+    reason:
+      outcome.outcome === "denied" || outcome.outcome === "unavailable"
+        ? outcome.reason
+        : undefined,
+    considered:
+      outcome.outcome === "unavailable"
+        ? outcome.considered.map((candidate) => ({
+            methodId: candidate.methodId,
+            rung: candidate.rung,
+            provider: candidate.provider,
+            status: candidate.status,
+            statusReason: candidate.statusReason,
+          }))
+        : undefined,
     filters: outcome.filters,
   });
 }
@@ -209,14 +220,20 @@ export function assembleSkillDraft(
   file: string,
   scope: Scope,
   input: {
-    gapId: string; conversationId: string; authoringRun: string;
-    markdown: string; files?: readonly SkillFileInput[];
+    gapId: string;
+    conversationId: string;
+    authoringRun: string;
+    markdown: string;
+    files?: readonly SkillFileInput[];
   },
 ): SkillDraftRecord {
   const skill = parseSkill(input.markdown);
   return createSkillDraft(file, scope, {
-    gapId: input.gapId, conversationId: input.conversationId,
-    authoringRun: input.authoringRun, skill, files: input.files,
+    gapId: input.gapId,
+    conversationId: input.conversationId,
+    authoringRun: input.authoringRun,
+    skill,
+    files: input.files,
   });
 }
 
@@ -249,21 +266,35 @@ export interface SkillDraftCardView {
 }
 
 export function skillDraftCardView(
-  file: string, scope: Scope, draft: SkillDraftRecord,
+  file: string,
+  scope: Scope,
+  draft: SkillDraftRecord,
 ): SkillDraftCardView {
   const gap = draft.gapId ? getCapabilityGap(file, scope, draft.gapId) : undefined;
   return {
-    id: draft.id, status: draft.status, name: draft.name,
-    description: draft.description, markdown: draft.markdown, sha256: draft.sha256,
+    id: draft.id,
+    status: draft.status,
+    name: draft.name,
+    description: draft.description,
+    markdown: draft.markdown,
+    sha256: draft.sha256,
     files: draft.files.map(({ path, sha256, size }) => ({ path, sha256, size })),
     manifest: parseSkill(draft.markdown).manifest,
     provenance: {
       authoringRun: draft.authoringRun,
       conversationId: draft.conversationId,
-      gap: gap ? { id: gap.id, capability: gap.capability, description: gap.description, taskRef: gap.taskRef } : null,
+      gap: gap
+        ? {
+            id: gap.id,
+            capability: gap.capability,
+            description: gap.description,
+            taskRef: gap.taskRef,
+          }
+        : null,
       parentClaim: parseSkill(draft.markdown).manifest.provenance?.parent ?? null,
     },
-    createdAt: draft.createdAt, decidedAt: draft.decidedAt,
+    createdAt: draft.createdAt,
+    decidedAt: draft.decidedAt,
     registeredSkillId: draft.registeredSkillId,
   };
 }
@@ -274,9 +305,13 @@ export function getSkillDraftCard(file: string, scope: Scope, draftId: string) {
 }
 
 export function listSkillDraftCards(
-  file: string, scope: Scope, filter: { conversationId?: string } = {},
+  file: string,
+  scope: Scope,
+  filter: { conversationId?: string } = {},
 ) {
-  return listSkillDrafts(file, scope, filter).map(draft => skillDraftCardView(file, scope, draft));
+  return listSkillDrafts(file, scope, filter).map((draft) =>
+    skillDraftCardView(file, scope, draft),
+  );
 }
 
 /**

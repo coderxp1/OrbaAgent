@@ -3,9 +3,9 @@ import { resolveChatRunStore } from "@/lib/chat-runs";
 import { getConversationStore } from "@/lib/conversations";
 import { countDelegations } from "@/lib/delegation-store";
 import {
+  type WorkspaceUsage,
   readStoredProfileBits,
   shapeWorkspaceOverview,
-  type WorkspaceUsage,
 } from "@/lib/workspace-overview";
 import { NextResponse } from "next/server";
 

@@ -95,7 +95,11 @@ export function isCommandEnvelope(raw: unknown): raw is CommandEnvelope {
   if (raw.kind !== "command" && raw.kind !== "abort") return false;
   if (!isNonEmptyString(raw.commandId)) return false;
   if (!isNonEmptyString(raw.deviceId)) return false;
-  if (!isFiniteNumber(raw.sessionEpoch) || !Number.isInteger(raw.sessionEpoch) || raw.sessionEpoch < 0)
+  if (
+    !isFiniteNumber(raw.sessionEpoch) ||
+    !Number.isInteger(raw.sessionEpoch) ||
+    raw.sessionEpoch < 0
+  )
     return false;
   if (!isFiniteNumber(raw.seq) || !Number.isInteger(raw.seq) || raw.seq < 1) return false;
   if (!isNonEmptyString(raw.nonce)) return false;
@@ -163,18 +167,15 @@ export class CommandReceiver {
     if (!isCommandEnvelope(raw)) return { status: "rejected", reason: "malformed" };
     const envelope = raw;
 
-    if (envelope.deviceId !== this.deviceId)
-      return { status: "rejected", reason: "wrong-device" };
+    if (envelope.deviceId !== this.deviceId) return { status: "rejected", reason: "wrong-device" };
 
     if (this.epoch === null || envelope.sessionEpoch !== this.epoch)
       return { status: "rejected", reason: "stale-epoch" };
 
     const prior = this.seen.get(envelope.commandId);
     if (prior) {
-      if (prior.nonce !== envelope.nonce)
-        return { status: "rejected", reason: "nonce-conflict" };
-      if (prior.outcome)
-        return { status: "duplicate", envelope, cached: prior.outcome };
+      if (prior.nonce !== envelope.nonce) return { status: "rejected", reason: "nonce-conflict" };
+      if (prior.outcome) return { status: "duplicate", envelope, cached: prior.outcome };
       return { status: "in-flight", envelope };
     }
 
@@ -182,8 +183,7 @@ export class CommandReceiver {
     if (nonceOwner !== undefined && nonceOwner !== envelope.commandId)
       return { status: "rejected", reason: "nonce-replay" };
 
-    if (envelope.seq <= this.lastSeq)
-      return { status: "rejected", reason: "seq-regression" };
+    if (envelope.seq <= this.lastSeq) return { status: "rejected", reason: "seq-regression" };
 
     const now = this.now();
     if (envelope.expiresAt <= now) return { status: "rejected", reason: "expired" };

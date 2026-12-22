@@ -30,7 +30,9 @@ export async function POST(request: Request) {
     if (!account?.emailVerified) return new Response(null, { status: 401 });
     const prices = subscriptionPrices();
     if (!prices.length) return billingNotConfiguredResponse();
-    const body = await readJson<{ plan?: unknown; interval?: unknown; currency?: unknown }>(request);
+    const body = await readJson<{ plan?: unknown; interval?: unknown; currency?: unknown }>(
+      request,
+    );
     const selection = checkoutPrice(prices, {
       plan: body?.plan,
       interval: body?.interval,
@@ -45,7 +47,8 @@ export async function POST(request: Request) {
     if (
       !configuredPrice.active ||
       configuredPrice.currency !== selection.currency ||
-      configuredPrice.recurring?.interval !== (selection.interval === "monthly" ? "month" : "year") ||
+      configuredPrice.recurring?.interval !==
+        (selection.interval === "monthly" ? "month" : "year") ||
       configuredPrice.recurring.interval_count !== 1 ||
       configuredPrice.recurring.usage_type !== "licensed" ||
       (selection.currency === "usd" &&
@@ -139,7 +142,9 @@ export async function POST(request: Request) {
           success_url: absoluteUrl("/api/billing/return"),
           cancel_url: absoluteUrl("/api/billing/return"),
         },
-        { idempotencyKey: `orba-checkout-${account.id}-${price}-${Math.floor(Date.now() / 3600000)}` },
+        {
+          idempotencyKey: `orba-checkout-${account.id}-${price}-${Math.floor(Date.now() / 3600000)}`,
+        },
       );
       if (!session.url) return new Response(null, { status: 503 });
       return Response.json({ url: session.url }, { headers: { "Cache-Control": "no-store" } });

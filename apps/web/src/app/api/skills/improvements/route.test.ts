@@ -39,11 +39,17 @@ const account = {
 const scope = { tenant: "tenant-a", user: "user-a" };
 
 const v1 = [
-  "---", "name: tide-reader", "description: Reads tide tables.", "---",
+  "---",
+  "name: tide-reader",
+  "description: Reads tide tables.",
+  "---",
   "Read the tide table.",
 ].join("\n");
 const v2 = [
-  "---", "name: tide-reader", "description: Reads tide tables.", "---",
+  "---",
+  "name: tide-reader",
+  "description: Reads tide tables.",
+  "---",
   "Read the tide table and report the next low tide.",
 ].join("\n");
 
@@ -68,7 +74,8 @@ beforeAll(() => {
     "ORBA_PROJECT_WORKER_ENABLED",
     "ORBA_PROJECT_WORKER_USER",
     "ORBA_PROJECT_WORKER_TENANT",
-  ]) savedEnv[key] = process.env[key];
+  ])
+    savedEnv[key] = process.env[key];
   process.env.ORBA_PROJECT_WORKER_STATE_DB = join(dir, "state.db");
   process.env.ORBA_PROJECT_WORKER_ENABLED = "true";
   process.env.ORBA_PROJECT_WORKER_USER = "user-a";
@@ -78,16 +85,23 @@ beforeAll(() => {
 
   skillId = installSkill(file, scope, parseSkill(v1), "editor")!;
   recordSkillExecutionOutcome(file, scope, {
-    skillId, runId: "run-tide-1", outcome: "succeeded", durationMs: 100, verdict: "ok",
+    skillId,
+    runId: "run-tide-1",
+    outcome: "succeeded",
+    durationMs: 100,
+    verdict: "ok",
   });
   draftId = proposeSkillImprovement(file, scope, {
-    skillId, proposingRun: "run-tide-2", markdown: v2, rationale: "Add the low-tide report.",
+    skillId,
+    proposingRun: "run-tide-2",
+    markdown: v2,
+    rationale: "Add the low-tide report.",
   })!.id;
 });
 
 afterAll(() => {
   for (const [key, value] of Object.entries(savedEnv)) {
-    if (value === undefined) delete process.env[key];
+    if (value === undefined) Reflect.deleteProperty(process.env, key);
     else process.env[key] = value;
   }
   rmSync(dir, { recursive: true, force: true });

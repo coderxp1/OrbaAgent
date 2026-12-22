@@ -1,1 +1,19 @@
-{"compilerOptions":{"declaration":false,"forceConsistentCasingInFileNames":true,"lib":["ES2022","DOM","DOM.Iterable"],"module":"ESNext","moduleResolution":"bundler","noUncheckedIndexedAccess":true,"outDir":"dist","rootDir":"src","skipLibCheck":true,"sourceMap":false,"strict":true,"target":"ES2022","types":["chrome"]},"exclude":["src/**/*.test.ts","dist","node_modules"],"include":["src/**/*.ts"]}
+{
+  "compilerOptions": {
+    "declaration": false,
+    "forceConsistentCasingInFileNames": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "noUncheckedIndexedAccess": true,
+    "outDir": "dist",
+    "rootDir": "src",
+    "skipLibCheck": true,
+    "sourceMap": false,
+    "strict": true,
+    "target": "ES2022",
+    "types": ["chrome"]
+  },
+  "exclude": ["src/**/*.test.ts", "dist", "node_modules"],
+  "include": ["src/**/*.ts"]
+}

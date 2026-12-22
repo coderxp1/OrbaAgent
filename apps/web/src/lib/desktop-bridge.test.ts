@@ -1,11 +1,12 @@
-import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { auditLocationCompleteness, queryAuditEvents } from "./audit-read";
-import { getChatRunStore, type ChatRunStore } from "./chat-runs";
+import { type ChatRunStore, getChatRunStore } from "./chat-runs";
 import {
+  type BridgeFrame,
   DesktopBridgeChannelHub,
   bridgeStepScope,
   createDesktopBridgeTask,
@@ -19,7 +20,6 @@ import {
   submitBridgeResult,
   submitBridgeStopNotification,
   submitInFlightReport,
-  type BridgeFrame,
 } from "./desktop-bridge";
 import {
   findBridgeTask,
@@ -78,9 +78,10 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  if (previousStateDb === undefined) delete process.env.ORBA_PROJECT_WORKER_STATE_DB;
+  if (previousStateDb === undefined)
+    Reflect.deleteProperty(process.env, "ORBA_PROJECT_WORKER_STATE_DB");
   else process.env.ORBA_PROJECT_WORKER_STATE_DB = previousStateDb;
-  if (previousRunsDb === undefined) delete process.env.ORBA_CHAT_RUNS_DB_FILE;
+  if (previousRunsDb === undefined) Reflect.deleteProperty(process.env, "ORBA_CHAT_RUNS_DB_FILE");
   else process.env.ORBA_CHAT_RUNS_DB_FILE = previousRunsDb;
   rmSync(dir, { recursive: true, force: true });
 });
@@ -354,8 +355,9 @@ describe("channel lifecycle", () => {
     const task = await createdTask(userId, deviceId, hub);
     const id = identity(userId);
 
-    expect(submitBridgeAck(id, deviceId, { taskId: task.taskId, stepIndex: 0, status: "started" }))
-      .toEqual({ accepted: true, duplicate: false });
+    expect(
+      submitBridgeAck(id, deviceId, { taskId: task.taskId, stepIndex: 0, status: "started" }),
+    ).toEqual({ accepted: true, duplicate: false });
     const first = submitBridgeResult(id, deviceId, {
       taskId: task.taskId,
       stepIndex: 0,
@@ -365,8 +367,9 @@ describe("channel lifecycle", () => {
       data: { windows: [] },
     });
     expect(first.accepted).toBe(true);
-    expect(submitBridgeAck(id, deviceId, { taskId: task.taskId, stepIndex: 1, status: "started" }))
-      .toEqual({ accepted: true, duplicate: false });
+    expect(
+      submitBridgeAck(id, deviceId, { taskId: task.taskId, stepIndex: 1, status: "started" }),
+    ).toEqual({ accepted: true, duplicate: false });
     const second = submitBridgeResult(id, deviceId, {
       taskId: task.taskId,
       stepIndex: 1,
@@ -381,7 +384,13 @@ describe("channel lifecycle", () => {
 
     const journal = listBridgeJournal(id, { taskId: task.taskId });
     expect(journal.map((entry) => entry.kind)).toEqual(
-      expect.arrayContaining(["task_created", "task_delivered", "step_ack", "step_result", "task_finished"]),
+      expect.arrayContaining([
+        "task_created",
+        "task_delivered",
+        "step_ack",
+        "step_result",
+        "task_finished",
+      ]),
     );
     expect(journal.every((entry) => entry.location === "desktop")).toBe(true);
     const resultEntry = journal.find((entry) => entry.kind === "step_result");
@@ -503,7 +512,13 @@ describe("channel lifecycle", () => {
     const id = identity(userId);
     registerDesktopDevice(id, deviceId);
     const entries = [
-      { seq: 1, kind: "verb", verb: "bridge.window.list", outcome: "success", summary: "2 window(s) open" },
+      {
+        seq: 1,
+        kind: "verb",
+        verb: "bridge.window.list",
+        outcome: "success",
+        summary: "2 window(s) open",
+      },
       { seq: 2, kind: "task", outcome: "begun", summary: "Task begun with 2 step(s)." },
     ];
     expect(submitBridgeJournalSync(id, deviceId, entries)).toEqual({ accepted: 2, duplicates: 0 });
@@ -604,9 +619,7 @@ describe("stop and revocation", () => {
     const revoked = revokeDesktopBridgeTask(id, result.task.taskId, { hub });
     expect(revoked?.status).toBe("revoked");
     expect(
-      online.frames.some(
-        (frame) => frame.type === "revoke" && frame.taskId === result.task.taskId,
-      ),
+      online.frames.some((frame) => frame.type === "revoke" && frame.taskId === result.task.taskId),
     ).toBe(true);
     const late = submitBridgeResult(id, deviceId, {
       taskId: result.task.taskId,

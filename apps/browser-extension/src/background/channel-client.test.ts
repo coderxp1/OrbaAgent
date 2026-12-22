@@ -1,20 +1,16 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { type FieldDescriptor, isSensitiveField } from "../content/page-safety";
 import {
-  ChannelClient,
-  ManualCommandTransport,
-  type ChannelApi,
-} from "./channel-client";
+  type CommandEnvelope,
+  CommandReceiver,
+  type ResultEnvelope,
+} from "../shared/command-protocol";
+import { type ChannelApi, ChannelClient, ManualCommandTransport } from "./channel-client";
 import { ClientJournal } from "./client-journal";
 import { TabCommandExecutor } from "./command-executor";
 import { TabRegistry } from "./tab-registry";
 import type { TabInfo, TabsPort } from "./tabs-port";
-import { isSensitiveField, type FieldDescriptor } from "../content/page-safety";
-import {
-  CommandReceiver,
-  type CommandEnvelope,
-  type ResultEnvelope,
-} from "../shared/command-protocol";
 
 /**
  * Command channel client tests (slice 4). The client runs against a

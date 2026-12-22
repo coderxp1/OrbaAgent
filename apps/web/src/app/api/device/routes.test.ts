@@ -1,46 +1,40 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolveIdentityFromSources } from "@/lib/auth/guard";
 import { getCredentialStore } from "@/lib/auth/credentials";
 import { digest } from "@/lib/auth/desktop-handoff";
+import { getDeviceChannelTracker, resultSigningPayload } from "@/lib/auth/device-channel";
 import {
+  type DeviceKeyPair,
   generateDeviceKeyPair,
   popCanonicalString,
   signDevicePop,
-  type DeviceKeyPair,
 } from "@/lib/auth/device-pop";
-import {
-  getDeviceChannelTracker,
-  resultSigningPayload,
-} from "@/lib/auth/device-channel";
 import { getDeviceStore, sqliteDeviceStore } from "@/lib/auth/device-store";
 import {
   DEVICE_SCOPES,
+  type DeviceScope,
   deviceTokenSecret,
   mintDeviceToken,
-  type DeviceScope,
 } from "@/lib/auth/device-token";
+import { resolveIdentityFromSources } from "@/lib/auth/guard";
 import { createMcpToken, verifyMcpToken } from "@/lib/auth/mcp-token";
 import { createRunToken } from "@/lib/auth/run-token";
 import { signSessionToken } from "@/lib/auth/session";
 import { getChatRunStore } from "@/lib/chat-runs";
-import {
-  createPermissionRequest,
-  getPermissionRequest,
-} from "@/lib/permissions-store";
+import { createPermissionRequest, getPermissionRequest } from "@/lib/permissions-store";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { GET as finishGET } from "../auth/extension/finish/route";
+import { POST as redeemPOST } from "../auth/extension/redeem/route";
+import { GET as channelPollGET } from "./channel/poll/route";
+import { POST as channelResultsPOST } from "./channel/results/route";
+import { GET as channelGET, POST as channelPOST } from "./channel/route";
 import { GET as meGET } from "./me/route";
 import { GET as permissionsGET, POST as permissionsPOST } from "./permissions/route";
 import { POST as refreshPOST } from "./refresh/route";
 import { POST as revokePOST } from "./revoke/route";
-import { GET as runsGET } from "./runs/route";
 import { POST as runsCancelPOST } from "./runs/cancel/route";
-import { GET as channelGET, POST as channelPOST } from "./channel/route";
-import { POST as channelResultsPOST } from "./channel/results/route";
-import { GET as channelPollGET } from "./channel/poll/route";
-import { GET as finishGET } from "../auth/extension/finish/route";
-import { POST as redeemPOST } from "../auth/extension/redeem/route";
+import { GET as runsGET } from "./runs/route";
 
 /**
  * Device-family route tests (EXTENSION-AUTH-DECISION T3, T4, T5,
@@ -98,12 +92,12 @@ beforeAll(() => {
   process.env.ORBA_SESSION_SECRET = SECRET;
   process.env.ORBA_PROJECT_WORKER_STATE_DB = dbFile;
   process.env.ORBA_CHAT_RUNS_DB_FILE = join(dir, "chat-runs.db");
-  delete process.env.ORBA_PRIVATE_STAGE_USER_ID;
+  Reflect.deleteProperty(process.env, "ORBA_PRIVATE_STAGE_USER_ID");
 });
 
 afterAll(() => {
   for (const [name, value] of Object.entries(savedEnv)) {
-    if (value === undefined) delete process.env[name];
+    if (value === undefined) Reflect.deleteProperty(process.env, name);
     else process.env[name] = value;
   }
   rmSync(dir, { recursive: true, force: true });
@@ -229,10 +223,13 @@ describe("bearer confinement (T3)", () => {
     expect(resolved.identity.authenticated).toBe(false);
     // Nor is it a session cookie value.
     const cookies = {
-      get: (name: string) =>
-        name.includes("orba_session") ? { value: device.token } : undefined,
+      get: (name: string) => (name.includes("orba_session") ? { value: device.token } : undefined),
     };
-    const resolved2 = await resolveIdentityFromSources({ headers: new Headers(), cookies }, store, {});
+    const resolved2 = await resolveIdentityFromSources(
+      { headers: new Headers(), cookies },
+      store,
+      {},
+    );
     expect(resolved2.identity.authenticated).toBe(false);
   });
 
@@ -295,9 +292,9 @@ describe("scope enforcement (T5)", () => {
       }),
     );
     expect(res.status).toBe(403);
-    expect(getPermissionRequest({ tenantId: "tenant-a", userId: "user-a" }, "perm_scope_1")?.status).toBe(
-      "pending",
-    );
+    expect(
+      getPermissionRequest({ tenantId: "tenant-a", userId: "user-a" }, "perm_scope_1")?.status,
+    ).toBe("pending");
   });
 
   it("a token without the channel scope cannot submit channel messages", async () => {
@@ -408,9 +405,9 @@ describe("account isolation (T8)", () => {
       }),
     );
     expect(decideB.status).toBe(404);
-    expect(getPermissionRequest({ tenantId: "tenant-a", userId: "user-a" }, "perm_iso_a")?.status).toBe(
-      "pending",
-    );
+    expect(
+      getPermissionRequest({ tenantId: "tenant-a", userId: "user-a" }, "perm_iso_a")?.status,
+    ).toBe("pending");
   });
 
   it("a token whose claims name another account's device is rejected", async () => {
@@ -422,9 +419,7 @@ describe("account isolation (T8)", () => {
       deviceId: b.deviceId,
       scopes: [...DEVICE_SCOPES],
     });
-    const res = await meGET(
-      deviceRequest(a, "/api/device/me", { token: forged?.token ?? "" }),
-    );
+    const res = await meGET(deviceRequest(a, "/api/device/me", { token: forged?.token ?? "" }));
     expect(res.status).toBe(401);
   });
 });
@@ -622,9 +617,7 @@ describe("command delivery + reconciliation routes (slice 5)", () => {
     const command = tracker.issueCommand(device.deviceId, {
       action: { type: "navigate", args: { url: "https://example.test" } },
     });
-    const res = await channelPollGET(
-      deviceRequest(device, "/api/device/channel/poll?wait=0"),
-    );
+    const res = await channelPollGET(deviceRequest(device, "/api/device/channel/poll?wait=0"));
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       sessionOpen: boolean;
@@ -638,9 +631,7 @@ describe("command delivery + reconciliation routes (slice 5)", () => {
 
   it("the poll route requires the channel scope", async () => {
     const device = makeDevice("tenant-a", "user-a", ["permissions.read"]);
-    const res = await channelPollGET(
-      deviceRequest(device, "/api/device/channel/poll?wait=0"),
-    );
+    const res = await channelPollGET(deviceRequest(device, "/api/device/channel/poll?wait=0"));
     expect(res.status).toBe(403);
   });
 
@@ -651,9 +642,7 @@ describe("command delivery + reconciliation routes (slice 5)", () => {
       reason: "test",
       now: Date.now(),
     });
-    const res = await channelPollGET(
-      deviceRequest(device, "/api/device/channel/poll?wait=0"),
-    );
+    const res = await channelPollGET(deviceRequest(device, "/api/device/channel/poll?wait=0"));
     expect(res.status).toBe(401);
   });
 
@@ -685,9 +674,7 @@ describe("command delivery + reconciliation routes (slice 5)", () => {
     expect(entry?.detail).toBe("unauthorized-tab");
     expect(entry?.location).toBe("browser");
     // The command is still deliverable — the report closed nothing.
-    const poll = await channelPollGET(
-      deviceRequest(device, "/api/device/channel/poll?wait=0"),
-    );
+    const poll = await channelPollGET(deviceRequest(device, "/api/device/channel/poll?wait=0"));
     const body = (await poll.json()) as { commands: Array<{ commandId: string }> };
     expect(body.commands.map((c) => c.commandId)).toEqual([command.commandId]);
 

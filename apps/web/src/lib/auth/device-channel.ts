@@ -336,8 +336,7 @@ export class DeviceChannelTracker {
     const now = this.now();
     return [...session.commands.values()]
       .filter(
-        (tracked) =>
-          tracked.epoch === session.epoch && !tracked.outcome && tracked.expiresAt > now,
+        (tracked) => tracked.epoch === session.epoch && !tracked.outcome && tracked.expiresAt > now,
       )
       .sort((a, b) => a.seq - b.seq)
       .map((tracked) => tracked.envelope);
@@ -414,10 +413,7 @@ export class DeviceChannelTracker {
    * signal class, and seq regression naming an open never-aborted
    * command (or no command at all), counts exactly as before.
    */
-  private isAbortSettledCommand(
-    deviceId: string,
-    commandId: string | null | undefined,
-  ): boolean {
+  private isAbortSettledCommand(deviceId: string, commandId: string | null | undefined): boolean {
     if (!commandId) return false;
     const tracked = this.sessions.get(deviceId)?.commands.get(commandId);
     return Boolean(tracked && (tracked.outcome || tracked.abortedBy));
@@ -509,8 +505,7 @@ export class DeviceChannelTracker {
       return this.reject(deviceId, "nonce-conflict", fields);
     }
     if (tracked.acked) return { accepted: true, duplicate: true };
-    if (ack.seq <= session.lastAckSeq)
-      return this.reject(deviceId, "seq-regression", fields);
+    if (ack.seq <= session.lastAckSeq) return this.reject(deviceId, "seq-regression", fields);
 
     tracked.acked = true;
     session.lastAckSeq = ack.seq;
@@ -551,8 +546,7 @@ export class DeviceChannelTracker {
   submitRejectionReport(deviceId: string, raw: unknown): SubmitOutcome {
     if (!isRejectionReport(raw)) return this.reject(deviceId, "malformed", {});
     const device = this.store.getDevice(deviceId);
-    if (!device || device.state !== "active")
-      return this.reject(deviceId, "unknown-device", {});
+    if (!device || device.state !== "active") return this.reject(deviceId, "unknown-device", {});
     const now = this.now();
     this.store.recordAudit(
       {
@@ -625,8 +619,7 @@ export class DeviceChannelTracker {
     const targetId = accepted.envelope.action.args?.commandId;
     if (typeof targetId !== "string") return;
     const target = session.commands.get(targetId);
-    if (!target || target.outcome || target.abortedBy !== accepted.envelope.commandId)
-      return;
+    if (!target || target.outcome || target.abortedBy !== accepted.envelope.commandId) return;
     target.outcome = { status: "aborted" };
     this.store.recordAudit(
       {
@@ -667,8 +660,7 @@ export class DeviceChannelTracker {
       sessionEpoch: envelope.sessionEpoch,
       seq: envelope.seq,
     };
-    if (envelope.deviceId !== deviceId)
-      return this.reject(deviceId, "unknown-device", fields);
+    if (envelope.deviceId !== deviceId) return this.reject(deviceId, "unknown-device", fields);
     const device = this.store.getDevice(deviceId);
     if (!device || device.state !== "active")
       return this.reject(deviceId, "unknown-device", fields);
@@ -701,8 +693,7 @@ export class DeviceChannelTracker {
         // which would leave the command open for endless redelivery
         // and feed the R5.3 counters on every re-send. The
         // high-water mark itself does not move.
-        const abortOvertaken =
-          tracked.abortedBy !== undefined && envelope.seq === tracked.seq;
+        const abortOvertaken = tracked.abortedBy !== undefined && envelope.seq === tracked.seq;
         if (!abortOvertaken) return this.reject(deviceId, "seq-regression", fields);
         if (envelope.completedAt > tracked.expiresAt)
           return this.reject(deviceId, "expired", fields);
@@ -711,8 +702,7 @@ export class DeviceChannelTracker {
         this.closeAbortTarget(device, session, tracked);
         return { accepted: true, duplicate: false };
       }
-      if (envelope.completedAt > tracked.expiresAt)
-        return this.reject(deviceId, "expired", fields);
+      if (envelope.completedAt > tracked.expiresAt) return this.reject(deviceId, "expired", fields);
 
       tracked.outcome = { status: envelope.status };
       session.lastResultSeq = envelope.seq;
@@ -731,8 +721,7 @@ export class DeviceChannelTracker {
       tracked.epoch === envelope.sessionEpoch &&
       envelope.sessionEpoch < session.epoch
     ) {
-      if (envelope.completedAt > tracked.expiresAt)
-        return this.reject(deviceId, "expired", fields);
+      if (envelope.completedAt > tracked.expiresAt) return this.reject(deviceId, "expired", fields);
       tracked.outcome = { status: envelope.status };
       this.recordResultAudit(device, envelope, envelope.status, "late-outcome");
       this.closeAbortTarget(device, session, tracked);
@@ -804,10 +793,15 @@ function isAck(raw: unknown): raw is ChannelAck {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return false;
   const r = raw as Record<string, unknown>;
   return (
-    typeof r.commandId === "string" && r.commandId.length > 0 &&
-    typeof r.sessionEpoch === "number" && Number.isInteger(r.sessionEpoch) &&
-    typeof r.seq === "number" && Number.isInteger(r.seq) && (r.seq as number) >= 1 &&
-    typeof r.nonce === "string" && r.nonce.length > 0
+    typeof r.commandId === "string" &&
+    r.commandId.length > 0 &&
+    typeof r.sessionEpoch === "number" &&
+    Number.isInteger(r.sessionEpoch) &&
+    typeof r.seq === "number" &&
+    Number.isInteger(r.seq) &&
+    (r.seq as number) >= 1 &&
+    typeof r.nonce === "string" &&
+    r.nonce.length > 0
   );
 }
 
@@ -817,12 +811,21 @@ function isResultEnvelope(raw: unknown): raw is ChannelResultEnvelope {
   return (
     r.v === CHANNEL_PROTOCOL_VERSION &&
     r.kind === "result" &&
-    typeof r.commandId === "string" && r.commandId.length > 0 &&
-    typeof r.deviceId === "string" && r.deviceId.length > 0 &&
-    typeof r.sessionEpoch === "number" && Number.isInteger(r.sessionEpoch) &&
-    typeof r.seq === "number" && Number.isInteger(r.seq) && (r.seq as number) >= 1 &&
-    (r.status === "ok" || r.status === "error" || r.status === "denied" || r.status === "aborted") &&
-    typeof r.completedAt === "number" && Number.isFinite(r.completedAt)
+    typeof r.commandId === "string" &&
+    r.commandId.length > 0 &&
+    typeof r.deviceId === "string" &&
+    r.deviceId.length > 0 &&
+    typeof r.sessionEpoch === "number" &&
+    Number.isInteger(r.sessionEpoch) &&
+    typeof r.seq === "number" &&
+    Number.isInteger(r.seq) &&
+    (r.seq as number) >= 1 &&
+    (r.status === "ok" ||
+      r.status === "error" ||
+      r.status === "denied" ||
+      r.status === "aborted") &&
+    typeof r.completedAt === "number" &&
+    Number.isFinite(r.completedAt)
   );
 }
 

@@ -1,15 +1,15 @@
 "use client";
 
-import { ArrowRight, Check, Cpu, ShieldCheck } from "lucide-react";
-import Link from "next/link";
-import { useState } from "react";
 import {
-  PUBLIC_PLANS,
   type BillingCycle,
+  PUBLIC_PLANS,
   formatPrice,
   periodLabel,
   priceForCycle,
 } from "@/lib/billing/plans";
+import { ArrowRight, Check, Cpu, ShieldCheck } from "lucide-react";
+import Link from "next/link";
+import { useState } from "react";
 
 export default function PricingPage() {
   const [billingCycle, setBillingCycle] = useState<BillingCycle>("monthly");
@@ -157,9 +157,9 @@ export default function PricingPage() {
         </div>
 
         <p className="mt-8 text-center text-xs text-zinc-500 leading-relaxed">
-          Checkout is not available in the app yet. The prices above are the live Basic and
-          Pro rates; trials and subscriptions are currently set up by the Orba team, and
-          this page will link straight to checkout as soon as it is live.
+          Checkout is not available in the app yet. The prices above are the live Basic and Pro
+          rates; trials and subscriptions are currently set up by the Orba team, and this page will
+          link straight to checkout as soon as it is live.
         </p>
       </section>
 
@@ -172,8 +172,8 @@ export default function PricingPage() {
           <div>
             <h4 className="text-base font-semibold text-white mb-1">Your workspace stays yours</h4>
             <p className="text-xs text-zinc-400 leading-relaxed">
-              Conversations, projects and generated files are stored against your own Orba
-              workspace and are only visible to your account, on every plan.
+              Conversations, projects and generated files are stored against your own Orba workspace
+              and are only visible to your account, on every plan.
             </p>
           </div>
         </div>

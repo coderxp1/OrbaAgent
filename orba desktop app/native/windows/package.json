@@ -1,1 +1,14 @@
-{"description":"Native layer for the Orba Desktop computer-use bridge (Windows first). N-API add-on behind app/bridge-native.js; see WINDOWS-NATIVE-PLAN.md.","devDependencies":{"node-gyp":"^11.0.0"},"gypfile":true,"main":"build/Release/orba_native.node","name":"orba-native","private":true,"scripts":{"build":"node-gyp rebuild","build-electron":"node-gyp rebuild --target=45.7.0 --arch=x64 --dist-url=https://electronjs.org/headers","test":"node --test \"test/*.test.cjs\""},"version":"0.1.0"}
+{
+  "description": "Native layer for the Orba Desktop computer-use bridge (Windows first). N-API add-on behind app/bridge-native.js; see WINDOWS-NATIVE-PLAN.md.",
+  "devDependencies": { "node-gyp": "^11.0.0" },
+  "gypfile": true,
+  "main": "build/Release/orba_native.node",
+  "name": "orba-native",
+  "private": true,
+  "scripts": {
+    "build": "node-gyp rebuild",
+    "build-electron": "node-gyp rebuild --target=45.7.0 --arch=x64 --dist-url=https://electronjs.org/headers",
+    "test": "node --test \"test/*.test.cjs\""
+  },
+  "version": "0.1.0"
+}

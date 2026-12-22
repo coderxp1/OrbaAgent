@@ -41,9 +41,7 @@
       "@orbaagent/agent-runtime/durable-scheduler": [
         "services/agent-runtime/src/durable/scheduler.ts"
       ],
-      "@orbaagent/agent-runtime/durable-jobs": [
-        "services/agent-runtime/src/durable/jobStore.ts"
-      ],
+      "@orbaagent/agent-runtime/durable-jobs": ["services/agent-runtime/src/durable/jobStore.ts"],
       "@orbaagent/agent-runtime/durable-media-jobs": [
         "services/agent-runtime/src/durable/mediaJobStore.ts"
       ],

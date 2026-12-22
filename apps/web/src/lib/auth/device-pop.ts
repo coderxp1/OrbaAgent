@@ -1,11 +1,11 @@
 import {
+  type KeyObject,
   createHash,
   createPrivateKey,
   createPublicKey,
-  generateKeyPairSync,
   sign as cryptoSign,
   verify as cryptoVerify,
-  type KeyObject,
+  generateKeyPairSync,
 } from "node:crypto";
 
 /**

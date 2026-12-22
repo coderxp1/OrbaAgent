@@ -7,13 +7,13 @@ import {
   verifyProjectResult,
 } from "@orbaagent/shared/project-worker-protocol";
 import {
+  type SkillManifest,
   parseSkill,
   readSkill,
   readSkillFiles,
   recordSkillValidation,
-  type SkillManifest,
 } from "./personal-skills";
-import { fetchWorkerCapabilities, type WorkerCapabilities } from "./project-worker-capabilities";
+import { type WorkerCapabilities, fetchWorkerCapabilities } from "./project-worker-capabilities";
 import { dispatchProjectOverSsh } from "./project-worker-ssh";
 
 /**
@@ -43,8 +43,13 @@ export type SkillSandboxExecutor = (request: {
 export type SkillValidationOutcome =
   | { kind: "instruction-only"; version: number }
   | { kind: "unavailable" }
-  | { kind: "recorded"; version: number; sha256: string;
-      status: "passed" | "failed" | "error"; missingDependencies: string[] };
+  | {
+      kind: "recorded";
+      version: number;
+      sha256: string;
+      status: "passed" | "failed" | "error";
+      missingDependencies: string[];
+    };
 
 /**
  * Dependency resolution (design §1.3): declared executables are looked
@@ -58,12 +63,12 @@ export function resolveSkillDependencies(
   capabilities: Pick<WorkerCapabilities, "executables">,
 ) {
   const available = new Set(capabilities.executables);
-  const missing = manifest.dependencies.executables.filter(name => !available.has(name));
+  const missing = manifest.dependencies.executables.filter((name) => !available.has(name));
   return { satisfied: missing.length === 0, missing };
 }
 
 const outputCap = 8192;
-const bounded = (text: string) => text.length > outputCap ? text.slice(0, outputCap) : text;
+const bounded = (text: string) => (text.length > outputCap ? text.slice(0, outputCap) : text);
 
 export async function validateSkillVersion(
   file: string,
@@ -76,37 +81,65 @@ export async function validateSkillVersion(
   },
 ): Promise<SkillValidationOutcome | undefined> {
   const skill = readSkill(file, scope, id) as
-    { version: number; sha256: string; markdown: string } | undefined;
+    | { version: number; sha256: string; markdown: string }
+    | undefined;
   if (!skill) return undefined;
   const manifest = parseSkill(skill.markdown).manifest;
   if (!manifest.executables.length) return { kind: "instruction-only", version: skill.version };
   const actor = ports.actor ?? "user";
-  const files = (readSkillFiles(file, scope, id, skill.version) ?? [])
-    .map(({ path, content }) => ({ path, content }));
-  const record = (status: "passed" | "failed" | "error", results: Record<string, unknown>,
-    missingDependencies: string[]): SkillValidationOutcome => {
-    recordSkillValidation(file, scope, id,
-      { version: skill.version, sha256: skill.sha256, status, results, actor });
-    return { kind: "recorded", version: skill.version, sha256: skill.sha256, status, missingDependencies };
+  const files = (readSkillFiles(file, scope, id, skill.version) ?? []).map(({ path, content }) => ({
+    path,
+    content,
+  }));
+  const record = (
+    status: "passed" | "failed" | "error",
+    results: Record<string, unknown>,
+    missingDependencies: string[],
+  ): SkillValidationOutcome => {
+    recordSkillValidation(file, scope, id, {
+      version: skill.version,
+      sha256: skill.sha256,
+      status,
+      results,
+      actor,
+    });
+    return {
+      kind: "recorded",
+      version: skill.version,
+      sha256: skill.sha256,
+      status,
+      missingDependencies,
+    };
   };
   let capabilities: WorkerCapabilities;
   try {
     capabilities = await ports.fetchCapabilities();
   } catch (error) {
-    return record("error", {
-      stage: "capabilities",
-      message: error instanceof Error ? error.message : "Worker capabilities unavailable.",
-      missingDependencies: [], tests: [],
-    }, []);
+    return record(
+      "error",
+      {
+        stage: "capabilities",
+        message: error instanceof Error ? error.message : "Worker capabilities unavailable.",
+        missingDependencies: [],
+        tests: [],
+      },
+      [],
+    );
   }
   const resolution = resolveSkillDependencies(manifest, capabilities);
   if (!resolution.satisfied) {
     // Not enableable, with the missing executables named. The tests
     // are not run and nothing is installed — the inventory is the
     // only source of truth about what the worker can run.
-    return record("failed", {
-      stage: "dependencies", missingDependencies: resolution.missing, tests: [],
-    }, resolution.missing);
+    return record(
+      "failed",
+      {
+        stage: "dependencies",
+        missingDependencies: resolution.missing,
+        tests: [],
+      },
+      resolution.missing,
+    );
   }
   const tests: Record<string, unknown>[] = [];
   for (const test of manifest.tests) {
@@ -115,19 +148,28 @@ export async function validateSkillVersion(
     try {
       execution = await ports.execute({ argv, files });
     } catch (error) {
-      return record("error", {
-        stage: "execution",
-        message: error instanceof Error ? error.message : "Skill test execution failed.",
-        missingDependencies: [], tests,
-      }, []);
+      return record(
+        "error",
+        {
+          stage: "execution",
+          message: error instanceof Error ? error.message : "Skill test execution failed.",
+          missingDependencies: [],
+          tests,
+        },
+        [],
+      );
     }
     tests.push({
-      name: test.name, argv, expectExit: test.expectExit, exitCode: execution.code,
+      name: test.name,
+      argv,
+      expectExit: test.expectExit,
+      exitCode: execution.code,
       passed: execution.code === test.expectExit,
-      stdout: bounded(execution.stdout), stderr: bounded(execution.stderr),
+      stdout: bounded(execution.stdout),
+      stderr: bounded(execution.stderr),
     });
   }
-  const status = tests.every(test => test.passed) ? "passed" : "failed";
+  const status = tests.every((test) => test.passed) ? "passed" : "failed";
   return record(status, { stage: "tests", missingDependencies: [], tests }, []);
 }
 
@@ -176,8 +218,16 @@ export function createWorkerSandboxExecutor(
   if (!keyFile) return undefined;
   const sshConfig = env.ORBA_PROJECT_WORKER_SSH_CONFIG_FILE;
   const origin = URL.parse(env.ORBA_PROJECT_WORKER_ORIGIN ?? "");
-  if (!sshConfig && (!origin || origin.protocol !== "https:" || origin.username || origin.password ||
-      origin.pathname !== "/" || origin.search || origin.hash))
+  if (
+    !sshConfig &&
+    (!origin ||
+      origin.protocol !== "https:" ||
+      origin.username ||
+      origin.password ||
+      origin.pathname !== "/" ||
+      origin.search ||
+      origin.hash)
+  )
     return undefined;
 
   const dispatch = async (key: Buffer, taskId: string, job: Record<string, unknown>) => {
@@ -186,7 +236,9 @@ export function createWorkerSandboxExecutor(
     for (let i = 0; i < encoded.length; i += 3800) chunks.push(encoded.slice(i, i + 3800));
     const requestId = randomUUID();
     const command = projectCommandRequest(key, {
-      tenantId, taskId, requestId,
+      tenantId,
+      taskId,
+      requestId,
       expiresAt: Date.now() + sandboxLeaseMs,
       argv: ["python3", "-c", SKILL_TEST_BOOTSTRAP, ...chunks],
     });
@@ -196,7 +248,9 @@ export function createWorkerSandboxExecutor(
     const response = sshConfig
       ? await transport(sshConfig, command, deadline, "command", sandboxDeadlineMs)
       : await fetch(new URL(projectCommandEndpoint, origin!), {
-          ...command, redirect: "error", signal: deadline,
+          ...command,
+          redirect: "error",
+          signal: deadline,
         });
     if (!response.ok) {
       await response.body?.cancel();
@@ -206,9 +260,13 @@ export function createWorkerSandboxExecutor(
     if (!verifyProjectResult(key, body, response.headers.get(projectResultSignatureHeader)))
       throw new Error("Project worker result could not be authenticated");
     const { requestId: received, result } = JSON.parse(body);
-    if (received !== requestId || !result ||
-        (result.code !== null && !Number.isInteger(result.code)) ||
-        typeof result.stdout?.text !== "string" || typeof result.stderr?.text !== "string")
+    if (
+      received !== requestId ||
+      !result ||
+      (result.code !== null && !Number.isInteger(result.code)) ||
+      typeof result.stdout?.text !== "string" ||
+      typeof result.stderr?.text !== "string"
+    )
       throw new Error("Invalid project worker result");
     return result as { code: number | null; stdout: { text: string }; stderr: { text: string } };
   };
@@ -225,11 +283,18 @@ export function createWorkerSandboxExecutor(
       for (let piece = 0; piece < pieces; piece++) {
         const result = await dispatch(key, taskId, {
           mode: "write",
-          files: [{ path: entry.path,
-            content: encoded.slice(piece * 12_000, (piece + 1) * 12_000), append: piece > 0 }],
+          files: [
+            {
+              path: entry.path,
+              content: encoded.slice(piece * 12_000, (piece + 1) * 12_000),
+              append: piece > 0,
+            },
+          ],
         });
         if (result.code !== 0)
-          throw new Error(`Skill file ${entry.path} could not be written to the validation workspace`);
+          throw new Error(
+            `Skill file ${entry.path} could not be written to the validation workspace`,
+          );
       }
     }
     const result = await dispatch(key, taskId, { mode: "run", argv });

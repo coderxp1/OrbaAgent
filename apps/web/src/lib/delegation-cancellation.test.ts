@@ -7,7 +7,6 @@ vi.mock("./langdock-primary", () => ({
   runLangdockDelegatedTask: vi.fn(),
 }));
 
-import { executeDelegation } from "./delegation.js";
 import {
   cancelRunningDelegations,
   delegationTaskHash,
@@ -16,6 +15,7 @@ import {
   getDelegation,
   startDelegation,
 } from "./delegation-store.js";
+import { executeDelegation } from "./delegation.js";
 import { runLangdockDelegatedTask } from "./langdock-primary.js";
 
 /**
@@ -101,9 +101,9 @@ describe("cancelRunningDelegations (journal half)", () => {
     seedRunning("deleg_a", "run_1");
     cancelRunningDelegations({ ...SCOPE, conversationId: CONVERSATION, parentRunId: "run_1" });
     // The detached child completes late and tries to record it.
-    expect(
-      finishDelegation("deleg_a", { status: "completed", resultText: "late result" }),
-    ).toBe(false);
+    expect(finishDelegation("deleg_a", { status: "completed", resultText: "late result" })).toBe(
+      false,
+    );
     const record = getDelegation("deleg_a");
     expect(record?.status).toBe("cancelled");
     expect(record?.resultText).toBeNull();

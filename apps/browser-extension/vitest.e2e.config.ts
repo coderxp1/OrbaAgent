@@ -36,7 +36,10 @@ export default defineConfig({
         find: "@orbaagent/shared/admin-auth",
         replacement: path.join(repoRoot, "packages/shared/src/lib/admin-auth.ts"),
       },
-      { find: "@orbaagent/shared", replacement: path.join(repoRoot, "packages/shared/src/index.ts") },
+      {
+        find: "@orbaagent/shared",
+        replacement: path.join(repoRoot, "packages/shared/src/index.ts"),
+      },
       {
         find: "@orbaagent/model-gateway",
         replacement: path.join(repoRoot, "services/model-gateway/src/index.ts"),

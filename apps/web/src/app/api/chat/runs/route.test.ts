@@ -2,11 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveRequestIdentity } from "@/lib/auth/guard";
-import {
-  getChatRunStore,
-  registerRunController,
-  unregisterRunController,
-} from "@/lib/chat-runs";
+import { getChatRunStore, registerRunController, unregisterRunController } from "@/lib/chat-runs";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { POST } from "./route";
 
@@ -98,7 +94,7 @@ afterEach(() => {
 });
 
 afterAll(() => {
-  if (previousDb === undefined) delete process.env.ORBA_CHAT_RUNS_DB_FILE;
+  if (previousDb === undefined) Reflect.deleteProperty(process.env, "ORBA_CHAT_RUNS_DB_FILE");
   else process.env.ORBA_CHAT_RUNS_DB_FILE = previousDb;
   rmSync(dir, { recursive: true, force: true });
 });

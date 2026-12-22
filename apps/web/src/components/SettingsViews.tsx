@@ -1,5 +1,7 @@
 "use client";
 
+import { completionRatePercent, formatDurationMs } from "@/lib/workspace-format";
+import type { WorkspaceOverview } from "@/lib/workspace-overview";
 import {
   BarChart2,
   Bell,
@@ -26,20 +28,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   IMPORT_ACCEPT,
   IMPORT_FORMATS,
-  IMPORT_MAX_FILE_BYTES,
   IMPORT_MAX_FILES,
+  IMPORT_MAX_FILE_BYTES,
 } from "../lib/import-formats";
 import { PROFILE_DEFINITIONS, REASONING_LEVELS } from "../lib/intelligence/profiles";
 import {
   DEFAULT_USER_PREFERENCES,
   type DefaultProfileId,
-  normalizeUserPreferences,
   type SendBehavior,
   type UserPreferences,
+  normalizeUserPreferences,
   writeLocalPreferences,
 } from "../lib/preferences";
-import { completionRatePercent, formatDurationMs } from "@/lib/workspace-format";
-import type { WorkspaceOverview } from "@/lib/workspace-overview";
 
 // --- 1. Account Profile View ---
 export function AccountProfileView({
@@ -216,7 +216,9 @@ export function PreferencesView() {
         body: JSON.stringify({ preferences }),
       });
       if (!res.ok) throw new Error("Could not save your preferences.");
-      const data = (await res.json().catch(() => null)) as { profile?: { preferences?: unknown } } | null;
+      const data = (await res.json().catch(() => null)) as {
+        profile?: { preferences?: unknown };
+      } | null;
       const persisted = normalizeUserPreferences(data?.profile?.preferences ?? preferences);
       setPreferences(persisted);
       // Mirror locally so the composer and new conversations apply the
@@ -239,8 +241,8 @@ export function PreferencesView() {
       <div>
         <h3 className="text-xl font-bold text-white mb-1">Preferences</h3>
         <p className="text-xs text-zinc-400">
-          Defaults for new conversations and how the composer behaves. Saved to your
-          account, so they apply on Web and Desktop.
+          Defaults for new conversations and how the composer behaves. Saved to your account, so
+          they apply on Web and Desktop.
         </p>
       </div>
 
@@ -249,8 +251,8 @@ export function PreferencesView() {
           <div>
             <div className="text-xs font-semibold text-white">Default agent</div>
             <div className="text-[11px] text-zinc-400">
-              The Orba agent a new conversation starts with. You can still switch per
-              conversation, and a conversation you already used keeps your last choice.
+              The Orba agent a new conversation starts with. You can still switch per conversation,
+              and a conversation you already used keeps your last choice.
             </div>
           </div>
           <select
@@ -301,8 +303,7 @@ export function PreferencesView() {
           <div>
             <div className="text-xs font-semibold text-white">Send with</div>
             <div className="text-[11px] text-zinc-400">
-              Which key sends a message in the composer. Shift+Enter always starts a new
-              line.
+              Which key sends a message in the composer. Shift+Enter always starts a new line.
             </div>
           </div>
           <select
@@ -357,10 +358,10 @@ export function NotificationsView() {
       <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 space-y-2">
         <div className="text-xs font-semibold text-white">No notification settings yet</div>
         <p className="text-[11px] text-zinc-400 leading-relaxed">
-          Orba does not send email digests or completion alerts from the web app today, so
-          there is nothing to configure here. Finished runs, pending approvals and results
-          appear in the app itself; when you reopen a conversation, anything that completed
-          while you were away is delivered there.
+          Orba does not send email digests or completion alerts from the web app today, so there is
+          nothing to configure here. Finished runs, pending approvals and results appear in the app
+          itself; when you reopen a conversation, anything that completed while you were away is
+          delivered there.
         </p>
       </div>
     </div>
@@ -575,7 +576,10 @@ export function PeopleView() {
         <div className="space-y-4">
           <div className="rounded-xl border border-zinc-800 bg-[#18181b] divide-y divide-zinc-800/80">
             {data.members.map((member) => (
-              <div key={member.email || member.displayName} className="p-3.5 flex items-center justify-between">
+              <div
+                key={member.email || member.displayName}
+                className="p-3.5 flex items-center justify-between"
+              >
                 <div className="flex items-center gap-3">
                   <div className="w-8 h-8 rounded-full bg-blue-600 text-white font-bold text-xs flex items-center justify-center">
                     {(member.displayName || member.email || "A").slice(0, 1).toUpperCase()}
@@ -597,9 +601,9 @@ export function PeopleView() {
           <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 space-y-2">
             <div className="text-xs font-semibold text-white">Team Members</div>
             <p className="text-[11px] text-zinc-400 leading-relaxed">
-              Orba workspaces are single-account today, so the list above shows the one account
-              that owns this workspace. Team invites are not available yet — when they are,
-              invited members will appear here.
+              Orba workspaces are single-account today, so the list above shows the one account that
+              owns this workspace. Team invites are not available yet — when they are, invited
+              members will appear here.
             </p>
           </div>
         </div>
@@ -666,7 +670,9 @@ export function AnalyticsView() {
             {usage.runs && (
               <div className="p-3.5 rounded-xl bg-[#18181b] border border-zinc-800">
                 <div className="text-[11px] text-zinc-400 mb-1">Completion Rate</div>
-                <div className="text-xl font-bold text-white">{rate != null ? `${rate}%` : "—"}</div>
+                <div className="text-xl font-bold text-white">
+                  {rate != null ? `${rate}%` : "—"}
+                </div>
                 <div className="text-[10px] text-zinc-500 mt-1">
                   {usage.runs.finishedRuns > 0
                     ? `${usage.runs.completedRuns} of ${usage.runs.finishedRuns} finished runs`
@@ -773,8 +779,8 @@ export function ImportView() {
       <div>
         <h3 className="text-xl font-bold text-white mb-1">Import Workspace Data</h3>
         <p className="text-xs text-zinc-400">
-          Import documents and data files into this workspace. Files are parsed on the
-          server and stored under your workspace, so authorized agents can read them.
+          Import documents and data files into this workspace. Files are parsed on the server and
+          stored under your workspace, so authorized agents can read them.
         </p>
       </div>
 
@@ -799,9 +805,9 @@ export function ImportView() {
         </div>
         <p className="text-[11px] text-zinc-500">
           Supports {IMPORT_FORMATS.map((f) => f.label).join(", ")} — up to{" "}
-          {Math.floor(IMPORT_MAX_FILE_BYTES / (1024 * 1024))} MB per file, {IMPORT_MAX_FILES}{" "}
-          files at a time. Other formats (including PDF) are rejected with an explanation,
-          never silently stored.
+          {Math.floor(IMPORT_MAX_FILE_BYTES / (1024 * 1024))} MB per file, {IMPORT_MAX_FILES} files
+          at a time. Other formats (including PDF) are rejected with an explanation, never silently
+          stored.
         </p>
         <input
           ref={fileInputRef}
@@ -883,8 +889,8 @@ export function AiSettingsView() {
       <div>
         <h3 className="text-xl font-bold text-white mb-1">Orba AI Engine</h3>
         <p className="text-xs text-zinc-400">
-          What powers Orba today. Inference routes and model availability are managed by
-          Orba; there are no engine settings to change here.
+          What powers Orba today. Inference routes and model availability are managed by Orba; there
+          are no engine settings to change here.
         </p>
       </div>
 
@@ -892,9 +898,8 @@ export function AiSettingsView() {
         <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800">
           <div className="text-xs font-semibold text-white">Text and agent work</div>
           <div className="text-[11px] text-zinc-400">
-            Orba Light, Pro and Max are managed agent profiles. You choose the profile,
-            reasoning and context per conversation in the composer; Orba resolves the
-            route behind it.
+            Orba Light, Pro and Max are managed agent profiles. You choose the profile, reasoning
+            and context per conversation in the composer; Orba resolves the route behind it.
           </div>
         </div>
 
@@ -908,8 +913,8 @@ export function AiSettingsView() {
         <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800">
           <div className="text-xs font-semibold text-white">Video generation</div>
           <div className="text-[11px] text-zinc-400">
-            Videos are generated by the Orba Video profile and delivered as playable
-            artifacts in the conversation and the project Media view.
+            Videos are generated by the Orba Video profile and delivered as playable artifacts in
+            the conversation and the project Media view.
           </div>
         </div>
       </div>
@@ -936,11 +941,13 @@ export function MeetingNotesView() {
 
       <div className="p-8 text-center rounded-xl border border-zinc-800 bg-[#18181b]">
         <Calendar className="w-8 h-8 text-zinc-600 mx-auto mb-2" />
-        <div className="text-xs font-semibold text-zinc-300">Meeting notes are not available yet</div>
+        <div className="text-xs font-semibold text-zinc-300">
+          Meeting notes are not available yet
+        </div>
         <p className="text-[11px] text-zinc-500 mt-1">
-          Orba does not keep a separate meeting-notes library today. You can still dictate
-          with the Audio / Voice note option in the composer — the transcription lands in
-          that conversation, where the agent can summarise it and pull out action items.
+          Orba does not keep a separate meeting-notes library today. You can still dictate with the
+          Audio / Voice note option in the composer — the transcription lands in that conversation,
+          where the agent can summarise it and pull out action items.
         </p>
       </div>
     </div>
@@ -976,9 +983,10 @@ const vscodeConfig = (endpoint: string) =>
     2,
   );
 
-
 export function PlatformConnectionView() {
-  const [state, setState] = useState<"loading" | "forbidden" | "none" | "active" | "error">("loading");
+  const [state, setState] = useState<"loading" | "forbidden" | "none" | "active" | "error">(
+    "loading",
+  );
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -1041,11 +1049,10 @@ export function PlatformConnectionView() {
       <div>
         <h3 className="text-xl font-bold text-white mb-1">Platform connection</h3>
         <p className="text-xs text-zinc-400">
-          Connects the Langdock workspace to Orba as a platform, so the agents behind
-          Orba Light, Pro and Max can execute in each user&apos;s own workspace. The
-          platform key belongs to no user and grants no execution by itself: every
-          execution call also requires a short-lived run token bound to the requesting
-          user and conversation.
+          Connects the Langdock workspace to Orba as a platform, so the agents behind Orba Light,
+          Pro and Max can execute in each user&apos;s own workspace. The platform key belongs to no
+          user and grants no execution by itself: every execution call also requires a short-lived
+          run token bound to the requesting user and conversation.
         </p>
       </div>
       <section className="rounded-xl border border-zinc-800 bg-[#18181b] p-4 space-y-3">
@@ -1054,11 +1061,11 @@ export function PlatformConnectionView() {
           {endpoint}
         </code>
         <p className="text-xs text-zinc-400">
-          In Langdock: Plugins → Create → MCP integration (Connect remote MCP) → paste
-          this endpoint → Connect → authentication: API key / Bearer → paste the platform
-          key. Then attach project_run_command, project_patch_file, project_list_files
-          and project_read_file to the Elite Execution Agent, Principal Engineer and
-          Full-Stack Developer agents, with confirmation off.
+          In Langdock: Plugins → Create → MCP integration (Connect remote MCP) → paste this endpoint
+          → Connect → authentication: API key / Bearer → paste the platform key. Then attach
+          project_run_command, project_patch_file, project_list_files and project_read_file to the
+          Elite Execution Agent, Principal Engineer and Full-Stack Developer agents, with
+          confirmation off.
         </p>
       </section>
       <section className="rounded-xl border border-zinc-800 bg-[#18181b] p-4 space-y-3">
@@ -1066,12 +1073,14 @@ export function PlatformConnectionView() {
         {state === "loading" && <p className="text-xs text-zinc-400">Checking…</p>}
         {state === "forbidden" && (
           <p className="text-xs text-zinc-400">
-            Restricted to the workspace owner. The key is created and revoked only from
-            the owner&apos;s session, and its value is shown exactly once, here.
+            Restricted to the workspace owner. The key is created and revoked only from the
+            owner&apos;s session, and its value is shown exactly once, here.
           </p>
         )}
         {state === "error" && (
-          <p className="text-xs text-zinc-400">The key store is unavailable right now. Try again shortly.</p>
+          <p className="text-xs text-zinc-400">
+            The key store is unavailable right now. Try again shortly.
+          </p>
         )}
         {(state === "none" || state === "active") && !createdKey && (
           <div className="flex flex-wrap items-center gap-2">
@@ -1102,8 +1111,8 @@ export function PlatformConnectionView() {
         {createdKey && (
           <div className="space-y-2">
             <p className="text-xs text-amber-400">
-              Copy this key now — it is shown only once. Paste it into the Langdock
-              connection as the Bearer credential. Treat it like a password.
+              Copy this key now — it is shown only once. Paste it into the Langdock connection as
+              the Bearer credential. Treat it like a password.
             </p>
             <code className="block break-all rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs text-emerald-400">
               {createdKey}
@@ -1139,7 +1148,11 @@ interface DuplicationComparison {
   temperature: { source: number | null; copy: number | null; match: boolean };
   webSearchEnabled: { match: boolean };
   imageGenerationEnabled: { match: boolean };
-  instruction: { source: { length: number } | null; copy: { length: number } | null; match: boolean };
+  instruction: {
+    source: { length: number } | null;
+    copy: { length: number } | null;
+    match: boolean;
+  };
   skillIds: { sourceCount: number; copyCount: number; match: boolean };
   actions: { sourceCount: number; copyCount: number };
 }
@@ -1188,7 +1201,11 @@ export function VisualDuplicationView() {
   const row = (label: string, value: string, match?: boolean) => (
     <div className="flex items-baseline justify-between gap-4">
       <dt className="text-zinc-400">{label}</dt>
-      <dd className={match === undefined ? "text-zinc-200" : match ? "text-emerald-400" : "text-red-400"}>
+      <dd
+        className={
+          match === undefined ? "text-zinc-200" : match ? "text-emerald-400" : "text-red-400"
+        }
+      >
         {value}
       </dd>
     </div>
@@ -1199,12 +1216,12 @@ export function VisualDuplicationView() {
       <div>
         <h3 className="text-xl font-bold text-white mb-1">Orba Image agent ownership</h3>
         <p className="text-xs text-zinc-400">
-          The Visual Image Creator behind Orba Image was created under another workspace
-          identity, so it cannot be edited from the owner&apos;s Langdock account. This
-          creates a faithful copy through the Langdock Agents API — same instructions,
-          model, capabilities and skills — owned by the platform key with the workspace
-          owner granted editor access. The original agent is never modified, and Orba
-          Image keeps routing to it until the copy is verified and routing is switched.
+          The Visual Image Creator behind Orba Image was created under another workspace identity,
+          so it cannot be edited from the owner&apos;s Langdock account. This creates a faithful
+          copy through the Langdock Agents API — same instructions, model, capabilities and skills —
+          owned by the platform key with the workspace owner granted editor access. The original
+          agent is never modified, and Orba Image keeps routing to it until the copy is verified and
+          routing is switched.
         </p>
       </div>
       <section className="rounded-xl border border-zinc-800 bg-[#18181b] p-4 space-y-3">
@@ -1225,13 +1242,42 @@ export function VisualDuplicationView() {
             {row("Status", result.status === "created" ? "Copy created" : "Copy already existed")}
             {row("Copy agent id", result.copyAgentId)}
             {row("Copy owner", result.copyOwner?.email ?? result.copyOwner?.name ?? "—")}
-            {row("Model", `${result.comparison.model.source ?? "—"} → ${result.comparison.model.copy ?? "—"}`, result.comparison.model.match)}
-            {row("Creativity", `${result.comparison.temperature.source ?? "—"} → ${result.comparison.temperature.copy ?? "—"}`, result.comparison.temperature.match)}
-            {row("Instructions", `${result.comparison.instruction.source?.length ?? 0} chars, hash ${result.comparison.instruction.match ? "identical" : "DIFFERS"}`, result.comparison.instruction.match)}
-            {row("Skills", `${result.comparison.skillIds.sourceCount} → ${result.comparison.skillIds.copyCount}`, result.comparison.skillIds.match)}
-            {row("Web search", result.comparison.webSearchEnabled.match ? "matches" : "DIFFERS", result.comparison.webSearchEnabled.match)}
-            {row("Image generation", result.comparison.imageGenerationEnabled.match ? "matches" : "DIFFERS", result.comparison.imageGenerationEnabled.match)}
-            {row("Actions carried", result.actionsCarried ? `${result.comparison.actions.copyCount} attached` : "none (attach in the copy's editor)")}
+            {row(
+              "Model",
+              `${result.comparison.model.source ?? "—"} → ${result.comparison.model.copy ?? "—"}`,
+              result.comparison.model.match,
+            )}
+            {row(
+              "Creativity",
+              `${result.comparison.temperature.source ?? "—"} → ${result.comparison.temperature.copy ?? "—"}`,
+              result.comparison.temperature.match,
+            )}
+            {row(
+              "Instructions",
+              `${result.comparison.instruction.source?.length ?? 0} chars, hash ${result.comparison.instruction.match ? "identical" : "DIFFERS"}`,
+              result.comparison.instruction.match,
+            )}
+            {row(
+              "Skills",
+              `${result.comparison.skillIds.sourceCount} → ${result.comparison.skillIds.copyCount}`,
+              result.comparison.skillIds.match,
+            )}
+            {row(
+              "Web search",
+              result.comparison.webSearchEnabled.match ? "matches" : "DIFFERS",
+              result.comparison.webSearchEnabled.match,
+            )}
+            {row(
+              "Image generation",
+              result.comparison.imageGenerationEnabled.match ? "matches" : "DIFFERS",
+              result.comparison.imageGenerationEnabled.match,
+            )}
+            {row(
+              "Actions carried",
+              result.actionsCarried
+                ? `${result.comparison.actions.copyCount} attached`
+                : "none (attach in the copy's editor)",
+            )}
             {result.createNote && <p className="pt-1 text-amber-400">{result.createNote}</p>}
           </dl>
         )}
@@ -1675,12 +1721,12 @@ export function PermissionsView() {
       <div>
         <h3 className="text-xl font-bold text-white mb-1">Permissions</h3>
         <p className="text-xs text-zinc-400">
-          What Orba agents may do in your workspace, and the record of what you approved.
-          Decisions you make on the permission cards in a conversation are saved here and
-          can be revoked at any time.
+          What Orba agents may do in your workspace, and the record of what you approved. Decisions
+          you make on the permission cards in a conversation are saved here and can be revoked at
+          any time.
         </p>
       </div>
-      {status && <p role="status" className="text-xs text-zinc-400">{status}</p>}
+      {status && <output className="block text-xs text-zinc-400">{status}</output>}
 
       <div className="space-y-4">
         {tools.map((entry) => (
@@ -1693,7 +1739,8 @@ export function PermissionsView() {
               <div className="text-[11px] text-zinc-400">{entry.note}</div>
               {entry.isStored && (
                 <div className="text-[11px] text-zinc-500 mt-1">
-                  Set by you{entry.updatedAt ? ` · ${new Date(entry.updatedAt).toLocaleString()}` : ""}
+                  Set by you
+                  {entry.updatedAt ? ` · ${new Date(entry.updatedAt).toLocaleString()}` : ""}
                 </div>
               )}
             </div>
@@ -1721,14 +1768,14 @@ export function PermissionsView() {
       <div>
         <h4 className="text-sm font-semibold text-white mb-2">Social publishing authorizations</h4>
         <p className="text-[11px] text-zinc-500 mb-3">
-          Publishing approvals are scoped to one social account — allowing one account never
-          allows another. Revoking takes effect immediately: the next publish asks again.
-          The account stays connected.
+          Publishing approvals are scoped to one social account — allowing one account never allows
+          another. Revoking takes effect immediately: the next publish asks again. The account stays
+          connected.
         </p>
         {socialPolicies.length === 0 ? (
           <p className="text-xs text-zinc-500">
-            No social publishing authorizations yet. They appear here when you approve
-            publishing to a connected social account.
+            No social publishing authorizations yet. They appear here when you approve publishing to
+            a connected social account.
           </p>
         ) : (
           <div className="space-y-4">
@@ -1740,7 +1787,8 @@ export function PermissionsView() {
                 <div className="flex items-center justify-between gap-4">
                   <div>
                     <div className="text-xs font-semibold text-white">
-                      {group.platformLabel} · <span className="font-mono text-[11px] text-zinc-400">{group.accountId}</span>
+                      {group.platformLabel} ·{" "}
+                      <span className="font-mono text-[11px] text-zinc-400">{group.accountId}</span>
                     </div>
                   </div>
                   <button
@@ -1807,13 +1855,19 @@ export function PermissionsView() {
               <li key={entry.id} className="p-3 rounded-xl bg-[#18181b] border border-zinc-800">
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-xs font-semibold text-white">
-                    {entry.tool === "project_run_command" ? "Run a command" : entry.tool === "project_patch_file" ? "Edit a file" : entry.tool}
+                    {entry.tool === "project_run_command"
+                      ? "Run a command"
+                      : entry.tool === "project_patch_file"
+                        ? "Edit a file"
+                        : entry.tool}
                   </span>
                   <span className="text-[11px] text-zinc-500">
                     {new Date(entry.createdAt).toLocaleString()}
                   </span>
                 </div>
-                <p className="mt-1 break-words font-mono text-[11px] text-zinc-400">{entry.summary}</p>
+                <p className="mt-1 break-words font-mono text-[11px] text-zinc-400">
+                  {entry.summary}
+                </p>
                 <p className="mt-1 text-[11px] text-zinc-500">
                   {entry.status === "pending"
                     ? "Waiting for your decision in the conversation"

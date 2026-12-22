@@ -27,11 +27,11 @@
  * the page actually answered, honestly.
  */
 
-import type { CommandEnvelope, CommandOutcome } from "../shared/command-protocol";
 import { isSensitiveField } from "../content/page-safety";
 import type { FieldDescriptor } from "../content/page-safety";
+import type { CommandEnvelope, CommandOutcome } from "../shared/command-protocol";
 import type { ClientJournal } from "./client-journal";
-import { TabRegistry } from "./tab-registry";
+import type { TabRegistry } from "./tab-registry";
 import type { TabsPort } from "./tabs-port";
 
 export interface CommandExecutor {
@@ -154,8 +154,7 @@ export class TabCommandExecutor implements CommandExecutor {
     message: Record<string, unknown>,
     signal: AbortSignal,
   ): Promise<
-    | { ok: true; aborted: boolean; value: unknown }
-    | { ok: false; aborted: boolean; error: string }
+    { ok: true; aborted: boolean; value: unknown } | { ok: false; aborted: boolean; error: string }
   > {
     try {
       const value = await this.tabs.sendToTab(tabId, message);

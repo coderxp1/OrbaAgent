@@ -3,20 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  type SocialIntentRecord,
   claimSocialIntentDispatch,
   consumeSocialIntent,
   createSocialIntent,
   getSocialIntent,
-  type SocialIntentRecord,
 } from "./social-intents";
-import {
-  defaultSocialResumptionDeps,
-  dispatchSocialIntent,
-  sweepSocialIntents,
-  sweepSocialIntentsOnStartup,
-  type SocialResumptionDeps,
-} from "./social-resumption";
-import { handleSocialReturn, type SocialAccountLister } from "./social-return";
 import type { SocialProviderClient } from "./social-publish";
 import {
   getSocialPublishArgs,
@@ -24,6 +16,14 @@ import {
   setSocialPublishPolicy,
   storeSocialPublishArgs,
 } from "./social-publish-store";
+import {
+  type SocialResumptionDeps,
+  defaultSocialResumptionDeps,
+  dispatchSocialIntent,
+  sweepSocialIntents,
+  sweepSocialIntentsOnStartup,
+} from "./social-resumption";
+import { type SocialAccountLister, handleSocialReturn } from "./social-return";
 
 /**
  * Blueprint §1 slice 3: the social resumption dispatcher
@@ -52,7 +52,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  if (previousDb === undefined) delete process.env.ORBA_PROJECT_WORKER_STATE_DB;
+  if (previousDb === undefined) Reflect.deleteProperty(process.env, "ORBA_PROJECT_WORKER_STATE_DB");
   else process.env.ORBA_PROJECT_WORKER_STATE_DB = previousDb;
   rmSync(dir, { recursive: true, force: true });
 });

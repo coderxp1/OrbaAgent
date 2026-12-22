@@ -39,7 +39,8 @@ function parseField(
     if (!match) throw new Error(`invalid cron ${label} field: "${raw}"`);
     const [, startRaw, endRaw, stepRaw] = match;
     const step = stepRaw === undefined ? 1 : Number(stepRaw);
-    if (!Number.isInteger(step) || step < 1) throw new Error(`invalid cron ${label} step: "${raw}"`);
+    if (!Number.isInteger(step) || step < 1)
+      throw new Error(`invalid cron ${label} step: "${raw}"`);
     let lo: number;
     let hi: number;
     if (startRaw === "*") {

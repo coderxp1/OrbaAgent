@@ -44,13 +44,13 @@
  */
 
 import {
-  buildResultEnvelope,
-  CommandReceiver,
-  resultSigningPayload,
   type CommandEnvelope,
   type CommandOutcome,
+  type CommandReceiver,
   type RejectReason,
   type ResultEnvelope,
+  buildResultEnvelope,
+  resultSigningPayload,
 } from "../shared/command-protocol";
 import type { DevicePopSigner } from "../shared/device-auth";
 import type { ClientJournal } from "./client-journal";
@@ -313,9 +313,7 @@ export class ChannelClient {
   /** An abort envelope: validated like any envelope, applied to the named command. */
   private async applyAbort(envelope: CommandEnvelope): Promise<void> {
     const target =
-      typeof envelope.action.args?.commandId === "string"
-        ? envelope.action.args.commandId
-        : null;
+      typeof envelope.action.args?.commandId === "string" ? envelope.action.args.commandId : null;
     const flight = target ? this.inFlight.get(target) : undefined;
     if (flight) flight.controller.abort();
     this.deps.journal.add("abort-applied", {

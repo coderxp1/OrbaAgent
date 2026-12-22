@@ -50,10 +50,9 @@ export function ConnectCard({ intentId }: { intentId: string }) {
 
   const load = useCallback(async () => {
     try {
-      const response = await fetch(
-        `/api/chat/social-intents?id=${encodeURIComponent(intentId)}`,
-        { cache: "no-store" },
-      );
+      const response = await fetch(`/api/chat/social-intents?id=${encodeURIComponent(intentId)}`, {
+        cache: "no-store",
+      });
       if (!response.ok) return;
       const data = (await response.json()) as { card: ConnectCardView };
       setCard(data.card ?? null);
@@ -133,19 +132,11 @@ export function ConnectCard({ intentId }: { intentId: string }) {
       {!terminal && (
         <div className="connect-card-actions">
           {card.state === "awaiting_connection" && (
-            <button
-              type="button"
-              disabled={busy !== null}
-              onClick={() => void post("connect")}
-            >
+            <button type="button" disabled={busy !== null} onClick={() => void post("connect")}>
               {busy === "connect" ? "Opening sign-in…" : "Connect"}
             </button>
           )}
-          <button
-            type="button"
-            disabled={busy !== null}
-            onClick={() => void post("dismiss")}
-          >
+          <button type="button" disabled={busy !== null} onClick={() => void post("dismiss")}>
             Dismiss
           </button>
         </div>

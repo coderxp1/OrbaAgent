@@ -1,23 +1,23 @@
 import {
+  InvalidSkill,
+  type SkillFileInput,
+  type SkillImprovementDraftRecord,
+  type SkillTaskResumptionRecord,
   applySkillImprovementDraft,
   createSkillImprovementDraft,
   getCapabilityGap,
   getSkillDraft,
   getSkillImprovementDraft,
   getSkillTaskResumption,
-  InvalidSkill,
   listSkillImprovementDrafts,
   parseSkill,
   readSkill,
   recordSkillTaskResumption,
   rejectSkillImprovementDraft,
   setSkillEnabled,
-  type SkillFileInput,
-  type SkillImprovementDraftRecord,
-  type SkillTaskResumptionRecord,
 } from "./personal-skills";
-import { validateSkillVersion, type SkillValidationOutcome } from "./skill-validation";
 import type { WorkerCapabilities } from "./project-worker-capabilities";
+import { type SkillValidationOutcome, validateSkillVersion } from "./skill-validation";
 import type { SkillSandboxExecutor } from "./skill-validation";
 
 /**
@@ -89,7 +89,12 @@ export async function resumeTaskAfterSkillRegistration(
   if (!draft || draft.status !== "approved" || !draft.registeredSkillId) return undefined;
   const gap = draft.gapId ? getCapabilityGap(file, scope, draft.gapId) : undefined;
   const context = gap
-    ? { conversationId: gap.conversationId, runId: gap.runId, taskRef: gap.taskRef, capability: gap.capability }
+    ? {
+        conversationId: gap.conversationId,
+        runId: gap.runId,
+        taskRef: gap.taskRef,
+        capability: gap.capability,
+      }
     : null;
 
   const recorded = getSkillTaskResumption(file, scope, draftId);
@@ -100,7 +105,8 @@ export async function resumeTaskAfterSkillRegistration(
 
   const skillId = draft.registeredSkillId;
   const skill = readSkill(file, scope, skillId) as
-    { name: string; version: number; sha256: string; markdown: string; enabled: number } | undefined;
+    | { name: string; version: number; sha256: string; markdown: string; enabled: number }
+    | undefined;
   if (!skill) return undefined;
   const executable = parseSkill(skill.markdown).manifest.executables.length > 0;
 
@@ -116,25 +122,35 @@ export async function resumeTaskAfterSkillRegistration(
     note = `The task resumes with the newly registered skill "${skill.name}" available.`;
   } else {
     const outcome: SkillValidationOutcome | undefined = await validateSkillVersion(
-      file, scope, skillId, { ...ports, actor: "agent-pipeline" },
+      file,
+      scope,
+      skillId,
+      { ...ports, actor: "agent-pipeline" },
     );
-    if (outcome?.kind === "recorded" && outcome.status === "passed" &&
-        setSkillEnabled(file, scope, skillId, true)) {
+    if (
+      outcome?.kind === "recorded" &&
+      outcome.status === "passed" &&
+      setSkillEnabled(file, scope, skillId, true)
+    ) {
       status = "resumed_with_skill";
       note = `The task resumes with the newly registered skill "${skill.name}" available (sandbox validation passed).`;
     } else {
-      const detail = outcome?.kind === "recorded"
-        ? outcome.missingDependencies.length
-          ? `missing worker executables: ${outcome.missingDependencies.join(", ")}`
-          : `sandbox validation ${outcome.status}`
-        : "sandbox validation unavailable";
+      const detail =
+        outcome?.kind === "recorded"
+          ? outcome.missingDependencies.length
+            ? `missing worker executables: ${outcome.missingDependencies.join(", ")}`
+            : `sandbox validation ${outcome.status}`
+          : "sandbox validation unavailable";
       status = "resumed_without_skill";
-      note = `The task resumes without the newly registered skill "${skill.name}": ${detail}. ` +
-        `The skill stays disabled; the failure is recorded with the skill's validation history.`;
+      note = `The task resumes without the newly registered skill "${skill.name}": ${detail}. The skill stays disabled; the failure is recorded with the skill's validation history.`;
     }
   }
   const record = recordSkillTaskResumption(file, scope, {
-    draftId, gapId: draft.gapId, skillId, status, note,
+    draftId,
+    gapId: draft.gapId,
+    skillId,
+    status,
+    note,
   });
   return { ...record, context, skillName: skill.name, replayed: false };
 }
@@ -147,15 +163,22 @@ export function proposeSkillImprovement(
   file: string,
   scope: Scope,
   input: {
-    skillId: string; proposingRun: string; conversationId?: string;
-    markdown: string; files?: readonly SkillFileInput[]; rationale: string;
+    skillId: string;
+    proposingRun: string;
+    conversationId?: string;
+    markdown: string;
+    files?: readonly SkillFileInput[];
+    rationale: string;
   },
 ): SkillImprovementDraftRecord | undefined {
   const skill = parseSkill(input.markdown);
   return createSkillImprovementDraft(file, scope, {
-    skillId: input.skillId, proposingRun: input.proposingRun,
-    conversationId: input.conversationId, skill,
-    files: input.files, rationale: input.rationale,
+    skillId: input.skillId,
+    proposingRun: input.proposingRun,
+    conversationId: input.conversationId,
+    skill,
+    files: input.files,
+    rationale: input.rationale,
   });
 }
 
@@ -182,17 +205,25 @@ export function skillImprovementCardView(
   draft: SkillImprovementDraftRecord,
 ): SkillImprovementCardView {
   return {
-    id: draft.id, status: draft.status, skillId: draft.skillId,
-    baseVersion: draft.baseVersion, name: draft.name, description: draft.description,
-    markdown: draft.markdown, sha256: draft.sha256,
+    id: draft.id,
+    status: draft.status,
+    skillId: draft.skillId,
+    baseVersion: draft.baseVersion,
+    name: draft.name,
+    description: draft.description,
+    markdown: draft.markdown,
+    sha256: draft.sha256,
     files: draft.files.map(({ path, sha256, size }) => ({ path, sha256, size })),
     manifest: parseSkill(draft.markdown).manifest,
-    rationale: draft.rationale, evidence: draft.evidence,
+    rationale: draft.rationale,
+    evidence: draft.evidence,
     provenance: {
-      proposingRun: draft.proposingRun, conversationId: draft.conversationId,
+      proposingRun: draft.proposingRun,
+      conversationId: draft.conversationId,
       parent: `${draft.name}@${draft.baseVersion}`,
     },
-    createdAt: draft.createdAt, decidedAt: draft.decidedAt,
+    createdAt: draft.createdAt,
+    decidedAt: draft.decidedAt,
     appliedVersion: draft.appliedVersion,
   };
 }

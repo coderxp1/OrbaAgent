@@ -1,7 +1,7 @@
 import { toolDigest } from "@orbaagent/agent-runtime";
 import { isMcpExecutionTool, mcpExecutionTools } from "../mcp-execution";
 import { getWebHubRuntime } from "../mcp-hub/runtime";
-import { destructiveCommandLabel, defaultPolicyMode } from "../permissions";
+import { defaultPolicyMode, destructiveCommandLabel } from "../permissions";
 import { getToolPolicy } from "../permissions-store";
 import type { MethodCandidate, MethodSource, RouteRequest } from "./method-source";
 
@@ -28,7 +28,10 @@ import type { MethodCandidate, MethodSource, RouteRequest } from "./method-sourc
 function bridgeCandidates(req: RouteRequest): MethodCandidate[] {
   const tool = req.intent.tool;
   if (!tool || !isMcpExecutionTool(tool)) return [];
-  const listed = mcpExecutionTools({ tenantId: req.identity.tenantId, userId: req.identity.userId });
+  const listed = mcpExecutionTools({
+    tenantId: req.identity.tenantId,
+    userId: req.identity.userId,
+  });
   const base = {
     rung: 2 as const,
     provider: "mcp" as const,
@@ -112,7 +115,11 @@ async function hubCandidates(req: RouteRequest): Promise<MethodCandidate[]> {
         toolDigest: digest,
         reliability,
       };
-      if (!connection.enabled || connection.disconnected || connection.disabledTools?.includes(tool.name)) {
+      if (
+        !connection.enabled ||
+        connection.disconnected ||
+        connection.disabledTools?.includes(tool.name)
+      ) {
         const filter = connection.disconnected
           ? "connection_denied"
           : connection.enabled

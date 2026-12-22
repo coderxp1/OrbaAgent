@@ -1,16 +1,13 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { CallerIdentity } from "@orbaagent/shared";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { getSocialIntent, listSocialIntents } from "./social-intents";
-import { socialPublishTool } from "./social-publish-tool";
 import type { SocialProviderClient } from "./social-publish";
 import { getSocialPublishArgs } from "./social-publish-store";
-import {
-  revokeSocialPublishPolicy,
-  setSocialPublishPolicy,
-} from "./social-publish-store";
+import { revokeSocialPublishPolicy, setSocialPublishPolicy } from "./social-publish-store";
+import { socialPublishTool } from "./social-publish-tool";
 import type { SocialAccountLister } from "./social-return";
 
 /**
@@ -43,7 +40,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  if (previousDb === undefined) delete process.env.ORBA_PROJECT_WORKER_STATE_DB;
+  if (previousDb === undefined) Reflect.deleteProperty(process.env, "ORBA_PROJECT_WORKER_STATE_DB");
   else process.env.ORBA_PROJECT_WORKER_STATE_DB = previousDb;
   rmSync(dir, { recursive: true, force: true });
 });
@@ -132,10 +129,7 @@ function toolCall(
   args: Record<string, unknown>,
 ) {
   callCounter += 1;
-  return tool.execute(
-    { _toolCallId: `call-${callCounter}`, ...args },
-    { ...context },
-  );
+  return tool.execute({ _toolCallId: `call-${callCounter}`, ...args }, { ...context });
 }
 
 describe("publish_connected_app tool", () => {
@@ -152,7 +146,11 @@ describe("publish_connected_app tool", () => {
     const { client, calls } = fakeClient();
     const tool = socialPublishTool(identity, { client, lister: fakeLister([ACCOUNT]) });
     expect(tool).toBeDefined();
-    for (const readSlug of ["GMAIL_FETCH_EMAILS", "SLACK_SEARCH_MESSAGES", "NOTION_SEARCH_NOTION_PAGE"]) {
+    for (const readSlug of [
+      "GMAIL_FETCH_EMAILS",
+      "SLACK_SEARCH_MESSAGES",
+      "NOTION_SEARCH_NOTION_PAGE",
+    ]) {
       const result = await toolCall(tool!, {
         platform: "instagram",
         action: "publish",

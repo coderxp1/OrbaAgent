@@ -96,7 +96,13 @@ export class DesktopBridgeMethodSource implements MethodSource {
           },
         ];
       }
-      return [{ ...base, ...this.statusFor(identity, device.deviceId, device.lastSeenAt), connectionId: device.deviceId }];
+      return [
+        {
+          ...base,
+          ...this.statusFor(identity, device.deviceId, device.lastSeenAt),
+          connectionId: device.deviceId,
+        },
+      ];
     }
 
     const devices = listDesktopDevices(identity).filter((device) => !device.revokedAt);
@@ -119,7 +125,9 @@ export class DesktopBridgeMethodSource implements MethodSource {
     }));
     evaluated.sort((a, b) => {
       const rank = (s: MethodCandidate["status"]) => (s === "available" ? 0 : 1);
-      return rank(a.status.status) - rank(b.status.status) || b.device.lastSeenAt - a.device.lastSeenAt;
+      return (
+        rank(a.status.status) - rank(b.status.status) || b.device.lastSeenAt - a.device.lastSeenAt
+      );
     });
     const top = evaluated[0];
     return [{ ...base, ...top.status, connectionId: top.device.deviceId }];

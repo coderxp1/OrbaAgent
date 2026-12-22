@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { DeviceApiError, NotPairedError, OrbaApiClient, type DeviceTokens } from "./api-client";
+import { DeviceApiError, type DeviceTokens, NotPairedError, OrbaApiClient } from "./api-client";
 
 /**
  * The api-client speaks the device-token model (EXTENSION-AUTH-

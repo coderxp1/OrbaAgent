@@ -68,8 +68,8 @@ describe("scheduler enable gate", () => {
   });
 
   it("does not start without a configured jobs journal", () => {
-    delete process.env.ORBA_JOBS_DB_FILE;
-    delete process.env.ORBA_PROJECT_DB_FILE;
+    Reflect.deleteProperty(process.env, "ORBA_JOBS_DB_FILE");
+    Reflect.deleteProperty(process.env, "ORBA_PROJECT_DB_FILE");
     expect(getBackgroundJobStore()).toBeUndefined();
     expect(startSchedulerRunner()).toBe(false);
   });

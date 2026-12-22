@@ -2,15 +2,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { deriveSocialPolicyView, groupSocialPolicyViews } from "./social-settings";
 import {
+  type SocialPublishPolicy,
   checkSocialPublishAuthorization,
   listSocialPublishPolicies,
   revokeSocialPublishPoliciesForAccount,
   revokeSocialPublishPolicy,
   setSocialPublishPolicy,
-  type SocialPublishPolicy,
 } from "./social-publish-store";
+import { deriveSocialPolicyView, groupSocialPolicyViews } from "./social-settings";
 
 /**
  * Blueprint §1 slice 3: the Settings revocation surface's
@@ -37,7 +37,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  if (previousDb === undefined) delete process.env.ORBA_PROJECT_WORKER_STATE_DB;
+  if (previousDb === undefined) Reflect.deleteProperty(process.env, "ORBA_PROJECT_WORKER_STATE_DB");
   else process.env.ORBA_PROJECT_WORKER_STATE_DB = previousDb;
   rmSync(dir, { recursive: true, force: true });
 });

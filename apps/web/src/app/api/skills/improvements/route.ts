@@ -31,9 +31,12 @@ async function improvements(request: Request) {
   if (!identity.authenticated || !identity.userId || !identity.tenantId)
     return reply({ error: "Sign in to review skill improvements." }, 401);
   const file = skillsDatabasePath();
-  if (!file || process.env.ORBA_PROJECT_WORKER_ENABLED !== "true" ||
-      identity.userId !== process.env.ORBA_PROJECT_WORKER_USER ||
-      identity.tenantId !== process.env.ORBA_PROJECT_WORKER_TENANT)
+  if (
+    !file ||
+    process.env.ORBA_PROJECT_WORKER_ENABLED !== "true" ||
+    identity.userId !== process.env.ORBA_PROJECT_WORKER_USER ||
+    identity.tenantId !== process.env.ORBA_PROJECT_WORKER_TENANT
+  )
     return reply({ error: "Skill improvement review is available in the owner pilot." }, 404);
   if (request.method !== "GET" && !isTrustedOrigin(request))
     return reply({ error: "Untrusted request origin." }, 403);
@@ -45,23 +48,29 @@ async function improvements(request: Request) {
       const id = params.get("id");
       if (id) {
         const card = getSkillImprovementCard(file, scope, id);
-        return card ? reply({ draft: card }) : reply({ error: "Skill improvement not found." }, 404);
+        return card
+          ? reply({ draft: card })
+          : reply({ error: "Skill improvement not found." }, 404);
       }
       const skillId = params.get("skill");
       if (!skillId)
-        return reply({ error: "Pass ?skill=<skill id> to list a skill's improvements, or ?id=<draft id>." }, 400);
+        return reply(
+          { error: "Pass ?skill=<skill id> to list a skill's improvements, or ?id=<draft id>." },
+          400,
+        );
       const drafts = listSkillImprovementCards(file, scope, skillId);
-      return drafts
-        ? reply({ drafts })
-        : reply({ error: "Skill not found." }, 404);
+      return drafts ? reply({ drafts }) : reply({ error: "Skill not found." }, 404);
     }
     if (request.method === "POST") {
       const input: unknown = await request.json().catch(() => null);
       if (!input || typeof input !== "object" || Array.isArray(input))
         return reply({ error: "Send a JSON improvement decision." }, 400);
       const { draftId, decision } = input as Record<string, unknown>;
-      if (typeof draftId !== "string" || !/^[a-f0-9-]{36}$/.test(draftId) ||
-          (decision !== "approve" && decision !== "reject"))
+      if (
+        typeof draftId !== "string" ||
+        !/^[a-f0-9-]{36}$/.test(draftId) ||
+        (decision !== "approve" && decision !== "reject")
+      )
         return reply({ error: "Select an improvement and a decision." }, 400);
       const outcome = decideSkillImprovement(file, scope, draftId, decision);
       if (!outcome) return reply({ error: "Skill improvement not found." }, 404);

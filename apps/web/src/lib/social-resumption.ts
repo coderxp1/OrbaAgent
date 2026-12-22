@@ -1,19 +1,19 @@
 import { getChatRunStore } from "@/lib/chat-runs";
+import { socialPlatformLabel } from "@/lib/social-connect-card";
 import {
+  type SocialIntentRecord,
   claimSocialIntentDispatch,
   getSocialIntent,
   listClaimedSocialIntentDispatches,
   listConsumedUndispatchedSocialIntents,
   recordSocialIntentDispatchOutcome,
   socialIntentTaskRef,
-  type SocialIntentRecord,
 } from "@/lib/social-intents";
-import { socialPlatformLabel } from "@/lib/social-connect-card";
 import { socialProviderClient } from "@/lib/social-provider";
 import {
-  executeSocialPublish,
   type SocialProviderClient,
   type SocialPublishOutcome,
+  executeSocialPublish,
 } from "@/lib/social-publish";
 import { getSocialPublishArgs } from "@/lib/social-publish-store";
 
@@ -64,7 +64,9 @@ export interface SocialResumptionDeps {
    *  produced a definite outcome (its text says what it was),
    *  "failed" when the dispatch could not be carried out at
    *  all. Throwing means the outcome is unknowable. */
-  execute: (record: SocialIntentRecord) => Promise<{ status: "dispatched" | "failed"; text: string }>;
+  execute: (
+    record: SocialIntentRecord,
+  ) => Promise<{ status: "dispatched" | "failed"; text: string }>;
   /** Posts a platform note into the record's conversation. */
   postNote: (record: SocialIntentRecord, text: string) => void;
 }
@@ -316,7 +318,8 @@ export async function sweepSocialIntentsOnStartup(
   const identities = new Map<string, Identity>();
   for (const record of listConsumedUndispatchedSocialIntents()) {
     const key = `${record.tenantId}\n${record.userId}`;
-    if (!identities.has(key)) identities.set(key, { tenantId: record.tenantId, userId: record.userId });
+    if (!identities.has(key))
+      identities.set(key, { tenantId: record.tenantId, userId: record.userId });
   }
   for (const identity of identities.values()) {
     await sweepSocialIntents(identity, {}, deps);

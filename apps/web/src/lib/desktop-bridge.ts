@@ -1,13 +1,20 @@
 import { randomUUID } from "node:crypto";
-import { routeOperation, type RouteOutcome } from "./capability-router";
-import { permissionSummaryHash } from "./permissions-store";
 import {
-  DesktopBridgeMethodSource,
   DESKTOP_BRIDGE_METHOD_ID,
   DESKTOP_BRIDGE_TOOL,
+  DesktopBridgeMethodSource,
 } from "./capability-methods/desktop-bridge";
+import { type RouteOutcome, routeOperation } from "./capability-router";
 import { getChatRunStore } from "./chat-runs";
 import {
+  BRIDGE_TASK_TERMINAL,
+  type BridgeDeviceRecord,
+  type BridgeStepResult,
+  type BridgeTaskRecord,
+  type BridgeTaskStatus,
+  type BridgeTaskStep,
+  type ClientJournalEntryInput,
+  DESKTOP_TASK_TTL_MS,
   appendBridgeJournal,
   findBridgeTask,
   findBridgeTaskByIdempotencyKey,
@@ -26,15 +33,8 @@ import {
   revokeDesktopDevice as revokeDeviceRecord,
   setBridgeTaskCurrentStep,
   transitionBridgeTask,
-  BRIDGE_TASK_TERMINAL,
-  DESKTOP_TASK_TTL_MS,
-  type BridgeDeviceRecord,
-  type BridgeStepResult,
-  type BridgeTaskRecord,
-  type BridgeTaskStatus,
-  type BridgeTaskStep,
-  type ClientJournalEntryInput,
 } from "./desktop-bridge-store";
+import { permissionSummaryHash } from "./permissions-store";
 
 export { DESKTOP_BRIDGE_TOOL };
 
@@ -231,7 +231,9 @@ export class DesktopBridgeChannelHub {
       } catch {
         try {
           subscriber.close();
-        } catch { /* already gone */ }
+        } catch {
+          /* already gone */
+        }
         set.delete(subscriber);
       }
     }
@@ -244,7 +246,9 @@ export class DesktopBridgeChannelHub {
     for (const subscriber of [...set]) {
       try {
         subscriber.close();
-      } catch { /* already gone */ }
+      } catch {
+        /* already gone */
+      }
     }
     this.streams.delete(identityKey(identity));
   }
@@ -324,7 +328,12 @@ export type CreateBridgeTaskResult =
   | { created: true; duplicate: boolean; task: BridgeTaskRecord; taskToken: string | null }
   | {
       created: false;
-      outcome: "denied" | "needs_authorization" | "unavailable" | "grant_scope_exceeded" | "invalid";
+      outcome:
+        | "denied"
+        | "needs_authorization"
+        | "unavailable"
+        | "grant_scope_exceeded"
+        | "invalid";
       reason: string;
       decisionId?: string;
       routeOutcome?: RouteOutcome;
@@ -378,14 +387,22 @@ export async function createDesktopBridgeTask(
   for (const step of input.steps) {
     const scope = bridgeStepScope(step);
     if (scope === null) {
-      journal(identity, { deviceId: input.deviceId ?? null, conversationId: input.conversationId, runId: input.runId ?? null }, {
-        actor: "system",
-        kind: "task_create",
-        verb: step.verb,
-        outcome: "invalid",
-        summary: `Bridge task creation refused: unknown or unscoped verb ${step.verb}.`,
-        detail: "unknown-verb",
-      });
+      journal(
+        identity,
+        {
+          deviceId: input.deviceId ?? null,
+          conversationId: input.conversationId,
+          runId: input.runId ?? null,
+        },
+        {
+          actor: "system",
+          kind: "task_create",
+          verb: step.verb,
+          outcome: "invalid",
+          summary: `Bridge task creation refused: unknown or unscoped verb ${step.verb}.`,
+          detail: "unknown-verb",
+        },
+      );
       return {
         created: false,
         outcome: "invalid",
@@ -403,13 +420,21 @@ export async function createDesktopBridgeTask(
     const ceiling = new Set(input.grantScope);
     const refusedScopes = [...new Set(stepScopes.filter((scope) => !ceiling.has(scope)))];
     if (refusedScopes.length) {
-      journal(identity, { deviceId: input.deviceId ?? null, conversationId: input.conversationId, runId: input.runId ?? null }, {
-        actor: "system",
-        kind: "task_create",
-        outcome: "grant_scope_exceeded",
-        summary: `Bridge task creation refused: step scope(s) ${refusedScopes.join(", ")} exceed the granted scope.`,
-        detail: "grant-scope-exceeded",
-      });
+      journal(
+        identity,
+        {
+          deviceId: input.deviceId ?? null,
+          conversationId: input.conversationId,
+          runId: input.runId ?? null,
+        },
+        {
+          actor: "system",
+          kind: "task_create",
+          outcome: "grant_scope_exceeded",
+          summary: `Bridge task creation refused: step scope(s) ${refusedScopes.join(", ")} exceed the granted scope.`,
+          detail: "grant-scope-exceeded",
+        },
+      );
       return {
         created: false,
         outcome: "grant_scope_exceeded",
@@ -445,13 +470,21 @@ export async function createDesktopBridgeTask(
   );
 
   if (routeOutcome.outcome === "denied") {
-    journal(identity, { deviceId: input.deviceId ?? null, conversationId: input.conversationId, runId: input.runId ?? null }, {
-      actor: "system",
-      kind: "task_create",
-      outcome: "denied",
-      summary: `Bridge task creation denied by the capability router: ${routeOutcome.reason}`,
-      detail: routeOutcome.filters.join(",") || "denied",
-    });
+    journal(
+      identity,
+      {
+        deviceId: input.deviceId ?? null,
+        conversationId: input.conversationId,
+        runId: input.runId ?? null,
+      },
+      {
+        actor: "system",
+        kind: "task_create",
+        outcome: "denied",
+        summary: `Bridge task creation denied by the capability router: ${routeOutcome.reason}`,
+        detail: routeOutcome.filters.join(",") || "denied",
+      },
+    );
     return {
       created: false,
       outcome: "denied",
@@ -461,13 +494,22 @@ export async function createDesktopBridgeTask(
     };
   }
   if (routeOutcome.outcome === "needs_authorization") {
-    journal(identity, { deviceId: input.deviceId ?? null, conversationId: input.conversationId, runId: input.runId ?? null }, {
-      actor: "system",
-      kind: "task_create",
-      outcome: "needs_authorization",
-      summary: "Bridge task not created: the desktop method needs authorization first (no task exists).",
-      detail: routeOutcome.candidate.statusReason ?? routeOutcome.candidate.status,
-    });
+    journal(
+      identity,
+      {
+        deviceId: input.deviceId ?? null,
+        conversationId: input.conversationId,
+        runId: input.runId ?? null,
+      },
+      {
+        actor: "system",
+        kind: "task_create",
+        outcome: "needs_authorization",
+        summary:
+          "Bridge task not created: the desktop method needs authorization first (no task exists).",
+        detail: routeOutcome.candidate.statusReason ?? routeOutcome.candidate.status,
+      },
+    );
     return {
       created: false,
       outcome: "needs_authorization",
@@ -476,18 +518,29 @@ export async function createDesktopBridgeTask(
       routeOutcome,
     };
   }
-  if (routeOutcome.outcome !== "routed" || routeOutcome.candidate.methodId !== DESKTOP_BRIDGE_METHOD_ID) {
+  if (
+    routeOutcome.outcome !== "routed" ||
+    routeOutcome.candidate.methodId !== DESKTOP_BRIDGE_METHOD_ID
+  ) {
     const reason =
       routeOutcome.outcome === "unavailable"
         ? routeOutcome.reason
         : "the desktop method was not selected";
-    journal(identity, { deviceId: input.deviceId ?? null, conversationId: input.conversationId, runId: input.runId ?? null }, {
-      actor: "system",
-      kind: "task_create",
-      outcome: "unavailable",
-      summary: `Bridge task not created: ${reason}`,
-      detail: routeOutcome.outcome,
-    });
+    journal(
+      identity,
+      {
+        deviceId: input.deviceId ?? null,
+        conversationId: input.conversationId,
+        runId: input.runId ?? null,
+      },
+      {
+        actor: "system",
+        kind: "task_create",
+        outcome: "unavailable",
+        summary: `Bridge task not created: ${reason}`,
+        detail: routeOutcome.outcome,
+      },
+    );
     return {
       created: false,
       outcome: "unavailable",
@@ -529,13 +582,17 @@ export async function createDesktopBridgeTask(
     expiresAt: createdAt + DESKTOP_TASK_TTL_MS,
     tokenHash: hashTaskToken(taskToken),
   });
-  journal(identity, { task }, {
-    actor: "agent",
-    kind: "task_created",
-    outcome: "created",
-    summary: `Bridge task created for the desktop: ${bound(input.summary, 200)} (${input.steps.length} step(s), grant scope ${grantScope.join(", ")}).`,
-    detail: `route decision ${routeOutcome.decisionId}`,
-  });
+  journal(
+    identity,
+    { task },
+    {
+      actor: "agent",
+      kind: "task_created",
+      outcome: "created",
+      summary: `Bridge task created for the desktop: ${bound(input.summary, 200)} (${input.steps.length} step(s), grant scope ${grantScope.join(", ")}).`,
+      detail: `route decision ${routeOutcome.decisionId}`,
+    },
+  );
 
   deliverBridgeTask(identity, task, { hub, now });
   // Re-read: delivery may have moved the task (delivered /
@@ -595,26 +652,35 @@ export function deliverBridgeTask(
   const liveness = bridgeTaskGrantLiveness(task, now());
   if (liveness === "expired" || liveness === "run-ended") {
     transitionBridgeTask(task.taskId, "expired", now());
-    journal(identity, { task }, {
-      actor: "system",
-      kind: "task_expired",
-      outcome: "expired",
-      summary:
-        liveness === "expired"
-          ? "Bridge task expired: its 24 h grant horizon passed before delivery."
-          : "Bridge task expired: its run ended, and the task grant died with it.",
-      detail: liveness,
-    });
+    journal(
+      identity,
+      { task },
+      {
+        actor: "system",
+        kind: "task_expired",
+        outcome: "expired",
+        summary:
+          liveness === "expired"
+            ? "Bridge task expired: its 24 h grant horizon passed before delivery."
+            : "Bridge task expired: its run ended, and the task grant died with it.",
+        detail: liveness,
+      },
+    );
     return 0;
   }
   if (liveness === "unprovable") {
-    journal(identity, { task }, {
-      actor: "system",
-      kind: "task_delivery_deferred",
-      outcome: "run-not-live",
-      summary: "Bridge task delivery deferred: the run's liveness could not be proven from the run journal.",
-      detail: "unprovable",
-    });
+    journal(
+      identity,
+      { task },
+      {
+        actor: "system",
+        kind: "task_delivery_deferred",
+        outcome: "run-not-live",
+        summary:
+          "Bridge task delivery deferred: the run's liveness could not be proven from the run journal.",
+        detail: "unprovable",
+      },
+    );
     return 0;
   }
 
@@ -641,14 +707,18 @@ export function deliverBridgeTask(
   const delivered = hub.publish(identity, frame);
   if (delivered > 0) {
     if (task.status === "created") transitionBridgeTask(task.taskId, "delivered", now());
-    journal(identity, { task }, {
-      actor: "system",
-      kind: "task_delivered",
-      stepIndex: offset,
-      outcome: "delivered",
-      summary: `Bridge task delivered to the desktop (step ${offset} of ${task.steps.length}).`,
-      detail: `streams: ${delivered}`,
-    });
+    journal(
+      identity,
+      { task },
+      {
+        actor: "system",
+        kind: "task_delivered",
+        stepIndex: offset,
+        outcome: "delivered",
+        summary: `Bridge task delivered to the desktop (step ${offset} of ${task.steps.length}).`,
+        detail: `streams: ${delivered}`,
+      },
+    );
   }
   return delivered;
 }
@@ -682,12 +752,16 @@ function finalizeBridgeTask(identity: Identity, task: BridgeTaskRecord, now: num
   }
   const updated = transitionBridgeTask(task.taskId, status, now);
   if (updated) {
-    journal(identity, { task: updated }, {
-      actor: "system",
-      kind: "task_finished",
-      outcome: status,
-      summary: `Bridge task finished: ${status}.`,
-    });
+    journal(
+      identity,
+      { task: updated },
+      {
+        actor: "system",
+        kind: "task_finished",
+        outcome: status,
+        summary: `Bridge task finished: ${status}.`,
+      },
+    );
   }
 }
 
@@ -717,12 +791,16 @@ export function gateDesktopDevice(
     device = registerDesktopDevice(identity, deviceId, now());
     registered = Boolean(device);
     if (device && registered) {
-      journal(identity, { deviceId }, {
-        actor: "device",
-        kind: "device_registered",
-        outcome: "registered",
-        summary: "Desktop bridge device registered for this account.",
-      });
+      journal(
+        identity,
+        { deviceId },
+        {
+          actor: "device",
+          kind: "device_registered",
+          outcome: "registered",
+          summary: "Desktop bridge device registered for this account.",
+        },
+      );
     }
   }
   if (!device) return { ok: false, reason: "device-unknown" };
@@ -758,31 +836,44 @@ export function submitInFlightReport(
     if (!item || typeof item.taskId !== "string") continue;
     const task = findBridgeTask(identity, item.taskId);
     if (!task) {
-      journal(identity, { deviceId }, {
-        actor: "device",
-        kind: "in_flight_report",
-        outcome: "unknown-task",
-        summary: `Desktop reported in-flight task ${item.taskId}, which this server does not know; recorded as a claim, nothing created.`,
-        detail: item.taskId,
-      });
+      journal(
+        identity,
+        { deviceId },
+        {
+          actor: "device",
+          kind: "in_flight_report",
+          outcome: "unknown-task",
+          summary: `Desktop reported in-flight task ${item.taskId}, which this server does not know; recorded as a claim, nothing created.`,
+          detail: item.taskId,
+        },
+      );
       continue;
     }
     if (task.deviceId !== deviceId) {
-      journal(identity, { task }, {
-        actor: "device",
-        kind: "in_flight_report",
-        outcome: "wrong-device",
-        summary: "Desktop reported a task that belongs to a different device; the report was not applied.",
-      });
+      journal(
+        identity,
+        { task },
+        {
+          actor: "device",
+          kind: "in_flight_report",
+          outcome: "wrong-device",
+          summary:
+            "Desktop reported a task that belongs to a different device; the report was not applied.",
+        },
+      );
       continue;
     }
     if (BRIDGE_TASK_TERMINAL.has(task.status)) {
-      journal(identity, { task }, {
-        actor: "device",
-        kind: "in_flight_report",
-        outcome: "task-terminal",
-        summary: `Desktop reported in-flight state for a task that is already ${task.status} server-side; the server state stands.`,
-      });
+      journal(
+        identity,
+        { task },
+        {
+          actor: "device",
+          kind: "in_flight_report",
+          outcome: "task-terminal",
+          summary: `Desktop reported in-flight state for a task that is already ${task.status} server-side; the server state stands.`,
+        },
+      );
       reconciled.push({ taskId: task.taskId, status: task.status });
       continue;
     }
@@ -792,13 +883,17 @@ export function submitInFlightReport(
     if (typeof item.currentStep === "number" && Number.isInteger(item.currentStep)) {
       setBridgeTaskCurrentStep(task.taskId, item.currentStep, now());
     }
-    journal(identity, { task }, {
-      actor: "device",
-      kind: "in_flight_report",
-      stepIndex: typeof item.currentStep === "number" ? item.currentStep : null,
-      outcome: item.status,
-      summary: `Desktop reported task in flight: ${item.status} at step ${item.currentStep ?? 0}.`,
-    });
+    journal(
+      identity,
+      { task },
+      {
+        actor: "device",
+        kind: "in_flight_report",
+        stepIndex: typeof item.currentStep === "number" ? item.currentStep : null,
+        outcome: item.status,
+        summary: `Desktop reported task in flight: ${item.status} at step ${item.currentStep ?? 0}.`,
+      },
+    );
     reconciled.push({ taskId: task.taskId, status: reported });
   }
   return { accepted: true, tasks: reconciled };
@@ -815,22 +910,34 @@ export function submitBridgeAck(
   deps: { now?: () => number } = {},
 ): AckResult {
   const now = deps.now ?? (() => Date.now());
-  const refuse = (task: BridgeTaskRecord | null, reason: string, claimedTaskId?: string): AckResult => {
-    journal(identity, { task, deviceId }, {
-      actor: "device",
-      kind: "step_ack_refused",
-      stepIndex: Number.isInteger(input.stepIndex) ? input.stepIndex : null,
-      outcome: reason,
-      summary: `Step acknowledgement refused (${reason}) for task ${task?.taskId ?? claimedTaskId ?? "unknown"}.`,
-      detail: reason,
-    });
+  const refuse = (
+    task: BridgeTaskRecord | null,
+    reason: string,
+    claimedTaskId?: string,
+  ): AckResult => {
+    journal(
+      identity,
+      { task, deviceId },
+      {
+        actor: "device",
+        kind: "step_ack_refused",
+        stepIndex: Number.isInteger(input.stepIndex) ? input.stepIndex : null,
+        outcome: reason,
+        summary: `Step acknowledgement refused (${reason}) for task ${task?.taskId ?? claimedTaskId ?? "unknown"}.`,
+        detail: reason,
+      },
+    );
     return { accepted: false, reason };
   };
 
   const task = findBridgeTask(identity, input.taskId);
   if (!task) return refuse(null, "unknown-task", input.taskId);
   if (task.deviceId !== deviceId) return refuse(task, "wrong-device");
-  if (!Number.isInteger(input.stepIndex) || input.stepIndex < 0 || input.stepIndex >= task.steps.length) {
+  if (
+    !Number.isInteger(input.stepIndex) ||
+    input.stepIndex < 0 ||
+    input.stepIndex >= task.steps.length
+  ) {
     return refuse(task, "invalid-step");
   }
   if (task.status === "stopped") return refuse(task, "task-stopped");
@@ -842,14 +949,18 @@ export function submitBridgeAck(
     findStepResult(task.taskId, input.stepIndex) ||
     hasBridgeJournalEntry(identity, task.taskId, "step_ack", input.stepIndex)
   ) {
-    journal(identity, { task }, {
-      actor: "device",
-      kind: "step_ack_duplicate",
-      stepIndex: input.stepIndex,
-      verb: step.verb,
-      outcome: "duplicate",
-      summary: `Duplicate acknowledgement for step ${input.stepIndex} of the bridge task; answered from the journal.`,
-    });
+    journal(
+      identity,
+      { task },
+      {
+        actor: "device",
+        kind: "step_ack_duplicate",
+        stepIndex: input.stepIndex,
+        verb: step.verb,
+        outcome: "duplicate",
+        summary: `Duplicate acknowledgement for step ${input.stepIndex} of the bridge task; answered from the journal.`,
+      },
+    );
     return { accepted: true, duplicate: true };
   }
 
@@ -857,15 +968,19 @@ export function submitBridgeAck(
     transitionBridgeTask(task.taskId, "running", now());
   }
   setBridgeTaskCurrentStep(task.taskId, input.stepIndex, now());
-  journal(identity, { task }, {
-    actor: "device",
-    kind: "step_ack",
-    stepIndex: input.stepIndex,
-    verb: step.verb,
-    scopeClass: task.stepScopes[input.stepIndex] ?? null,
-    outcome: typeof input.status === "string" ? input.status : "started",
-    summary: `Desktop started step ${input.stepIndex} (${step.verb}).`,
-  });
+  journal(
+    identity,
+    { task },
+    {
+      actor: "device",
+      kind: "step_ack",
+      stepIndex: input.stepIndex,
+      verb: step.verb,
+      scopeClass: task.stepScopes[input.stepIndex] ?? null,
+      outcome: typeof input.status === "string" ? input.status : "started",
+      summary: `Desktop started step ${input.stepIndex} (${step.verb}).`,
+    },
+  );
   return { accepted: true, duplicate: false };
 }
 
@@ -887,16 +1002,24 @@ export function submitBridgeResult(
   deps: { now?: () => number } = {},
 ): ResultSubmission {
   const now = deps.now ?? (() => Date.now());
-  const refuse = (task: BridgeTaskRecord | null, reason: string, claimedTaskId?: string): ResultSubmission => {
-    journal(identity, { task, deviceId }, {
-      actor: "device",
-      kind: "step_result_refused",
-      stepIndex: Number.isInteger(input.stepIndex) ? input.stepIndex : null,
-      outcome: reason,
-      summary: `Step result refused (${reason}) for task ${task?.taskId ?? claimedTaskId ?? "unknown"}; nothing was recorded as an outcome.`,
-      detail: reason,
-      idempotencyKey: input.idempotencyKey ?? null,
-    });
+  const refuse = (
+    task: BridgeTaskRecord | null,
+    reason: string,
+    claimedTaskId?: string,
+  ): ResultSubmission => {
+    journal(
+      identity,
+      { task, deviceId },
+      {
+        actor: "device",
+        kind: "step_result_refused",
+        stepIndex: Number.isInteger(input.stepIndex) ? input.stepIndex : null,
+        outcome: reason,
+        summary: `Step result refused (${reason}) for task ${task?.taskId ?? claimedTaskId ?? "unknown"}; nothing was recorded as an outcome.`,
+        detail: reason,
+        idempotencyKey: input.idempotencyKey ?? null,
+      },
+    );
     return { accepted: false, reason };
   };
 
@@ -924,29 +1047,38 @@ export function submitBridgeResult(
   const step = task.steps[input.stepIndex];
   const existing = findStepResult(task.taskId, input.stepIndex);
   if (existing) {
-    journal(identity, { task }, {
-      actor: "device",
-      kind: "step_result_duplicate",
-      stepIndex: input.stepIndex,
-      verb: step.verb,
-      outcome: "duplicate",
-      summary: `Duplicate result for step ${input.stepIndex} answered from the journal; the recorded outcome stands.`,
-      idempotencyKey: input.idempotencyKey ?? existing.idempotencyKey,
-    });
-    return { accepted: true, duplicate: true, result: existing };
-  }
-  if (input.idempotencyKey) {
-    const byKey = findStepResultByIdempotencyKey(identity, input.idempotencyKey);
-    if (byKey) {
-      journal(identity, { task }, {
+    journal(
+      identity,
+      { task },
+      {
         actor: "device",
         kind: "step_result_duplicate",
         stepIndex: input.stepIndex,
         verb: step.verb,
         outcome: "duplicate",
-        summary: "Result carried an idempotency key already on record; answered from the journal.",
-        idempotencyKey: input.idempotencyKey,
-      });
+        summary: `Duplicate result for step ${input.stepIndex} answered from the journal; the recorded outcome stands.`,
+        idempotencyKey: input.idempotencyKey ?? existing.idempotencyKey,
+      },
+    );
+    return { accepted: true, duplicate: true, result: existing };
+  }
+  if (input.idempotencyKey) {
+    const byKey = findStepResultByIdempotencyKey(identity, input.idempotencyKey);
+    if (byKey) {
+      journal(
+        identity,
+        { task },
+        {
+          actor: "device",
+          kind: "step_result_duplicate",
+          stepIndex: input.stepIndex,
+          verb: step.verb,
+          outcome: "duplicate",
+          summary:
+            "Result carried an idempotency key already on record; answered from the journal.",
+          idempotencyKey: input.idempotencyKey,
+        },
+      );
       return { accepted: true, duplicate: true, result: byKey };
     }
   }
@@ -979,17 +1111,21 @@ export function submitBridgeResult(
     },
     now(),
   );
-  journal(identity, { task }, {
-    actor: "device",
-    kind: "step_result",
-    stepIndex: input.stepIndex,
-    verb: step.verb,
-    scopeClass: task.stepScopes[input.stepIndex] ?? null,
-    outcome: input.outcome,
-    summary: bound(input.summary),
-    detail: late ? "late-outcome" : null,
-    idempotencyKey: result.idempotencyKey,
-  });
+  journal(
+    identity,
+    { task },
+    {
+      actor: "device",
+      kind: "step_result",
+      stepIndex: input.stepIndex,
+      verb: step.verb,
+      scopeClass: task.stepScopes[input.stepIndex] ?? null,
+      outcome: input.outcome,
+      summary: bound(input.summary),
+      detail: late ? "late-outcome" : null,
+      idempotencyKey: result.idempotencyKey,
+    },
+  );
   const fresh = findBridgeTask(identity, task.taskId);
   if (fresh) finalizeBridgeTask(identity, fresh, now());
   return { accepted: true, duplicate: false, result };
@@ -1004,13 +1140,17 @@ export function submitBridgeJournalSync(
   const now = deps.now ?? (() => Date.now());
   const capped = Array.isArray(entries) ? entries.slice(0, 500) : [];
   const outcome = recordClientJournalEntries(identity, deviceId, capped, now());
-  journal(identity, { deviceId }, {
-    actor: "device",
-    kind: "journal_sync",
-    outcome: "synced",
-    summary: `Desktop journal sync: ${outcome.accepted} new entr${outcome.accepted === 1 ? "y" : "ies"}, ${outcome.duplicates} already on record.`,
-    detail: `accepted: ${outcome.accepted}, duplicates: ${outcome.duplicates}`,
-  });
+  journal(
+    identity,
+    { deviceId },
+    {
+      actor: "device",
+      kind: "journal_sync",
+      outcome: "synced",
+      summary: `Desktop journal sync: ${outcome.accepted} new entr${outcome.accepted === 1 ? "y" : "ies"}, ${outcome.duplicates} already on record.`,
+      detail: `accepted: ${outcome.accepted}, duplicates: ${outcome.duplicates}`,
+    },
+  );
   return outcome;
 }
 
@@ -1033,35 +1173,48 @@ export function submitBridgeStopNotification(
     if (BRIDGE_TASK_TERMINAL.has(task.status)) return;
     transitionBridgeTask(task.taskId, "stopped", now());
     stopped.push(task.taskId);
-    journal(identity, { task }, {
-      actor: "device",
-      kind: "task_stopped",
-      outcome: input.panic ? "panic" : "stopped",
-      summary: `Bridge task stopped by the desktop's global stop (source: ${input.source ?? "local"}${input.panic ? ", panic: bridge disabled on the device" : ""}).`,
-      detail: input.panic ? "panic" : "client-stop",
-    });
+    journal(
+      identity,
+      { task },
+      {
+        actor: "device",
+        kind: "task_stopped",
+        outcome: input.panic ? "panic" : "stopped",
+        summary: `Bridge task stopped by the desktop's global stop (source: ${input.source ?? "local"}${input.panic ? ", panic: bridge disabled on the device" : ""}).`,
+        detail: input.panic ? "panic" : "client-stop",
+      },
+    );
   };
   if (input.taskId) {
     const task = findBridgeTask(identity, input.taskId);
     if (task && task.deviceId === deviceId) stopOne(task);
     else if (task) {
-      journal(identity, { task }, {
-        actor: "device",
-        kind: "task_stop_refused",
-        outcome: "wrong-device",
-        summary: "A desktop stop notification named a task of a different device; not applied.",
-      });
+      journal(
+        identity,
+        { task },
+        {
+          actor: "device",
+          kind: "task_stop_refused",
+          outcome: "wrong-device",
+          summary: "A desktop stop notification named a task of a different device; not applied.",
+        },
+      );
     }
   } else {
     for (const task of listBridgeTasks(identity, { deviceId })) stopOne(task);
   }
   if (input.panic) {
-    journal(identity, { deviceId }, {
-      actor: "device",
-      kind: "bridge_panic",
-      outcome: "panic",
-      summary: "The desktop reported a panic stop: its bridge is disabled locally until the user re-enables it.",
-    });
+    journal(
+      identity,
+      { deviceId },
+      {
+        actor: "device",
+        kind: "bridge_panic",
+        outcome: "panic",
+        summary:
+          "The desktop reported a panic stop: its bridge is disabled locally until the user re-enables it.",
+      },
+    );
   }
   return { stopped };
 }
@@ -1086,13 +1239,17 @@ export function stopDesktopBridgeTask(
   if (!task) return null;
   if (!BRIDGE_TASK_TERMINAL.has(task.status)) {
     transitionBridgeTask(taskId, "stopped", now());
-    journal(identity, { task }, {
-      actor: deps.actor ?? "user",
-      kind: "task_stopped",
-      outcome: "stopped",
-      summary: "Bridge task stopped from the server; the stop was propagated to the desktop.",
-      detail: "server-stop",
-    });
+    journal(
+      identity,
+      { task },
+      {
+        actor: deps.actor ?? "user",
+        kind: "task_stopped",
+        outcome: "stopped",
+        summary: "Bridge task stopped from the server; the stop was propagated to the desktop.",
+        detail: "server-stop",
+      },
+    );
     hub.publish(identity, { type: "stop", taskId });
   }
   return findBridgeTask(identity, taskId);
@@ -1109,13 +1266,18 @@ export function revokeDesktopBridgeTask(
   if (!task) return null;
   if (!BRIDGE_TASK_TERMINAL.has(task.status)) {
     transitionBridgeTask(taskId, "revoked", now());
-    journal(identity, { task }, {
-      actor: "user",
-      kind: "task_revoked",
-      outcome: "revoked",
-      summary: "Bridge task revoked from the server; its grant is dead and the revocation was propagated to the desktop.",
-      detail: "server-revoke",
-    });
+    journal(
+      identity,
+      { task },
+      {
+        actor: "user",
+        kind: "task_revoked",
+        outcome: "revoked",
+        summary:
+          "Bridge task revoked from the server; its grant is dead and the revocation was propagated to the desktop.",
+        detail: "server-revoke",
+      },
+    );
     hub.publish(identity, { type: "revoke", taskId });
   }
   return findBridgeTask(identity, taskId);
@@ -1139,20 +1301,28 @@ export function revokeDesktopBridgeDevice(
   for (const task of listBridgeTasks(identity, { deviceId })) {
     if (BRIDGE_TASK_TERMINAL.has(task.status)) continue;
     transitionBridgeTask(task.taskId, "revoked", now());
-    journal(identity, { task }, {
-      actor: "user",
-      kind: "task_revoked",
-      outcome: "revoked",
-      summary: "Bridge task revoked because its device was revoked.",
-      detail: "device-revoked",
-    });
+    journal(
+      identity,
+      { task },
+      {
+        actor: "user",
+        kind: "task_revoked",
+        outcome: "revoked",
+        summary: "Bridge task revoked because its device was revoked.",
+        detail: "device-revoked",
+      },
+    );
   }
-  journal(identity, { deviceId }, {
-    actor: "user",
-    kind: "device_revoked",
-    outcome: "revoked",
-    summary: "Desktop bridge device revoked; its tasks are revoked and its channel is closed.",
-  });
+  journal(
+    identity,
+    { deviceId },
+    {
+      actor: "user",
+      kind: "device_revoked",
+      outcome: "revoked",
+      summary: "Desktop bridge device revoked; its tasks are revoked and its channel is closed.",
+    },
+  );
   hub.publish(identity, { type: "stop" });
   hub.closeStreams(identity);
   return device;

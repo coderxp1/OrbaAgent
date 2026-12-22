@@ -1,6 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { getChatRunStore } from "./chat-runs";
 import {
+  type PermissionPayload,
+  type PolicyMode,
+  type TaskGrant,
   consumeOneShotGrant,
   createPermissionRequest,
   findDispatchedPermissionRequest,
@@ -10,9 +13,6 @@ import {
   getToolPolicy,
   markRequestConsumed,
   permissionSummaryHash,
-  type PermissionPayload,
-  type PolicyMode,
-  type TaskGrant,
 } from "./permissions-store";
 
 /**
@@ -46,8 +46,14 @@ const DESTRUCTIVE_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
   { pattern: /\bdd\s+[^|]*\bof=\/dev\//i, label: "writes directly to a device" },
   { pattern: /\bgit\s+push\s+[^|]*--force/i, label: "force-pushes git history" },
   { pattern: /\bgit\s+reset\s+--hard/i, label: "discards work with git reset --hard" },
-  { pattern: /\b(drop\s+table|drop\s+database|truncate\s+table)\b/i, label: "drops or truncates database data" },
-  { pattern: /(curl|wget)\b[^|]*\|\s*(sudo\s+)?(sh|bash|zsh)\b/i, label: "pipes a download straight into a shell" },
+  {
+    pattern: /\b(drop\s+table|drop\s+database|truncate\s+table)\b/i,
+    label: "drops or truncates database data",
+  },
+  {
+    pattern: /(curl|wget)\b[^|]*\|\s*(sudo\s+)?(sh|bash|zsh)\b/i,
+    label: "pipes a download straight into a shell",
+  },
   { pattern: />\s*\/dev\/(sd|nvme|hd)/i, label: "overwrites a raw device" },
 ];
 
@@ -176,9 +182,7 @@ function forceDeleteLabel(command: string): string | null {
   const { flags, operands } = invocationOperands(match[1]);
   if (!flags.some((flag) => /-[a-z]*f/i.test(flag))) return null;
   const risky = operands.some(
-    (operand) =>
-      operand.includes("*") ||
-      (operand.startsWith("/") && !operand.startsWith("/tmp/")),
+    (operand) => operand.includes("*") || (operand.startsWith("/") && !operand.startsWith("/tmp/")),
   );
   return risky ? "force-deletes files" : null;
 }
@@ -300,14 +304,52 @@ function splitCompoundCommand(command: string): string[] {
  * operations onto one approval.
  */
 const NON_READ_ONLY_SEGMENT_PATTERNS: RegExp[] = [
-  /\brm\b/, /\bmv\b/, /\bcp\b/, /\bchmod\b/, /\bchown\b/, /\bdd\b/, /\btee\b/,
-  /\bkill\b/, /\bpkill\b/, /\bmkdir\b/, /\brmdir\b/, /\btouch\b/, /\bln\b/,
-  /\binstall\b/, /\btruncate\b/, /\bshred\b/, /\bmkfifo\b/,
-  /\bcurl\b/, /\bwget\b/, /\bxargs\b/, /\btar\b/, /\bzip\b/, /\bunzip\b/,
-  /\bpython3?\b/, /\bnode\b/, /\bdeno\b/, /\bbun\b/, /\bperl\b/, /\bruby\b/,
-  /\bphp\b/, /\bbash\b/, /\bzsh\b/, /\bdash\b/, /\bsh\b/, /\beval\b/, /\bexec\b/,
-  /\bsource\b/, /\bnpm\b/, /\bnpx\b/, /\byarn\b/, /\bpnpm\b/, /\bbunx\b/,
-  /\bssh\b/, /\bscp\b/, /\brsync\b/, /\bsudo\b/,
+  /\brm\b/,
+  /\bmv\b/,
+  /\bcp\b/,
+  /\bchmod\b/,
+  /\bchown\b/,
+  /\bdd\b/,
+  /\btee\b/,
+  /\bkill\b/,
+  /\bpkill\b/,
+  /\bmkdir\b/,
+  /\brmdir\b/,
+  /\btouch\b/,
+  /\bln\b/,
+  /\binstall\b/,
+  /\btruncate\b/,
+  /\bshred\b/,
+  /\bmkfifo\b/,
+  /\bcurl\b/,
+  /\bwget\b/,
+  /\bxargs\b/,
+  /\btar\b/,
+  /\bzip\b/,
+  /\bunzip\b/,
+  /\bpython3?\b/,
+  /\bnode\b/,
+  /\bdeno\b/,
+  /\bbun\b/,
+  /\bperl\b/,
+  /\bruby\b/,
+  /\bphp\b/,
+  /\bbash\b/,
+  /\bzsh\b/,
+  /\bdash\b/,
+  /\bsh\b/,
+  /\beval\b/,
+  /\bexec\b/,
+  /\bsource\b/,
+  /\bnpm\b/,
+  /\bnpx\b/,
+  /\byarn\b/,
+  /\bpnpm\b/,
+  /\bbunx\b/,
+  /\bssh\b/,
+  /\bscp\b/,
+  /\brsync\b/,
+  /\bsudo\b/,
   /\bgit\s+(?:checkout|switch|restore|clean|commit|stash|pull|merge|rebase|reset|push|add|rm|mv|cherry-pick|revert|apply|am)\b/,
   /\bfind\b[^|;&]*\s-(?:delete|exec|execdir|ok|okdir|fprintf)\b/,
   /\b[gm]?awk\b[^|;&]*\binplace\b/,
@@ -346,9 +388,7 @@ function segmentIsReadOnly(segment: string): boolean {
   const sed = /\bsed\s+([^|;&]*)/.exec(segment);
   if (
     sed &&
-    invocationOperands(sed[1]).flags.some(
-      (flag) => flag === "--in-place" || /^-[a-z]*i/.test(flag),
-    )
+    invocationOperands(sed[1]).flags.some((flag) => flag === "--in-place" || /^-[a-z]*i/.test(flag))
   ) {
     return false;
   }
@@ -404,7 +444,9 @@ export function destructiveCoreKey(tool: string, command: string): string | null
   if (!coreOperands) return null;
   const normalized = [...new Set(coreOperands.map(normalizeCoreOperand))].sort();
   if (normalized.length === 0 || normalized.some((operand) => operand.length === 0)) return null;
-  return `core:${createHash("sha256").update(`${tool}\n${normalized.join("\n")}`).digest("hex")}`;
+  return `core:${createHash("sha256")
+    .update(`${tool}\n${normalized.join("\n")}`)
+    .digest("hex")}`;
 }
 
 /**
@@ -756,7 +798,9 @@ async function pollPermissionRequest(
       // not execute a second copy — it resolves as "pending",
       // which tells the agent the operation is being handled.
       if (!markRequestConsumed(requestId)) {
-        console.info(`[PERMISSIONS] request=${requestId} already claimed by the resumption dispatcher`);
+        console.info(
+          `[PERMISSIONS] request=${requestId} already claimed by the resumption dispatcher`,
+        );
         return { decision: "pending", requestId };
       }
       console.info(`[PERMISSIONS] request=${requestId} decision=${current.decision} -> allowed`);
@@ -768,6 +812,8 @@ async function pollPermissionRequest(
       reason: "denied by the user in the conversation's permission card.",
     };
   }
-  console.info(`[PERMISSIONS] request=${requestId} still pending after the wait; the card remains in the conversation`);
+  console.info(
+    `[PERMISSIONS] request=${requestId} still pending after the wait; the card remains in the conversation`,
+  );
   return { decision: "pending", requestId };
 }

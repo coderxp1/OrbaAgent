@@ -22,14 +22,14 @@
  *                        §3: a revoked device re-pairs from step 1).
  */
 
+import type { PermissionDecision, PermissionRequestView } from "../shared/permission-contract";
 import {
-  DeviceApiError,
-  NotPairedError,
   type ChannelPollBatch,
+  DeviceApiError,
   type DeviceTokens,
+  NotPairedError,
 } from "./api-client";
 import type { DeviceKeyProvider } from "./device-key";
-import type { PermissionDecision, PermissionRequestView } from "../shared/permission-contract";
 
 export const GRANT_TTL_MS = 90_000;
 const REFRESH_SKEW_MS = 60_000;
@@ -141,10 +141,7 @@ interface PendingPairing {
 }
 
 export interface PairingDeps {
-  createApi: (
-    getTokens: () => DeviceTokens | null,
-    sign: DeviceKeyProvider["sign"],
-  ) => DeviceApi;
+  createApi: (getTokens: () => DeviceTokens | null, sign: DeviceKeyProvider["sign"]) => DeviceApi;
   keys: DeviceKeyProvider;
   sessionStore: KeyValueStorage;
   localStore: KeyValueStorage;
@@ -330,8 +327,7 @@ export class PairingManager {
       ...(this.deps.extensionVersion ? { version: this.deps.extensionVersion } : {}),
     });
     const finishPath = `/api/auth/extension/finish?${finish.toString()}`;
-    const startUrl =
-      `${this.deps.origin}/api/auth/oauth/google?next=${encodeURIComponent(finishPath)}`;
+    const startUrl = `${this.deps.origin}/api/auth/oauth/google?next=${encodeURIComponent(finishPath)}`;
     await this.deps.openTab(startUrl);
     if (this.deps.autoPoll !== false) this.beginPolling();
     return this.statusView();
@@ -445,11 +441,17 @@ export class PairingManager {
       if (generation !== this.pollGeneration) return;
       void this.pollOnce().finally(() => {
         if (generation === this.pollGeneration && this.pending && !this.tokens) {
-          this.pollTimer = (this.deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms)))(tick, POLL_INTERVAL_MS);
+          this.pollTimer = (this.deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms)))(
+            tick,
+            POLL_INTERVAL_MS,
+          );
         }
       });
     };
-    this.pollTimer = (this.deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms)))(tick, POLL_INTERVAL_MS);
+    this.pollTimer = (this.deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms)))(
+      tick,
+      POLL_INTERVAL_MS,
+    );
   }
 
   private stopPolling(): void {
@@ -585,7 +587,14 @@ export class PairingManager {
   async panelData(): Promise<PanelData> {
     const status = await this.status();
     if (status.phase !== "paired") {
-      return { status, device: null, account: null, permissions: [], pendingCounts: {}, activity: [] };
+      return {
+        status,
+        device: null,
+        account: null,
+        permissions: [],
+        pendingCounts: {},
+        activity: [],
+      };
     }
     try {
       const me = (await this.api.me()) as {
@@ -647,7 +656,14 @@ export class PairingManager {
         };
       }
       if (error instanceof NotPairedError) {
-        return { status: this.statusView(), device: null, account: null, permissions: [], pendingCounts: {}, activity: [] };
+        return {
+          status: this.statusView(),
+          device: null,
+          account: null,
+          permissions: [],
+          pendingCounts: {},
+          activity: [],
+        };
       }
       throw error;
     }

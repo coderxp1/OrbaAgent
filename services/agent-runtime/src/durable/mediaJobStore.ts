@@ -176,7 +176,9 @@ export function sanitizeForJournal(value: unknown, depth = 0): unknown {
   if (depth > 6) return undefined;
   if (typeof value === "string") {
     if (value.startsWith("data:") && value.length > 256) return "[inline data omitted]";
-    return value.length > MAX_JOURNALED_STRING ? `${value.slice(0, MAX_JOURNALED_STRING)}\u2026` : value;
+    return value.length > MAX_JOURNALED_STRING
+      ? `${value.slice(0, MAX_JOURNALED_STRING)}\u2026`
+      : value;
   }
   if (value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) return value.slice(0, 200).map((v) => sanitizeForJournal(v, depth + 1));
@@ -346,8 +348,16 @@ export class MediaJobStore {
            AND (recovery_claimed_at IS NULL OR recovery_claimed_at <= ?)
            AND (?=0 OR last_recovery_attempt_at IS NULL OR last_recovery_attempt_at <= ?)`,
       )
-      .run(now, this.serverInstance, now, jobId, LANGDOCK_VIDEO_PROVIDER,
-        now - staleAfterMs, minIntervalMs, now - minIntervalMs);
+      .run(
+        now,
+        this.serverInstance,
+        now,
+        jobId,
+        LANGDOCK_VIDEO_PROVIDER,
+        now - staleAfterMs,
+        minIntervalMs,
+        now - minIntervalMs,
+      );
     return Number(res.changes) === 1;
   }
 
@@ -449,22 +459,46 @@ export class MediaJobStore {
   /** Bind a provider receipt to the exact owned submission, including after restart. */
   recordLangdockVideoSession(scope: MediaJobScope, jobId: string, sessionId: string): boolean {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(sessionId)) return false;
-    return Boolean(this.db.prepare(
-      `UPDATE media_jobs SET provider_session_id=?, updated_at=?
+    return Boolean(
+      this.db
+        .prepare(
+          `UPDATE media_jobs SET provider_session_id=?, updated_at=?
        WHERE tenant_id=? AND user_id=? AND job_id=? AND provider=? AND kind='video'
          AND status IN ('running','interrupted')
          AND (provider_session_id IS NULL OR provider_session_id=?)`,
-    ).run(sessionId, Date.now(), scope.tenantId, scope.userId, jobId, LANGDOCK_VIDEO_PROVIDER, sessionId).changes);
+        )
+        .run(
+          sessionId,
+          Date.now(),
+          scope.tenantId,
+          scope.userId,
+          jobId,
+          LANGDOCK_VIDEO_PROVIDER,
+          sessionId,
+        ).changes,
+    );
   }
 
   recordLangdockVideoReceipt(scope: MediaJobScope, jobId: string, providerJobId: string): boolean {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(providerJobId)) return false;
-    return Boolean(this.db.prepare(
-      `UPDATE media_jobs SET worker_job_id=?, updated_at=?
+    return Boolean(
+      this.db
+        .prepare(
+          `UPDATE media_jobs SET worker_job_id=?, updated_at=?
         WHERE tenant_id=? AND user_id=? AND job_id=? AND provider=? AND kind='video'
           AND status IN ('running','interrupted')
           AND (worker_job_id IS NULL OR worker_job_id=?)`,
-    ).run(providerJobId, Date.now(), scope.tenantId, scope.userId, jobId, LANGDOCK_VIDEO_PROVIDER, providerJobId).changes);
+        )
+        .run(
+          providerJobId,
+          Date.now(),
+          scope.tenantId,
+          scope.userId,
+          jobId,
+          LANGDOCK_VIDEO_PROVIDER,
+          providerJobId,
+        ).changes,
+    );
   }
 
   /**
@@ -475,11 +509,15 @@ export class MediaJobStore {
   recordProgress(jobId: string, progress: number): boolean {
     if (!Number.isFinite(progress)) return false;
     const value = Math.max(0, Math.min(100, Math.round(progress)));
-    return Boolean(this.db.prepare(
-      `UPDATE media_jobs SET progress=?, updated_at=?
+    return Boolean(
+      this.db
+        .prepare(
+          `UPDATE media_jobs SET progress=?, updated_at=?
        WHERE job_id=? AND status IN ('running','interrupted')
          AND (progress IS NULL OR progress<?)`,
-    ).run(value, Date.now(), jobId, value).changes);
+        )
+        .run(value, Date.now(), jobId, value).changes,
+    );
   }
 
   /**
@@ -557,7 +595,9 @@ export class MediaJobStore {
   /** Audit events for one job, oldest first. */
   listJobEvents(jobId: string): MediaJobEvent[] {
     const rows = this.db
-      .prepare("SELECT * FROM media_job_events WHERE job_id=? ORDER BY created_at ASC, event_id ASC")
+      .prepare(
+        "SELECT * FROM media_job_events WHERE job_id=? ORDER BY created_at ASC, event_id ASC",
+      )
       .all(jobId);
     return (rows as Row[]).map(toJobEvent);
   }
@@ -589,7 +629,9 @@ export class MediaJobStore {
    */
   linkDelivered(input: LinkDeliveredInput): MediaJob | undefined {
     const existing = this.db
-      .prepare("SELECT job_id FROM media_jobs WHERE worker_job_id=? AND tenant_id=? AND (provider IS NULL OR provider=?)")
+      .prepare(
+        "SELECT job_id FROM media_jobs WHERE worker_job_id=? AND tenant_id=? AND (provider IS NULL OR provider=?)",
+      )
       .get(input.workerJobId, input.tenantId, MEDIA_PROVIDER) as { job_id: string } | undefined;
     if (existing) return this.get(existing.job_id);
     const candidates = this.db

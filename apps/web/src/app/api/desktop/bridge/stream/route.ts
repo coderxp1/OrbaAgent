@@ -1,8 +1,8 @@
 import { authorize, resolveRequestIdentity, unauthorizedResponse } from "@/lib/auth/guard";
 import {
+  type BridgeFrame,
   deliverPendingBridgeTasks,
   getDesktopBridgeChannelHub,
-  type BridgeFrame,
 } from "@/lib/desktop-bridge";
 import { listDesktopDevices } from "@/lib/desktop-bridge-store";
 
@@ -64,7 +64,9 @@ export async function GET(request: Request) {
           cleanup();
           try {
             controller.close();
-          } catch { /* already closed */ }
+          } catch {
+            /* already closed */
+          }
         },
       });
       heartbeat = setInterval(() => send({ type: "ping" }), 20_000);

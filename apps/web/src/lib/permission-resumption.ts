@@ -1,14 +1,14 @@
 import { getChatRunStore } from "./chat-runs";
-import { executePermissionPayload, type McpScope } from "./mcp-execution";
+import { type McpScope, executePermissionPayload } from "./mcp-execution";
 import { PERMISSION_WAIT_MS } from "./permissions";
 import {
+  type PermissionRequestRecord,
   claimPermissionDispatch,
   expireStalePermissionRequests,
   getPermissionRequest,
   listClaimedPermissionRequests,
   listDispatchablePermissionRequests,
   recordPermissionDispatchOutcome,
-  type PermissionRequestRecord,
 } from "./permissions-store";
 
 /**
@@ -259,10 +259,7 @@ export async function sweepConversationPermissions(
 ): Promise<void> {
   const expired = expireStalePermissionRequests(identity, { conversationId });
   for (const record of expired) {
-    deps.postNote(
-      record,
-      "A permission request expired undecided, so the operation did not run.",
-    );
+    deps.postNote(record, "A permission request expired undecided, so the operation did not run.");
   }
   await sweepApprovedPermissions(identity, { conversationId }, deps);
 }
@@ -286,7 +283,8 @@ export async function sweepApprovedPermissionsOnStartup(
   const identities = new Map<string, Identity>();
   for (const record of listDispatchablePermissionRequests()) {
     const key = `${record.tenantId}\n${record.userId}`;
-    if (!identities.has(key)) identities.set(key, { tenantId: record.tenantId, userId: record.userId });
+    if (!identities.has(key))
+      identities.set(key, { tenantId: record.tenantId, userId: record.userId });
   }
   for (const identity of identities.values()) {
     await sweepApprovedPermissions(identity, {}, deps);

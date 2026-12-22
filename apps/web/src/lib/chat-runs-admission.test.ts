@@ -1,9 +1,9 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import { admitRun, ChatRunStore } from "./chat-runs";
+import { ChatRunStore, admitRun } from "./chat-runs";
 
 /**
  * Run-concurrency guard (security program; spec
@@ -30,7 +30,16 @@ afterEach(() => {
 const owner = { tenantId: "tenant-1", userId: "user-1" };
 const conversationId = "session_1796828825006";
 let seq = 0;
-function candidate(key: string | null, overrides: Partial<{ runId: string; traceId: string; conversationId: string; tenantId: string; userId: string }> = {}) {
+function candidate(
+  key: string | null,
+  overrides: Partial<{
+    runId: string;
+    traceId: string;
+    conversationId: string;
+    tenantId: string;
+    userId: string;
+  }> = {},
+) {
   seq += 1;
   return {
     runId: overrides.runId ?? `run_cand_${seq}`,
@@ -41,7 +50,12 @@ function candidate(key: string | null, overrides: Partial<{ runId: string; trace
     clientRequestId: key,
   };
 }
-function records(store: ChatRunStore, conv = conversationId, tenant = owner.tenantId, user = owner.userId) {
+function records(
+  store: ChatRunStore,
+  conv = conversationId,
+  tenant = owner.tenantId,
+  user = owner.userId,
+) {
   return store.listForConversation(conv, tenant, user);
 }
 
@@ -61,7 +75,11 @@ describe("admitRun: idempotent turn identity", () => {
     const first = candidate("req-turn-1");
     expect(admitRun(store, first)).toEqual({ action: "start" });
     const second = candidate("req-turn-1");
-    expect(admitRun(store, second)).toEqual({ action: "attach", runId: first.runId, traceId: first.traceId });
+    expect(admitRun(store, second)).toEqual({
+      action: "attach",
+      runId: first.runId,
+      traceId: first.traceId,
+    });
     expect(records(store)).toHaveLength(1);
   });
 
@@ -83,12 +101,18 @@ describe("admitRun: idempotent turn identity", () => {
     const failed = candidate("req-turn-failed");
     admitRun(store, failed);
     store.finish(failed.runId, "failed");
-    expect(admitRun(store, candidate("req-turn-failed"))).toMatchObject({ action: "attach", runId: failed.runId });
+    expect(admitRun(store, candidate("req-turn-failed"))).toMatchObject({
+      action: "attach",
+      runId: failed.runId,
+    });
 
     const cancelled = candidate("req-turn-cancelled");
     admitRun(store, cancelled);
     store.finish(cancelled.runId, "cancelled");
-    expect(admitRun(store, candidate("req-turn-cancelled"))).toMatchObject({ action: "attach", runId: cancelled.runId });
+    expect(admitRun(store, candidate("req-turn-cancelled"))).toMatchObject({
+      action: "attach",
+      runId: cancelled.runId,
+    });
     expect(records(store)).toHaveLength(2);
   });
 });
@@ -131,7 +155,10 @@ describe("admitRun: single active run per conversation", () => {
     const store = new ChatRunStore(journalFile());
     const first = candidate(null);
     expect(admitRun(store, first)).toEqual({ action: "start" });
-    expect(admitRun(store, candidate(null))).toMatchObject({ action: "conflict", runId: first.runId });
+    expect(admitRun(store, candidate(null))).toMatchObject({
+      action: "conflict",
+      runId: first.runId,
+    });
     store.finish(first.runId, "completed");
     expect(admitRun(store, candidate(null))).toEqual({ action: "start" });
   });
@@ -149,13 +176,17 @@ describe("admitRun: idempotency-key scoping", () => {
   it("the same key and conversation under a different user starts", () => {
     const store = new ChatRunStore(journalFile());
     admitRun(store, candidate("req-turn-1"));
-    expect(admitRun(store, candidate("req-turn-1", { userId: "user-2" }))).toEqual({ action: "start" });
+    expect(admitRun(store, candidate("req-turn-1", { userId: "user-2" }))).toEqual({
+      action: "start",
+    });
   });
 
   it("the same key and conversation under a different tenant starts", () => {
     const store = new ChatRunStore(journalFile());
     admitRun(store, candidate("req-turn-1"));
-    expect(admitRun(store, candidate("req-turn-1", { tenantId: "tenant-2" }))).toEqual({ action: "start" });
+    expect(admitRun(store, candidate("req-turn-1", { tenantId: "tenant-2" }))).toEqual({
+      action: "start",
+    });
   });
 
   it("an active run in another conversation does not conflict", () => {
@@ -204,7 +235,9 @@ describe("admitRun: crash between start and completion (spec §5.7)", () => {
     secondProcess.start(resumed);
     const all = records(secondProcess);
     expect(all).toHaveLength(2);
-    expect(all.filter((r) => r.status === "running").map((r) => r.runId)).toEqual(["run_resumed_1"]);
+    expect(all.filter((r) => r.status === "running").map((r) => r.runId)).toEqual([
+      "run_resumed_1",
+    ]);
     expect(all[1].clientRequestId).toBe("req-turn-1");
 
     // A retry arriving now attaches to the RESUMED record (the
@@ -222,7 +255,9 @@ describe("admitRun: crash between start and completion (spec §5.7)", () => {
     const turn = candidate("req-turn-1");
     admitRun(firstProcess, turn);
     const secondProcess = new ChatRunStore(file);
-    expect(secondProcess.listInterruptedResumable(owner.tenantId, owner.userId, conversationId)).toHaveLength(1);
+    expect(
+      secondProcess.listInterruptedResumable(owner.tenantId, owner.userId, conversationId),
+    ).toHaveLength(1);
 
     // Age the interruption past the 24 h resume window.
     const db = new DatabaseSync(file);
@@ -232,11 +267,16 @@ describe("admitRun: crash between start and completion (spec §5.7)", () => {
     );
     db.close();
 
-    expect(secondProcess.listInterruptedResumable(owner.tenantId, owner.userId, conversationId)).toEqual([]);
+    expect(
+      secondProcess.listInterruptedResumable(owner.tenantId, owner.userId, conversationId),
+    ).toEqual([]);
     // The conversation is free again: a new turn starts. (The same
     // turn's own retry still attaches to its recorded history —
     // a genuine re-ask is a new client request id by design.)
-    expect(admitRun(secondProcess, candidate("req-turn-1"))).toMatchObject({ action: "attach", runId: turn.runId });
+    expect(admitRun(secondProcess, candidate("req-turn-1"))).toMatchObject({
+      action: "attach",
+      runId: turn.runId,
+    });
     expect(admitRun(secondProcess, candidate("req-turn-2"))).toEqual({ action: "start" });
   });
 });
@@ -291,7 +331,10 @@ describe("admitRun: uniqueness backstop (partial index on running rows)", () => 
       runId: turn.runId,
       traceId: turn.traceId,
     });
-    expect(admitRun(b, candidate("req-turn-2"))).toMatchObject({ action: "conflict", runId: turn.runId });
+    expect(admitRun(b, candidate("req-turn-2"))).toMatchObject({
+      action: "conflict",
+      runId: turn.runId,
+    });
     a.finish(turn.runId, "completed");
     expect(admitRun(b, candidate("req-turn-2"))).toEqual({ action: "start" });
   });

@@ -9,7 +9,7 @@
  * There is no override.
  */
 
-import { isSensitiveField, redactExtractedFields, type FieldDescriptor } from "./page-safety";
+import { type FieldDescriptor, isSensitiveField, redactExtractedFields } from "./page-safety";
 
 function describeField(el: Element): FieldDescriptor {
   const input = el as HTMLInputElement;
@@ -53,9 +53,10 @@ function fillField(selector: string, value: string): { ok: boolean; error?: stri
  * classifies again on this side; there is no path around either
  * check.
  */
-function describeFieldBySelector(
-  selector: string,
-): { descriptor?: FieldDescriptor; error?: string } {
+function describeFieldBySelector(selector: string): {
+  descriptor?: FieldDescriptor;
+  error?: string;
+} {
   const el = document.querySelector(selector);
   if (!el) return { error: "element-not-found" };
   return { descriptor: describeField(el) };

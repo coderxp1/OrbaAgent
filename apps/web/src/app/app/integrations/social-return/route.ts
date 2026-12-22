@@ -2,7 +2,7 @@ import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
 import { socialAccountLister } from "@/lib/social-accounts";
 import { getSocialIntent } from "@/lib/social-intents";
 import { dispatchSocialIntent } from "@/lib/social-resumption";
-import { handleSocialReturn, type SocialReturnOutcome } from "@/lib/social-return";
+import { type SocialReturnOutcome, handleSocialReturn } from "@/lib/social-return";
 
 /**
  * The social OAuth return (SOCIAL-DESIGN §2.4) — a route of

@@ -298,10 +298,8 @@ export function managedApps() {
       // §2.4): the marketplace flow keeps its default; the
       // social connect flow passes its own return path so the
       // OAuth return can resume the blocked task.
-      const callback = new URL(
-        callbackPath,
-        process.env.ORBA_PUBLIC_URL || "https://orbaagent.dev",
-      ).href;
+      const callback = new URL(callbackPath, process.env.ORBA_PUBLIC_URL || "https://orbaagent.dev")
+        .href;
       const slug = toolkit(app);
       const owner = connectorOwner(p);
       const link = config
@@ -336,14 +334,18 @@ export function managedApps() {
     },
   };
 }
-export function connectedAppTool(p: CallerIdentity, allowedAccounts?: ReadonlyMap<string, string>): ITool | undefined {
+export function connectedAppTool(
+  p: CallerIdentity,
+  allowedAccounts?: ReadonlyMap<string, string>,
+): ITool | undefined {
   if (!process.env.ORBA_COMPOSIO_API_KEY && !process.env.ORBA_COMPOSIO_API_KEY_FILE) return;
   let operations: Record<string, string>;
   try {
     operations = approvedReads();
-    if (allowedAccounts) operations = Object.fromEntries(
-      Object.entries(operations).filter(([app]) => allowedAccounts.has(app)),
-    );
+    if (allowedAccounts)
+      operations = Object.fromEntries(
+        Object.entries(operations).filter(([app]) => allowedAccounts.has(app)),
+      );
   } catch {
     console.warn("Connector policy is unavailable");
     return;
@@ -404,7 +406,13 @@ export function connectedAppTool(p: CallerIdentity, allowedAccounts?: ReadonlyMa
         }
         if (args.action === "list") {
           const accounts = await service.accounts(p);
-          const apps = [...new Set(accounts.map((account) => account.app).filter((app) => Object.hasOwn(operations, app)))];
+          const apps = [
+            ...new Set(
+              accounts
+                .map((account) => account.app)
+                .filter((app) => Object.hasOwn(operations, app)),
+            ),
+          ];
           return {
             ...base,
             success: true,
@@ -429,7 +437,9 @@ export function connectedAppTool(p: CallerIdentity, allowedAccounts?: ReadonlyMa
           args.app,
           values as Record<string, unknown>,
           args.action === "describe",
-          allowedAccounts ? { connectionId: allowedAccounts.get(args.app)!, operation: operations[args.app] } : undefined,
+          allowedAccounts
+            ? { connectionId: allowedAccounts.get(args.app)!, operation: operations[args.app] }
+            : undefined,
         );
         return { ...base, success: true, output: JSON.stringify(result).slice(0, 32000) };
       } catch {

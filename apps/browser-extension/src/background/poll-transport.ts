@@ -28,7 +28,7 @@
  *    close exactly once, matching ManualCommandTransport.
  */
 
-import { DeviceApiError, NotPairedError, type ChannelPollBatch } from "./api-client";
+import { type ChannelPollBatch, DeviceApiError, NotPairedError } from "./api-client";
 import type { CommandTransport, TransportHandlers } from "./channel-client";
 
 export interface PollTransportDeps {
@@ -80,8 +80,7 @@ export class PollCommandTransport implements CommandTransport {
     this.initialBackoffMs = deps.initialBackoffMs ?? DEFAULT_INITIAL_BACKOFF_MS;
     this.maxBackoffMs = deps.maxBackoffMs ?? DEFAULT_MAX_BACKOFF_MS;
     this.emptyPollPaceMs = deps.emptyPollPaceMs ?? DEFAULT_EMPTY_POLL_PACE_MS;
-    this.sleep =
-      deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+    this.sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
 
   open(handlers: TransportHandlers): void {

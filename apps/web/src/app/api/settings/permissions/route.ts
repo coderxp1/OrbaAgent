@@ -1,10 +1,10 @@
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
 import { defaultPolicyMode } from "@/lib/permissions";
 import {
+  type PolicyMode,
   listPermissionRequests,
   listToolPolicies,
   setToolPolicy,
-  type PolicyMode,
 } from "@/lib/permissions-store";
 import { SOCIAL_PLATFORMS } from "@/lib/social-intents";
 import {
@@ -163,6 +163,8 @@ export async function PUT(request: Request) {
   }
   const scope = { tenantId: identity.tenantId, userId: identity.userId };
   setToolPolicy(scope, entry.tool, next === defaultPolicyMode(entry.tool) ? null : next);
-  console.info(`[PERMISSIONS] policy tool=${entry.tool} set to ${next ?? "default"} owner=${identity.userId}`);
+  console.info(
+    `[PERMISSIONS] policy tool=${entry.tool} set to ${next ?? "default"} owner=${identity.userId}`,
+  );
   return Response.json({ ok: true });
 }

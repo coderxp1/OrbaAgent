@@ -248,8 +248,9 @@ describe("MediaJobStore", () => {
     const inspector = new DatabaseSync(file);
     let columns: string[];
     try {
-      columns = (inspector.prepare("PRAGMA table_info(media_jobs)").all() as Array<{ name: string }>)
-        .map(column => column.name);
+      columns = (
+        inspector.prepare("PRAGMA table_info(media_jobs)").all() as Array<{ name: string }>
+      ).map((column) => column.name);
     } finally {
       inspector.close();
     }
@@ -302,43 +303,60 @@ describe("MediaJobStore", () => {
     const store = MediaJobStore.open(join(dir, "jobs.sqlite"), { serverInstance: "web-1" });
     const langdock = { provider: "langdock-heygen" };
     const mine = store.create({
-      ...base, toolCallId: "call_mine", conversationId: "conv-1", ...langdock,
+      ...base,
+      toolCallId: "call_mine",
+      conversationId: "conv-1",
+      ...langdock,
     });
     const otherTenant = store.create({
-      tenantId: "tenant-b", userId: "bob", traceId: "trace_2", toolCallId: "call_bob",
-      toolName: "media_video_generate", conversationId: "conv-1",
-      arguments: { prompt: "bob video" }, ...langdock,
+      tenantId: "tenant-b",
+      userId: "bob",
+      traceId: "trace_2",
+      toolCallId: "call_bob",
+      toolName: "media_video_generate",
+      conversationId: "conv-1",
+      arguments: { prompt: "bob video" },
+      ...langdock,
     });
     const gpu = store.create({ ...base, toolCallId: "call_gpu", conversationId: "conv-1" });
     const done = store.create({
-      ...base, toolCallId: "call_done", conversationId: "conv-1", ...langdock,
+      ...base,
+      toolCallId: "call_done",
+      conversationId: "conv-1",
+      ...langdock,
     });
     store.complete(done.jobId, {
       artifact: { url: "/api/artifacts/tenant-a/langdock-video/v.mp4" },
-      verified: true, retained: true,
+      verified: true,
+      retained: true,
     });
 
     const open = store.listOpenByProvider("langdock-heygen");
     expect(open.map((j) => j.jobId).sort()).toEqual([mine.jobId, otherTenant.jobId].sort());
     // Each scanned job carries its own scope for reconciliation.
     expect(open.find((j) => j.jobId === otherTenant.jobId)).toMatchObject({
-      tenantId: "tenant-b", userId: "bob",
+      tenantId: "tenant-b",
+      userId: "bob",
     });
 
     // Conversation history spans providers; provider filtering is the caller's job.
     const history = store.findForConversation(scope, "conv-1");
     expect(history.map((j) => j.jobId)).toEqual([mine.jobId, gpu.jobId, done.jobId]);
     // Another user in the same tenant sees nothing of this conversation.
-    expect(store.findForConversation({ tenantId: "tenant-a", userId: "mallory" }, "conv-1"))
-      .toEqual([]);
+    expect(
+      store.findForConversation({ tenantId: "tenant-a", userId: "mallory" }, "conv-1"),
+    ).toEqual([]);
     store.close();
   });
 
   it("records audit usage events copied from the job row, facts only", () => {
     const store = MediaJobStore.open(join(dir, "jobs.sqlite"), { serverInstance: "web-1" });
     const job = store.create({
-      ...base, toolCallId: "call_audit", conversationId: "conv-audit",
-      provider: "langdock-heygen", arguments: { prompt: "audit video", durationSeconds: 30 },
+      ...base,
+      toolCallId: "call_audit",
+      conversationId: "conv-audit",
+      provider: "langdock-heygen",
+      arguments: { prompt: "audit video", durationSeconds: 30 },
     });
     const submitted = store.recordJobEvent({
       jobId: job.jobId,
@@ -368,8 +386,10 @@ describe("MediaJobStore", () => {
     expect(events[1]).toMatchObject({ durationSeconds: 32.4963, artifactBytes: 8_824_287 });
     // No cost field exists anywhere on the recorded events.
     for (const event of events) expect(event).not.toHaveProperty("cost");
-    expect(store.listTenantEventsSince("tenant-a", 0).map((e) => e.jobId))
-      .toEqual([job.jobId, job.jobId]);
+    expect(store.listTenantEventsSince("tenant-a", 0).map((e) => e.jobId)).toEqual([
+      job.jobId,
+      job.jobId,
+    ]);
     expect(store.listTenantEventsSince("tenant-b", 0)).toEqual([]);
     // Unknown jobs record nothing.
     expect(store.recordJobEvent({ jobId: "mj_missing", eventType: "submitted" })).toBeUndefined();
@@ -382,14 +402,20 @@ describe("MediaJobStore", () => {
     store.create({ ...base, toolCallId: "call_c1", provider: "langdock-heygen" });
     store.create({ ...base, toolCallId: "call_c2", provider: "langdock-heygen" });
     store.create({
-      tenantId: "tenant-b", userId: "bob", traceId: "trace_2", toolCallId: "call_c3",
-      toolName: "media_video_generate", arguments: { prompt: "x" }, provider: "langdock-heygen",
+      tenantId: "tenant-b",
+      userId: "bob",
+      traceId: "trace_2",
+      toolCallId: "call_c3",
+      toolName: "media_video_generate",
+      arguments: { prompt: "x" },
+      provider: "langdock-heygen",
     });
     store.create({ ...base, toolCallId: "call_c4" });
     expect(store.countProviderJobsSince("tenant-a", "langdock-heygen", before)).toBe(2);
     expect(store.countProviderJobsSince("tenant-b", "langdock-heygen", before)).toBe(1);
-    expect(store.countProviderJobsSince("tenant-a", "langdock-heygen", Date.now() + 60_000))
-      .toBe(0);
+    expect(store.countProviderJobsSince("tenant-a", "langdock-heygen", Date.now() + 60_000)).toBe(
+      0,
+    );
     store.close();
   });
 });

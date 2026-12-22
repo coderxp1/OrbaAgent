@@ -28,7 +28,11 @@ export async function POST(request: Request) {
   if (!webhookConfigured()) return billingNotConfiguredResponse();
   const signature = request.headers.get("stripe-signature");
   if (!signature) return new Response(null, { status: 400 });
-  let config;
+  let config: {
+    payment: ReturnType<typeof stripe>;
+    secret: ReturnType<typeof stripeWebhookSecret>;
+    livemode: ReturnType<typeof stripeLivemode>;
+  };
   try {
     config = { payment: stripe(), secret: stripeWebhookSecret(), livemode: stripeLivemode() };
   } catch {

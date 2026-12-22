@@ -1,17 +1,12 @@
-import { rateLimited } from "@/lib/auth/flows";
 import { digest, validCode } from "@/lib/auth/desktop-handoff";
-import { getDeviceStore } from "@/lib/auth/device-store";
 import {
   POP_TIMESTAMP_WINDOW_MS,
   popCanonicalString,
   validDeviceId,
   verifyDevicePopSignature,
 } from "@/lib/auth/device-pop";
-import {
-  DEVICE_SCOPES,
-  deviceTokenSecret,
-  mintDeviceToken,
-} from "@/lib/auth/device-token";
+import { getDeviceStore } from "@/lib/auth/device-store";
+import { DEVICE_SCOPES, deviceTokenSecret, mintDeviceToken } from "@/lib/auth/device-token";
 import {
   burnExtensionGrant,
   peekExtensionGrantByChallenge,
@@ -19,6 +14,7 @@ import {
   takeExtensionGrantByChallenge,
   takeExtensionGrantByCode,
 } from "@/lib/auth/extension-handoff";
+import { rateLimited } from "@/lib/auth/flows";
 import { allowsPrivateStageAccount, emailIsVerified } from "@/lib/supabase/identity";
 import { supabaseForRequest } from "@/lib/supabase/server";
 
@@ -95,7 +91,8 @@ export async function POST(request: Request) {
       : await peekExtensionGrantByChallenge(challenge as string);
     // Polling callers must still prove verifier knowledge: the
     // challenge they present must be the digest of their verifier.
-    if (!peeked || peeked.challenge !== digest(verifier)) return new Response(null, { status: 401 });
+    if (!peeked || peeked.challenge !== digest(verifier))
+      return new Response(null, { status: 401 });
     if (peeked.deviceId !== deviceId) return new Response(null, { status: 401 });
 
     // R1.4: device proof-of-possession before the take.

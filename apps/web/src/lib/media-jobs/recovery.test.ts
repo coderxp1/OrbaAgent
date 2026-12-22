@@ -2,13 +2,9 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
 import { MediaJobStore } from "@orbaagent/agent-runtime/durable-media-jobs";
-import {
-  UNDELIVERED_JOB_EXPIRY_MS,
-  reconcileRecoverableJob,
-  serializeMediaJob,
-} from "./recovery";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { UNDELIVERED_JOB_EXPIRY_MS, reconcileRecoverableJob, serializeMediaJob } from "./recovery";
 
 /**
  * Regression coverage for the undelivered-worker-job strand: when the
@@ -136,11 +132,10 @@ describe("reconcileRecoverableJob undelivered expiry", () => {
     const { store, job } = interruptedWorkerJob();
     try {
       now += UNDELIVERED_JOB_EXPIRY_MS + 1;
-      const after = await reconcileRecoverableJob(
-        store,
-        job,
-        { tenantId: scope.tenantId, userId: "mallory" },
-      );
+      const after = await reconcileRecoverableJob(store, job, {
+        tenantId: scope.tenantId,
+        userId: "mallory",
+      });
       expect(after.status).toBe("interrupted");
       expect(store.get(job.jobId)?.status).toBe("interrupted");
     } finally {

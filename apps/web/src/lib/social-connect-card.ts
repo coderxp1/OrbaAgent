@@ -1,7 +1,4 @@
-import {
-  socialIntentTaskRef,
-  type SocialIntentRecord,
-} from "@/lib/social-intents";
+import { type SocialIntentRecord, socialIntentTaskRef } from "@/lib/social-intents";
 import type { SocialAccountSummary } from "@/lib/social-return";
 
 /**
@@ -104,7 +101,7 @@ export function deriveSocialConnectCardView(input: {
       return {
         ...base,
         state: "cancelled",
-        message: `This connection request was dismissed. The task it blocked will not resume.`,
+        message: "This connection request was dismissed. The task it blocked will not resume.",
         accountId: intent.accountId,
       };
     case "expired":

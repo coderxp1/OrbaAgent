@@ -1,17 +1,14 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import type { CommandEnvelope, ResultEnvelope } from "../shared/command-protocol";
+import { CommandReceiver } from "../shared/command-protocol";
 import { DeviceApiError } from "./api-client";
-import { ChannelClient, type ChannelApi } from "./channel-client";
+import { type ChannelApi, ChannelClient } from "./channel-client";
 import { ClientJournal } from "./client-journal";
 import { TabCommandExecutor } from "./command-executor";
 import { PollCommandTransport } from "./poll-transport";
 import { TabRegistry } from "./tab-registry";
 import type { TabInfo, TabsPort } from "./tabs-port";
-import type {
-  CommandEnvelope,
-  ResultEnvelope,
-} from "../shared/command-protocol";
-import { CommandReceiver } from "../shared/command-protocol";
 
 /**
  * End-to-end poll channel tests (slice 6). A fake server implements
@@ -58,7 +55,10 @@ class FakeDeviceServer implements ChannelApi {
   resultAttempts = 0;
   private seqCounter = 0;
 
-  issue(action: CommandEnvelope["action"], overrides: Partial<CommandEnvelope> = {}): CommandEnvelope {
+  issue(
+    action: CommandEnvelope["action"],
+    overrides: Partial<CommandEnvelope> = {},
+  ): CommandEnvelope {
     this.seqCounter += 1;
     const commandId = `cmd-s${this.seqCounter}`;
     const envelope: CommandEnvelope = {

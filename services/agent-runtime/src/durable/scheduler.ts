@@ -1,16 +1,12 @@
 import type { JobRecord } from "@orbaagent/shared";
 import {
+  type CronSchedule,
   assertValidTimezone,
   cronOccurrencesBetween,
   nextCronOccurrence,
   parseCron,
-  type CronSchedule,
 } from "./cron.js";
-import {
-  BackgroundJobStore,
-  type MissedOccurrenceRecord,
-  type ScheduleRecord,
-} from "./jobStore.js";
+import type { BackgroundJobStore, MissedOccurrenceRecord, ScheduleRecord } from "./jobStore.js";
 
 /**
  * The F4 scheduler: a materializer over BackgroundJobStore
@@ -219,8 +215,7 @@ export class Scheduler {
     const present = schedule.deviceId
       ? await (this.options.devicePresence?.(schedule.deviceId) ?? false)
       : false;
-    const futureNext =
-      nextCronOccurrence(parsed, schedule.timezone, now) ?? NO_FUTURE_OCCURRENCE;
+    const futureNext = nextCronOccurrence(parsed, schedule.timezone, now) ?? NO_FUTURE_OCCURRENCE;
 
     // Occurrences already waiting on the device.
     for (const pending of this.store.listPendingOccurrences(schedule.id)) {

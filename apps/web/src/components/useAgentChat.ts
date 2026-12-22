@@ -3,8 +3,8 @@
 import type { ChatPlugin } from "@/lib/chat-plugins";
 
 import type { AgentActivity, ChatMessage, NormalizedEvent, UsageStats } from "@orbaagent/shared";
-import { loadSelection } from "../lib/intelligence/profiles";
 import { useCallback, useRef, useState } from "react";
+import { loadSelection } from "../lib/intelligence/profiles";
 import {
   type RecoveredMediaJob,
   type RecoveryIds,
@@ -25,7 +25,10 @@ export interface MediaRecoveryState {
   ids: RecoveryIds;
 }
 
-export function useAgentChat(approvalMode: "standard" | "read-only" = "standard", conversationId = "default-conv") {
+export function useAgentChat(
+  approvalMode: "standard" | "read-only" = "standard",
+  conversationId = "default-conv",
+) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
@@ -55,7 +58,9 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
   // server recognises a retry carrying the same id as the SAME
   // turn and attaches it to the detached original instead of
   // starting a second run beside it.
-  const lastClientRequestIdRef = useRef<{ userMessageId: string; clientRequestId: string } | null>(null);
+  const lastClientRequestIdRef = useRef<{ userMessageId: string; clientRequestId: string } | null>(
+    null,
+  );
 
   /**
    * Live reconnection (paul, 2026-12-08): when a turn's stream
@@ -69,7 +74,8 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
       if (!traceId) {
         setError({
           code: "CONNECTION_LOST",
-          message: "The connection dropped before the answer finished. You can retry — work already done in your workspace is kept.",
+          message:
+            "The connection dropped before the answer finished. You can retry — work already done in your workspace is kept.",
         });
         return;
       }
@@ -97,7 +103,8 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
         if (!run) {
           setError({
             code: "CONNECTION_LOST",
-            message: "The connection dropped before the answer finished. You can retry — work already done in your workspace is kept.",
+            message:
+              "The connection dropped before the answer finished. You can retry — work already done in your workspace is kept.",
           });
           return;
         }
@@ -110,7 +117,8 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
         if (run.status === "running") {
           setError({
             code: "RUN_BACKGROUND",
-            message: "Still working in the background — the finished answer will appear in this conversation when you return.",
+            message:
+              "Still working in the background — the finished answer will appear in this conversation when you return.",
           });
           return;
         }
@@ -121,7 +129,8 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
         }
         setError({
           code: "RUN_FAILED",
-          message: "The agent's run did not finish. Work already done in your workspace is kept, and you can ask it to continue.",
+          message:
+            "The agent's run did not finish. Work already done in your workspace is kept, and you can ask it to continue.",
         });
       })();
     },
@@ -304,7 +313,8 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
       // the same turn reuses the failed turn's id (passed in by
       // retryLastMessage) so the server's run admission treats it
       // as the same turn.
-      const traceId = reuseClientRequestId ?? `trace_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const traceId =
+        reuseClientRequestId ?? `trace_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       lastClientRequestIdRef.current = { userMessageId: userMsgId, clientRequestId: traceId };
 
       setActiveTraceId(traceId);
@@ -536,28 +546,46 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
                       return { ...msg, toolResults: [...existing, tr] };
                     }),
                   );
-                } else if (event.type === "agent_activity" && typeof event.durationMs === "number") {
+                } else if (
+                  event.type === "agent_activity" &&
+                  typeof event.durationMs === "number"
+                ) {
                   // Run finalization (Langdock-primary runs): fold the
                   // working narration into the run summary and leave
                   // only the final answer as the message body.
                   const durationMs = event.durationMs;
-                  const narration = typeof event.narration === "string" ? event.narration : undefined;
-                  const agentLabel = typeof event.agentLabel === "string" ? event.agentLabel : undefined;
+                  const narration =
+                    typeof event.narration === "string" ? event.narration : undefined;
+                  const agentLabel =
+                    typeof event.agentLabel === "string" ? event.agentLabel : undefined;
                   setMessages((prev) =>
                     prev.map((msg) => {
                       if (msg.id !== assistantMsgId) return msg;
                       const content = typeof msg.content === "string" ? msg.content : "";
-                      const stripped = narration && content.startsWith(narration)
-                        ? content.slice(narration.length).replace(/^\s+/, "")
-                        : content;
-                      return { ...msg, content: stripped, runSummary: { durationMs, ...(narration ? { narration } : {}) }, ...(agentLabel ? { agentLabel } : {}) };
+                      const stripped =
+                        narration && content.startsWith(narration)
+                          ? content.slice(narration.length).replace(/^\s+/, "")
+                          : content;
+                      return {
+                        ...msg,
+                        content: stripped,
+                        runSummary: { durationMs, ...(narration ? { narration } : {}) },
+                        ...(agentLabel ? { agentLabel } : {}),
+                      };
                     }),
                   );
                 } else if (event.type === "agent_activity" && event.activity) {
                   setActiveActivity(event.activity);
-                  if (event.activity.step === "Activated installed skills" && event.activity.details) {
+                  if (
+                    event.activity.step === "Activated installed skills" &&
+                    event.activity.details
+                  ) {
                     const activatedSkills = event.activity.details;
-                    setMessages(prev => prev.map(message => message.id === assistantMsgId ? {...message,activatedSkills} : message));
+                    setMessages((prev) =>
+                      prev.map((message) =>
+                        message.id === assistantMsgId ? { ...message, activatedSkills } : message,
+                      ),
+                    );
                   }
                 } else if (event.type === "file_changes_detected" && event.changes) {
                   const detectedChanges = event.changes;

@@ -138,7 +138,14 @@ export type RunAdmission =
  */
 export function admitRun(
   store: ChatRunStore,
-  input: { runId: string; traceId: string; conversationId: string; tenantId: string; userId: string; clientRequestId: string | null },
+  input: {
+    runId: string;
+    traceId: string;
+    conversationId: string;
+    tenantId: string;
+    userId: string;
+    clientRequestId: string | null;
+  },
 ): RunAdmission {
   return store.admitStart(input);
 }
@@ -178,14 +185,20 @@ export class ChatRunStore {
       );
     `);
     // Older journals predate the finalize-payload column.
-    try { this.db.exec("ALTER TABLE chat_runs ADD COLUMN result_json TEXT"); } catch {}
+    try {
+      this.db.exec("ALTER TABLE chat_runs ADD COLUMN result_json TEXT");
+    } catch {}
     // Cycle 103: how many times an interrupted run has been resumed.
-    try { this.db.exec("ALTER TABLE chat_runs ADD COLUMN resume_count INTEGER NOT NULL DEFAULT 0"); } catch {}
+    try {
+      this.db.exec("ALTER TABLE chat_runs ADD COLUMN resume_count INTEGER NOT NULL DEFAULT 0");
+    } catch {}
     // Run-concurrency guard (security program): the client-chosen
     // idempotency key of the turn that started the run. Persisted
     // so a client retry of the same turn is recognised as the same
     // turn (admitRun's attach), never as a second execution.
-    try { this.db.exec("ALTER TABLE chat_runs ADD COLUMN client_request_id TEXT"); } catch {}
+    try {
+      this.db.exec("ALTER TABLE chat_runs ADD COLUMN client_request_id TEXT");
+    } catch {}
     // A previous process died with runs in flight: those runs are not
     // recoverable (their orchestrator is gone), so record them honestly
     // as interrupted instead of leaving them "running" forever.
@@ -195,7 +208,9 @@ export class ChatRunStore {
     // executed by the resumption dispatcher). Cycle 115 coupled the
     // two, which made every late-run card expire undecided.
     this.db
-      .prepare("UPDATE chat_runs SET status = 'interrupted', finished_at = ? WHERE status = 'running'")
+      .prepare(
+        "UPDATE chat_runs SET status = 'interrupted', finished_at = ? WHERE status = 'running'",
+      )
       .run(Date.now());
     // The guard's uniqueness backstop, created only AFTER the sweep
     // above: at this point no pre-existing row can still read
@@ -218,7 +233,14 @@ export class ChatRunStore {
     } catch {}
   }
 
-  start(record: { runId: string; traceId: string; conversationId: string; tenantId: string; userId: string; clientRequestId?: string | null }): void {
+  start(record: {
+    runId: string;
+    traceId: string;
+    conversationId: string;
+    tenantId: string;
+    userId: string;
+    clientRequestId?: string | null;
+  }): void {
     const now = Date.now();
     this.db
       .prepare(
@@ -226,7 +248,16 @@ export class ChatRunStore {
          VALUES (?, ?, ?, ?, ?, 'running', '', ?, ?, ?)
          ON CONFLICT(run_id) DO UPDATE SET status = 'running', updated_at = excluded.updated_at`,
       )
-      .run(record.runId, record.traceId, record.conversationId, record.tenantId, record.userId, now, now, record.clientRequestId ?? null);
+      .run(
+        record.runId,
+        record.traceId,
+        record.conversationId,
+        record.tenantId,
+        record.userId,
+        now,
+        now,
+        record.clientRequestId ?? null,
+      );
   }
 
   /**
@@ -256,7 +287,14 @@ export class ChatRunStore {
    * re-read from the journal — attach or conflict, never a 500
    * and never a second execution.
    */
-  admitStart(record: { runId: string; traceId: string; conversationId: string; tenantId: string; userId: string; clientRequestId: string | null }): RunAdmission {
+  admitStart(record: {
+    runId: string;
+    traceId: string;
+    conversationId: string;
+    tenantId: string;
+    userId: string;
+    clientRequestId: string | null;
+  }): RunAdmission {
     const db = this.db;
     db.exec("BEGIN IMMEDIATE");
     try {
@@ -269,11 +307,22 @@ export class ChatRunStore {
       db.prepare(
         `INSERT INTO chat_runs (run_id, trace_id, conversation_id, tenant_id, user_id, status, text, created_at, updated_at, client_request_id)
          VALUES (?, ?, ?, ?, ?, 'running', '', ?, ?, ?)`,
-      ).run(record.runId, record.traceId, record.conversationId, record.tenantId, record.userId, now, now, record.clientRequestId);
+      ).run(
+        record.runId,
+        record.traceId,
+        record.conversationId,
+        record.tenantId,
+        record.userId,
+        now,
+        now,
+        record.clientRequestId,
+      );
       db.exec("COMMIT");
       return { action: "start" };
     } catch (error) {
-      try { db.exec("ROLLBACK"); } catch {}
+      try {
+        db.exec("ROLLBACK");
+      } catch {}
       if (error instanceof Error && /UNIQUE constraint failed/.test(error.message)) {
         const decision = this.admissionDecision(record);
         if (decision.action !== "start") return decision;
@@ -292,7 +341,12 @@ export class ChatRunStore {
    * window) — such a run is owned by the resume driver, and a new
    * turn starting beside it would race the resumption.
    */
-  private admissionDecision(record: { conversationId: string; tenantId: string; userId: string; clientRequestId: string | null }): RunAdmission {
+  private admissionDecision(record: {
+    conversationId: string;
+    tenantId: string;
+    userId: string;
+    clientRequestId: string | null;
+  }): RunAdmission {
     const { tenantId, userId, conversationId, clientRequestId } = record;
     if (clientRequestId) {
       const same = this.db
@@ -301,8 +355,11 @@ export class ChatRunStore {
            WHERE tenant_id = ? AND user_id = ? AND conversation_id = ? AND client_request_id = ?
            ORDER BY created_at DESC LIMIT 1`,
         )
-        .get(tenantId, userId, conversationId, clientRequestId) as Record<string, unknown> | undefined;
-      if (same) return { action: "attach", runId: String(same.run_id), traceId: String(same.trace_id) };
+        .get(tenantId, userId, conversationId, clientRequestId) as
+        | Record<string, unknown>
+        | undefined;
+      if (same)
+        return { action: "attach", runId: String(same.run_id), traceId: String(same.trace_id) };
     }
     const active = this.db
       .prepare(
@@ -312,7 +369,9 @@ export class ChatRunStore {
              OR (status = 'interrupted' AND resume_count = 0 AND finished_at IS NOT NULL AND finished_at > ?))
          ORDER BY created_at ASC LIMIT 1`,
       )
-      .get(tenantId, userId, conversationId, Date.now() - INTERRUPTED_RESUME_WINDOW_MS) as Record<string, unknown> | undefined;
+      .get(tenantId, userId, conversationId, Date.now() - INTERRUPTED_RESUME_WINDOW_MS) as
+      | Record<string, unknown>
+      | undefined;
     if (active) {
       return {
         action: "conflict",
@@ -327,7 +386,9 @@ export class ChatRunStore {
   appendText(runId: string, delta: string): void {
     if (!delta) return;
     this.db
-      .prepare("UPDATE chat_runs SET text = text || ?, updated_at = ? WHERE run_id = ? AND status = 'running'")
+      .prepare(
+        "UPDATE chat_runs SET text = text || ?, updated_at = ? WHERE run_id = ? AND status = 'running'",
+      )
       .run(delta, Date.now(), runId);
   }
 
@@ -353,7 +414,11 @@ export class ChatRunStore {
    * interrupted by a process death, never resumed, and recent
    * (a day-old interruption is history, not work in flight).
    */
-  listInterruptedResumable(tenantId: string, userId: string, conversationId: string): ChatRunRecord[] {
+  listInterruptedResumable(
+    tenantId: string,
+    userId: string,
+    conversationId: string,
+  ): ChatRunRecord[] {
     const rows = this.db
       .prepare(
         `SELECT chat_runs.*, run_traces.trace AS trace_json FROM chat_runs
@@ -363,7 +428,12 @@ export class ChatRunStore {
            AND chat_runs.finished_at IS NOT NULL AND chat_runs.finished_at > ?
          ORDER BY chat_runs.created_at ASC`,
       )
-      .all(conversationId, tenantId, userId, Date.now() - INTERRUPTED_RESUME_WINDOW_MS) as unknown as Record<string, unknown>[];
+      .all(
+        conversationId,
+        tenantId,
+        userId,
+        Date.now() - INTERRUPTED_RESUME_WINDOW_MS,
+      ) as unknown as Record<string, unknown>[];
     return rows.map(toRecord);
   }
 
@@ -391,7 +461,9 @@ export class ChatRunStore {
   finish(runId: string, status: Exclude<ChatRunStatus, "running">): void {
     const now = Date.now();
     this.db
-      .prepare("UPDATE chat_runs SET status = ?, updated_at = ?, finished_at = ? WHERE run_id = ? AND status = 'running'")
+      .prepare(
+        "UPDATE chat_runs SET status = ?, updated_at = ?, finished_at = ? WHERE run_id = ? AND status = 'running'",
+      )
       .run(status, now, now, runId);
     // Cycle 126: closing a run no longer expires its undecided
     // permission requests. Cycle 115 bound the card's life to the
@@ -430,16 +502,17 @@ export class ChatRunStore {
    * to a caller who has not been verified as its owner.
    */
   getByRunId(runId: string): ChatRunRecord | undefined {
-
-    const row = this.db
-      .prepare("SELECT * FROM chat_runs WHERE run_id = ?")
-      .get(runId) as Record<string, unknown> | undefined;
+    const row = this.db.prepare("SELECT * FROM chat_runs WHERE run_id = ?").get(runId) as
+      | Record<string, unknown>
+      | undefined;
     return row ? toRecord(row) : undefined;
   }
 
   getByTrace(traceId: string, tenantId: string, userId: string): ChatRunRecord | undefined {
     const row = this.db
-      .prepare("SELECT * FROM chat_runs WHERE trace_id = ? AND tenant_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 1")
+      .prepare(
+        "SELECT * FROM chat_runs WHERE trace_id = ? AND tenant_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 1",
+      )
       .get(traceId, tenantId, userId) as Record<string, unknown> | undefined;
     return row ? toRecord(row) : undefined;
   }
@@ -471,7 +544,9 @@ export class ChatRunStore {
     const byStatus = new Map(statusRows.map((row) => [row.status, Number(row.n)]));
     const completedRuns = byStatus.get("completed") ?? 0;
     const unsuccessfulRuns =
-      (byStatus.get("failed") ?? 0) + (byStatus.get("cancelled") ?? 0) + (byStatus.get("interrupted") ?? 0);
+      (byStatus.get("failed") ?? 0) +
+      (byStatus.get("cancelled") ?? 0) +
+      (byStatus.get("interrupted") ?? 0);
     const totalRuns = statusRows.reduce((sum, row) => sum + Number(row.n), 0);
 
     const windowRow = this.db
@@ -650,8 +725,7 @@ export function reportChatRunJournalStateAtStartup(): ChatRunJournalState {
     );
   } else if (resolution.state === "unavailable") {
     console.error(
-      `[CHAT-RUNS] run journal configured but UNAVAILABLE: ${resolution.error instanceof Error ? resolution.error.message : String(resolution.error)} ` +
-        "New chat turns fail closed with 503 RUN_JOURNAL_UNAVAILABLE until the journal is repaired.",
+      `[CHAT-RUNS] run journal configured but UNAVAILABLE: ${resolution.error instanceof Error ? resolution.error.message : String(resolution.error)} New chat turns fail closed with 503 RUN_JOURNAL_UNAVAILABLE until the journal is repaired.`,
     );
   }
   return resolution.state;

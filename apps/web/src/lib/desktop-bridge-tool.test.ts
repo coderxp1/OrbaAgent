@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
 import type { CallerIdentity } from "@orbaagent/shared";
+import { describe, expect, it, vi } from "vitest";
 import type { CreateBridgeTaskInput, CreateBridgeTaskResult } from "./desktop-bridge";
 import type { BridgeTaskRecord } from "./desktop-bridge-store";
 import { desktopBridgeTool } from "./desktop-bridge-tool";
