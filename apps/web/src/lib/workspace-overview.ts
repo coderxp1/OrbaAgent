@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { CallerIdentity } from "@orbaagent/shared";
-import type { ChatRunUsageSummary } from "./chat-runs";
+import type { ChatRunJournalState, ChatRunUsageSummary } from "./chat-runs";
 
 /**
  * Settings → Workspace (General / People / Analytics) data.
@@ -20,6 +20,13 @@ export interface WorkspaceUsage {
   conversations: { total: number; archived: number } | null;
   runs: ChatRunUsageSummary | null;
   delegations: { total: number; completed: number } | null;
+  /** Run-journal health (security register GUARD-JOURNAL-DEGRADE):
+   *  the operator-visible state of the run-concurrency guard's
+   *  admission ledger. "ready": admission is enforced.
+   *  "unconfigured": the deployment runs without a journal, so
+   *  turns execute unguarded by design. "unavailable": a
+   *  configured journal is broken and new turns fail closed. */
+  runJournal: ChatRunJournalState;
 }
 
 export interface WorkspaceOverview {

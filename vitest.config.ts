@@ -67,6 +67,10 @@ export default defineConfig({
         __dirname,
         "services/agent-runtime/src/durable/jobStore.ts",
       ),
+      "@orbaagent/agent-runtime/durable-scheduler": path.resolve(
+        __dirname,
+        "services/agent-runtime/src/durable/scheduler.ts",
+      ),
       "@orbaagent/agent-runtime/media-video-finalize": path.resolve(
         __dirname,
         "services/agent-runtime/src/tools/mediaVideoFinalize.ts",

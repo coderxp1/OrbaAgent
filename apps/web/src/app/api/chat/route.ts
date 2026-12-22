@@ -3,11 +3,18 @@ import * as path from "node:path";
 import { containedArtifactPath } from "@/lib/artifact-path";
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
 import { connectedAppTool } from "@/lib/managed-apps";
+import { socialPublishTool } from "@/lib/social-publish-tool";
+import { desktopBridgeTool } from "@/lib/desktop-bridge-tool";
 import { PROFILE_DEFINITIONS, resolveIntelligenceRoute } from "@/lib/intelligence/profiles";
 import { langdockPrimaryEnabled, runLangdockPrimaryChat } from "@/lib/langdock-primary";
 import { callMcpExecutionTool } from "@/lib/mcp-execution";
 import { captureRunDeliveryBaseline, runPostStreamDelivery } from "@/lib/run-delivery-pipeline";
-import { chatPluginGrants, parsePluginIds, selectChatPluginGrants } from "@/lib/chat-plugins";
+import {
+  chatPluginGrants,
+  parsePluginIds,
+  routeChatPluginSelection,
+  selectChatPluginGrants,
+} from "@/lib/chat-plugins";
 import { externalMcpJobTool } from "@/lib/mcp-hub/jobs";
 import { formFoldSpecialistTool } from "@/lib/mcp-hub/form-fold-specialist";
 import { specialistExecutionTools } from "@/lib/mcp-hub/specialist-execution";
@@ -15,7 +22,7 @@ import { acceptanceGitHubTools } from "@/lib/github-acceptance-tools";
 import {projectUsesReviewGuest} from "@/lib/project-worker-state";
 import { managedProjectTools, projectConversationExists } from "@/lib/managed-project-task";
 import { projectPatchTool, projectWorkerTool, projectWriteTool } from "@/lib/project-worker-tool";
-import { getChatRunStore, registerRunController, unregisterRunController } from "@/lib/chat-runs";
+import { admitRun, resolveChatRunStore, registerRunController, unregisterRunController, type ChatRunStore } from "@/lib/chat-runs";
 import { chatAssetUrl, persistChatImage } from "@/lib/chat-assets";
 import { getWorkerCapabilities, summarizeWorkerCapabilities } from "@/lib/project-worker-capabilities";
 import { loadChatSkills } from "@/lib/load-chat-skills";
@@ -46,6 +53,49 @@ const chatStreamHeaders = {
   "X-Accel-Buffering": "no",
   "Content-Encoding": "identity",
 };
+
+/**
+ * Run-concurrency guard, attach outcome: this POST is a turn that
+ * is already recorded under its clientRequestId (a client retry
+ * or a double submit). Nothing starts; the response streams the
+ * recorded run's journal in the same event shapes a live run
+ * produces, so the client folds the identical message. A run that
+ * already reached a terminal state closes with [DONE]. A run
+ * still in flight — or interrupted, with the resume driver owning
+ * its continuation — closes WITHOUT [DONE], which hands the
+ * client to its existing journal-recovery polling (the exact
+ * mechanism pollRunUntilDone consumes) instead of pretending the
+ * turn finished.
+ */
+function attachedRunResponse(
+  store: ChatRunStore,
+  scope: { tenantId: string; userId: string },
+  conversationId: string,
+  runId: string,
+  traceId: string,
+): Response {
+  const record = store
+    .listForConversation(conversationId, scope.tenantId, scope.userId)
+    .find((run) => run.runId === runId);
+  const runTraceId = record?.traceId ?? traceId;
+  let payload = "";
+  if (record?.text) {
+    payload += `data: ${JSON.stringify({ type: "text_delta", traceId: runTraceId, textDelta: record.text })}\n\n`;
+  }
+  if (record?.status === "completed" && record.result && typeof record.result.durationMs === "number") {
+    payload += `data: ${JSON.stringify({
+      type: "agent_activity",
+      traceId: runTraceId,
+      durationMs: record.result.durationMs,
+      ...(record.result.narration ? { narration: record.result.narration } : {}),
+      ...(record.result.agentLabel ? { agentLabel: record.result.agentLabel } : {}),
+    })}\n\n`;
+  }
+  const terminal =
+    !record || record.status === "completed" || record.status === "failed" || record.status === "cancelled";
+  if (terminal) payload += "data: [DONE]\n\n";
+  return new Response(payload, { headers: chatStreamHeaders });
+}
 
 export async function POST(request: Request) {
   try {
@@ -252,19 +302,93 @@ export async function POST(request: Request) {
     // via POST /api/chat/runs. The request signal is deliberately NOT
     // wired to the run: a dead socket only stops publishing.
     const runAbort = new AbortController();
-    const chatRunStore = getChatRunStore();
-    try {
-      chatRunStore?.start({
-        runId: agentRunId,
-        traceId,
-        conversationId: followUpConversationId ?? traceId,
-        tenantId: verifiedTenantId,
-        userId: verifiedUserId,
-      });
-      registerRunController(agentRunId, runAbort);
-    } catch (journalErr: unknown) {
-      console.warn(`[CHAT] run not journaled: ${journalErr instanceof Error ? journalErr.message : String(journalErr)}`);
+    // Run-journal state (security register GUARD-JOURNAL-DEGRADE,
+    // verdict CHANGE): a journal that is CONFIGURED but broken
+    // fails closed — a mandated duplicate-submission control that
+    // is configured and failing is an integrity failure, and a
+    // loud retryable 503 is safer than silent unguarded execution
+    // with paid side effects. A journal that is deliberately
+    // UNCONFIGURED (no journal file in env) keeps the pre-guard
+    // contract: the turn executes unguarded, and that state is
+    // announced at startup and on the workspace overview.
+    const journalResolution = resolveChatRunStore();
+    if (journalResolution.state === "unavailable") {
+      console.error(
+        `[CHAT] run journal unavailable; refusing turn ${traceId}: ${journalResolution.error instanceof Error ? journalResolution.error.message : String(journalResolution.error)}`,
+      );
+      return Response.json(
+        {
+          code: "RUN_JOURNAL_UNAVAILABLE",
+          error: "The run journal is unavailable, so Orba cannot safely start this turn. Please retry in a moment.",
+          traceId,
+        },
+        { status: 503 },
+      );
     }
+    const chatRunStore: ChatRunStore | undefined =
+      journalResolution.state === "ready" ? journalResolution.store : undefined;
+    const runConversationId = followUpConversationId ?? traceId;
+    try {
+      if (chatRunStore) {
+        // Run-concurrency guard (security program; spec:
+        // run-concurrency-guard-SPEC.md): admission decides —
+        // transactionally, inside the journal — whether this turn
+        // starts, attaches to the run its clientRequestId already
+        // owns, or conflicts with a different turn's active run.
+        // This is the only admission path for client turns; the
+        // resume driver and the permission-dispatch records write
+        // to the store directly and never pass through here.
+        const admission = admitRun(chatRunStore, {
+          runId: agentRunId,
+          traceId,
+          conversationId: runConversationId,
+          tenantId: verifiedTenantId,
+          userId: verifiedUserId,
+          clientRequestId,
+        });
+        if (admission.action === "conflict") {
+          return Response.json(
+            {
+              code: "RUN_ALREADY_ACTIVE",
+              runId: admission.runId,
+              traceId: admission.traceId,
+              startedAt: admission.startedAt,
+            },
+            { status: 409 },
+          );
+        }
+        if (admission.action === "attach") {
+          return attachedRunResponse(
+            chatRunStore,
+            { tenantId: verifiedTenantId, userId: verifiedUserId },
+            runConversationId,
+            admission.runId,
+            admission.traceId,
+          );
+        }
+        // "start": admitRun already inserted the run record.
+      }
+    } catch (journalErr: unknown) {
+      // The store resolved "ready" but admission itself failed:
+      // the configured journal is broken at decision time, which
+      // is the same integrity failure as a construction failure
+      // (GUARD-JOURNAL-DEGRADE path 2). Fail closed with the same
+      // 503 instead of the pre-verdict best-effort unjournaled
+      // execution. This branch is unreachable when the journal is
+      // unconfigured (no store, no admission attempt).
+      console.error(
+        `[CHAT] run journal admission failed; refusing turn ${traceId}: ${journalErr instanceof Error ? journalErr.message : String(journalErr)}`,
+      );
+      return Response.json(
+        {
+          code: "RUN_JOURNAL_UNAVAILABLE",
+          error: "The run journal is unavailable, so Orba cannot safely start this turn. Please retry in a moment.",
+          traceId,
+        },
+        { status: 503 },
+      );
+    }
+    registerRunController(agentRunId, runAbort);
     // Langdock-primary intelligence (paul, 2026-12-08): every turn
     // for a Langdock profile is handled by the selected profile's
     // configured Langdock agent — its premium model, skills, web
@@ -676,8 +800,21 @@ export async function POST(request: Request) {
           : "Could not verify the selected plugins. Try again.",
       }, { status: grants ? 403 : 503 });
     }
-    const hubTools = selection.servers.flatMap(({ tools }) => tools);
-    const allowedAccounts = new Map(selection.apps.map(({ app, connectionId }) => [app, connectionId]));
+    // Core engine F1 caller wiring: the selected grants pass
+    // through the capability router before any tool is attached.
+    // A router denial removes the grant (the tool is never
+    // attached and no card is issued at selection time); every
+    // other outcome keeps the grant and the existing flow —
+    // including this route's own selection-failure shapes above —
+    // is unchanged. A routing failure falls back to the
+    // unrouted selection exactly.
+    const routedSelection = await routeChatPluginSelection(identity, selection, {
+      conversationId: body.trace?.conversationId ?? agentRunId,
+      runId: agentRunId,
+      profile: selectedProfile,
+    }).catch(() => selection);
+    const hubTools = routedSelection.servers.flatMap(({ tools }) => tools);
+    const allowedAccounts = new Map(routedSelection.apps.map(({ app, connectionId }) => [app, connectionId]));
     const readOnly = body.approvalMode === "read-only";
     const appTool = allowedAccounts.size ? connectedAppTool(identity, selectedPluginIds.length > 0 || readOnly ? allowedAccounts : undefined) : undefined;
     const backgroundMcpTool = identity.authenticated && !readOnly && selectedPluginIds.length === 0
@@ -751,6 +888,28 @@ export async function POST(request: Request) {
       if (baseWrite) connectionTools.push(baseWrite);
     }
     if (appTool) connectionTools.push(appTool);
+    // Social publishing (TIER_2_PUBLISH, SOCIAL-DESIGN §3):
+    // a sibling of the read tool, never part of it. Social
+    // accounts are not read-app accounts, so this is gated on
+    // authentication + connector configuration inside the
+    // factory, not on allowedAccounts — and never offered in
+    // read-only mode.
+    const publishTool = identity.authenticated && !readOnly ? socialPublishTool(identity) : undefined;
+    if (publishTool) connectionTools.push(publishTool);
+    // Desktop computer-use bridge (core engine slice 5): the
+    // run path onto /api/desktop/bridge/*. Creation is a
+    // capability-router decision inside the tool — a denial or
+    // an unregistered/unconnected desktop creates nothing and
+    // is reported as such. Same assembly gate as the publish
+    // tool: authenticated, never in read-only mode.
+    const bridgeTool = identity.authenticated && !readOnly
+      ? desktopBridgeTool(identity, {
+          conversationId: body.trace?.conversationId ?? agentRunId,
+          runId: agentRunId,
+          profile: selectedProfile,
+        })
+      : undefined;
+    if (bridgeTool) connectionTools.push(bridgeTool);
     if (backgroundMcpTool) connectionTools.push(backgroundMcpTool);
     const registry = new ToolRegistry({
       managedConnections: grants?.apps.map(({ app }) => app) ?? [],

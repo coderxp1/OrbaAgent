@@ -689,6 +689,24 @@ export class MediaJobStore {
     return job;
   }
 
+  /**
+   * Fail a job only while it is still open (running, delivered or
+   * interrupted). Returns true when THIS call made the transition, so
+   * racing reconcilers can tell who owns the outcome (and its audit
+   * event). A completed job is final and is never failed; an already
+   * failed job is left exactly as it was first recorded.
+   */
+  failIfOpen(jobId: string, error: { code: string; message: string }): boolean {
+    const now = Date.now();
+    const res = this.db
+      .prepare(
+        `UPDATE media_jobs SET status='failed', error_code=?, error_message=?, failed_at=?, updated_at=?
+         WHERE job_id=? AND status IN ('running','delivered','interrupted')`,
+      )
+      .run(error.code.slice(0, 64), error.message.slice(0, 2000), now, now, jobId);
+    return Number(res.changes) === 1;
+  }
+
   /** Open jobs for a tenant (used by tests and diagnostics). */
   listOpen(tenantId: string): MediaJob[] {
     const rows = this.db

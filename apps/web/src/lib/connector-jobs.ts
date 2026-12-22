@@ -30,15 +30,30 @@ export function connectorJobsEnabled(identity: JobOwner) {
   );
 }
 
+/**
+ * The run/conversation a job is enqueued for, when the caller
+ * knows it (core engine F3, design §3.4). Recorded as the job's
+ * run-join key in the worker state journal
+ * (`connector-run-links.ts`) so the audit read model can join
+ * the job — and, through `job_id`, its executions — back to the
+ * run that caused them. Callers that do not know pass nothing
+ * and the join stays absent, never reconstructed.
+ */
+export interface ConnectorJobRunContext {
+  conversationId?: string;
+  runId?: string;
+}
+
 export async function enqueueConnectorJob(
   identity: JobOwner,
   app: string,
   args: Record<string, unknown>,
+  context?: ConnectorJobRunContext,
 ) {
   const service = connectorJobsEnabled(identity) && managedApps();
   if (!service) throw new Error("Background connector reads are unavailable.");
   const grant = await service.authorizedRead(identity, app);
-  return enqueue(identity, app, grant.operation, grant.connectionId, args);
+  return enqueue(identity, app, grant.operation, grant.connectionId, args, context);
 }
 
 export async function enqueueExternalMcpJob(
@@ -46,6 +61,7 @@ export async function enqueueExternalMcpJob(
   connectionId: string,
   tool: string,
   args: unknown,
+  context?: ConnectorJobRunContext,
 ) {
   if (
     !connectorJobsEnabled(identity) ||
@@ -63,6 +79,7 @@ export async function enqueueExternalMcpJob(
     JSON.stringify([grant.tool, grant.digest, grant.endpoint]),
     connectionId,
     args,
+    context,
   );
 }
 
@@ -72,6 +89,7 @@ async function enqueue(
   operation: string,
   connectionId: string,
   args: object,
+  context?: ConnectorJobRunContext,
 ) {
   const { data: id, error } = await connectorDataClient().rpc("orba_enqueue_connector_job", {
     p_owner: connectorOwner(identity),
@@ -83,6 +101,22 @@ async function enqueue(
   });
   if (error || !id)
     throw new Error("Could not queue the read. Check your connection and job limit.");
+  if (context && typeof id === "string") {
+    // Best-effort annotation: the job exists whether or not its
+    // run-join key could be journaled.
+    try {
+      const { recordConnectorJobRunLink } = await import("@/lib/connector-run-links");
+      recordConnectorJobRunLink({
+        jobId: id,
+        tenantId: identity.tenantId,
+        userId: identity.userId,
+        conversationId: context.conversationId,
+        runId: context.runId,
+      });
+    } catch {
+      /* the join key is annotation, never a reason to fail the job */
+    }
+  }
   return { id, status: "queued" };
 }
 

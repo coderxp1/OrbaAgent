@@ -47,6 +47,20 @@ export async function GET(request: Request) {
         maxAge: 90,
       });
     }
+    if (next.startsWith("/api/auth/extension/finish?")) {
+      // Client-type separation is structural (EXTENSION-AUTH-DECISION
+      // M3): the extension finish gets its OWN binding cookie, name and
+      // path, digesting the exact extension finish URL (client type,
+      // deviceId, device public key and extension ID included). Neither
+      // client's binding cookie can satisfy the other's finish.
+      (await cookies()).set("orba_extension_oauth", digest(next), {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "lax",
+        path: "/api/auth/extension/finish",
+        maxAge: 90,
+      });
+    }
     return Response.redirect(absoluteUrl(next), 303);
   } catch {
     return Response.redirect(absoluteUrl("/login?error=auth_unavailable"), 303);

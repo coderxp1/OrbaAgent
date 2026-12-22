@@ -341,47 +341,27 @@ export function PreferencesView() {
 }
 
 // --- 3. Notifications View ---
+// There is no notification delivery behind this surface today: the
+// web app sends no email digests and no completion alerts, and nothing
+// would consume a preference stored here. The view therefore states
+// that plainly instead of offering toggles that change nothing (the
+// previous version kept both switches in local component state only).
 export function NotificationsView() {
-  const [emailAlerts, setEmailAlerts] = useState(false);
-  const [genFinished, setGenFinished] = useState(true);
-
   return (
     <div className="space-y-6 max-w-2xl">
       <div>
         <h3 className="text-xl font-bold text-white mb-1">Notifications</h3>
-        <p className="text-xs text-zinc-400">Configure desktop and in-app alert preferences.</p>
+        <p className="text-xs text-zinc-400">How Orba lets you know when work finishes.</p>
       </div>
 
-      <div className="space-y-3">
-        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex items-center justify-between">
-          <div>
-            <div className="text-xs font-semibold text-white">Generation Completion Alerts</div>
-            <div className="text-[11px] text-zinc-400">
-              Notify when long-running video or image render completes
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={genFinished}
-            onChange={(e) => setGenFinished(e.target.checked)}
-            className="w-4 h-4 rounded accent-blue-600"
-          />
-        </div>
-
-        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex items-center justify-between">
-          <div>
-            <div className="text-xs font-semibold text-white">Weekly Usage Digest</div>
-            <div className="text-[11px] text-zinc-400">
-              Receive summary of workspace generations and credits
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={emailAlerts}
-            onChange={(e) => setEmailAlerts(e.target.checked)}
-            className="w-4 h-4 rounded accent-blue-600"
-          />
-        </div>
+      <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 space-y-2">
+        <div className="text-xs font-semibold text-white">No notification settings yet</div>
+        <p className="text-[11px] text-zinc-400 leading-relaxed">
+          Orba does not send email digests or completion alerts from the web app today, so
+          there is nothing to configure here. Finished runs, pending approvals and results
+          appear in the app itself; when you reopen a conversation, anything that completed
+          while you were away is delivered there.
+        </p>
       </div>
     </div>
   );
@@ -891,55 +871,46 @@ export function ImportView() {
 }
 
 // --- 9. AI Engine Settings View ---
+// Informational only: routing is platform-managed, so this view
+// describes what actually serves each capability and offers no
+// controls and no live-status badges it cannot verify. (The previous
+// version advertised an "LTX-Video" media engine as Active; the GPU
+// video providers — Wan, LTX, Skyreels — were removed from Orba, see
+// lib/project-video.ts, and video runs through Orba Video.)
 export function AiSettingsView() {
   return (
     <div className="space-y-6 max-w-2xl">
       <div>
         <h3 className="text-xl font-bold text-white mb-1">Orba AI Engine</h3>
         <p className="text-xs text-zinc-400">
-          Manage underlying inference routes, model limits, and policies.
+          What powers Orba today. Inference routes and model availability are managed by
+          Orba; there are no engine settings to change here.
         </p>
       </div>
 
       <div className="space-y-3">
-        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex items-center justify-between">
-          <div>
-            <div className="text-xs font-semibold text-white">
-              Text inference
-            </div>
-            <div className="text-[11px] text-zinc-400">
-              Provider and model availability are managed by Orba.
-            </div>
+        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800">
+          <div className="text-xs font-semibold text-white">Text and agent work</div>
+          <div className="text-[11px] text-zinc-400">
+            Orba Light, Pro and Max are managed agent profiles. You choose the profile,
+            reasoning and context per conversation in the composer; Orba resolves the
+            route behind it.
           </div>
-          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-950 text-emerald-300 border border-emerald-800">
-            Active
-          </span>
         </div>
 
-        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex items-center justify-between">
-          <div>
-            <div className="text-xs font-semibold text-white">Media Generation Engine</div>
-            <div className="text-[11px] text-zinc-400">
-              FLUX.1-schnell (Photorealistic native images) + LTX-Video (Cinematic video)
-            </div>
+        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800">
+          <div className="text-xs font-semibold text-white">Image generation</div>
+          <div className="text-[11px] text-zinc-400">
+            Images are generated and edited by the Orba Image profile.
           </div>
-          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-950 text-emerald-300 border border-emerald-800">
-            Active
-          </span>
         </div>
 
-        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex items-center justify-between">
-          <div>
-            <div className="text-xs font-semibold text-white">
-              Photorealistic Humans &amp; Commercial Models Policy
-            </div>
-            <div className="text-[11px] text-zinc-400">
-              Permits synthetic adult human models and user-conditioned edits
-            </div>
+        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800">
+          <div className="text-xs font-semibold text-white">Video generation</div>
+          <div className="text-[11px] text-zinc-400">
+            Videos are generated by the Orba Video profile and delivered as playable
+            artifacts in the conversation and the project Media view.
           </div>
-          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-950 text-emerald-300 border border-emerald-800">
-            Enforced
-          </span>
         </div>
       </div>
     </div>
@@ -947,26 +918,29 @@ export function AiSettingsView() {
 }
 
 // --- 10. Meeting Notes View ---
+// There is no meeting-notes store behind this surface: nothing in the
+// app records or lists meeting notes, so the view says so instead of
+// presenting an empty notebook with a create button that has nowhere
+// to save to (the previous version's "+ New Note" button had no
+// handler at all). Voice notes themselves are real — they live in the
+// conversation they were recorded in.
 export function MeetingNotesView() {
   return (
     <div className="space-y-6 max-w-2xl">
-      <div className="flex items-center justify-between">
-        <div>
-          <h3 className="text-xl font-bold text-white mb-1">Meeting Notes</h3>
-          <p className="text-xs text-zinc-400">
-            Transcribed audio summaries, action items, and decision logs.
-          </p>
-        </div>
-        <button className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white transition-colors">
-          + New Note
-        </button>
+      <div>
+        <h3 className="text-xl font-bold text-white mb-1">Meeting Notes</h3>
+        <p className="text-xs text-zinc-400">
+          A home for transcribed meeting summaries, action items, and decision logs.
+        </p>
       </div>
 
       <div className="p-8 text-center rounded-xl border border-zinc-800 bg-[#18181b]">
         <Calendar className="w-8 h-8 text-zinc-600 mx-auto mb-2" />
-        <div className="text-xs font-semibold text-zinc-300">No meeting notes recorded yet</div>
+        <div className="text-xs font-semibold text-zinc-300">Meeting notes are not available yet</div>
         <p className="text-[11px] text-zinc-500 mt-1">
-          Use the Audio / Voice note composer option to dictate or record meetings.
+          Orba does not keep a separate meeting-notes library today. You can still dictate
+          with the Audio / Voice note option in the composer — the transcription lands in
+          that conversation, where the agent can summarise it and pull out action items.
         </p>
       </div>
     </div>
@@ -1594,6 +1568,31 @@ type PermissionHistoryEntry = {
   decidedAt: number | null;
 };
 
+// Scoped social publishing authorizations (blueprint §1,
+// SOCIAL-DESIGN §4/§8): derived server-side by
+// /api/settings/permissions; this view only renders them and
+// sends revocations. An expired policy is shown as expired —
+// it no longer authorizes anything.
+type SocialPolicyScopeView = {
+  platform: string;
+  accountId: string;
+  operationClass: string;
+  mode: string;
+  modeLabel: string;
+  state: "active" | "expired";
+  effect: string;
+  isDefaultAccount: boolean;
+  expiresAt: number | null;
+  updatedAt: number;
+};
+
+type SocialPolicyGroupView = {
+  platform: string;
+  platformLabel: string;
+  accountId: string;
+  scopes: SocialPolicyScopeView[];
+};
+
 const POLICY_MODE_LABELS: Record<string, string> = {
   allow: "Always allow",
   ask_destructive: "Ask when destructive",
@@ -1604,6 +1603,7 @@ const POLICY_MODE_LABELS: Record<string, string> = {
 export function PermissionsView() {
   const [tools, setTools] = useState<PermissionToolEntry[]>([]);
   const [history, setHistory] = useState<PermissionHistoryEntry[]>([]);
+  const [socialPolicies, setSocialPolicies] = useState<SocialPolicyGroupView[]>([]);
   const [status, setStatus] = useState("Loading your permission settings…");
   const [busy, setBusy] = useState(false);
 
@@ -1614,9 +1614,11 @@ export function PermissionsView() {
       const data = (await response.json()) as {
         tools: PermissionToolEntry[];
         history: PermissionHistoryEntry[];
+        socialPolicies?: SocialPolicyGroupView[];
       };
       setTools(data.tools ?? []);
       setHistory(data.history ?? []);
+      setSocialPolicies(data.socialPolicies ?? []);
       setStatus("");
     } catch {
       setStatus("Permission settings could not be loaded.");
@@ -1639,6 +1641,30 @@ export function PermissionsView() {
       await load();
     } catch {
       setStatus("That change could not be saved.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Revocation is a delete, effective immediately: the next
+  // publish for the scope asks again. The connected account
+  // itself is not touched.
+  async function revokeSocial(body: {
+    platform: string;
+    accountId: string;
+    operationClass?: string;
+  }) {
+    setBusy(true);
+    try {
+      const response = await fetch("/api/settings/permissions", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) throw new Error("failed");
+      await load();
+    } catch {
+      setStatus("That authorization could not be revoked.");
     } finally {
       setBusy(false);
     }
@@ -1690,6 +1716,85 @@ export function PermissionsView() {
             )}
           </div>
         ))}
+      </div>
+
+      <div>
+        <h4 className="text-sm font-semibold text-white mb-2">Social publishing authorizations</h4>
+        <p className="text-[11px] text-zinc-500 mb-3">
+          Publishing approvals are scoped to one social account — allowing one account never
+          allows another. Revoking takes effect immediately: the next publish asks again.
+          The account stays connected.
+        </p>
+        {socialPolicies.length === 0 ? (
+          <p className="text-xs text-zinc-500">
+            No social publishing authorizations yet. They appear here when you approve
+            publishing to a connected social account.
+          </p>
+        ) : (
+          <div className="space-y-4">
+            {socialPolicies.map((group) => (
+              <div
+                key={`${group.platform}:${group.accountId}`}
+                className="p-4 rounded-xl bg-[#18181b] border border-zinc-800"
+              >
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <div className="text-xs font-semibold text-white">
+                      {group.platformLabel} · <span className="font-mono text-[11px] text-zinc-400">{group.accountId}</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      void revokeSocial({ platform: group.platform, accountId: group.accountId })
+                    }
+                    className="text-[11px] text-red-300 border border-zinc-700 rounded-lg px-2.5 py-1 shrink-0 disabled:opacity-50"
+                  >
+                    Revoke all for this account
+                  </button>
+                </div>
+                <ul className="mt-3 space-y-2">
+                  {group.scopes.map((scope) => (
+                    <li
+                      key={scope.operationClass}
+                      className="flex items-center justify-between gap-4 border-t border-zinc-800/70 pt-2"
+                    >
+                      <div>
+                        <div className="text-[11px] text-zinc-300">
+                          {scope.operationClass === "publish" ? "Publishing" : scope.operationClass}
+                          {" · "}
+                          {scope.state === "expired" ? "Expired" : scope.modeLabel}
+                          {scope.isDefaultAccount ? " · Default account" : ""}
+                        </div>
+                        <div className="text-[11px] text-zinc-500">{scope.effect}</div>
+                        {scope.expiresAt && scope.state === "active" && (
+                          <div className="text-[11px] text-zinc-500">
+                            Expires {new Date(scope.expiresAt).toLocaleString()}
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          void revokeSocial({
+                            platform: group.platform,
+                            accountId: group.accountId,
+                            operationClass: scope.operationClass,
+                          })
+                        }
+                        className="text-[11px] text-zinc-200 border border-zinc-700 rounded-lg px-2.5 py-1 shrink-0 disabled:opacity-50"
+                      >
+                        Revoke
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div>

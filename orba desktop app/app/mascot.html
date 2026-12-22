@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Orba Widget</title>
+  <style>
+    :root {
+      --zinc-950: #09090b;
+    }
+    body, html {
+      margin: 0;
+      padding: 0;
+      background: rgba(1, 0, 1, 0); 
+      overflow: hidden;
+      width: 1254px;
+      height: 1254px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+    .orba-widget {
+      width: 1185px;
+      height: 1185px;
+      background-color: var(--zinc-950);
+      border-radius: 50%;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      opacity: 0.996;
+    }
+    .orba-logo {
+      width: 1118px;
+      height: 1118px;
+      object-fit: contain;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="orba-widget">
+    <img class="orba-logo" src="orba-mascot.svg" alt="Orba Mascot" />
+  </div>
+</body>
+</html>

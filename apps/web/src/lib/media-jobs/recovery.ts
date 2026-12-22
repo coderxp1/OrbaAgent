@@ -16,6 +16,15 @@ const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest(
 export const FINALIZE_GRACE_MS = 5 * 60_000;
 /** A recovery claim older than this is treated as abandoned (process died mid-finalization). */
 export const RECOVERY_CLAIM_STALE_MS = 10 * 60_000;
+/**
+ * An interrupted job with no delivery older than this can never recover:
+ * the process that owned the tool call is gone, media executions are
+ * bounded far below this window (the video delegation timeout is 20
+ * minutes), and the worker's only way back into the journal is the
+ * delivery itself. Past it the job is closed truthfully instead of
+ * remaining non-terminal — reported as in progress — forever.
+ */
+export const UNDELIVERED_JOB_EXPIRY_MS = 2 * 60 * 60_000;
 
 function artifactParts(
   url: string,
@@ -71,7 +80,24 @@ export async function reconcileRecoverableJob(
 ): Promise<MediaJob> {
   if (job.tenantId !== scope.tenantId || job.userId !== scope.userId) return job;
   if (job.status !== "delivered" && job.status !== "interrupted") return job;
-  if (!job.rawArtifact) return job;
+  if (!job.rawArtifact) {
+    // Nothing was ever delivered, so there are no bytes to recover. An
+    // interrupted job can still be rescued by a late worker delivery
+    // (linkDelivered accepts open jobs), but past the expiry window
+    // that delivery is not coming: close the job truthfully rather
+    // than leaving it non-terminal forever.
+    if (
+      job.status === "interrupted" &&
+      Date.now() - job.createdAt >= UNDELIVERED_JOB_EXPIRY_MS &&
+      store.failIfOpen(job.jobId, {
+        code: "DELIVERY_NEVER_ARRIVED",
+        message:
+          "The media worker never delivered a result for this job, and the process that owned the request is gone. The job has been closed without an artifact.",
+      })
+    )
+      return store.get(job.jobId) ?? job;
+    return job;
+  }
   // A delivery owned by this very process is normally finalised by the chat
   // loop within moments (audio mux, verification, retention). Only take over
   // when that owner is gone (other instance) or has clearly stalled.

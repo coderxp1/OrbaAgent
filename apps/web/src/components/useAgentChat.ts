@@ -50,6 +50,12 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
   // and its recovered runs were folded — and then persisted — into
   // the new conversation's record).
   const generationRef = useRef(0);
+  // The client request id of the most recent turn, keyed by its
+  // user message id. Retry reuses it (run-concurrency guard): the
+  // server recognises a retry carrying the same id as the SAME
+  // turn and attaches it to the detached original instead of
+  // starting a second run beside it.
+  const lastClientRequestIdRef = useRef<{ userMessageId: string; clientRequestId: string } | null>(null);
 
   /**
    * Live reconnection (paul, 2026-12-08): when a turn's stream
@@ -284,6 +290,7 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
         file?: File;
       }>,
       plugins: ChatPlugin[] = [],
+      reuseClientRequestId?: string,
     ) => {
       if (!userContent.trim() || isGenerating) return;
 
@@ -293,7 +300,12 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
       setError(null);
       const userMsgId = `msg_user_${Date.now()}`;
       const assistantMsgId = `msg_ast_${Date.now()}`;
-      const traceId = `trace_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      // A fresh send mints a fresh client request id; a retry of
+      // the same turn reuses the failed turn's id (passed in by
+      // retryLastMessage) so the server's run admission treats it
+      // as the same turn.
+      const traceId = reuseClientRequestId ?? `trace_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      lastClientRequestIdRef.current = { userMessageId: userMsgId, clientRequestId: traceId };
 
       setActiveTraceId(traceId);
 
@@ -435,6 +447,22 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
             window.location.assign("/login");
           }
           const errData = await response.json().catch(() => ({}));
+          if (
+            response.status === 409 &&
+            errData?.code === "RUN_ALREADY_ACTIVE" &&
+            typeof errData.traceId === "string" &&
+            errData.traceId
+          ) {
+            // A different turn's run is still working in this
+            // conversation (run-concurrency guard): attach to that
+            // run's journal through the existing run-recovery path
+            // instead of surfacing a send failure that would invite
+            // another retry beside it.
+            recovering = true;
+            setActiveTraceId(errData.traceId);
+            startRunRecovery(assistantMsgId, errData.traceId);
+            return;
+          }
           const details = errData?.error ? `: ${errData.error}` : "";
           throw new Error(`HTTP ${response.status}${details}`);
         }
@@ -689,12 +717,22 @@ export function useAgentChat(approvalMode: "standard" | "read-only" = "standard"
     const attachments = Array.isArray(lastUserMsg.attachments)
       ? lastUserMsg.attachments.filter((a) => a && typeof a.artifactId === "string")
       : undefined;
+    // Run-concurrency guard: the retry carries the failed turn's
+    // client request id, so if the original run is still working
+    // server-side the server attaches this request to it — the
+    // turn is never submitted twice.
+    const lastClientRequest = lastClientRequestIdRef.current;
+    const reuseClientRequestId =
+      lastClientRequest && lastClientRequest.userMessageId === lastUserMsg.id
+        ? lastClientRequest.clientRequestId
+        : undefined;
     sendMessage(
       typeof lastUserMsg.content === "string"
         ? lastUserMsg.content
         : lastUserMsg.content.map((p) => (p.type === "text" ? p.text : "")).join(""),
       attachments && attachments.length > 0 ? attachments : undefined,
       lastUserMsg.plugins,
+      reuseClientRequestId,
     );
   }, [messages, sendMessage, startRecovery, stopRecovery]);
 

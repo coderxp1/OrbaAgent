@@ -101,6 +101,12 @@ export const PermissionTierSchema = z.enum([
   "TIER_0_READ",
   "TIER_1_WRITE",
   "TIER_2_EXEC",
+  // Blueprint §1 (SOCIAL-DESIGN §3.1): social publishing is a
+  // separately classified tier of its own — never a read, and
+  // not generic execution. Additive: no existing tool carries
+  // it, and the permission layer sees it on the publish tool's
+  // spec only.
+  "TIER_2_PUBLISH",
   "TIER_3_EXTERNAL",
   "TIER_4_DESTRUCTIVE",
 ]);
@@ -276,7 +282,7 @@ export const TraceMetadataSchema = z.object({
   /** Server-resolved entitlement snapshot. Never accepted from the client. */
   entitlements: z
     .object({
-      plan: z.enum(["free", "pro", "enterprise"]),
+      plan: z.enum(["free", "basic", "pro", "enterprise"]),
       features: z.array(z.string()),
       limits: z.object({
         imagesPerDay: z.number().nullable(),

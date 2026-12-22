@@ -169,6 +169,14 @@ async function resumeRun(store: ChatRunStore, interrupted: ChatRunRecord, profil
     conversationId: interrupted.conversationId,
     tenantId: identity.tenantId,
     userId: identity.userId,
+    // Run-concurrency guard: the resumed record is the SAME turn
+    // continuing, so it reuses the interrupted run's client
+    // request id — a client retry of that turn attaches to the
+    // live record instead of starting a duplicate. The guard's
+    // unique index is scoped to 'running' rows precisely so this
+    // insert is tolerated while the interrupted row still carries
+    // the key.
+    clientRequestId: interrupted.clientRequestId ?? null,
   });
   store.recordProfile(runId, profile);
   registerRunController(runId, abort);

@@ -65,6 +65,7 @@ import {ProjectWorkspace} from "../../components/ProjectWorkspace";
 import {subscribeRefetchOnReturn} from "../../components/refetchOnReturn";
 import {ContextPanel} from "../../components/ContextPanel";
 import {PermissionCard} from "../../components/PermissionCard";
+import {SkillRegistrationCard} from "../../components/SkillRegistrationCard";
 import { type AttachedFile, AttachmentMenu } from "../../components/AttachmentMenu";
 import { ConnectionsModal } from "../../components/ConnectionsModal";
 import ConnectorDirectory from "../../components/ConnectorDirectory";
@@ -1651,6 +1652,12 @@ export default function WorkspacePage() {
             until the user decides (paul, 2026-12-08). */}
         {messages.length > 0 && (
           <PermissionCard key={`perm-${currentSessionId}`} conversationId={currentSessionId} />
+        )}
+
+        {/* Skill registration cards: an agent-authored draft skill
+            registers only when the user approves it here. */}
+        {messages.length > 0 && (
+          <SkillRegistrationCard key={`skillreg-${currentSessionId}`} conversationId={currentSessionId} />
         )}
 
         {/* Fixed Bottom Input when Conversation is Active */}

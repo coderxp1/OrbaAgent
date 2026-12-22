@@ -1,5 +1,6 @@
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
 import { cancelRegisteredRun, getChatRunStore, hasRegisteredRun } from "@/lib/chat-runs";
+import { cancelRunningDelegations } from "@/lib/delegation-store";
 import { sweepConversationPermissions } from "@/lib/permission-resumption";
 import { maybeResumeInterruptedRuns } from "@/lib/run-resume";
 
@@ -84,5 +85,29 @@ export async function POST(request: Request) {
   }
   const cancelled = cancelRegisteredRun(runId);
   if (cancelled) store.finish(runId, "cancelled");
-  return Response.json({ runId, cancelled });
+  // Workstream 02: stopping a run also stops its delegated
+  // children. The abort above reaches an in-flight delegated
+  // execution through the run signal threaded into
+  // executeDelegation; this journal marking is the durable half —
+  // every still-running delegation of this run is recorded
+  // cancelled, so a child that completes late (its execution
+  // detached from the stopped stream) can never resurrect its
+  // record over the cancellation. Idempotent: a repeated cancel
+  // finds no running delegations and changes nothing.
+  let delegationsCancelled = 0;
+  const run = store.getByRunId(runId);
+  if (run) {
+    delegationsCancelled = cancelRunningDelegations({
+      tenantId: identity.tenantId,
+      userId: identity.userId,
+      conversationId: run.conversationId,
+      parentRunId: runId,
+    });
+    if (delegationsCancelled > 0) {
+      console.info(
+        `[CHAT] run ${runId} stop propagated to ${delegationsCancelled} running delegation(s) conversation=${run.conversationId}`,
+      );
+    }
+  }
+  return Response.json({ runId, cancelled, delegationsCancelled });
 }

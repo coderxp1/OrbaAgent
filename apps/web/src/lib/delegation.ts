@@ -3,6 +3,7 @@ import {
   delegationTaskHash,
   findDelegation,
   finishDelegation,
+  getDelegation,
   startDelegation,
   type DelegationRecord,
 } from "./delegation-store";
@@ -61,7 +62,7 @@ const NESTED_VIDEO_TIMEOUT_MS = 1_200_000;
 const RESULT_CAP = 6_000;
 
 export interface DelegationOutcome {
-  status: "completed" | "failed" | "unavailable" | "already_running" | "duplicate";
+  status: "completed" | "failed" | "unavailable" | "already_running" | "duplicate" | "cancelled";
   profile: string;
   agent?: string;
   summary?: string;
@@ -188,6 +189,13 @@ export async function executeDelegation(input: {
   callerProfile: string;
   profile: unknown;
   task: unknown;
+  /** The parent run's abort signal (Workstream 02: cancellation
+   *  propagation). When the user stops the parent run, this signal
+   *  aborts and — composed with the nested timeout below — aborts
+   *  the delegated run's in-flight Langdock fetch with it. The
+   *  journal side is cancelRunningDelegations; the two together
+   *  make a stopped parent mean stopped children. */
+  signal?: AbortSignal;
 }): Promise<DelegationOutcome> {
   const profile = typeof input.profile === "string" ? input.profile : "";
   const task = typeof input.task === "string" ? input.task.trim() : "";
@@ -266,13 +274,46 @@ export async function executeDelegation(input: {
   const assets: string[] = [];
   let imageCount = 0;
   let ingestChain: Promise<unknown> = Promise.resolve();
+  // Cancellation (Workstream 02): the parent run's signal is
+  // composed with the nested timeout, so a stop aborts the
+  // delegated fetch itself; and when the stop landed first in the
+  // journal (cancelRunningDelegations), the finish guard makes
+  // the record — not this process's view — the arbiter of the
+  // outcome reported to the caller.
+  const timeoutMs = target === "video" ? NESTED_VIDEO_TIMEOUT_MS : NESTED_TIMEOUT_MS;
+  const runSignal = input.signal
+    ? AbortSignal.any([input.signal, AbortSignal.timeout(timeoutMs)])
+    : AbortSignal.timeout(timeoutMs);
+  const cancelledOutcome = (durationMs: number): DelegationOutcome => ({
+    status: "cancelled",
+    profile: target,
+    assets,
+    images: imageCount,
+    durationMs,
+    reason:
+      "The delegated run was cancelled because the parent run was stopped. " +
+      "Any assets it saved before the stop are listed.",
+  });
+  const finishCancelled = (durationMs: number): DelegationOutcome => {
+    finishDelegation(id, {
+      status: "cancelled",
+      assets,
+      images: imageCount,
+      durationMs,
+      error: "Cancelled: the parent run was stopped.",
+    });
+    console.info(
+      `[DELEGATION] ${id} ${input.callerProfile}->${target} cancelled (parent run stopped) conversation=${input.conversationId}`,
+    );
+    return cancelledOutcome(durationMs);
+  };
   try {
     const { agent, result } = await runLangdockDelegatedTask({
       profile: target,
       task,
       identity,
       conversationId: input.conversationId,
-      signal: AbortSignal.timeout(target === "video" ? NESTED_VIDEO_TIMEOUT_MS : NESTED_TIMEOUT_MS),
+      signal: runSignal,
       onImage: (image) => {
         imageCount += 1;
         const run = ingestChain.then(async () => {
@@ -304,8 +345,11 @@ export async function executeDelegation(input: {
         console.info(`[DELEGATION] ${id} video urls=${urls.length} ingested=${assets.length}`);
     }
     const durationMs = Date.now() - startedAt;
+    // The stop landed while the run was finishing (ingest, video
+    // pull): the child reports cancelled, not completed.
+    if (input.signal?.aborted) return finishCancelled(durationMs);
     const summary = (result.text ?? "").slice(0, RESULT_CAP);
-    finishDelegation(id, {
+    const applied = finishDelegation(id, {
       status: "completed",
       resultText: summary,
       assets,
@@ -313,6 +357,10 @@ export async function executeDelegation(input: {
       images: imageCount,
       durationMs,
     });
+    // The journal already carries a cancellation for this record
+    // (the stop path marked it first): report the journal's
+    // verdict, not a completion the record does not show.
+    if (!applied && getDelegation(id)?.status === "cancelled") return cancelledOutcome(durationMs);
     console.info(
       `[DELEGATION] ${id} ${input.callerProfile}->${target} completed conversation=${input.conversationId} ` +
       `tools=${result.toolCalls?.length ?? 0} images=${imageCount} assets=${assets.length} durationMs=${durationMs}`,
@@ -330,9 +378,14 @@ export async function executeDelegation(input: {
   } catch (error) {
     await ingestChain.catch(() => undefined);
     const durationMs = Date.now() - startedAt;
+    // An abort of the composed signal because the PARENT stopped
+    // is a cancellation, not a failure; a nested-timeout abort
+    // (parent signal untouched) keeps the failure path below.
+    if (input.signal?.aborted) return finishCancelled(durationMs);
     const code = (error as { code?: unknown })?.code;
     const reason = typeof code === "string" ? code : error instanceof Error ? error.message.slice(0, 200) : "unknown error";
-    finishDelegation(id, { status: "failed", assets, images: imageCount, durationMs, error: reason });
+    const applied = finishDelegation(id, { status: "failed", assets, images: imageCount, durationMs, error: reason });
+    if (!applied && getDelegation(id)?.status === "cancelled") return cancelledOutcome(durationMs);
     console.warn(`[DELEGATION] ${id} ${input.callerProfile}->${target} failed conversation=${input.conversationId}: ${reason}`);
     return {
       status: "failed",

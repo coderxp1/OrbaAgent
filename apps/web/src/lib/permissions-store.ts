@@ -14,7 +14,13 @@ import { DatabaseSync } from "node:sqlite";
  */
 
 export type PolicyMode = "allow" | "ask_destructive" | "ask" | "deny";
-export type PermissionDecision = "allow_once" | "always_allow" | "deny_once" | "always_deny";
+export type PermissionDecision =
+  | "allow_once"
+  | "always_allow"
+  | "deny_once"
+  | "always_deny"
+  | "allow_task"
+  | "deny_task";
 export type PermissionRequestStatus = "pending" | "allowed" | "denied" | "expired";
 export type PermissionDispatchStatus = "claimed" | "executed" | "failed" | "unknown";
 
@@ -212,6 +218,27 @@ function open(): DatabaseSync | null {
         outcome_json TEXT NOT NULL,
         created_at INTEGER NOT NULL,
         PRIMARY KEY (tenant_id, user_id, conversation_id, tool, tool_call_id, identity_hash)
+      )`,
+    );
+    // Core engine F2: run-scoped policy overrides ("Allow for
+    // this task"). A task grant is created by an allow_task /
+    // deny_task card decision and is consulted by
+    // authorizeBridgeTool between the standing policy and the
+    // per-operation ask flow. Its lifetime is the creating run's
+    // lifetime (checked against the chat-run journal at use
+    // time) with expires_at as the 24 h hard cap; see
+    // CORE-ENGINE-DESIGN.md §2.
+    db.exec(
+      `CREATE TABLE IF NOT EXISTS task_grants (
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        tool TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        PRIMARY KEY (tenant_id, user_id, run_id, tool)
       )`,
     );
     return db;
@@ -460,7 +487,9 @@ export function decidePermissionRequest(
       .get(identity.tenantId, identity.userId, id) as Record<string, unknown> | undefined;
     if (!current || String(current.status) !== "pending") return current ? rowToRecord(current) : null;
     const status: PermissionRequestStatus =
-      decision === "allow_once" || decision === "always_allow" ? "allowed" : "denied";
+      decision === "allow_once" || decision === "always_allow" || decision === "allow_task"
+        ? "allowed"
+        : "denied";
     const now = Date.now();
     db.prepare(
       "UPDATE permission_requests SET status = ?, decision = ?, decided_at = ? WHERE id = ?",
@@ -471,6 +500,27 @@ export function decidePermissionRequest(
         `INSERT INTO tool_policies (tenant_id, user_id, tool, mode, updated_at) VALUES (?, ?, ?, ?, ?)
          ON CONFLICT (tenant_id, user_id, tool) DO UPDATE SET mode = excluded.mode, updated_at = excluded.updated_at`,
       ).run(identity.tenantId, identity.userId, String(current.tool), mode, now);
+    }
+    if (decision === "allow_task" || decision === "deny_task") {
+      // F2: the decision also writes the run-scoped grant, keyed
+      // from THIS request's own row (its run, conversation and
+      // tool) — never from caller-supplied values. A request
+      // with no run id records the decision only: allow_task
+      // degrades to allow_once semantics for the waiting caller
+      // and deny_task to deny_once, because there is no run
+      // lifetime to bind a grant to.
+      const runId = typeof current.run_id === "string" ? current.run_id : null;
+      if (runId) {
+        writeTaskGrant(db, {
+          tenantId: identity.tenantId,
+          userId: identity.userId,
+          conversationId: String(current.conversation_id),
+          runId,
+          tool: String(current.tool),
+          mode: decision === "allow_task" ? "allow" : "deny",
+          now,
+        });
+      }
     }
     const updated = db.prepare("SELECT * FROM permission_requests WHERE id = ?").get(id) as
       | Record<string, unknown>
@@ -612,6 +662,46 @@ export function findDispatchedPermissionRequest(
         filter.tool,
         keyValue,
       ) as Record<string, unknown> | undefined;
+    return row ? rowToRecord(row) : null;
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Finds the most recent DENIED request for an operation identity
+ * (core engine F1, design §1.4): the capability router's
+ * denied-means-denied filter. A denial attaches to the
+ * operation, not to the method or the conversation that asked,
+ * so the lookup is identity-wide and matches on the summary hash
+ * OR the canonical destructive-core key — a re-issue whose text
+ * differs only in read-only segments (cycle 128) carries the
+ * same core key and is the same operation. Only decided denials
+ * count (deny_once / always_deny / deny_task); expired rows are
+ * not denials and never match.
+ */
+export function findDeniedPermissionRequest(
+  identity: Identity,
+  filter: { summaryHash?: string; coreKey?: string },
+): PermissionRequestRecord | null {
+  const keys: Array<{ column: string; value: string }> = [];
+  if (filter.summaryHash) keys.push({ column: "summary_hash", value: filter.summaryHash });
+  if (filter.coreKey) keys.push({ column: "core_key", value: filter.coreKey });
+  if (!keys.length) return null;
+  const db = open();
+  if (!db) return null;
+  try {
+    expireStaleRows(db, identity, Date.now());
+    const clause = keys.map((key) => `${key.column} = ?`).join(" OR ");
+    const row = db
+      .prepare(
+        `SELECT * FROM permission_requests
+         WHERE tenant_id = ? AND user_id = ? AND status = 'denied' AND (${clause})
+         ORDER BY decided_at DESC LIMIT 1`,
+      )
+      .get(identity.tenantId, identity.userId, ...keys.map((key) => key.value)) as
+      | Record<string, unknown>
+      | undefined;
     return row ? rowToRecord(row) : null;
   } finally {
     db.close();
@@ -796,6 +886,172 @@ export function countPendingPermissionRequestsByConversation(
     const counts: Record<string, number> = {};
     for (const row of rows) counts[String(row.conversation_id)] = Number(row.n);
     return counts;
+  } finally {
+    db.close();
+  }
+}
+
+// --- Task grants (core engine F2) -------------------------------------------
+
+export type TaskGrantMode = "allow" | "deny";
+
+/**
+ * A run-scoped policy override ("Allow for this task",
+ * CORE-ENGINE-DESIGN.md §2): created by an allow_task /
+ * deny_task card decision, keyed by the run that asked, and
+ * consulted by authorizeBridgeTool between the standing policy
+ * and the per-operation ask flow. The store records the grant;
+ * whether it APPLIES is decided at use time against the run
+ * journal (the grant lives only while its run is running) —
+ * this layer knows the grant's own 24 h hard cap and nothing
+ * else about run lifetimes.
+ */
+export interface TaskGrant {
+  tool: string;
+  mode: TaskGrantMode;
+  conversationId: string;
+  runId: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
+function writeTaskGrant(
+  db: DatabaseSync,
+  grant: {
+    tenantId: string;
+    userId: string;
+    conversationId: string;
+    runId: string;
+    tool: string;
+    mode: TaskGrantMode;
+    now: number;
+  },
+): void {
+  db.prepare(
+    `INSERT INTO task_grants (tenant_id, user_id, conversation_id, run_id, tool, mode, created_at, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (tenant_id, user_id, run_id, tool)
+     DO UPDATE SET conversation_id = excluded.conversation_id, mode = excluded.mode,
+                   created_at = excluded.created_at, expires_at = excluded.expires_at`,
+  ).run(
+    grant.tenantId,
+    grant.userId,
+    grant.conversationId,
+    grant.runId,
+    grant.tool,
+    grant.mode,
+    grant.now,
+    grant.now + PERMISSION_REQUEST_TTL_MS,
+  );
+}
+
+function rowToTaskGrant(row: Record<string, unknown>): TaskGrant {
+  return {
+    tool: String(row.tool),
+    mode: String(row.mode) as TaskGrantMode,
+    conversationId: String(row.conversation_id),
+    runId: String(row.run_id),
+    createdAt: Number(row.created_at),
+    expiresAt: Number(row.expires_at),
+  };
+}
+
+/**
+ * Creates or replaces the task grant for one (run, tool): the
+ * latest task decision in a run wins over an earlier opposite
+ * one, exactly as a later card decision supersedes the user's
+ * earlier answer for the rest of that task.
+ */
+export function createTaskGrant(
+  identity: Identity,
+  input: { conversationId: string; runId: string; tool: string; mode: TaskGrantMode },
+): TaskGrant | null {
+  const db = open();
+  if (!db) return null;
+  try {
+    const now = Date.now();
+    writeTaskGrant(db, { ...identity, ...input, now });
+    return {
+      tool: input.tool,
+      mode: input.mode,
+      conversationId: input.conversationId,
+      runId: input.runId,
+      createdAt: now,
+      expiresAt: now + PERMISSION_REQUEST_TTL_MS,
+    };
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * The stored grant for one (run, tool), or null. The 24 h cap
+ * is enforced here, lazily: a grant past expires_at is deleted
+ * and reported as absent. Run-lifetime liveness is NOT checked
+ * here — the caller (authorizeBridgeTool) binds the grant to
+ * the chat-run journal, the single source of truth for whether
+ * the task is still running.
+ */
+export function getTaskGrant(identity: Identity, runId: string, tool: string): TaskGrant | null {
+  const db = open();
+  if (!db) return null;
+  try {
+    const row = db
+      .prepare(
+        "SELECT * FROM task_grants WHERE tenant_id = ? AND user_id = ? AND run_id = ? AND tool = ?",
+      )
+      .get(identity.tenantId, identity.userId, runId, tool) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    const grant = rowToTaskGrant(row);
+    if (grant.expiresAt <= Date.now()) {
+      db.prepare(
+        "DELETE FROM task_grants WHERE tenant_id = ? AND user_id = ? AND run_id = ? AND tool = ?",
+      ).run(identity.tenantId, identity.userId, runId, tool);
+      return null;
+    }
+    return grant;
+  } finally {
+    db.close();
+  }
+}
+
+export function listTaskGrants(identity: Identity, runId?: string): TaskGrant[] {
+  const db = open();
+  if (!db) return [];
+  try {
+    const rows = runId
+      ? (db
+          .prepare(
+            "SELECT * FROM task_grants WHERE tenant_id = ? AND user_id = ? AND run_id = ? ORDER BY tool",
+          )
+          .all(identity.tenantId, identity.userId, runId) as Array<Record<string, unknown>>)
+      : (db
+          .prepare("SELECT * FROM task_grants WHERE tenant_id = ? AND user_id = ? ORDER BY run_id, tool")
+          .all(identity.tenantId, identity.userId) as Array<Record<string, unknown>>);
+    const now = Date.now();
+    return rows.map(rowToTaskGrant).filter((grant) => grant.expiresAt > now);
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Explicit run-end cleanup: removes every grant bound to a run,
+ * whatever identity created it (run ids are globally unique).
+ * The run-close path calls this; it is a complement to, not a
+ * substitute for, the use-time liveness check — a grant whose
+ * cleanup was missed (process death between finish and cleanup)
+ * is still inert because its run is no longer running.
+ * Returns the number of grants removed.
+ */
+export function endTaskGrantsForRun(runId: string): number {
+  const db = open();
+  if (!db) return 0;
+  try {
+    const outcome = db.prepare("DELETE FROM task_grants WHERE run_id = ?").run(runId) as {
+      changes?: number;
+    };
+    return outcome.changes ?? 0;
   } finally {
     db.close();
   }

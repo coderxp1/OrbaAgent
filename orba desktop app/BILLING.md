@@ -1,0 +1,14 @@
+# Desktop trial and subscriptions
+
+Stage the Supabase migration and backend together with the Windows installer. Keep the public installer on its current release until the integration is accepted.
+
+- Enable the Google provider on the Supabase project and allow the staging Orba origin's /auth/callback URL. Set APP_URL to the staging origin. Enable AUTH_PUBLIC_REGISTRATION for email sign-up. The desktop uses the system browser and a one-use, verifier-bound handoff to transfer the Supabase session.
+- Apply migrations 20261209_0008_desktop_grants.sql and 20261209_0009_billing_stripe.sql. Store a stable ORBA_SESSION_SECRET of at least 32 characters and the Supabase service-role key in the server secret store.
+- Plan state lives in the Supabase `entitlements` row; `orba_billing_accounts` holds only the Stripe customer/subscription linkage, and the webhook reconciles the granted plan into entitlements. There is no parallel access table.
+- Configure, for one Stripe account (names only; values go in the server secret store, or in files named by the `_FILE` variants): STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, and the eight price IDs STRIPE_PRICE_BASIC_USD_MONTHLY, STRIPE_PRICE_BASIC_USD_YEARLY, STRIPE_PRICE_BASIC_EUR_MONTHLY, STRIPE_PRICE_BASIC_EUR_YEARLY, STRIPE_PRICE_PRO_USD_MONTHLY, STRIPE_PRICE_PRO_USD_YEARLY, STRIPE_PRICE_PRO_EUR_MONTHLY, STRIPE_PRICE_PRO_EUR_YEARLY. Legacy STRIPE_MONTHLY_PRICE_ID / STRIPE_YEARLY_PRICE_ID are still recognised by subscription reconciliation for pre-existing Pro subscriptions.
+- Pin the mode explicitly with ORBA_STRIPE_LIVEMODE=false for test mode. Live mode (ORBA_STRIPE_LIVEMODE=true) additionally requires the separate deliberate flag ORBA_BILLING_LIVE=true; a live key alone never activates billing.
+- Subscribe the /api/billing/webhook endpoint to checkout.session.completed, checkout.session.async_payment_succeeded, customer.subscription.created, customer.subscription.updated, customer.subscription.deleted, customer.subscription.paused, customer.subscription.resumed, invoice.paid and invoice.payment_failed.
+- Enable ORBA_BILLING_ENABLED and ORBA_CHECKOUT_ENABLED only after staging is configured. Without any of this configuration, /api/billing/checkout, /api/billing/portal and /api/billing/webhook are inert and return 501 BILLING_NOT_CONFIGURED, while /api/billing/status keeps serving the entitlements-based status. A verified account's Stripe subscription grants a seven-day trial on first checkout, then Basic/Pro access through the paid period reconciled by the webhook. A Checkout redirect alone cannot unlock access.
+- Test a real Google sign-in, email registration, desktop restart, trial expiry, monthly and yearly Stripe test checkout, signature verification, payment recovery and subscription cancellation.
+
+For rollback, restore the previous web image and release link together. Keep the entitlements rows, billing linkage and active Stripe subscriptions for reconciliation.

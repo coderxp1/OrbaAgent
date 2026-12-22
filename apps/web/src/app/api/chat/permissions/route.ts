@@ -61,7 +61,16 @@ function serialize(record: PermissionRequestRecord) {
  * caller's own identity — a request id alone grants nothing.
  */
 
-const DECISIONS: PermissionDecision[] = ["allow_once", "always_allow", "deny_once", "always_deny"];
+const DECISIONS: PermissionDecision[] = [
+  "allow_once",
+  "always_allow",
+  "deny_once",
+  "always_deny",
+  // Core engine F2: run-scoped decisions; the store binds them
+  // to the decided request's own run as a task grant.
+  "allow_task",
+  "deny_task",
+];
 
 export async function GET(request: Request) {
   const { identity, mode } = await resolveRequestIdentity(request);
@@ -160,7 +169,7 @@ export async function POST(request: Request) {
   // conversation); a run-ended denial is reported the same way.
   // Fire-and-forget — the sweeps on startup and conversation open
   // are the backstop, and the claim makes every path idempotent.
-  if (decision === "allow_once" || decision === "always_allow") {
+  if (decision === "allow_once" || decision === "always_allow" || decision === "allow_task") {
     void dispatchPermissionRequest(scoped, requestId).catch(() => {});
   } else {
     try {

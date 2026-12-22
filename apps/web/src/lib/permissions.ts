@@ -1,15 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
+import { getChatRunStore } from "./chat-runs";
 import {
   consumeOneShotGrant,
   createPermissionRequest,
   findDispatchedPermissionRequest,
   findJoinablePermissionRequest,
   getPermissionRequest,
+  getTaskGrant,
   getToolPolicy,
   markRequestConsumed,
   permissionSummaryHash,
   type PermissionPayload,
   type PolicyMode,
+  type TaskGrant,
 } from "./permissions-store";
 
 /**
@@ -474,6 +477,57 @@ export type BridgeAuthorization =
   | { decision: "deny"; reason: string }
   | { decision: "pending"; requestId: string };
 
+/**
+ * The task grant (core engine F2, CORE-ENGINE-DESIGN.md §2)
+ * that applies to this call, or null. A stored grant applies
+ * only while its run is still running: the chat-run journal is
+ * the single source of truth for the task's lifetime, so a
+ * finished run's grants are inert, an interrupted run's grants
+ * are inert while it is interrupted, and a resumed run's grants
+ * apply again — the task itself resumed. The check is
+ * fail-closed: if the run record cannot be read, the grant does
+ * not apply and the call follows the ordinary flow (it asks);
+ * a liveness failure never becomes a silent allow.
+ */
+function liveTaskGrant(
+  identity: { tenantId: string; userId: string },
+  conversationId: string,
+  runId: string | undefined,
+  tool: string,
+): TaskGrant | null {
+  if (!runId) return null;
+  const grant = getTaskGrant(identity, runId, tool);
+  if (!grant) return null;
+  try {
+    const store = getChatRunStore();
+    if (!store) return null;
+    const live = store
+      .listForConversation(conversationId, identity.tenantId, identity.userId)
+      .some((run) => run.runId === runId && run.status === "running");
+    return live ? grant : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The live task grant for one call, exposed for the capability
+ * router (core engine F1): its denied-means-denied filter must
+ * apply exactly the F2 semantics — the grant applies only while
+ * its run is running, read from the chat-run journal, and a
+ * liveness failure never becomes a silent allow (or, here, a
+ * silent deny: an unreadable journal makes the grant inert and
+ * the ordinary flow decides).
+ */
+export function liveTaskGrantForTool(
+  identity: { tenantId: string; userId: string },
+  conversationId: string,
+  runId: string | undefined,
+  tool: string,
+): TaskGrant | null {
+  return liveTaskGrant(identity, conversationId, runId, tool);
+}
+
 const POLL_INTERVAL_MS = 1_500;
 export const PERMISSION_WAIT_MS = 90_000;
 
@@ -524,6 +578,16 @@ function sleep(ms: number): Promise<void> {
  * because its destructive core is identical to the approved one
  * and every other segment in it is read-only by the conservative
  * classification, so the only side effect is the approved one.
+ *
+ * Core engine F2: at the decision point (and only there), a
+ * live task grant for this run and tool decides without a card:
+ * "Allow for this task" releases every later gated call for the
+ * tool in the run, "Deny for this task" refuses them. The grant
+ * layer sits strictly below the standing policy: a standing
+ * deny has already returned before the grant is consulted, and
+ * no task grant can override it. Grant lifetime is the run's
+ * lifetime, read from the chat-run journal at this moment —
+ * see liveTaskGrant and CORE-ENGINE-DESIGN.md §2.
  */
 export async function authorizeBridgeTool(input: {
   tenantId: string;
@@ -552,6 +616,32 @@ export async function authorizeBridgeTool(input: {
       input.tool === "project_run_command" &&
       destructiveCommandLabel([input.summary]) !== null);
   if (!needsAsk) return { decision: "allow" };
+
+  // Core engine F2: the task-grant layer. The standing deny
+  // above has already returned, and it is never overridden —
+  // a task grant lives strictly below it. The grant is
+  // consulted exactly here, at the decision point: operations
+  // that never need a decision are untouched by it, in both
+  // directions. A live "allow" grant releases this and every
+  // later gated call for the tool in this run without a card;
+  // a live "deny" grant refuses without re-asking a question
+  // the user already answered for this task.
+  const taskGrant = liveTaskGrant(identity, input.conversationId, input.runId, input.tool);
+  if (taskGrant?.mode === "deny") {
+    console.info(
+      `[PERMISSIONS] tool=${input.tool} owner=${input.userId} conversation=${input.conversationId} run=${input.runId} denied by the task grant for this run`,
+    );
+    return {
+      decision: "deny",
+      reason: "denied for this task by the user's earlier decision in this run (permission card).",
+    };
+  }
+  if (taskGrant?.mode === "allow") {
+    console.info(
+      `[PERMISSIONS] tool=${input.tool} owner=${input.userId} conversation=${input.conversationId} run=${input.runId} allowed by the task grant for this run`,
+    );
+    return { decision: "allow" };
+  }
 
   const summaryHash = permissionSummaryHash(input.tool, input.summary);
   const scope = { conversationId: input.conversationId, tool: input.tool, summaryHash };

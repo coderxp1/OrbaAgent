@@ -10,6 +10,16 @@ const recoveryLeaseMs = 2 * 60_000;
 const heyGenStatusIntervalMs = 30_000;
 const idPattern = /^[A-Za-z0-9_-]{1,128}$/;
 
+/**
+ * A Langdock submission that produced no provider session or video ID
+ * within this window can never be reconciled: the submission round trip
+ * is bounded by the MCP transport (100s per POST), so once the window
+ * passes no receipt can still arrive, and without an ID no status read
+ * is possible. Past it the job is closed truthfully as unconfirmed
+ * instead of reporting as rendering forever.
+ */
+export const UNCONFIRMED_SUBMISSION_EXPIRY_MS = 15 * 60_000;
+
 export function prepareLangdockVideo(store: MediaJobStore, input: Omit<CreateMediaJobInput, "provider" | "toolName">) {
   return store.create({...input, provider:LANGDOCK_VIDEO_PROVIDER, toolName:"media_video_generate"});
 }
@@ -38,6 +48,31 @@ export async function reconcileLangdockVideo(
   if (!["running","interrupted"].includes(job.status)) return job;
   const videoId = job.workerJobId;
   const sessionId = job.providerSessionId;
+  if (!videoId && !sessionId) {
+    // Untrackable: the submission attempt ended without any provider
+    // handle (e.g. a transport failure in the submission call). No
+    // receipt can be recorded after the fact and no status read is
+    // possible, so once the expiry window has passed the only truthful
+    // move left is a terminal one — the job must not sit in a
+    // non-terminal state forever, reported as still rendering.
+    if (Date.now() - job.createdAt >= UNCONFIRMED_SUBMISSION_EXPIRY_MS) {
+      if (
+        store.failIfOpen(job.jobId, {
+          code: "SUBMISSION_UNCONFIRMED",
+          message:
+            "The video submission was never confirmed: the provider returned no session or video reference, so the render cannot be tracked or recovered. The job has been closed without a result.",
+        })
+      ) {
+        store.recordJobEvent({
+          jobId: job.jobId,
+          eventType: "failed",
+          detail: { errorCode: "SUBMISSION_UNCONFIRMED", source: "expiry" },
+        });
+      }
+      return store.get(job.jobId) ?? job;
+    }
+    return job;
+  }
   if (videoId ? !idPattern.test(videoId) : !readOnlySession || !sessionId || !idPattern.test(sessionId))
     return job;
   if (!store.claimRecovery(job.jobId,recoveryLeaseMs,heyGenStatusIntervalMs)) return job;

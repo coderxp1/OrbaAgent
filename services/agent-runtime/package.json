@@ -26,6 +26,10 @@
       "types": "./dist/durable/jobStore.d.ts",
       "default": "./dist/durable/jobStore.js"
     },
+    "./durable-scheduler": {
+      "types": "./dist/durable/scheduler.d.ts",
+      "default": "./dist/durable/scheduler.js"
+    },
     "./media-video-finalize": {
       "types": "./dist/tools/mediaVideoFinalize.d.ts",
       "default": "./dist/tools/mediaVideoFinalize.js"

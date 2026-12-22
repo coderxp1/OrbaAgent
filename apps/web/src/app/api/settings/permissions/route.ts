@@ -6,6 +6,13 @@ import {
   setToolPolicy,
   type PolicyMode,
 } from "@/lib/permissions-store";
+import { SOCIAL_PLATFORMS } from "@/lib/social-intents";
+import {
+  listSocialPublishPolicies,
+  revokeSocialPublishPoliciesForAccount,
+  revokeSocialPublishPolicy,
+} from "@/lib/social-publish-store";
+import { groupSocialPolicyViews } from "@/lib/social-settings";
 
 /**
  * Settings → Permissions (paul, 2026-12-08): the standing
@@ -74,8 +81,62 @@ export async function GET(request: Request) {
       isStored: stored.has(entry.tool),
       updatedAt: stored.get(entry.tool)?.updatedAt ?? null,
     })),
+    // Scoped social publishing authorizations (blueprint §1,
+    // SOCIAL-DESIGN §4/§8), listed alongside the tool policies
+    // so revocation has one surface. Derived views: expired
+    // policies are reported as expired, never as active.
+    socialPolicies: groupSocialPolicyViews(listSocialPublishPolicies(scope)),
     history,
   });
+}
+
+/**
+ * Revokes a scoped social publishing authorization
+ * (SOCIAL-DESIGN §8 level 2): with an operationClass, exactly
+ * that scope; without one, every scope for the account. The
+ * deletion is effective immediately — the next publish for
+ * the scope asks again — and the connected account itself is
+ * untouched. Returns how many policy rows were removed.
+ */
+export async function DELETE(request: Request) {
+  const { identity, mode } = await resolveRequestIdentity(request);
+  const unauthenticated = authorize(identity, mode, request);
+  if (unauthenticated) return unauthenticated;
+  let body: { platform?: unknown; accountId?: unknown; operationClass?: unknown };
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    return Response.json({ error: "A JSON body is required" }, { status: 400 });
+  }
+  const platform = typeof body.platform === "string" ? body.platform : "";
+  const accountId = typeof body.accountId === "string" ? body.accountId : "";
+  if (!(SOCIAL_PLATFORMS as readonly string[]).includes(platform) || !accountId) {
+    return Response.json({ error: "A valid platform and accountId are required" }, { status: 400 });
+  }
+  const scope = { tenantId: identity.tenantId, userId: identity.userId };
+  const typedPlatform = platform as (typeof SOCIAL_PLATFORMS)[number];
+  if (body.operationClass !== undefined && body.operationClass !== null) {
+    if (body.operationClass !== "publish" && body.operationClass !== "read") {
+      return Response.json({ error: "A valid operationClass is required" }, { status: 400 });
+    }
+    const revoked = revokeSocialPublishPolicy(scope, {
+      platform: typedPlatform,
+      accountId,
+      operationClass: body.operationClass,
+    });
+    console.info(
+      `[SOCIAL] policy revoked scope platform=${platform} account=${accountId} class=${body.operationClass} owner=${identity.userId} removed=${revoked ? 1 : 0}`,
+    );
+    return Response.json({ ok: true, revoked: revoked ? 1 : 0 });
+  }
+  const revoked = revokeSocialPublishPoliciesForAccount(scope, {
+    platform: typedPlatform,
+    accountId,
+  });
+  console.info(
+    `[SOCIAL] policies revoked for account platform=${platform} account=${accountId} owner=${identity.userId} removed=${revoked}`,
+  );
+  return Response.json({ ok: true, revoked });
 }
 
 export async function PUT(request: Request) {

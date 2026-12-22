@@ -172,8 +172,7 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
   const [activeNav, setActiveNav] = useState<SettingsNavId>("connections");
   const [userName, setUserName] = useState("Account");
   const [selectedApp, setSelectedApp] = useState<AppCardInfo | null>(null);
-  const [activeTab, setActiveTab] = useState<"discover" | "installed" | "manage">("discover");
-  const [activeFilter, setActiveFilter] = useState<string>("AI connector");
+  const [activeTab, setActiveTab] = useState<"discover" | "installed">("discover");
   type ConnectionState = IntegrationStatus & { configured?: boolean };
   const [connections, setConnections] = useState<Record<string, ConnectionState>>({});
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -732,7 +731,12 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
                 </span>
               </div>
 
-              {/* Main Tabs (Discover, Installed, Manage) */}
+              {/* Main Tabs (Discover, Installed). A "Manage" tab and a
+                  category chip bar used to sit here; neither changed
+                  what the grid showed (the tab rendered this same grid
+                  and the chips wrote state nothing read), so both were
+                  removed. Managing a connection happens on its detail
+                  view, which offers connect and disconnect. */}
               <div className="flex items-center gap-2 border-b border-zinc-800 pb-3 mb-6">
                 <button
                   onClick={() => setActiveTab("discover")}
@@ -756,52 +760,18 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
                 >
                   Installed ({Object.values(connections).filter((c) => c.connected).length})
                 </button>
-                <button
-                  onClick={() => setActiveTab("manage")}
-                  type="button"
-                  className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
-                    activeTab === "manage"
-                      ? "bg-zinc-800 text-white"
-                      : "text-zinc-400 hover:text-white"
-                  }`}
-                >
-                  Manage
-                </button>
               </div>
 
               {/* Section Header */}
               <div className="mb-4">
-                <h3 className="text-sm font-semibold text-white">Discover connections</h3>
+                <h3 className="text-sm font-semibold text-white">
+                  {activeTab === "installed" ? "Installed connections" : "Discover connections"}
+                </h3>
                 <p className="text-xs text-zinc-500">
-                  Explore available connections for your workspace
+                  {activeTab === "installed"
+                    ? "Accounts connected to this workspace — open one to manage or disconnect it"
+                    : "Explore available connections for your workspace"}
                 </p>
-              </div>
-
-              {/* Filter Chips Bar */}
-              <div className="flex flex-wrap items-center gap-2 mb-6">
-                {[
-                  "MCP",
-                  "AI connector",
-                  "Preview",
-                  "Public",
-                  "Database sync",
-                  "Automation action",
-                  "DLP",
-                  "SIEM",
-                ].map((filter) => (
-                  <button
-                    key={filter}
-                    onClick={() => setActiveFilter(filter)}
-                    type="button"
-                    className={`px-3 py-1 rounded-full text-xs transition-colors ${
-                      activeFilter === filter
-                        ? "bg-zinc-800 text-white font-medium"
-                        : "text-zinc-400 hover:text-zinc-200 bg-transparent hover:bg-zinc-800/40"
-                    }`}
-                  >
-                    {filter}
-                  </button>
-                ))}
               </div>
 
               {/* Apps Grid */}

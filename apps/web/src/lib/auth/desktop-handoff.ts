@@ -45,6 +45,8 @@ export interface DesktopSession {
   refresh_token: string;
 }
 
+export type GrantClientType = "desktop" | "extension";
+
 export interface DesktopGrantRecord {
   codeHash: string;
   /** SHA-256 digest (base64url) of the client's verifier. */
@@ -52,6 +54,22 @@ export interface DesktopGrantRecord {
   sessionCiphertext: string;
   /** ISO timestamp after which the grant must not be redeemed. */
   expiresAt: string;
+  /**
+   * Which client family this grant belongs to (EXTENSION-AUTH-DECISION
+   * M3/R1.1). Absent means "desktop": rows written before client-type
+   * separation existed are desktop rows. A store only ever takes rows
+   * of its own client type, so a code presented at the wrong client's
+   * endpoint is rejected WITHOUT being consumed.
+   */
+  clientType?: GrantClientType;
+  /** Account the grant was issued to at finish time (extension grants). */
+  userId?: string;
+  /** Device binding recorded at finish time (extension grants). */
+  deviceId?: string;
+  /** Raw Ed25519 public key, base64url (extension grants). */
+  devicePublicKey?: string;
+  /** Target extension ID the code may be handed to (extension grants). */
+  extensionId?: string;
 }
 
 /** Storage for grants. The production store is the app-DB sqlite store. */
@@ -63,6 +81,24 @@ export interface DesktopGrantStore {
    */
   take(codeHash: string, challenge: string, nowIso: string): Promise<DesktopGrantRecord | null>;
   purgeExpired(nowIso: string): Promise<void>;
+  /**
+   * Non-consuming read of the grant matching code hash + challenge
+   * (extension redeem verifies the device proof-of-possession against
+   * the bound key BEFORE the grant is taken, so a failed proof must
+   * leave the grant redeemable). Optional: only stores that serve the
+   * extension flow implement it.
+   */
+  peek?(codeHash: string, challenge: string, nowIso: string): Promise<DesktopGrantRecord | null>;
+  /** Non-consuming read by challenge alone (extension polling redeem). */
+  peekByChallenge?(challenge: string, nowIso: string): Promise<DesktopGrantRecord | null>;
+  /**
+   * Atomically remove and return the grant matching challenge alone
+   * (extension polling redeem, R1.5). Racing take-by-code and
+   * take-by-challenge yields exactly one success.
+   */
+  takeByChallenge?(challenge: string, nowIso: string): Promise<DesktopGrantRecord | null>;
+  /** Delete the grant for a challenge without returning it (rate-limit burn, R5.2). */
+  burnByChallenge?(challenge: string): Promise<void>;
 }
 
 function encryptionKey(secret: string): Buffer {

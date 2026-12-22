@@ -655,10 +655,17 @@ cmd_env_set() {
   # routing, authorization gates and financial limits can NEVER be changed
   # through env-set. They are managed only by the reviewed activation flow
   # (identity derived from the hub configuration; limits pinned there).
+  # ORBA_COMPOSIO_APPROVED_READS added 2026-12-11 (FINDING CONN-RW-CLASS):
+  # the connector read allowlist is an authorization gate, so it is
+  # owner-channel-only like the other ORBA_COMPOSIO_* controls. NOTE: this
+  # is the in-repo gateway source; the installed gateway changes only
+  # through the owner's gateway revision process, not by deploying this
+  # branch.
   case "$NAME" in
     ORBA_PRIVATE_*|ORBA_LANGDOCK_*|ORBA_AUTH_*|ORBA_TENANTS|ORBA_CONNECTOR_*|\
     ORBA_COMPOSIO_PILOT_TENANTS|ORBA_COMPOSIO_OWNER_NAMESPACE|\
-    ORBA_COMPOSIO_MAX_CALLS_PER_UTC_DAY|ORBA_STAGE_PRO_ACCESS_UNTIL|\
+    ORBA_COMPOSIO_MAX_CALLS_PER_UTC_DAY|ORBA_COMPOSIO_APPROVED_READS|\
+    ORBA_STAGE_PRO_ACCESS_UNTIL|\
     ORBA_MCP_HUB_*|ORBA_MCP_ISSUER_*|*_FILE|*_LIMIT*|*_BUDGET*|*_TENANTS)
       fail "env-set refuses protected variable $NAME (owner identity, credential routing, authorization gate or financial limit)" ;;
     *KEY*|*TOKEN*|*SECRET*|*PASSWORD*|*PEM*|*CREDENTIAL*)

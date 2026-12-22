@@ -3,17 +3,33 @@
 import { Gift, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-type Usage = {
-  runs: number;
-  images: number;
-  runLimit: number;
-  imageLimit: number;
+/**
+ * Plan summary for the sidebar, fed by GET /api/billing/status.
+ *
+ * The card renders exactly the contract that route serves today
+ * (`@/lib/billing/status`): the account's plan, how it was granted,
+ * and when the entitlement expires. The route carries no usage
+ * counters, so the card shows none — an earlier version of this card
+ * was written against a contract with per-run usage and trial states
+ * that this route never returns, which left it permanently blank.
+ */
+type Billing = {
+  allowed: boolean;
+  state: "paid" | "manual" | "free";
+  plan: "free" | "pro" | "enterprise";
+  expiresAt: string | null;
 };
 
-type Billing = {
-  plan: "basic" | "pro" | null;
-  state: "paid" | "trial" | "expired";
-  usage: Usage | null;
+const PLAN_LABELS: Record<Billing["plan"], string> = {
+  free: "Free",
+  pro: "Pro",
+  enterprise: "Enterprise",
+};
+
+const STATE_LINES: Record<Billing["state"], string> = {
+  paid: "Paid plan",
+  manual: "Granted by the Orba team",
+  free: "Free plan",
 };
 
 export function AccountUsageCard({
@@ -30,45 +46,53 @@ export function AccountUsageCard({
     fetch("/api/billing/status", { cache: "no-store", signal: controller.signal })
       .then(async (response) => {
         if (response.status === 401) {
-          setLoadState("Sign in to see usage");
+          setLoadState("Sign in to see your plan");
           return;
         }
         if (!response.ok) {
-          setLoadState(response.status === 404 ? "Billing coming soon" : "Usage unavailable");
+          setLoadState("Plan unavailable");
           return;
         }
-        setAccount(await response.json());
+        setAccount((await response.json()) as Billing);
       })
       .catch(() => {
-        if (!controller.signal.aborted) setLoadState("Usage unavailable");
+        if (!controller.signal.aborted) setLoadState("Plan unavailable");
       });
     return () => controller.abort();
   }, [isGenerating]);
 
-  const usage = account?.usage;
-  const effectivePlan = account ? account.plan : accountPlan;
-  const plan = effectivePlan === "pro" ? "Pro" : effectivePlan === "basic" ? "Basic" : null;
+  const planLabel = account
+    ? PLAN_LABELS[account.plan]
+    : accountPlan === "pro"
+      ? "Pro"
+      : accountPlan === "enterprise"
+        ? "Enterprise"
+        : accountPlan === "free"
+          ? "Free"
+          : null;
+
   return (
     <section className="rounded-xl border border-[#2b2b2b] bg-[#1a1a1a] p-3 text-xs">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="font-semibold text-zinc-200">Plan &amp; usage</h2>
-        {plan && <span className="rounded-full bg-zinc-700 px-2 py-0.5 text-zinc-100">{plan}</span>}
+        <h2 className="font-semibold text-zinc-200">Plan</h2>
+        {planLabel && (
+          <span className="rounded-full bg-zinc-700 px-2 py-0.5 text-zinc-100">{planLabel}</span>
+        )}
       </div>
-      {account?.state === "trial" && <p className="mt-1 text-zinc-400">7-day trial</p>}
-      {account?.state === "expired" && <p className="mt-1 text-zinc-400">Access ended</p>}
-      {usage ? (
-        <dl className="mt-2 grid grid-cols-[1fr_auto] gap-x-2 gap-y-1 text-zinc-400">
-          <dt>AI runs</dt>
-          <dd className="text-zinc-200">
-            {usage.runs} / {usage.runLimit}
-          </dd>
-          <dt>Images</dt>
-          <dd className="text-zinc-200">
-            {usage.images} / {usage.imageLimit}
-          </dd>
-        </dl>
+      {account ? (
+        <div className="mt-1 space-y-0.5 text-zinc-400">
+          <p>{STATE_LINES[account.state]}</p>
+          {account.expiresAt && (
+            <p>
+              Access until{" "}
+              <time dateTime={account.expiresAt}>
+                {new Date(account.expiresAt).toLocaleDateString()}
+              </time>
+            </p>
+          )}
+        </div>
       ) : (
-        !account && <p className="mt-2 text-zinc-400">{loadState}</p>
+        <p className="mt-1 text-zinc-400">{loadState}</p>
       )}
       <div className="mt-2 flex items-center justify-between gap-2">
         <a href="/pricing#billing" className="text-zinc-300 underline underline-offset-2">

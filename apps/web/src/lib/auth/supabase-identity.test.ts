@@ -72,7 +72,7 @@ describe("Supabase identity in the request guard", () => {
     expect(denied?.status).toBe(403);
     const body = await denied?.json();
     expect(body.code).toBe("ENTITLEMENT_REQUIRED");
-    expect(body.requiredPlans).toEqual(["pro", "enterprise"]);
+    expect(body.requiredPlans).toEqual(["basic", "pro", "enterprise"]);
     expect(authorizeAdministrator(identity)?.status).toBe(403);
   });
 

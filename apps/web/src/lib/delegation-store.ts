@@ -12,7 +12,7 @@ import { DatabaseSync } from "node:sqlite";
  * existing record instead of executing twice.
  */
 
-export type DelegationStatus = "running" | "completed" | "failed" | "refused";
+export type DelegationStatus = "running" | "completed" | "failed" | "refused" | "cancelled";
 
 export interface DelegationRecord {
   id: string;
@@ -151,6 +151,16 @@ export function startDelegation(record: Omit<DelegationRecord, "status" | "resul
   }
 }
 
+/**
+ * Finish a delegation exactly once. The update applies only
+ * while the record is unfinished and not cancelled: a parent run
+ * that was stopped marks its children cancelled (see
+ * cancelRunningDelegations), and a child that completes late —
+ * its execution was detached from the stream that started it —
+ * must never resurrect the record into completed/failed over the
+ * cancellation. Returns whether the update applied, so the
+ * executor can report the journal's verdict instead of its own.
+ */
 export function finishDelegation(
   id: string,
   patch: {
@@ -166,9 +176,10 @@ export function finishDelegation(
   const db = open();
   if (!db) return false;
   try {
-    db.prepare(
+    const outcome = db.prepare(
       `UPDATE delegations SET status = ?, result_text = ?, assets = ?, tool_calls = ?,
-        images = ?, duration_ms = ?, error = ?, finished_at = ? WHERE id = ?`,
+        images = ?, duration_ms = ?, error = ?, finished_at = ? WHERE id = ?
+        AND status != 'cancelled' AND finished_at IS NULL`,
     ).run(
       patch.status,
       patch.resultText ? patch.resultText.slice(0, 8000) : null,
@@ -179,10 +190,64 @@ export function finishDelegation(
       patch.error ? patch.error.slice(0, 500) : null,
       Date.now(),
       id,
-    );
-    return true;
+    ) as { changes?: number };
+    return (outcome.changes ?? 0) > 0;
   } catch {
     return false;
+  } finally {
+    db.close();
+  }
+}
+
+/** One delegation record by id, or null when the journal is
+ *  unconfigured / the id is unknown. */
+export function getDelegation(id: string): DelegationRecord | null {
+  const db = open();
+  if (!db) return null;
+  try {
+    const row = db.prepare(`SELECT * FROM delegations WHERE id = ?`).get(id) as DelegationRow | undefined;
+    return row ? toRecord(row) : null;
+  } catch {
+    return null;
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Mark every still-running delegation of one parent run cancelled
+ * (Workstream 02: cancellation propagation). Called from the chat
+ * runs cancel path when the user stops the parent run; the
+ * executor side also receives the parent run's abort signal, and
+ * the finishDelegation guard keeps a late child outcome from
+ * overwriting these rows. Idempotent: a second call finds no
+ * running rows and changes nothing. Returns the number of
+ * delegations marked.
+ */
+export function cancelRunningDelegations(input: {
+  tenantId: string;
+  userId: string;
+  conversationId: string;
+  parentRunId: string;
+}): number {
+  const db = open();
+  if (!db) return 0;
+  try {
+    const outcome = db.prepare(
+      `UPDATE delegations SET status = 'cancelled', error = ?, finished_at = ?
+       WHERE tenant_id = ? AND user_id = ? AND conversation_id = ?
+         AND parent_run_id = ? AND status = 'running'`,
+    ).run(
+      "Cancelled: the parent run was stopped.",
+      Date.now(),
+      input.tenantId,
+      input.userId,
+      input.conversationId,
+      input.parentRunId,
+    ) as { changes?: number };
+    return outcome.changes ?? 0;
+  } catch {
+    return 0;
   } finally {
     db.close();
   }

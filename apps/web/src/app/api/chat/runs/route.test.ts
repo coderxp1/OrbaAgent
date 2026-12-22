@@ -138,7 +138,7 @@ describe("POST /api/chat/runs — Entry 20 cross-tenant cancel", () => {
     const res = await POST(cancelRequest({ runId: "run_own_live" }));
     expect(res.status).toBe(200);
     const body = (await res.json()) as { runId: string; cancelled: boolean };
-    expect(body).toEqual({ runId: "run_own_live", cancelled: true });
+    expect(body).toEqual({ runId: "run_own_live", cancelled: true, delegationsCancelled: 0 });
     expect(controller.signal.aborted).toBe(true);
     expect(journalStatus("run_own_live")).toBe("cancelled");
   });
@@ -158,7 +158,7 @@ describe("POST /api/chat/runs — Entry 20 cross-tenant cancel", () => {
     const res = await POST(cancelRequest({ runId: "run_own_finished" }));
     expect(res.status).toBe(200);
     const body = (await res.json()) as { runId: string; cancelled: boolean };
-    expect(body).toEqual({ runId: "run_own_finished", cancelled: false });
+    expect(body).toEqual({ runId: "run_own_finished", cancelled: false, delegationsCancelled: 0 });
     expect(journalStatus("run_own_finished")).toBe("completed");
   });
 
@@ -167,7 +167,7 @@ describe("POST /api/chat/runs — Entry 20 cross-tenant cancel", () => {
     const res = await POST(cancelRequest({ runId: "run_never_existed" }));
     expect(res.status).toBe(200);
     const body = (await res.json()) as { runId: string; cancelled: boolean };
-    expect(body).toEqual({ runId: "run_never_existed", cancelled: false });
+    expect(body).toEqual({ runId: "run_never_existed", cancelled: false, delegationsCancelled: 0 });
   });
 
   it("still lets the owner cancel their own live run by traceId", async () => {
@@ -176,7 +176,7 @@ describe("POST /api/chat/runs — Entry 20 cross-tenant cancel", () => {
     const res = await POST(cancelRequest({ traceId: "trace-own-cancel" }));
     expect(res.status).toBe(200);
     const body = (await res.json()) as { runId: string; cancelled: boolean };
-    expect(body).toEqual({ runId: "run_own_trace", cancelled: true });
+    expect(body).toEqual({ runId: "run_own_trace", cancelled: true, delegationsCancelled: 0 });
     expect(controller.signal.aborted).toBe(true);
   });
 

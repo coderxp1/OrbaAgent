@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { verifyRunToken, type RunTokenScope } from "./auth/run-token";
+import { getRegisteredRunSignal } from "./chat-runs";
 import { executeDelegation } from "./delegation";
 import { authorizeBridgeTool } from "./permissions";
 import {
@@ -406,6 +407,10 @@ export async function callMcpExecutionTool(
       callerProfile: verifiedToken.profile ?? "unknown",
       profile: args.profile,
       task: args.task,
+      // Workstream 02: thread the parent run's live abort signal
+      // (the run registry this same process owns) so stopping the
+      // parent run aborts the delegated execution too.
+      signal: getRegisteredRunSignal(verifiedToken.runId),
     });
     console.info(`[MCP] tool=delegate_task caller=${callerClass} owner=${scope.userId} conversation=${conversationId} target=${String(args.profile)} status=${outcome.status}`);
     return textResult(JSON.stringify(outcome, null, 1), outcome.status === "failed");

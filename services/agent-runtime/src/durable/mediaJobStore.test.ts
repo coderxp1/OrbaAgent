@@ -175,6 +175,31 @@ describe("MediaJobStore", () => {
     store.close();
   });
 
+  it("failIfOpen transitions an open job exactly once and never touches terminal jobs", () => {
+    const store = MediaJobStore.open(join(dir, "jobs.sqlite"));
+    const job = store.create(base);
+    expect(store.failIfOpen(job.jobId, { code: "EXPIRED", message: "too old" })).toBe(true);
+    expect(store.get(job.jobId)).toMatchObject({
+      status: "failed",
+      errorCode: "EXPIRED",
+      errorMessage: "too old",
+    });
+    // A racing reconciler loses: the first recorded failure stands.
+    expect(store.failIfOpen(job.jobId, { code: "OTHER", message: "second" })).toBe(false);
+    expect(store.get(job.jobId)?.errorCode).toBe("EXPIRED");
+    expect(store.failIfOpen("mj_missing", { code: "X", message: "x" })).toBe(false);
+
+    const done = store.create({ ...base, toolCallId: "call_done" });
+    store.complete(done.jobId, {
+      artifact: { url: "/api/artifacts/tenant-a/final/f.mp4", mediaType: "video/mp4" },
+      verified: true,
+      retained: true,
+    });
+    expect(store.failIfOpen(done.jobId, { code: "LATE", message: "late" })).toBe(false);
+    expect(store.get(done.jobId)?.status).toBe("completed");
+    store.close();
+  });
+
   it("sanitizes nested inline data", () => {
     expect(
       sanitizeForJournal({

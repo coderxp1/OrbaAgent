@@ -45,6 +45,14 @@ export interface ChatRunRecord {
   conversationId: string;
   tenantId: string;
   userId: string;
+  /** The client-chosen idempotency key of the turn that started
+   *  this run (run-concurrency guard), or null for runs that were
+   *  not started from a client turn (resume-driver records carry
+   *  the interrupted run's key; permission-dispatch notes carry
+   *  none). Optional because records fabricated outside the store
+   *  (tests, projections) may not know it; store rows always map
+   *  it (null when the column is NULL). */
+  clientRequestId?: string | null;
   status: ChatRunStatus;
   text: string;
   createdAt: number;
@@ -99,6 +107,42 @@ export interface ChatRunUsageSummary {
   runsByProfile: Record<string, number>;
 }
 
+/**
+ * How long an interrupted run stays resumable — and therefore
+ * "active" for admission and delivery reconciliation alike. One
+ * definition, shared by listInterruptedResumable and the
+ * run-concurrency guard's in-flight test.
+ */
+export const INTERRUPTED_RESUME_WINDOW_MS = 24 * 60 * 60_000;
+
+/**
+ * Run admission outcome (run-concurrency guard). "start": the run
+ * record has been inserted and the caller proceeds. "attach": the
+ * same turn is already recorded — the caller streams that run's
+ * journal and starts nothing. "conflict": a different turn's run
+ * is active in the conversation — the caller refuses the start
+ * and names the active run.
+ */
+export type RunAdmission =
+  | { action: "start" }
+  | { action: "attach"; runId: string; traceId: string }
+  | { action: "conflict"; runId: string; traceId: string; startedAt: number };
+
+/**
+ * The single admission helper every run-starting route goes
+ * through (spec §3): decides start / attach / conflict for one
+ * client turn and, on "start", inserts the run record inside the
+ * same transaction (see ChatRunStore.admitStart). The resume
+ * driver and the permission-dispatch notes never pass through
+ * here by construction — they write store records directly.
+ */
+export function admitRun(
+  store: ChatRunStore,
+  input: { runId: string; traceId: string; conversationId: string; tenantId: string; userId: string; clientRequestId: string | null },
+): RunAdmission {
+  return store.admitStart(input);
+}
+
 export function chatRunsDbFile(): string | undefined {
   const explicit = process.env.ORBA_CHAT_RUNS_DB_FILE?.trim();
   if (explicit) return explicit;
@@ -137,6 +181,11 @@ export class ChatRunStore {
     try { this.db.exec("ALTER TABLE chat_runs ADD COLUMN result_json TEXT"); } catch {}
     // Cycle 103: how many times an interrupted run has been resumed.
     try { this.db.exec("ALTER TABLE chat_runs ADD COLUMN resume_count INTEGER NOT NULL DEFAULT 0"); } catch {}
+    // Run-concurrency guard (security program): the client-chosen
+    // idempotency key of the turn that started the run. Persisted
+    // so a client retry of the same turn is recognised as the same
+    // turn (admitRun's attach), never as a second execution.
+    try { this.db.exec("ALTER TABLE chat_runs ADD COLUMN client_request_id TEXT"); } catch {}
     // A previous process died with runs in flight: those runs are not
     // recoverable (their orchestrator is gone), so record them honestly
     // as interrupted instead of leaving them "running" forever.
@@ -148,17 +197,131 @@ export class ChatRunStore {
     this.db
       .prepare("UPDATE chat_runs SET status = 'interrupted', finished_at = ? WHERE status = 'running'")
       .run(Date.now());
+    // The guard's uniqueness backstop, created only AFTER the sweep
+    // above: at this point no pre-existing row can still read
+    // 'running', so building the index cannot fail on journal
+    // history (a journal written by the pre-guard code may hold two
+    // same-turn rows from the attempt-10 incident). The index is
+    // deliberately scoped to status='running' rows: the resume
+    // driver legitimately inserts a NEW running record reusing an
+    // interrupted run's client_request_id, and an index over all
+    // rows would refuse that insert. Terminal-state dedupe does
+    // not need the index — it is decided by admitStart's
+    // transactional read, and the index only has to make two
+    // CONCURRENT starts of one turn impossible.
+    try {
+      this.db.exec(`
+        CREATE UNIQUE INDEX IF NOT EXISTS chat_runs_client_request_running
+        ON chat_runs (tenant_id, user_id, conversation_id, client_request_id)
+        WHERE client_request_id IS NOT NULL AND status = 'running';
+      `);
+    } catch {}
   }
 
-  start(record: { runId: string; traceId: string; conversationId: string; tenantId: string; userId: string }): void {
+  start(record: { runId: string; traceId: string; conversationId: string; tenantId: string; userId: string; clientRequestId?: string | null }): void {
     const now = Date.now();
     this.db
       .prepare(
-        `INSERT INTO chat_runs (run_id, trace_id, conversation_id, tenant_id, user_id, status, text, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 'running', '', ?, ?)
+        `INSERT INTO chat_runs (run_id, trace_id, conversation_id, tenant_id, user_id, status, text, created_at, updated_at, client_request_id)
+         VALUES (?, ?, ?, ?, ?, 'running', '', ?, ?, ?)
          ON CONFLICT(run_id) DO UPDATE SET status = 'running', updated_at = excluded.updated_at`,
       )
-      .run(record.runId, record.traceId, record.conversationId, record.tenantId, record.userId, now, now);
+      .run(record.runId, record.traceId, record.conversationId, record.tenantId, record.userId, now, now, record.clientRequestId ?? null);
+  }
+
+  /**
+   * Run admission (run-concurrency guard; spec:
+   * run-concurrency-guard-SPEC.md). The transactional
+   * check-and-start behind admitRun(): inside ONE write
+   * transaction it decides whether the turn may start, and on
+   * "start" the run record is already inserted when this returns —
+   * check-and-start is a single conditional operation, never a
+   * read followed by a write another request can slip between.
+   *
+   * Two mechanisms, in order:
+   * (a) Idempotent turn identity: a run already recorded under the
+   *     same (tenant, user, conversation, clientRequestId) — in
+   *     ANY status — means this POST is the same turn arriving
+   *     again (client retry, double submit): attach to the newest
+   *     such record, start nothing.
+   * (b) Single active run per conversation: a DIFFERENT turn's
+   *     run still active (per the shared in-flight definition in
+   *     admissionDecision) refuses the start as a conflict naming
+   *     the active run. No queueing: a queued turn would execute
+   *     later against conversation state the user never saw.
+   *
+   * The partial unique index on running rows is the backstop: if
+   * a concurrent start wins it, the INSERT raises a uniqueness
+   * error, the transaction rolls back, and the decision is
+   * re-read from the journal — attach or conflict, never a 500
+   * and never a second execution.
+   */
+  admitStart(record: { runId: string; traceId: string; conversationId: string; tenantId: string; userId: string; clientRequestId: string | null }): RunAdmission {
+    const db = this.db;
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const decision = this.admissionDecision(record);
+      if (decision.action !== "start") {
+        db.exec("COMMIT");
+        return decision;
+      }
+      const now = Date.now();
+      db.prepare(
+        `INSERT INTO chat_runs (run_id, trace_id, conversation_id, tenant_id, user_id, status, text, created_at, updated_at, client_request_id)
+         VALUES (?, ?, ?, ?, ?, 'running', '', ?, ?, ?)`,
+      ).run(record.runId, record.traceId, record.conversationId, record.tenantId, record.userId, now, now, record.clientRequestId);
+      db.exec("COMMIT");
+      return { action: "start" };
+    } catch (error) {
+      try { db.exec("ROLLBACK"); } catch {}
+      if (error instanceof Error && /UNIQUE constraint failed/.test(error.message)) {
+        const decision = this.admissionDecision(record);
+        if (decision.action !== "start") return decision;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The read-only half of admission, shared by admitStart's
+   * transaction and its uniqueness-backstop re-read. "Active"
+   * reuses the platform's single in-flight definition (the same
+   * one the delivery reconciliation's chatRunInFlight encodes):
+   * status 'running', plus an interrupted run the resume driver
+   * will re-drive (resume_count = 0, finished within the resume
+   * window) — such a run is owned by the resume driver, and a new
+   * turn starting beside it would race the resumption.
+   */
+  private admissionDecision(record: { conversationId: string; tenantId: string; userId: string; clientRequestId: string | null }): RunAdmission {
+    const { tenantId, userId, conversationId, clientRequestId } = record;
+    if (clientRequestId) {
+      const same = this.db
+        .prepare(
+          `SELECT run_id, trace_id FROM chat_runs
+           WHERE tenant_id = ? AND user_id = ? AND conversation_id = ? AND client_request_id = ?
+           ORDER BY created_at DESC LIMIT 1`,
+        )
+        .get(tenantId, userId, conversationId, clientRequestId) as Record<string, unknown> | undefined;
+      if (same) return { action: "attach", runId: String(same.run_id), traceId: String(same.trace_id) };
+    }
+    const active = this.db
+      .prepare(
+        `SELECT run_id, trace_id, created_at FROM chat_runs
+         WHERE tenant_id = ? AND user_id = ? AND conversation_id = ?
+           AND (status = 'running'
+             OR (status = 'interrupted' AND resume_count = 0 AND finished_at IS NOT NULL AND finished_at > ?))
+         ORDER BY created_at ASC LIMIT 1`,
+      )
+      .get(tenantId, userId, conversationId, Date.now() - INTERRUPTED_RESUME_WINDOW_MS) as Record<string, unknown> | undefined;
+    if (active) {
+      return {
+        action: "conflict",
+        runId: String(active.run_id),
+        traceId: String(active.trace_id),
+        startedAt: Number(active.created_at),
+      };
+    }
+    return { action: "start" };
   }
 
   appendText(runId: string, delta: string): void {
@@ -200,7 +363,7 @@ export class ChatRunStore {
            AND chat_runs.finished_at IS NOT NULL AND chat_runs.finished_at > ?
          ORDER BY chat_runs.created_at ASC`,
       )
-      .all(conversationId, tenantId, userId, Date.now() - 24 * 60 * 60_000) as unknown as Record<string, unknown>[];
+      .all(conversationId, tenantId, userId, Date.now() - INTERRUPTED_RESUME_WINDOW_MS) as unknown as Record<string, unknown>[];
     return rows.map(toRecord);
   }
 
@@ -267,6 +430,7 @@ export class ChatRunStore {
    * to a caller who has not been verified as its owner.
    */
   getByRunId(runId: string): ChatRunRecord | undefined {
+
     const row = this.db
       .prepare("SELECT * FROM chat_runs WHERE run_id = ?")
       .get(runId) as Record<string, unknown> | undefined;
@@ -377,6 +541,7 @@ function toRecord(row: Record<string, unknown>): ChatRunRecord {
     updatedAt: Number(row.updated_at),
     finishedAt: row.finished_at == null ? null : Number(row.finished_at),
     resumeCount: Number(row.resume_count ?? 0),
+    clientRequestId: typeof row.client_request_id === "string" ? row.client_request_id : null,
     ...(typeof row.trace_json === "string" ? { trace: parseTrace(row.trace_json) } : {}),
     ...(typeof row.result_json === "string" ? { result: parseResult(row.result_json) } : {}),
   };
@@ -410,18 +575,86 @@ function cache(): StoreCache {
   return g[cacheKey] as StoreCache;
 }
 
-export function getChatRunStore(): ChatRunStore | undefined {
+/**
+ * Run-journal state (security register GUARD-JOURNAL-DEGRADE,
+ * verdict CHANGE). The journal is the run-concurrency guard's
+ * admission ledger, so "no store" has two very different meanings
+ * that callers must not conflate:
+ *
+ * - "unconfigured": no journal file is configured (neither
+ *   ORBA_CHAT_RUNS_DB_FILE nor ORBA_PROJECT_DB_FILE set). A
+ *   deliberate dev/local configuration; chat turns execute
+ *   unguarded, exactly as they did before the guard existed.
+ * - "unavailable": a journal file IS configured but the store
+ *   failed to construct (disk full, corruption, permissions). A
+ *   configured-but-broken mandated control is an integrity
+ *   failure: the admission decision point fails closed (503)
+ *   rather than silently executing unguarded.
+ * - "ready": admission is enforced against the returned store.
+ */
+export type ChatRunJournalState = "ready" | "unconfigured" | "unavailable";
+
+export type ChatRunStoreResolution =
+  | { state: "ready"; store: ChatRunStore }
+  | { state: "unconfigured" }
+  | { state: "unavailable"; error: unknown };
+
+export function resolveChatRunStore(): ChatRunStoreResolution {
   const file = chatRunsDbFile();
-  if (!file) return undefined;
+  if (!file) return { state: "unconfigured" };
   const existing = cache().get(file);
-  if (existing) return existing;
+  if (existing) return { state: "ready", store: existing };
   try {
     const store = new ChatRunStore(file);
     cache().set(file, store);
-    return store;
-  } catch {
-    return undefined;
+    return { state: "ready", store };
+  } catch (error) {
+    // Never cached: a later call retries construction, so a
+    // repaired journal recovers without a process restart.
+    return { state: "unavailable", error };
   }
+}
+
+export function getChatRunStore(): ChatRunStore | undefined {
+  const resolution = resolveChatRunStore();
+  if (resolution.state === "ready") return resolution.store;
+  if (resolution.state === "unavailable") {
+    // Read-side callers (journal folds, usage counts) keep their
+    // degrade-to-absent contract, but the failure is surfaced at
+    // error level — never the pre-verdict silent swallow. The
+    // admission path does not use this accessor; it resolves the
+    // tri-state itself and fails closed.
+    console.error(
+      `[CHAT-RUNS] run journal unavailable (configured but broken): ${resolution.error instanceof Error ? resolution.error.message : String(resolution.error)}`,
+    );
+  }
+  return undefined;
+}
+
+/**
+ * Startup surfacing for the journal state (called once from
+ * instrumentation.register). The deliberately-unconfigured state
+ * is legitimate, but it means the mandated duplicate-submission
+ * control is off, so it is announced at error level rather than
+ * left silent; the configured-but-broken state is announced the
+ * same way (the chat route additionally fails closed per turn).
+ * The same state is exposed to operators on the Settings →
+ * Workspace overview (`usage.runJournal`).
+ */
+export function reportChatRunJournalStateAtStartup(): ChatRunJournalState {
+  const resolution = resolveChatRunStore();
+  if (resolution.state === "unconfigured") {
+    console.error(
+      "[CHAT-RUNS] run journal NOT CONFIGURED: chat turns will execute without duplicate-submission admission. " +
+        "Set ORBA_CHAT_RUNS_DB_FILE (or ORBA_PROJECT_DB_FILE) to enable the run-concurrency guard.",
+    );
+  } else if (resolution.state === "unavailable") {
+    console.error(
+      `[CHAT-RUNS] run journal configured but UNAVAILABLE: ${resolution.error instanceof Error ? resolution.error.message : String(resolution.error)} ` +
+        "New chat turns fail closed with 503 RUN_JOURNAL_UNAVAILABLE until the journal is repaired.",
+    );
+  }
+  return resolution.state;
 }
 
 // --- Live run registry (cancellation) -------------------------------------
@@ -450,4 +683,15 @@ export function cancelRegisteredRun(runId: string): boolean {
   if (!controller) return false;
   controller.abort();
   return true;
+}
+
+/**
+ * The live abort signal of a registered run, if this process owns
+ * it. Delegated execution (lib/delegation) composes this signal
+ * into the nested run so stopping the parent run aborts the
+ * child's in-flight work too, not just the parent's own stream
+ * (Workstream 02: cancellation propagation).
+ */
+export function getRegisteredRunSignal(runId: string): AbortSignal | undefined {
+  return registry().get(runId)?.signal;
 }

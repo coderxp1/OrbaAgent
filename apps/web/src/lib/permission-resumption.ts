@@ -63,6 +63,17 @@ export interface PermissionResumptionDeps {
    *  in-band wait (its poll, not the dispatcher, owns the
    *  decision then). */
   isRunLive: (record: PermissionRequestRecord) => boolean;
+  /** Core engine F1: when the approved request carries a route
+   *  checkpoint, the router re-evaluates the route before the
+   *  stored payload may execute. "skip" means the re-evaluated
+   *  route no longer selects the approved method (changed,
+   *  denied, or needing a fresh decision) — the payload must
+   *  NOT execute blindly. Optional: deps built without it (and
+   *  requests without a checkpoint) keep the pre-router flow
+   *  exactly. */
+  reevaluateRoute?: (
+    record: PermissionRequestRecord,
+  ) => Promise<{ action: "execute" | "skip"; text: string } | null>;
 }
 
 const WAIT_GRACE_MS = 5_000;
@@ -124,8 +135,29 @@ function defaultExecute(record: PermissionRequestRecord): Promise<{ ok: boolean;
   return executePermissionPayload({ scope, record });
 }
 
+/**
+ * The default route re-evaluation (core engine F1): a cheap
+ * checkpoint lookup first — requests without a route checkpoint
+ * return null without loading the router at all — and only a
+ * checkpointed request re-enters `routeOperation`.
+ */
+async function defaultReevaluateRoute(
+  record: PermissionRequestRecord,
+): Promise<{ action: "execute" | "skip"; text: string } | null> {
+  const { getRouteCheckpointByCard } = await import("./capability-router-store");
+  if (!getRouteCheckpointByCard(record.id)) return null;
+  const { routeReevaluationForRecord } = await import("./capability-router");
+  const result = await routeReevaluationForRecord(record);
+  return result ? { action: result.action, text: result.text } : null;
+}
+
 export function defaultResumptionDeps(): PermissionResumptionDeps {
-  return { execute: defaultExecute, postNote: defaultPostNote, isRunLive: defaultIsRunLive };
+  return {
+    execute: defaultExecute,
+    postNote: defaultPostNote,
+    isRunLive: defaultIsRunLive,
+    reevaluateRoute: defaultReevaluateRoute,
+  };
 }
 
 export function isDispatchable(
@@ -156,6 +188,23 @@ export async function dispatchPermissionRequest(
   );
   let outcome: { ok: boolean; text: string };
   try {
+    // Core engine F1: a checkpointed approval re-enters the
+    // router before anything executes. If the re-evaluated
+    // route no longer selects the approved method, the stored
+    // payload does not run — the dispatch is recorded as failed
+    // with the re-evaluation's own account of why, and the user
+    // is told in the conversation.
+    if (deps.reevaluateRoute) {
+      const route = await deps.reevaluateRoute(claimed);
+      if (route?.action === "skip") {
+        recordPermissionDispatchOutcome(claimed.id, "failed", route.text);
+        deps.postNote(claimed, route.text);
+        console.info(
+          `[PERMISSIONS] dispatch request=${claimed.id} skipped after route re-evaluation`,
+        );
+        return "failed";
+      }
+    }
     outcome = await deps.execute(claimed);
   } catch (error) {
     // The execution's outcome is unknowable (transport/process

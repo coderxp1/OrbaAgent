@@ -1,7 +1,7 @@
 import { systemSkills } from "@/lib/system-skills";
 import { authorize, resolveRequestIdentity } from "@/lib/auth/guard";
 import { isTrustedOrigin } from "@/lib/auth/session-cookie";
-import { convertSkill, installSkill, InvalidSkill, listSkills, parseSkill, readSkill, setSkillEnabled, skillByteLimit, skillsDatabasePath } from "@/lib/personal-skills";
+import { convertSkill, deleteSkill, installSkill, InvalidSkill, listSkillVersions, listSkills, parseSkill, readSkill, readSkillVersion, rollbackSkill, setSkillEnabled, skillByteLimit, skillsDatabasePath, updateSkill } from "@/lib/personal-skills";
 
 function reply(data: unknown, status=200) {
   return Response.json(data,{status,headers:{"Cache-Control":"private, no-store"}});
@@ -49,7 +49,26 @@ async function skills(request: Request) {
   const scope = { tenant:identity.tenantId, user:identity.userId };
   try {
     if (request.method === "GET") {
-      const id = new URL(request.url).searchParams.get("id");
+      const params = new URL(request.url).searchParams;
+      const id = params.get("id");
+      if (id && (params.has("versions") || params.has("version"))) {
+        const versions = listSkillVersions(file,scope,id);
+        if (versions) {
+          if (!params.has("version")) return reply({versions});
+          const wanted = Number(params.get("version"));
+          const version = Number.isInteger(wanted) && wanted > 0 ? readSkillVersion(file,scope,id,wanted) : undefined;
+          return version ? reply({skill:version}) : reply({error:"Skill version not found."},404);
+        }
+        const system = systemSkills.find(candidate => candidate.id===id);
+        if (system) {
+          const entry = {version:system.version,description:system.description,source:system.source,
+            sha256:system.sha256,origin:"install",basedOn:null,recorded:null,ownership:system.ownership};
+          if (!params.has("version")) return reply({versions:[entry]});
+          return Number(params.get("version")) === system.version
+            ? reply({skill:{...system,...entry}}) : reply({error:"Skill version not found."},404);
+        }
+        return reply({error:"Skill not found."},404);
+      }
       if (id) {
         const skill = systemSkills.find(candidate => candidate.id===id) ?? readSkill(file,scope,id);
         return skill ? reply({skill}) : reply({error:"Skill not found."},404);
@@ -58,9 +77,29 @@ async function skills(request: Request) {
     }
     const input = await body(request);
     if (request.method === "PATCH") {
-      if (typeof input.id !== "string" || !/^[a-f0-9-]{36}$/.test(input.id) || typeof input.enabled !== "boolean")
-        return reply({error:"Select a skill and its enabled state."},400);
-      return setSkillEnabled(file,scope,input.id,input.enabled) ? reply({ok:true}) : reply({error:"Skill not found."},404);
+      if (typeof input.id !== "string" || !/^[a-f0-9-]{36}$/.test(input.id))
+        return reply({error:"Select a skill."},400);
+      if (typeof input.enabled === "boolean")
+        return setSkillEnabled(file,scope,input.id,input.enabled) ? reply({ok:true}) : reply({error:"Skill not found."},404);
+      if (Number.isInteger(input.rollbackTo) && (input.rollbackTo as number) > 0) {
+        const version = rollbackSkill(file,scope,input.id,input.rollbackTo as number);
+        return version !== undefined ? reply({ok:true,version}) : reply({error:"Skill version not found."},404);
+      }
+      return reply({error:"Select a skill and its enabled state."},400);
+    }
+    if (request.method === "DELETE") {
+      if (typeof input.id !== "string" || !/^[a-f0-9-]{36}$/.test(input.id))
+        return reply({error:"Select a skill."},400);
+      return deleteSkill(file,scope,input.id) ? reply({ok:true}) : reply({error:"Skill not found."},404);
+    }
+    if (request.method === "PUT") {
+      if (typeof input.id !== "string" || !/^[a-f0-9-]{36}$/.test(input.id) ||
+          typeof input.markdown !== "string" || (input.source !== "upload" && input.source !== "editor"))
+        return reply({error:"Provide a skill and its Markdown."},400);
+      const skill = typeof input.name === "string" && typeof input.description === "string"
+        ? convertSkill(input.name,input.description,input.markdown) : parseSkill(input.markdown);
+      const version = updateSkill(file,scope,input.id,skill,input.source);
+      return version !== undefined ? reply({id:input.id,version}) : reply({error:"Skill not found."},404);
     }
     if (typeof input.markdown !== "string" || (input.source !== "upload" && input.source !== "editor"))
       return reply({error:"Provide skill Markdown."},400);
@@ -74,4 +113,4 @@ async function skills(request: Request) {
   }
 }
 
-export { skills as GET, skills as POST, skills as PATCH };
+export { skills as GET, skills as POST, skills as PATCH, skills as PUT, skills as DELETE };

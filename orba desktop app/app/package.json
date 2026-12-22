@@ -1,0 +1,37 @@
+{
+  "name": "orba",
+  "version": "1.2.0",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "pngjs": "^7.0.0"
+  },
+  "build": {
+    "files": [
+      "main.js",
+      "backend.js",
+      "preload.js",
+      "desktop.js",
+      "media.js",
+      "bridge.js",
+      "bridge-policy.js",
+      "bridge-journal.js",
+      "bridge-native.js",
+      "bridge-channel.js",
+      "bridge-electron.js",
+      "bridge-indicator.html",
+      "bridge-indicator-preload.js",
+      "index.html",
+      "mascot.html",
+      "orba-mascot.svg",
+      { "from": "../native/windows/build/Release/orba_native.node", "to": "native/orba_native.node" }
+    ]
+  }
+}

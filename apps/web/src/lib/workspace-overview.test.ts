@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { completionRatePercent, formatDurationMs } from "./workspace-format";
 import { shapeWorkspaceOverview, type WorkspaceUsage } from "./workspace-overview";
 
-const noUsage: WorkspaceUsage = { conversations: null, runs: null, delegations: null };
+const noUsage: WorkspaceUsage = { conversations: null, runs: null, delegations: null, runJournal: "unconfigured" };
 
 function identity(partial: Partial<CallerIdentity>): CallerIdentity {
   return {
@@ -73,6 +73,7 @@ describe("shapeWorkspaceOverview", () => {
       conversations: { total: 3, archived: 1 },
       runs: null,
       delegations: { total: 2, completed: 1 },
+      runJournal: "ready",
     };
     const overview = shapeWorkspaceOverview({ identity: identity({}), profile: {}, usage });
     expect(overview.usage).toEqual(usage);
