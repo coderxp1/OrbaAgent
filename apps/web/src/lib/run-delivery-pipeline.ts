@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { normalizeToolName } from "@orbaagent/shared";
 import {
   bridgeProjectState,
   reviewBridgeProjectAfterRun,
@@ -13,6 +14,7 @@ import {
   detectPlanEndingClosing,
 } from "./delivery-incompleteness";
 import { runLangdockPrimaryChat } from "./langdock-primary";
+import { agentBridgeCallCount } from "./mcp-execution";
 import {
   projectDelivery,
   projectLatestCompletedDispatch,
@@ -332,7 +334,12 @@ export async function runPostStreamDelivery(args: {
   // the pre-run state. (The wrap-up that used to sit here
   // now runs after the review/repair loop, so it judges
   // the FINAL merged result.)
-  const stateAfterRun =
+  // Cycle 152: `let`, not `const` — the engagement re-drive
+  // below replaces this with the state after its pass, and
+  // every downstream gate must judge the run by the newest
+  // state, exactly as the repair loop's hand-off does for its
+  // own passes.
+  let stateAfterRun =
     bridgeDbPath && /^session_[0-9]{13}$/.test(bridgeConversationId)
       ? bridgeProjectState(bridgeDbPath, identity.tenantId, identity.userId, bridgeConversationId)
       : null;
@@ -424,17 +431,27 @@ export async function runPostStreamDelivery(args: {
   // or only looked, has no change to attest and stays
   // record-free. Read at gate time, so continuation merges
   // count toward the run's attempts.
+  // Cycle 152: the stream reports bridge tools under
+  // connection-prefixed names (mcp_orba_execution_engine_
+  // project_run_command, ...), so the raw comparison below
+  // could never match even in healthy runs and the machinery
+  // this attestation gates was effectively disarmed
+  // (DIAG-TOOL-ATTACHMENT P7). Normalize every streamed name
+  // through the shared normalizer first — the same reduction
+  // the UI layer already applies.
   const runAttemptedProjectChange = (): boolean =>
-    (result.toolCalls ?? []).some(
-      (call) =>
-        call.name === "project_run_command" ||
-        call.name === "project_patch_file" ||
+    (result.toolCalls ?? []).some((call) => {
+      const name = normalizeToolName(call.name);
+      return (
+        name === "project_run_command" ||
+        name === "project_patch_file" ||
         // Cycle 144: the whole-file write tool is a
         // mutation-capable project tool like the other two;
         // a run that only wrote through it attempted a
         // change in exactly the same sense.
-        call.name === "project_write_file",
-    );
+        name === "project_write_file"
+      );
+    });
   // Whether this run promoted a version the user can see (the
   // current preview moved across the run) — the cycle-121/129
   // signal that separates "this run delivered, later passes
@@ -547,33 +564,42 @@ export async function runPostStreamDelivery(args: {
   // and its work has no version. A run that produced no
   // dispatches (plain chat over a project with older
   // stranded work) moves nothing and never engages.
-  let deliveryEngaged =
-    stateAfterRun !== null &&
-    (stateAfterRun.newestVersionId !== (bridgeBefore?.newestVersionId ?? null) ||
-      stateAfterRun.publishable !== (bridgeBefore?.publishable ?? null));
-  if (!deliveryEngaged && stateAfterRun !== null && bridgeDbPath) {
+  // Cycle 152: factored into a helper with identical logic —
+  // the engagement re-drive below recomputes engagement
+  // against the post-re-drive state with the same two tests.
+  const computeDeliveryEngaged = (state: BridgeProjectState | null): boolean => {
+    if (state === null) return false;
+    if (
+      state.newestVersionId !== (bridgeBefore?.newestVersionId ?? null) ||
+      state.publishable !== (bridgeBefore?.publishable ?? null)
+    )
+      return true;
+    if (!bridgeDbPath) return false;
     try {
       const latestCompleted = latestCompletedDispatchOf();
       if (
-        latestCompleted !== null &&
-        latestCompleted !== bridgeBeforeLatestCompleted
-      ) {
-        const deliveryNow = projectDelivery(
-          bridgeDbPath,
-          identity.tenantId,
-          identity.userId,
-          bridgeConversationId,
-        );
-        if (
-          deliveryNow &&
-          !deliveryNow.versions.some(
-            (version) => version.dispatch === latestCompleted,
-          )
+        latestCompleted === null ||
+        latestCompleted === bridgeBeforeLatestCompleted
+      )
+        return false;
+      const deliveryNow = projectDelivery(
+        bridgeDbPath,
+        identity.tenantId,
+        identity.userId,
+        bridgeConversationId,
+      );
+      return (
+        !!deliveryNow &&
+        !deliveryNow.versions.some(
+          (version) => version.dispatch === latestCompleted,
         )
-          deliveryEngaged = true;
-      }
-    } catch { /* engagement is a gate, never a failure source */ }
-  }
+      );
+    } catch {
+      /* engagement is a gate, never a failure source */
+      return false;
+    }
+  };
+  let deliveryEngaged = computeDeliveryEngaged(stateAfterRun);
   // Cycle 116: ONE delivery continuation budget per
   // run, shared by the repair loop below and the
   // cycle-112 finish continuation. The repair loop runs
@@ -597,6 +623,188 @@ export async function runPostStreamDelivery(args: {
   // is declared).
   let noProgressRepairAttempts = 0;
   let repairNoProgressReason: string | null = null;
+  // Cycle 152 (ChatGPT reply #33; DIAG-TOOL-ATTACHMENT):
+  // engagement classification and ONE bounded re-drive.
+  //
+  // The cycle-151 qualification run (run_d14efe46) worked for
+  // twelve minutes entirely in the agent's own sandbox: the
+  // bridge tools were never attached to that run Langdock-side,
+  // the agent made ZERO agent-attributed bridge calls, and the
+  // only workspace dispatches were the platform's own image
+  // ingest — indistinguishable in the logs from agent calls
+  // until cycle 152's caller attribution. The pipeline learned
+  // the truth only at the final review (no index.html), and the
+  // ordinary repair pass then repeated the sandbox build
+  // unchanged: prose cannot attach a tool the provider did not
+  // load. Cycle 152 makes the platform detect the shape from
+  // its own records the moment the first pass ends:
+  //
+  // - the run's AGENT-attributed bridge call count (cycle 152
+  //   attribution in mcp-execution.ts; platform-internal calls
+  //   — image ingest above all — never increment it) is zero,
+  //   AND
+  // - the first review judged a delivery failure (an
+  //   incomplete verdict or a publication refusal — a judged
+  //   verdict, never an infrastructure failure, which judged
+  //   no bytes) with nothing promoted by this run: no
+  //   deliverable was produced in the project workspace.
+  //
+  // The classification is labelled with reply #33's binding
+  // restraint: zero observed engagement is NOT proof of
+  // non-attachment. "tools not attached" is used only when the
+  // run's observed tool inventory (the tool calls it streamed,
+  // names normalized) contains no bridge tool at all — the
+  // stream itself confirms the tools were never in hand.
+  // When the inventory DOES contain bridge tools yet no call
+  // reached the bridge, the close is the weaker, accurate
+  // "workspace engagement failure", claiming nothing about the
+  // provider's internal state.
+  //
+  // On the classification the run gets AT MOST ONE automatic
+  // re-drive: a fresh pass whose prompt first instructs the
+  // agent to load the Orba Execution Engine workspace tools
+  // through its tool search and then redo the assignment in
+  // the project workspace. The block runs once, here, before
+  // the ordinary repair flow; nothing in it can re-enter it,
+  // so a re-drive can never trigger another re-drive. The
+  // re-drive spends the run's shared delivery-continuation
+  // budget (cycle 116), respects the class S boundary and
+  // every other existing safeguard, and publishes nothing by
+  // itself — publication still happens only through the
+  // review's own promotion. If the re-drive engages (agent
+  // calls arrive, or its re-review passes on the workspace it
+  // worked in), the run continues through the ordinary flow
+  // below with the re-review's verdict. If it also ends with
+  // zero engagement, the run closes honestly on the
+  // classification: the verified blocker is recorded and
+  // spoken by the closing note, the ordinary repair flow is
+  // suppressed (its prose passes cannot repair
+  // non-engagement), and no pass beyond what a normal refusal
+  // close allows is granted. Runs WITH agent engagement never
+  // enter this block and follow today's flow unchanged.
+  const BRIDGE_TOOL_NAMES: ReadonlySet<string> = new Set([
+    "project_run_command",
+    "project_patch_file",
+    "project_write_file",
+    "project_list_files",
+    "project_read_file",
+    "delegate_task",
+  ]);
+  let engagementFailureClose: string | null = null;
+  if (
+    bridgeDbPath &&
+    /^session_[0-9]{13}$/.test(bridgeConversationId) &&
+    !runAbort.signal.aborted &&
+    stateAfterRun !== null &&
+    reviewOutcome !== null &&
+    (reviewOutcome === "incomplete" ||
+      reviewOutcome.startsWith("error:Project publication refused")) &&
+    !reviewInfrastructureFailure &&
+    // Same security boundary as every other recovery gate: a
+    // class S refusal is never recovered through.
+    reviewRefusalCategory !== "S" &&
+    (routeProfile === "light" || routeProfile === "pro" || routeProfile === "max") &&
+    agentBridgeCallCount(agentRunId) === 0 &&
+    !promotedThisRun()
+  ) {
+    const inventoryHasBridgeTools = (result.toolCalls ?? []).some((call) =>
+      BRIDGE_TOOL_NAMES.has(normalizeToolName(call.name)),
+    );
+    const engagementLabel = inventoryHasBridgeTools
+      ? "workspace engagement failure"
+      : "tools not attached";
+    console.info(
+      `[CHAT] run ${agentRunId} engagement check: the first pass made no agent-attributed bridge calls and produced no deliverable in the project workspace (review: ${reviewOutcome}); classified as ${engagementLabel} — attempting the one bounded re-drive`,
+    );
+    deliveryContinuationUsed = true;
+    const agentCallsBeforeReDrive = agentBridgeCallCount(agentRunId);
+    let reDriveEngaged = false;
+    let reDriveDelivered = false;
+    try {
+      const reDriveOriginalRequest =
+        [...history].reverse().find((entry) => entry.role === "user")?.text ?? "";
+      const reDrive = await runLangdockPrimaryChat({
+        profile: routeProfile,
+        history: [
+          ...history,
+          ...(result.text ? [{ role: "assistant" as const, text: result.text }] : []),
+          {
+            role: "user",
+            text: `Your previous pass on this assignment never reached the Orba project workspace: not one Orba workspace tool call arrived from it, and the project workspace holds nothing from the assignment. Work done in any other environment — including a local sandbox — is not part of the project and cannot be delivered or previewed. Before anything else, load the Orba Execution Engine workspace tools: use your tool search to find and load them now (project_run_command, project_patch_file, project_write_file, project_list_files, project_read_file, delegate_task). Then carry out the assignment IN THE PROJECT WORKSPACE with those tools: build the complete deliverable in the workspace itself, verify with the tools that every file the deliverable references exists in the workspace, make your last tool call a simple workspace command that succeeds (exit code 0), and end with a concise summary of the finished work. The original request was: "${reDriveOriginalRequest.slice(0, 2000)}"`,
+          },
+        ],
+        identity: { tenantId: identity.tenantId, userId: identity.userId },
+        conversationId: bridgeConversationId,
+        runId: agentRunId,
+        signal: runAbort.signal,
+        ...primaryCallbacks,
+      });
+      const beforeReDrive = result;
+      result = {
+        ...reDrive.result,
+        text: beforeReDrive.text + reDrive.result.text,
+        narration: reDrive.result.narration
+          ? beforeReDrive.text + reDrive.result.narration
+          : beforeReDrive.text,
+        images: [...(beforeReDrive.images ?? []), ...(reDrive.result.images ?? [])],
+        toolCalls: [...(beforeReDrive.toolCalls ?? []), ...(reDrive.result.toolCalls ?? [])],
+        toolResults: [...(beforeReDrive.toolResults ?? []), ...(reDrive.result.toolResults ?? [])],
+        skippedStreamLines:
+          (beforeReDrive.skippedStreamLines ?? 0) + (reDrive.result.skippedStreamLines ?? 0) || undefined,
+      };
+      agent = reDrive.agent;
+      finalAnswerSegment = closingSegmentOf(reDrive.result);
+      if (ingestResultImages) await ingestResultImages(result);
+      reDriveEngaged =
+        agentBridgeCallCount(agentRunId) > agentCallsBeforeReDrive;
+      const stateBeforeReDrive = stateAfterRun;
+      const stateAfterReDrive = bridgeProjectState(
+        bridgeDbPath,
+        identity.tenantId,
+        identity.userId,
+        bridgeConversationId,
+      );
+      const reviewAfterReDrive = await reviewBridgeProjectAfterRun({
+        tenantId: identity.tenantId,
+        userId: identity.userId,
+        conversationId: bridgeConversationId,
+        runId: agentRunId,
+        before: stateBeforeReDrive,
+        preferredDispatch: stateAfterReDrive?.publishable ?? null,
+        signal: AbortSignal.timeout(150_000),
+      });
+      stateAfterRun = stateAfterReDrive;
+      reviewOutcome = reviewAfterReDrive.outcome;
+      reviewProblems = reviewAfterReDrive.problems;
+      reviewReason = reviewAfterReDrive.reason ?? null;
+      reviewRefusalCategory = reviewAfterReDrive.refusalCategory ?? null;
+      reviewDigest = reviewAfterReDrive.digest ?? reviewDigest;
+      noteReviewVerdict(reviewAfterReDrive, reviewDigest);
+      reDriveDelivered =
+        reviewOutcome === "reviewed" || reviewOutcome === "already-reviewed";
+      console.info(
+        `[CHAT] run ${agentRunId} bridge project review after engagement re-drive outcome=${reviewOutcome}`,
+      );
+    } catch (reDriveError) {
+      console.info(
+        `[CHAT] run ${agentRunId} engagement re-drive failed: ${reDriveError instanceof Error ? reDriveError.message : String(reDriveError)}`,
+      );
+    }
+    if (reDriveEngaged || reDriveDelivered) {
+      deliveryEngaged = computeDeliveryEngaged(stateAfterRun);
+      console.info(
+        `[CHAT] run ${agentRunId} engagement re-drive engaged the workspace (${agentBridgeCallCount(agentRunId) - agentCallsBeforeReDrive} agent-attributed bridge calls); the run continues through the ordinary delivery flow`,
+      );
+    } else {
+      engagementFailureClose =
+        engagementLabel === "tools not attached"
+          ? "the agent never engaged the project workspace (tools not attached): the tool calls it streamed include no Orba workspace tool and no workspace call reached the bridge, so nothing from this run exists in the project workspace; the one automatic re-drive — which first asked it to load the Orba Execution Engine workspace tools — also made no workspace tool calls"
+          : "the agent never engaged the project workspace (workspace engagement failure): the tool calls it streamed include Orba workspace tools, but no workspace call reached the bridge, so nothing from this run exists in the project workspace; the one automatic re-drive — which first asked it to load the Orba Execution Engine workspace tools — also made no workspace tool calls";
+      console.info(
+        `[CHAT] run ${agentRunId} engagement re-drive also made no agent-attributed bridge calls; closing honestly — ${engagementLabel}: the verified blocker is recorded and no further passes are granted`,
+      );
+    }
+  }
   // Cycle 125: the closing segment the run itself ended with,
   // captured BEFORE the repair continuation below overwrites
   // finalAnswerSegment with the repair call's own closing.
@@ -636,6 +844,12 @@ export async function runPostStreamDelivery(args: {
     // around the boundary; the run closes honestly below with
     // the refusal on the project's record.
     reviewRefusalCategory !== "S" &&
+    // Cycle 152: a run that closed on the engagement
+    // classification (zero agent-attributed bridge calls, the
+    // one bounded re-drive also unengaged) takes no repair
+    // pass — prose cannot repair non-engagement, and the
+    // honest close below owns the ending.
+    engagementFailureClose === null &&
     // The unchanged-unattested verdict engages the repair only
     // when the run actually attempted a change: a turn that
     // dispatched no mutation-capable project tool made no
@@ -1213,6 +1427,28 @@ export async function runPostStreamDelivery(args: {
     } catch { /* the record is a courtesy surface; the closing note still stands */ }
     console.info(
       `[CHAT] run ${agentRunId} closing honestly after the no-progress repair: ${repairNoProgressReason}`,
+    );
+  }
+  // Cycle 152: the engagement classification's honest close —
+  // the same recorded treatment as the no-progress close
+  // above: the failure is recorded on the project and the
+  // closing note at the end of the pipeline speaks it, so the
+  // run never ends on the agent's own framing of a workspace
+  // it never reached.
+  if (engagementFailureClose !== null && bridgeDbPath) {
+    incompleteDeliveryReason = engagementFailureClose;
+    try {
+      recordProjectDeliveryFailure(
+        bridgeDbPath,
+        identity.tenantId,
+        identity.userId,
+        bridgeConversationId,
+        engagementFailureClose,
+        agentRunId,
+      );
+    } catch { /* the record is a courtesy surface; the closing note still stands */ }
+    console.info(
+      `[CHAT] run ${agentRunId} closing honestly on the engagement classification: ${engagementFailureClose}`,
     );
   }
   // Cycle 129: the closing segment the wrap-up call produced,

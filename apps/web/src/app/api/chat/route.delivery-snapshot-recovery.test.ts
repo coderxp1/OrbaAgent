@@ -139,6 +139,17 @@ vi.mock("@/lib/langdock-primary", () => ({
     }
     const narration = "Working on the clinic site. ";
     input.onText?.(narration + summary);
+    // Cycle 152: the three bridge calls this fake reports
+    // stand for real bridge dispatches — in production each
+    // would have passed through callMcpExecutionTool carrying
+    // the run's token and been attributed to the agent in the
+    // per-run count the delivery pipeline now reads. Record
+    // them identically so the simulation carries the signal.
+    const runId = (input as { runId?: string }).runId;
+    if (runId) {
+      const { recordAgentBridgeCall } = await import("@/lib/mcp-execution");
+      for (let i = 0; i < 3; i++) recordAgentBridgeCall(runId);
+    }
     return {
       agent: { agentId: "agent-test", agentName: "Test Agent", model: "test-model" },
       result: {

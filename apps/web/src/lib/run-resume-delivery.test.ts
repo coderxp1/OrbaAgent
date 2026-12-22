@@ -96,11 +96,23 @@ vi.mock("@/lib/langdock-primary", () => ({
   runLangdockPrimaryChat: async (input: {
     history: Array<{ role: string; text: string }>;
     onText?: (delta: string) => void;
+    runId?: string;
   }) => {
     scenario.calls += 1;
     scenario.prompts.push(input.history.at(-1)?.text ?? "");
     const call = scenario.calls;
+    // Cycle 152: the tool calls this fake reports stand for
+    // real bridge dispatches — in production every one of
+    // them would have passed through callMcpExecutionTool
+    // carrying the run's token and been attributed to the
+    // agent in the per-run count the delivery pipeline now
+    // reads. Record them identically, so the simulation
+    // carries the attribution signal alongside the dispatch
+    // record it already writes.
+    const { recordAgentBridgeCall } = await import("@/lib/mcp-execution");
     const respond = (narration: string, segment: string, toolCount: number) => {
+      if (input.runId)
+        for (let i = 0; i < toolCount; i++) recordAgentBridgeCall(input.runId);
       input.onText?.(narration + segment);
       return {
         agent: { agentId: "agent-test", agentName: "Test Agent", model: "test-model" },

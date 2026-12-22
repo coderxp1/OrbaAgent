@@ -299,6 +299,64 @@ export interface McpCallInternal {
   authorizedRequestId?: string;
 }
 
+/**
+ * Cycle 152 (DIAG-TOOL-ATTACHMENT): caller attribution for
+ * bridge dispatches. Two caller classes exist:
+ *
+ * - "agent": a call that arrived through the platform MCP
+ *   connection WITH a verified run token — an external agent
+ *   (the Langdock specialists) executing under the token's
+ *   user, conversation and run.
+ * - "platform": everything else — Orba's own in-process calls
+ *   into this dispatch, above all the chat route's generated-
+ *   image ingest, which calls callMcpExecutionTool with the
+ *   raw identity scope and no token, plus the permission
+ *   resumption dispatcher's approved-operation executions and
+ *   direct user-key connections.
+ *
+ * Until this cycle the two classes produced identical [MCP]
+ * log lines, so a session whose agent never touched the bridge
+ * still looked bridge-active whenever the platform ingested
+ * images into its workspace (cycle 151 qualification,
+ * run_d14efe46: 8 [MCP] project_run_command lines, all of them
+ * the platform's own ingest). The class is therefore recorded
+ * on every dispatch log line, and agent-class dispatches are
+ * counted per run (keyed by the run token's run id) so the
+ * delivery pipeline can read how many bridge calls a run's
+ * AGENT actually made — platform calls never increment it.
+ */
+export type McpCallerClass = "agent" | "platform";
+
+/** Bound on the per-run count registry: one small integer per
+ * run id, evicted oldest-first beyond this many live runs so a
+ * long-lived process cannot grow it without limit. Counts are
+ * read by the delivery pipeline of the same run; an evicted
+ * count can only belong to a run long finished. */
+const AGENT_BRIDGE_CALL_RUN_LIMIT = 4096;
+const agentBridgeCallsByRun = new Map<string, number>();
+
+export function recordAgentBridgeCall(runId: string): void {
+  if (
+    !agentBridgeCallsByRun.has(runId) &&
+    agentBridgeCallsByRun.size >= AGENT_BRIDGE_CALL_RUN_LIMIT
+  ) {
+    const oldest = agentBridgeCallsByRun.keys().next().value;
+    if (oldest !== undefined) agentBridgeCallsByRun.delete(oldest);
+  }
+  agentBridgeCallsByRun.set(runId, (agentBridgeCallsByRun.get(runId) ?? 0) + 1);
+}
+
+/** The number of AGENT-attributed bridge calls recorded for a
+ * run (cycle 152): platform-internal dispatches — image
+ * ingest, permission resumptions — never count toward it. */
+export function agentBridgeCallCount(runId: string): number {
+  return agentBridgeCallsByRun.get(runId) ?? 0;
+}
+
+export function clearAgentBridgeCallCount(runId: string): void {
+  agentBridgeCallsByRun.delete(runId);
+}
+
 export async function callMcpExecutionTool(
   scope: McpScope,
   name: McpExecutionToolName,
@@ -320,6 +378,18 @@ export async function callMcpExecutionTool(
     verifiedToken = verified;
     scope = { tenantId: verified.tenantId, userId: verified.userId };
   }
+  // Cycle 152: caller attribution (see McpCallerClass above).
+  // A verified run token is the only agent signature: the call
+  // arrived through the platform connection on behalf of the
+  // token's run. Every other dispatch into this function is
+  // Orba's own platform machinery or a direct connection. The
+  // per-run agent count is incremented here — once the token
+  // has verified and bound the call to its conversation — so
+  // it counts every tool the agent dispatches (any outcome:
+  // executed, replayed, permission-gated), and platform calls
+  // can never add to it.
+  const callerClass: McpCallerClass = verifiedToken ? "agent" : "platform";
+  if (verifiedToken) recordAgentBridgeCall(verifiedToken.runId);
   // Delegation (paul, 2026-12-09): platform-connection only, and
   // a delegated run's token can never authorize another delegation
   // — depth is exactly one, enforced here rather than by wording.
@@ -337,7 +407,7 @@ export async function callMcpExecutionTool(
       profile: args.profile,
       task: args.task,
     });
-    console.info(`[MCP] tool=delegate_task owner=${scope.userId} conversation=${conversationId} target=${String(args.profile)} status=${outcome.status}`);
+    console.info(`[MCP] tool=delegate_task caller=${callerClass} owner=${scope.userId} conversation=${conversationId} target=${String(args.profile)} status=${outcome.status}`);
     return textResult(JSON.stringify(outcome, null, 1), outcome.status === "failed");
   }
   const identity = { tenantId: scope.tenantId, userId: scope.userId };
@@ -387,7 +457,7 @@ export async function callMcpExecutionTool(
       const identityHash = toolExecutionIdentityHash(name, { kind: "command", argv: argv as string[] });
       const replayed = replayRecordedOutcome(name, identityHash);
       if (replayed) {
-        console.info(`[MCP] tool=project_run_command owner=${scope.userId} conversation=${conversationId} replayed recorded outcome for toolCallId=${internal?.toolCallId}`);
+        console.info(`[MCP] tool=project_run_command caller=${callerClass} owner=${scope.userId} conversation=${conversationId} replayed recorded outcome for toolCallId=${internal?.toolCallId}`);
         return replayed;
       }
       // Permission enforcement (paul, 2026-12-08): destructive
@@ -411,7 +481,7 @@ export async function callMcpExecutionTool(
           return textResult("This command needs the user's permission first. A permission card is now showing in the user's conversation; the command has NOT run. Do not retry it in this run — tell the user the card is waiting for their decision, and continue with any work that does not need this command. The card stays valid for 24 hours, even after this run ends: if the user allows it, Orba will run the command once and post the result in the conversation. If they deny it or let it expire, it will not run.", true);
       }
       const run = await runWorker(scope, conversationId, argv as string[], internal?.toolCallId);
-      console.info(`[MCP] tool=project_run_command owner=${scope.userId} conversation=${conversationId} exit=${run.exitCode} ok=${run.success}`);
+      console.info(`[MCP] tool=project_run_command caller=${callerClass} owner=${scope.userId} conversation=${conversationId} exit=${run.exitCode} ok=${run.success}`);
       const outcome = textResult(JSON.stringify(run, null, 1), !run.success);
       recordOutcome(name, identityHash, outcome);
       return outcome;
@@ -436,7 +506,7 @@ export async function callMcpExecutionTool(
       });
       const replayed = replayRecordedOutcome(name, identityHash);
       if (replayed) {
-        console.info(`[MCP] tool=project_patch_file owner=${scope.userId} conversation=${conversationId} replayed recorded outcome for toolCallId=${internal?.toolCallId}`);
+        console.info(`[MCP] tool=project_patch_file caller=${callerClass} owner=${scope.userId} conversation=${conversationId} replayed recorded outcome for toolCallId=${internal?.toolCallId}`);
         return replayed;
       }
       // Same permission enforcement as commands; the default
@@ -471,7 +541,7 @@ export async function callMcpExecutionTool(
         { path, replacements, _toolCallId: internal?.toolCallId ?? randomUUID() },
         { ...workerIdentity, agentRunId: runId, workspaceDir: "/unused" },
       );
-      console.info(`[MCP] tool=project_patch_file owner=${scope.userId} conversation=${conversationId} path=${path} ok=${result.success}`);
+      console.info(`[MCP] tool=project_patch_file caller=${callerClass} owner=${scope.userId} conversation=${conversationId} path=${path} ok=${result.success}`);
       const outcome = textResult(result.success ? result.output || "Patch applied." : result.error ?? "Patch failed.", !result.success);
       recordOutcome(name, identityHash, outcome);
       return outcome;
@@ -496,7 +566,7 @@ export async function callMcpExecutionTool(
       const identityHash = toolExecutionIdentityHash(name, { kind: "write", path, content });
       const replayed = replayRecordedOutcome(name, identityHash);
       if (replayed) {
-        console.info(`[MCP] tool=project_write_file owner=${scope.userId} conversation=${conversationId} replayed recorded outcome for toolCallId=${internal?.toolCallId}`);
+        console.info(`[MCP] tool=project_write_file caller=${callerClass} owner=${scope.userId} conversation=${conversationId} replayed recorded outcome for toolCallId=${internal?.toolCallId}`);
         return replayed;
       }
       // Same permission enforcement as edits; the default policy
@@ -527,7 +597,7 @@ export async function callMcpExecutionTool(
         { path, content, _toolCallId: internal?.toolCallId ?? randomUUID() },
         { ...workerIdentity, agentRunId: runId, workspaceDir: "/unused" },
       );
-      console.info(`[MCP] tool=project_write_file owner=${scope.userId} conversation=${conversationId} path=${path} ok=${result.success}`);
+      console.info(`[MCP] tool=project_write_file caller=${callerClass} owner=${scope.userId} conversation=${conversationId} path=${path} ok=${result.success}`);
       const outcome = textResult(result.success ? result.output || "File written." : result.error ?? "Write failed.", !result.success);
       recordOutcome(name, identityHash, outcome);
       return outcome;
@@ -536,17 +606,17 @@ export async function callMcpExecutionTool(
       const path = args.path === undefined ? "." : safeRelativePath(args.path);
       if (!path) return textResult("Invalid path: a relative workspace path is required.", true);
       const run = await runWorker(scope, conversationId, ["ls", "-la", "--", path]);
-      console.info(`[MCP] tool=project_list_files owner=${scope.userId} conversation=${conversationId} path=${path} ok=${run.success}`);
+      console.info(`[MCP] tool=project_list_files caller=${callerClass} owner=${scope.userId} conversation=${conversationId} path=${path} ok=${run.success}`);
       return textResult(run.success ? run.stdout : run.error ?? run.stderr, !run.success);
     }
     // project_read_file
     const path = safeRelativePath(args.path);
     if (!path) return textResult("Invalid path: a relative workspace path is required.", true);
     const run = await runWorker(scope, conversationId, ["cat", "--", path]);
-    console.info(`[MCP] tool=project_read_file owner=${scope.userId} conversation=${conversationId} path=${path} ok=${run.success}`);
+    console.info(`[MCP] tool=project_read_file caller=${callerClass} owner=${scope.userId} conversation=${conversationId} path=${path} ok=${run.success}`);
     return textResult(run.success ? run.stdout : run.error ?? run.stderr, !run.success);
   } catch {
-    console.warn(`[MCP] tool=${name} owner=${scope.userId} conversation=${conversationId} outcome=unavailable`);
+    console.warn(`[MCP] tool=${name} caller=${callerClass} owner=${scope.userId} conversation=${conversationId} outcome=unavailable`);
     return textResult("This single tool call failed and its outcome could not be confirmed. Your workspace tools remain attached and available: one failed call does not remove them. Inspect the workspace state with the tools, then continue the assignment — retry the call or use another workspace tool.", true);
   }
 }
