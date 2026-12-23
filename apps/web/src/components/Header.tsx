@@ -19,7 +19,9 @@ export function Header({ activeTraceId, onClearChat }: HeaderProps) {
     try {
       // The server clears the session cookie; the browser then holds no
       // credential at all.
-      await fetch("/api/auth/session", { method: "DELETE" });
+      // Revokes the account session (Supabase) and clears every session cookie.
+      await fetch("/api/auth/logout", { method: "POST" });
+      await fetch("/api/auth/session", { method: "DELETE" }).catch(() => undefined);
     } finally {
       setSigningOut(false);
       router.replace("/login");
@@ -39,7 +41,7 @@ export function Header({ activeTraceId, onClearChat }: HeaderProps) {
               href="/"
               className="font-bold text-lg tracking-tight hover:text-cyan-400 transition-colors"
             >
-              OrbaAgent
+              Orba
             </a>
             <span className="rounded-md border border-cyan-500/30 bg-cyan-950/50 px-2 py-0.5 font-medium text-cyan-400 text-xs">
               Autonomous Agent Engine

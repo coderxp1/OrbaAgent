@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Signing in | Orba</title>
+<meta name="description" content="Completing sign-in.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#131313">
+<link rel="canonical" href="https://orbaagent.dev/auth-callback">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Orba">
+<meta property="og:title" content="Signing in | Orba">
+<meta property="og:description" content="Completing sign-in.">
+<meta property="og:url" content="https://orbaagent.dev/auth-callback">
+<meta property="og:image" content="https://orbaagent.dev/assets/img/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/img/favicon.ico" sizes="any">
+<link rel="icon" href="assets/img/orba-mark-64.png" type="image/png">
+<link rel="apple-touch-icon" href="assets/img/orba-mark-180.png">
+<link rel="stylesheet" href="assets/css/styles.css">
+<script src="assets/js/config.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" defer></script>
+<script src="assets/js/auth.js" defer></script>
+<script src="assets/js/main.js" defer></script>
+</head>
+<body data-page="callback">
+<a class="skip" href="#main">Skip to content</a>
+<header class="hdr">
+  <div class="wrap hdr-in">
+    <a class="logo" href="index.html" aria-label="Orba home"><img src="assets/img/orba-logo.png" width="80" height="28" alt="Orba"></a>
+    <button class="menu-btn" type="button" aria-label="Menu" aria-expanded="false" aria-controls="site-nav"><span></span></button>
+    <nav class="nav" id="site-nav" aria-label="Main"><a href="index.html">Product</a><a href="pricing.html">Pricing</a><a href="download.html">Download</a><a href="about.html">About</a></nav>
+    <div class="hdr-cta">
+      <a class="btn btn-text" href="login.html" data-auth="signin">Sign in</a>
+      <a class="btn btn-primary" href="download.html?start=1">Download</a>
+    </div>
+  </div>
+</header>
+<main id="main">
+<section class="auth"><div class="auth-in">
+  <img src="assets/img/orba-mark-180.png" width="76" height="76" alt="">
+  <h1 data-cb-title>Signing you in…</h1><p class="sub">One moment while we finish connecting your account.</p>
+  <div class="card"><div class="form-msg" role="alert" aria-live="polite"></div>
+    <div data-cb-actions hidden><a class="btn btn-primary" href="login.html">Back to sign in</a> <a class="btn btn-secondary" href="index.html">Home</a></div>
+  </div></div></section>
+</main>
+
+</body>
+</html>

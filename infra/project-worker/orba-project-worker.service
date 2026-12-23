@@ -1,0 +1,30 @@
+[Unit]
+Description=Orba isolated project command worker
+After=network.target
+
+[Service]
+Type=simple
+User=orba-worker
+Group=orba-worker
+WorkingDirectory=/opt/orba-project-worker
+ExecStart=/usr/bin/node /opt/orba-project-worker/index.js
+LoadCredential=signing-key:/etc/orba-project-worker/signing-key
+StateDirectory=orba-project-worker
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+TasksMax=128
+MemoryMax=5G
+CPUQuota=300%
+LimitCORE=0
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

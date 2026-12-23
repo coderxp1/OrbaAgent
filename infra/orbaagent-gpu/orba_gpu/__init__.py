@@ -1,4 +1,4 @@
-"""OrbaAgent GPU media worker package.
+"""Orba GPU media worker package.
 
 Split into pure, injectable modules so the request/validation/limiter logic is
 unit-testable without a GPU, torch, or diffusers:

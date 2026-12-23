@@ -37,3 +37,66 @@
 html {
   scroll-behavior: smooth;
 }
+
+@media (width < 768px) {
+  html:has(.orba-chat-shell),
+  body:has(.orba-chat-shell) {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  .orba-chat-shell {
+    inline-size: auto;
+    max-inline-size: 100%;
+    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  }
+
+  .orba-chat-shell,
+  .orba-chat-shell * {
+    scrollbar-width: none;
+  }
+
+  .orba-chat-shell::-webkit-scrollbar,
+  .orba-chat-shell *::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* iOS Safari can zoom and pan the viewport when focusing smaller inputs. */
+  .orba-chat-shell :is(input, textarea, select) {
+    font-size: max(16px, 1em);
+  }
+
+  .orba-chat-scroll {
+    overflow-x: hidden;
+    overscroll-behavior: none;
+  }
+}
+
+@media (width < 768px) {
+  .orba-chat-shell {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    overflow: clip;
+  }
+
+  .orba-chat-main,
+  .orba-chat-card,
+  .orba-chat-scroll {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
+  .orba-chat-drawer {
+    max-inline-size: 100%;
+  }
+
+  .orba-chat-connector-strip {
+    display: none;
+  }
+
+  html:has(.orba-chat-shell)::-webkit-scrollbar,
+  body:has(.orba-chat-shell)::-webkit-scrollbar {
+    display: none;
+  }
+}

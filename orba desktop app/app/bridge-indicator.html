@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Orba computer use</title>
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; font-family: system-ui, sans-serif; }
+  .chip {
+    display: flex; align-items: center; gap: 8px; height: 100%; box-sizing: border-box;
+    padding: 0 10px; border-radius: 12px; background: rgba(16, 16, 20, 0.94);
+    color: #f4f4f5; border: 1px solid rgba(255, 255, 255, 0.18);
+  }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #a1a1aa; flex: none; }
+  .dot.viewing { background: #38bdf8; }
+  .dot.controlling { background: #f59e0b; }
+  #label { font-size: 12px; flex: 1; white-space: nowrap; }
+  button {
+    flex: none; font-size: 12px; padding: 4px 10px; border-radius: 8px; border: 0;
+    background: #dc2626; color: #fff; cursor: pointer;
+  }
+</style>
+</head>
+<body>
+  <div class="chip">
+    <span class="dot" id="dot"></span>
+    <span id="label">Computer use</span>
+    <button type="button" id="stop">Stop</button>
+  </div>
+  <script>
+    const dot = document.getElementById('dot');
+    const label = document.getElementById('label');
+    window.orbaBridgeMini.onState(state => {
+      dot.className = 'dot ' + state;
+      label.textContent = state === 'controlling' ? 'Orba is controlling' : 'Orba is viewing';
+    });
+    document.getElementById('stop').addEventListener('click', () => window.orbaBridgeMini.stop());
+  </script>
+</body>
+</html>

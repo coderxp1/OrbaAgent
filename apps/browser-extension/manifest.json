@@ -1,0 +1,23 @@
+{
+  "action": {
+    "default_title": "Orba"
+  },
+  "background": {
+    "service_worker": "dist/background/service-worker.js",
+    "type": "module"
+  },
+  "description": "Orba agent panel and authorized-tab execution for your own browser. Pairs with your Orba account through the device flow; the service worker holds the device token, the panel never does.",
+  "externally_connectable": {
+    "matches": ["https://orbaagent.dev/*"]
+  },
+  "host_permissions": ["https://orbaagent.dev/*"],
+  "manifest_version": 3,
+  "minimum_chrome_version": "114",
+  "name": "Orba",
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "permissions": ["sidePanel", "tabs", "scripting", "storage"],
+  "side_panel": {
+    "default_path": "dist/sidepanel/index.html"
+  },
+  "version": "0.4.0"
+}

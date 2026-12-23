@@ -27,7 +27,7 @@ export class TaskStepTool implements ITool {
         evidence: {
           type: "string",
           description:
-            "Concrete verification evidence, outputs, or test results demonstrating step completion.",
+            "Successful execution tool call ID from this run; free-text assertions are not evidence.",
         },
         error: {
           type: "string",
@@ -66,12 +66,11 @@ export class TaskStepTool implements ITool {
     const action = String(args.action || "") as "start" | "complete" | "fail" | "skip";
     const evidence = args.evidence ? String(args.evidence) : undefined;
     const error = args.error ? String(args.error) : undefined;
-    const workspaceId = context.tenantId || "default-workspace";
 
     const manager = TaskPlanManager.getInstance();
     const plan = args.plan_id
-      ? manager.getPlan(String(args.plan_id))
-      : manager.getActivePlan(workspaceId);
+      ? manager.getScopedPlan(String(args.plan_id), context)
+      : manager.getScopedActivePlan(context);
 
     if (!plan) {
       return {
@@ -89,7 +88,17 @@ export class TaskStepTool implements ITool {
       if (action === "start") {
         updatedStep = manager.markStepRunning(plan.planId, stepId);
       } else if (action === "complete") {
-        updatedStep = manager.markStepCompleted(plan.planId, stepId, evidence);
+        // The cited ID is preferred; when it is missing or does not
+        // resolve (models cannot reliably read protocol-level call
+        // IDs), fall back to the latest successful execution recorded
+        // for this run. With no successful execution at all, the step
+        // genuinely cannot be completed and the error stands.
+        const resolved = evidence && manager.hasExecutionEvidence(context, evidence)
+          ? evidence
+          : manager.latestSuccessfulEvidence(context);
+        if (!resolved)
+          throw new Error("Execution evidence must be a successful tool call ID from this run");
+        updatedStep = manager.markStepCompleted(plan.planId, stepId, resolved);
       } else if (action === "fail") {
         updatedStep = manager.markStepFailed(plan.planId, stepId, error || "Step execution failed");
       } else if (action === "skip") {

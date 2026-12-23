@@ -163,7 +163,7 @@ describe("Natural-Language Intent Routing", () => {
       const registry = new ToolRegistry();
 
       const softwarePrompts = [
-        "Build me a landing page.",
+        "Build me a landing page for a dog walking company with pricing and a booking form.",
         "Create a SaaS dashboard.",
         "Implement a CRM feature in my repository.",
         "Fix the unit tests in services/orchestrator/src/orchestrator.test.ts",
@@ -462,8 +462,8 @@ describe("Natural-Language Intent Routing", () => {
       expect(registry.getActiveToolNames()).toContain("media_video_generate");
       expect(result.extractedParameters?.width).toBe(1280);
       expect(result.extractedParameters?.height).toBe(720);
-      expect(result.extractedParameters?.width % 16).toBe(0);
-      expect(result.extractedParameters?.height % 16).toBe(0);
+      expect(Number(result.extractedParameters?.width) % 16).toBe(0);
+      expect(Number(result.extractedParameters?.height) % 16).toBe(0);
 
       // Verify zero questionnaire policy is explicitly instructed
       expect(result.systemGuidance).toContain("ZERO QUESTIONNAIRES");
@@ -483,8 +483,8 @@ describe("Natural-Language Intent Routing", () => {
       expect(result.extractedParameters?.orientation).toBe("vertical");
       expect(result.extractedParameters?.width).toBe(720);
       expect(result.extractedParameters?.height).toBe(1280);
-      expect(result.extractedParameters?.width % 16).toBe(0);
-      expect(result.extractedParameters?.height % 16).toBe(0);
+      expect(Number(result.extractedParameters?.width) % 16).toBe(0);
+      expect(Number(result.extractedParameters?.height) % 16).toBe(0);
       expect(result.systemGuidance).toContain("ZERO QUESTIONNAIRES");
     });
 
@@ -513,7 +513,8 @@ describe("Natural-Language Intent Routing", () => {
         },
         {
           role: "assistant",
-          content: "Here is your image: ![Avatar](/api/artifacts/default-tenant/img_123/avatar.png)",
+          content:
+            "Here is your image: ![Avatar](/api/artifacts/default-tenant/img_123/avatar.png)",
         },
         {
           role: "user",
@@ -526,6 +527,61 @@ describe("Natural-Language Intent Routing", () => {
       expect(result.toolsToActivate).toContain("media_image_generate");
       expect(registry.getActiveToolNames()).toContain("media_image_generate");
       expect(result.systemGuidance).toContain("PHOTOREALISTIC HUMANS");
+    });
+
+    it("routes a follow-up 'Edit that image: make the bicycle yellow' after a delivered image to media_image (edit)", () => {
+      const registry = new ToolRegistry();
+      registry.resetActiveToolsToCore();
+      const messages: ChatMessage[] = [
+        {
+          role: "user",
+          content: "Generate an image of a red vintage bicycle leaning against a blue wall",
+        },
+        {
+          role: "assistant",
+          content:
+            "![Generated image v1](/api/artifacts/default-tenant/img_1/a.png)\n\nVersion: **v1** (`orbaVersionId: 0bc77049355e4006`).",
+        },
+        {
+          role: "user",
+          content: "Edit that image: make the bicycle yellow, keep everything else the same.",
+        },
+      ];
+      const result = routeUserIntent(messages, registry);
+      expect(result.intent).toBe("media_image");
+      expect(result.toolsToActivate).toContain("media_image_generate");
+      expect(registry.getActiveToolNames()).toContain("media_image_generate");
+      expect(result.extractedParameters?.mode).toBe("edit");
+      expect(result.systemGuidance).toContain("source_version_id");
+      expect(result.systemGuidance).toContain("NEVER ask the user to upload");
+    });
+
+    it("routes 'Upscale it to 4K' after a delivered image to media_image (upscale4k)", () => {
+      const registry = new ToolRegistry();
+      registry.resetActiveToolsToCore();
+      const messages: ChatMessage[] = [
+        { role: "user", content: "Generate an image of a lighthouse" },
+        {
+          role: "assistant",
+          content: "![v2](/api/artifacts/default-tenant/img_2/b.png) Version v2",
+        },
+        { role: "user", content: "Great, upscale it to 4K please" },
+      ];
+      const result = routeUserIntent(messages, registry);
+      expect(result.intent).toBe("media_image");
+      expect(result.extractedParameters?.mode).toBe("upscale4k");
+    });
+
+    it("does not treat 'edit the README' as an image follow-up when no image was delivered", () => {
+      const registry = new ToolRegistry();
+      registry.resetActiveToolsToCore();
+      const messages: ChatMessage[] = [
+        { role: "user", content: "Show me the repo structure" },
+        { role: "assistant", content: "Here is the structure of the workspace: src/, docs/ ..." },
+        { role: "user", content: "Edit the README and add a usage section" },
+      ];
+      const result = routeUserIntent(messages, registry);
+      expect(result.intent).not.toBe("media_image");
     });
 
     it("routes 'Generate a realistic adult female fashion model wearing a trenchcoat' to media_image", () => {
@@ -557,4 +613,13 @@ describe("Natural-Language Intent Routing", () => {
       expect(result.toolsToActivate).toContain("media_image_generate");
     });
   });
+});
+
+it("waits for the purpose of a brief website request while allowing a concrete brief", () => {
+  expect(routeUserIntent([{ role: "user", content: "Build me a landing page for pets." }])).toMatchObject({
+    intent: "ambiguous",
+    toolsToActivate: [],
+  });
+  expect(routeUserIntent([{ role: "user", content: "Build a landing page for a dog walking company with a booking form and pricing." }]).intent)
+    .toBe("software_engineering");
 });

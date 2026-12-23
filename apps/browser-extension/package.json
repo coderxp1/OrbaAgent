@@ -1,0 +1,19 @@
+{
+  "description": "Orba browser extension (Chrome/Edge MV3). Device-token pairing (EXTENSION-AUTH-DECISION A-prime as modified), command protocol with replay protection, live permission-card panel.",
+  "devDependencies": {
+    "@types/chrome": "^0.0.287",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.7"
+  },
+  "name": "@orbaagent/browser-extension",
+  "private": true,
+  "scripts": {
+    "compile": "tsc -p tsconfig.json && cp src/sidepanel/index.html dist/sidepanel/index.html",
+    "package": "node scripts/package.mjs",
+    "package:staging": "node scripts/package.mjs --origin https://staging.orbaagent.dev",
+    "test": "vitest run",
+    "test:e2e": "vitest run --config vitest.e2e.config.ts"
+  },
+  "type": "module",
+  "version": "0.4.0"
+}

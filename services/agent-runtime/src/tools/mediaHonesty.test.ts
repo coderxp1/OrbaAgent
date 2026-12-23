@@ -1,3 +1,7 @@
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MediaImageGenerateTool } from "./mediaImageGenerate.js";
 import { MediaVideoGenerateTool } from "./mediaVideoGenerate.js";
@@ -21,25 +25,46 @@ const MEDIA_ENV_KEYS = [
   "MEDIA_WORKER_TOKEN",
   "MEDIA_WORKER_ENABLED",
   "MEDIA_GENERATION_BACKEND",
+  "ORBA_UPLOAD_DIR",
 ] as const;
 
 const savedEnv: Record<string, string | undefined> = {};
 
-beforeEach(() => {
+let fixtureRoot: string;
+
+beforeEach(async () => {
   for (const key of MEDIA_ENV_KEYS) {
     savedEnv[key] = process.env[key];
-    delete process.env[key];
+    Reflect.deleteProperty(process.env, key);
   }
+  fixtureRoot = await mkdtemp(join(tmpdir(), "orba-m0-image-"));
+  process.env.ORBA_UPLOAD_DIR = fixtureRoot;
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await rm(fixtureRoot, { recursive: true, force: true });
   for (const key of MEDIA_ENV_KEYS) {
-    if (savedEnv[key] === undefined) delete process.env[key];
+    if (savedEnv[key] === undefined) Reflect.deleteProperty(process.env, key);
     else process.env[key] = savedEnv[key];
   }
 });
 
 const fakeContext = {} as never;
+
+async function verifiedImage(workspace: string, bundle: string, filename: string) {
+  const bytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+    "base64",
+  );
+  const dir = join(fixtureRoot, workspace, bundle);
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, filename), bytes);
+  return {
+    artifact_url: `/api/artifacts/${workspace}/${bundle}/${filename}`,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    delivered: true,
+  };
+}
 
 describe("media worker configuration", () => {
   it("is not configured with no environment set", () => {
@@ -149,7 +174,8 @@ describe("media_video_generate does not fabricate success", () => {
 
     expect(result.success).toBe(false);
     expect(result.output).toBe("");
-    expect(result.error).toMatch(/unavailable/i);
+    expect(result.error).toContain("Video Studio");
+    expect(result.metadata?.code).toBe("VIDEO_GPU_PROVIDER_REMOVED");
   });
 
   it("does not emit a COMPLETED status or a video path", async () => {
@@ -160,12 +186,12 @@ describe("media_video_generate does not fabricate success", () => {
     expect(JSON.stringify(result)).not.toContain("outputVideo");
   });
 
-  it("still requires a prompt", async () => {
+  it("refuses regardless of arguments (prompt is required by the schema)", async () => {
     const tool = new MediaVideoGenerateTool();
     const result = await tool.execute({ prompt: "" }, fakeContext);
 
     expect(result.success).toBe(false);
-    expect(result.error).toMatch(/prompt is required/i);
+    expect(result.metadata?.code).toBe("VIDEO_GPU_PROVIDER_REMOVED");
   });
 });
 
@@ -245,25 +271,23 @@ describe("reachable worker with no real backend is refused", () => {
     expect(JSON.stringify(result)).not.toContain("artifactPath");
   });
 
-  it("refuses a worker that reports no video backend even if generate returns 200", async () => {
+  it("never contacts the worker, whatever its reported backends", async () => {
     enableWorker();
-    mockWorker(
-      {
-        worker: "healthy",
-        status: "ok",
-        capabilities: { image_generation: false, video_generation: false },
-        generation_backend: null,
-      },
-      { jobId: "fake", status: "COMPLETED", outputVideo: "/output/fake.mp4" },
-    );
-
-    const tool = new MediaVideoGenerateTool();
-    const result = await tool.execute({ prompt: "a fox running" }, fakeContext);
-
-    expect(result.success).toBe(false);
-    expect(result.error).toMatch(/unavailable/i);
-    expect(JSON.stringify(result)).not.toContain("COMPLETED");
-    expect(JSON.stringify(result)).not.toContain("outputVideo");
+    const calls: string[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      return new Response(JSON.stringify({ jobId: "fake", status: "COMPLETED" }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const tool = new MediaVideoGenerateTool();
+      const result = await tool.execute({ prompt: "a fox running" }, fakeContext);
+      expect(result.success).toBe(false);
+      expect(result.metadata?.code).toBe("VIDEO_GPU_PROVIDER_REMOVED");
+      expect(calls).toEqual([]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 
   it("surfaces the reported backend name when refusing", async () => {
@@ -385,12 +409,32 @@ describe("lazy-loading acceptance", () => {
     }) as typeof fetch;
   }
 
+  it("rejects a delivered image whose checksum is wrong", async () => {
+    enableWorker();
+    const image = await verifiedImage("default-tenant", "bad_hash", "image.png");
+    mockLazyWorker({ ...image, status: "COMPLETED", sha256: "0".repeat(64) });
+    const result = await new MediaImageGenerateTool().execute({ prompt: "red fox" }, fakeContext);
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("verification failed");
+  });
+
+  it("rejects claimed delivery when the image bytes are absent", async () => {
+    enableWorker();
+    mockLazyWorker({
+      status: "COMPLETED",
+      delivered: true,
+      artifact_url: "/api/artifacts/default-tenant/missing/image.png",
+    });
+    const result = await new MediaImageGenerateTool().execute({ prompt: "red fox" }, fakeContext);
+    expect(result.success).toBe(false);
+  });
+
   it("allows image generation when worker is in lazy-load state", async () => {
     enableWorker();
     mockLazyWorker({
       jobId: "job_1",
       status: "COMPLETED",
-      artifactPath: "/output/test.png",
+      ...(await verifiedImage("default-tenant", "job_1", "test.png")),
       model: "flux1-schnell",
     });
 
@@ -401,20 +445,20 @@ describe("lazy-loading acceptance", () => {
     expect(result.output).toContain("COMPLETED");
   });
 
-  it("allows video generation when worker is in lazy-load state", async () => {
+  it("refuses video even when the worker is in lazy-load state", async () => {
     enableWorker();
     mockLazyWorker({
       jobId: "job_2",
       status: "COMPLETED",
       outputVideo: "/output/test.mp4",
-      model: "wan2.1-t2v-1.3b",
+      model: "legacy-model",
     });
 
     const tool = new MediaVideoGenerateTool();
     const result = await tool.execute({ prompt: "a fox running" }, fakeContext);
 
-    expect(result.success).toBe(true);
-    expect(result.output).toContain("COMPLETED");
+    expect(result.success).toBe(false);
+    expect(result.metadata?.code).toBe("VIDEO_GPU_PROVIDER_REMOVED");
   });
 });
 
@@ -510,6 +554,7 @@ describe("artifact delivery verification and honesty", () => {
 
   it("includes accessible artifactUrl and markdown embed on successful delivery", async () => {
     enableWorker();
+    const image = await verifiedImage("default-tenant", "job_img_123", "image.png");
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith("/health")) {
@@ -522,6 +567,7 @@ describe("artifact delivery verification and honesty", () => {
         JSON.stringify({
           jobId: "job_img_123",
           status: "COMPLETED",
+          ...image,
           artifact_id: "art_123",
           artifact_url: "/api/artifacts/default-tenant/job_img_123/image.png",
           delivered: true,
@@ -539,7 +585,7 @@ describe("artifact delivery verification and honesty", () => {
     expect(parsed.status).toBe("COMPLETED");
     expect(parsed.artifactUrl).toBe("/api/artifacts/default-tenant/job_img_123/image.png");
     expect(parsed.markdown).toBe(
-      "![Generated Image: cyberpunk skyline](/api/artifacts/default-tenant/job_img_123/image.png)",
+      "![Generated image v1: cyberpunk skyline](/api/artifacts/default-tenant/job_img_123/image.png)",
     );
     expect(parsed.delivered).toBe(true);
   });
@@ -575,7 +621,7 @@ describe("artifact delivery verification and honesty", () => {
     expect(result.error).toContain("Workspace mismatch");
   });
 
-  it("includes view video markdown embed on successful video delivery", async () => {
+  it("does not fabricate a video delivery even when a worker claims success", async () => {
     enableWorker();
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -592,44 +638,7 @@ describe("artifact delivery verification and honesty", () => {
           artifact_id: "vid_art_123",
           artifact_url: "/api/artifacts/default-tenant/job_vid_123/video.mp4",
           delivered: true,
-          model: "wan2.1-t2v-1.3b",
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      );
-    }) as typeof fetch;
-
-    const tool = new MediaVideoGenerateTool();
-    const result = await tool.execute({ prompt: "drone shot of mountains" }, fakeContext);
-
-    expect(result.success).toBe(true);
-    const parsed = JSON.parse(result.output);
-    expect(parsed.status).toBe("COMPLETED");
-    expect(parsed.artifactUrl).toBe("/api/artifacts/default-tenant/job_vid_123/video.mp4");
-    expect(parsed.markdown).toBe(
-      "[View Generated Video](/api/artifacts/default-tenant/job_vid_123/video.mp4)",
-    );
-    expect(parsed.delivered).toBe(true);
-  });
-
-  it("reports failure when video generation completed but video delivery failed", async () => {
-    enableWorker();
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.endsWith("/health")) {
-        return new Response(JSON.stringify(readyHealth), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
-      return new Response(
-        JSON.stringify({
-          jobId: "job_vid_789",
-          status: "COMPLETED",
-          artifact_id: "local_vid_789",
-          artifact_url: "",
-          delivered: false,
-          ingest_note:
-            "artifact generated but ingest failed: IngestError: 401 Invalid ingest token",
+          model: "legacy-model",
         }),
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
@@ -639,7 +648,8 @@ describe("artifact delivery verification and honesty", () => {
     const result = await tool.execute({ prompt: "drone shot of mountains" }, fakeContext);
 
     expect(result.success).toBe(false);
-    expect(result.error).toContain("artifact delivery to the web application failed");
-    expect(result.error).toContain("Invalid ingest token");
+    expect(result.metadata?.code).toBe("VIDEO_GPU_PROVIDER_REMOVED");
+    expect(JSON.stringify(result)).not.toContain("COMPLETED");
+    expect(JSON.stringify(result)).not.toContain("artifactUrl");
   });
 });

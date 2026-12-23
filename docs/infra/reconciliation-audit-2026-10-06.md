@@ -126,8 +126,8 @@ f00bd41  fix: populate GitHub OAuth routes and modal component contents
 a210eb6  fix(gateway): robust streaming tool call function name accumulator and formatting
 3be1088  feat: pass tools and parse streaming tool_calls in Langdock and OpenRouter adapters
 74a02a0  feat: implement real agent tool runtime, orchestrator loop, and redesigned workspace UI with integrations
-5b6380f  fix(gateway): enforce OrbaAgent identity, add leakage sanitization, fix Dockerfile build and status deduplication
-13e1563  feat: rebuild OrbaAgent landing page to match x.ai Grok Bot design, custom mascot logo, and Tailwind CSS v4 styling
+5b6380f  fix(gateway): enforce Orba identity, add leakage sanitization, fix Dockerfile build and status deduplication
+13e1563  feat: rebuild Orba landing page to match x.ai Grok Bot design, custom mascot logo, and Tailwind CSS v4 styling
 ```
 
 **Important:** commits `13e1563` through `0b70dba` are already *in production's ancestry* (`0bcb47e` contains them). Development adds them to the graph, but production already ran that code. The genuinely new development work is the 6 commits from `bb46312` upward: the Phase 3A/3B/4A agent-runtime, permissions, secrets, MCP, connectors, jobs, and the copy button.

@@ -1,0 +1,22 @@
+[Unit]
+Description=Orba GPU media worker (image via orba-image-api, video via Wan2.2/LTX on orba-comfyui) - loopback only
+After=network-online.target orba-gpu-coordinator.service orba-image-api.service
+Wants=orba-gpu-coordinator.service orba-image-api.service
+
+[Service]
+User=orba-image
+Group=orba-image
+WorkingDirectory=/opt/orba-media-worker
+EnvironmentFile=/etc/orba-media-worker/worker.env
+ExecStart=/opt/orba-image/venv/bin/uvicorn worker:app --host 127.0.0.1 --port 8300 --workers 1 --timeout-keep-alive 75
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/orba-media-worker /var/log/orba-media-worker
+ReadOnlyPaths=/etc/orba-media-worker
+
+[Install]
+WantedBy=multi-user.target

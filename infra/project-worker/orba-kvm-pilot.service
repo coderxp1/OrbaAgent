@@ -1,0 +1,17 @@
+[Unit]
+Description=Orba isolated execution qualification guest
+
+[Service]
+User=orba-worker
+SupplementaryGroups=kvm
+NoNewPrivileges=yes
+WorkingDirectory=/var/lib/orba-worker/pilot
+MemoryMax=3G
+CPUQuota=200%
+TasksMax=64
+ExecStart=/usr/bin/qemu-system-x86_64 -accel kvm -machine q35 -m 2048 -smp 2 -nodefaults -display none -serial stdio -monitor none -nic user,model=virtio-net-pci,restrict=on -device vhost-vsock-pci,guest-cid=94 -drive file=pilot.qcow2,if=virtio,format=qcow2 -drive file=seed.iso,if=virtio,format=raw,readonly=on -drive file=payload.iso,if=virtio,format=raw,readonly=on
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

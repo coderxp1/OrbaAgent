@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-End Route Integration Test for OrbaAgent GPU Media Worker on GPU 1.
+"""End-to-End Route Integration Test for Orba GPU Media Worker on GPU 1.
 
 Exercises the real FastAPI ASGI app (/health, /api/generate/image, /api/generate/video)
 with real Diffusers backend, real model resolution from /models, real Blackwell GPU 1
@@ -17,7 +17,7 @@ from pathlib import Path
 
 def main():
     print("=" * 70)
-    print("  OrbaAgent GPU Worker — End-to-End Route Integration Test")
+    print("  Orba GPU Worker — End-to-End Route Integration Test")
     print("=" * 70, flush=True)
 
     # 1. Environment & Config Setup

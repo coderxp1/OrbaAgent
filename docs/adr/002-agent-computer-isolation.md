@@ -1,14 +1,14 @@
 # ADR-002: Agent Computer Isolation & Sandbox Security
 
 **Status:** Accepted  
-**Deciders:** Paul Hartmann, OrbaAgent Core Team  
+**Deciders:** Paul Hartmann, Orba Core Team
 **Date:** 2026-09-04  
 
 ---
 
 ## Context and Problem Statement
 
-Autonomous AI agents in OrbaAgent execute shell commands, run interpreted scripts (Python, Node.js), interact with external APIs, and browse the web. Malicious prompts, prompt injection attacks, or compromised dependencies must never allow an agent to:
+Autonomous AI agents in Orba execute shell commands, run interpreted scripts (Python, Node.js), interact with external APIs, and browse the web. Malicious prompts, prompt injection attacks, or compromised dependencies must never allow an agent to:
 1. Escape into the host operating system.
 2. Interfere with sibling agent workspaces or tenant databases.
 3. Access cloud metadata endpoints (e.g., `169.254.169.254`) or internal service ports.

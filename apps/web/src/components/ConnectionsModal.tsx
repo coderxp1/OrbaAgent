@@ -2,6 +2,8 @@
 
 import type { IntegrationName, IntegrationStatus } from "@orbaagent/shared";
 import {
+  Activity,
+  AlertCircle,
   ArrowRight,
   BarChart2,
   Bell,
@@ -19,11 +21,8 @@ import {
   ShieldCheck,
   Sliders,
   SlidersHorizontal,
-  Sparkles,
   Users,
   X,
-  AlertCircle,
-  Activity,
 } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
@@ -42,19 +41,20 @@ import {
   SlackIcon,
   TeamsIcon,
 } from "./AppIcons";
-import { GitHubConnectionModal } from "./GitHubConnectionModal";
+
 import {
   AccountProfileView,
-  PreferencesView,
-  NotificationsView,
-  MailCalendarView,
-  GeneralWorkspaceView,
-  PeopleView,
-  AnalyticsView,
-  ImportView,
   AiSettingsView,
-  MeetingNotesView,
+  AnalyticsView,
+  GeneralWorkspaceView,
+  ImportView,
+  MailCalendarView,
   McpSettingsView,
+  MeetingNotesView,
+  NotificationsView,
+  PeopleView,
+  PlatformConnectionView,
+  PreferencesView,
 } from "./SettingsViews";
 
 interface ConnectionsModalProps {
@@ -68,10 +68,6 @@ interface AppCardInfo {
   name: string;
   category: string;
   icon: React.ReactNode;
-  description: string;
-  useCases: string[];
-  requiredScopes?: string[];
-  docUrl?: string;
 }
 
 type SettingsNavId =
@@ -86,194 +82,102 @@ type SettingsNavId =
   | "import"
   | "ai_settings"
   | "meeting_notes"
-  | "mcp";
+  | "mcp"
+  | "platform_connection";
 
+const appReads: Partial<Record<IntegrationName, string>> = {
+  github: "List your repositories",
+  slack: "Search workspace messages",
+  notion: "Find shared pages",
+  google_calendar: "List calendar events",
+  teams: "List chats",
+  outlook: "List messages",
+  salesforce: "Search records",
+  asana: "List projects",
+  atlassian: "Search Jira issues",
+  box: "Search files",
+  gmail: "Find emails",
+  google_drive: "List and filter files",
+  linear: "Search issues",
+  sharepoint: "Look up a site by ID",
+};
 const APPS: AppCardInfo[] = [
+  { id: "slack", name: "Slack", category: "AI connector", icon: <SlackIcon className="w-8 h-8" /> },
+  {
+    id: "notion",
+    name: "Notion",
+    category: "AI connector",
+    icon: <NotionIcon className="w-8 h-8" />,
+  },
   {
     id: "google_calendar",
     name: "Google Calendar",
     category: "AI connector",
     icon: <GoogleCalendarIcon className="w-8 h-8" />,
-    description:
-      "Install Google Calendar connector to schedule meetings, inspect calendar conflicts, and prepare agenda briefs directly in OrbaAgent.",
-    useCases: [
-      "Check daily schedules and upcoming meeting links",
-      "Inspect team availability and suggest open slots",
-      "Draft pre-meeting briefing docs automatically",
-    ],
-    requiredScopes: ["https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/calendar.events"],
   },
   {
     id: "teams",
     name: "Microsoft Teams",
     category: "AI connector",
     icon: <TeamsIcon className="w-8 h-8" />,
-    description:
-      "Connect Microsoft Teams to inspect team channels, retrieve shared messages, and post automated status summaries.",
-    useCases: [
-      "Search team conversations and thread decisions",
-      "Summarize daily standup notes from engineering channels",
-      "Send completion updates directly to Microsoft Teams",
-    ],
-    requiredScopes: ["ChannelMessage.Read.All", "Chat.Read", "User.Read"],
   },
   {
     id: "outlook",
     name: "Outlook",
     category: "AI connector",
     icon: <OutlookIcon className="w-8 h-8" />,
-    description:
-      "Connect Outlook to read and compose emails, manage calendar events, and streamline communications.",
-    useCases: [
-      "Search inbox for customer feedback or incident reports",
-      "Draft replies and summary threads with technical context",
-      "Sync Outlook events directly with agent tasks",
-    ],
-    requiredScopes: ["Mail.Read", "Calendars.ReadWrite", "User.Read"],
   },
   {
     id: "salesforce",
     name: "Salesforce",
     category: "AI connector",
     icon: <SalesforceIcon className="w-8 h-8" />,
-    description:
-      "Connect Salesforce to query CRM contacts, inspect deal pipelines, and update lead notes.",
-    useCases: [
-      "Retrieve customer record details during customer escalations",
-      "Summarize recent account activities and deal milestones",
-      "Log conversation action items back to Salesforce leads",
-    ],
-    requiredScopes: ["api", "refresh_token", "offline_access"],
   },
-  {
-    id: "asana",
-    name: "Asana",
-    category: "AI connector",
-    icon: <AsanaIcon className="w-8 h-8" />,
-    description:
-      "Connect Asana to sync project tasks, assign milestones, and keep roadmap items updated.",
-    useCases: [
-      "Fetch active sprint tasks and blockers",
-      "Create follow-up action items directly from agent plans",
-      "Update task status upon verification completion",
-    ],
-    requiredScopes: ["default"],
-  },
+  { id: "asana", name: "Asana", category: "AI connector", icon: <AsanaIcon className="w-8 h-8" /> },
   {
     id: "atlassian",
     name: "Atlassian",
     category: "AI connector",
     icon: <SharePointIcon className="w-8 h-8" />,
-    description:
-      "Connect Jira and Confluence to read project issues, track bug tickets, and reference team knowledge bases.",
-    useCases: [
-      "Find Jira issues associated with pull requests and commits",
-      "Query Confluence design documents for architecture guidelines",
-      "Transition issue status upon successful deployment",
-    ],
-    requiredScopes: ["read:jira-work", "read:confluence-content.all"],
   },
-  {
-    id: "box",
-    name: "Box",
-    category: "AI connector",
-    icon: <BoxIcon className="w-8 h-8" />,
-    description:
-      "Connect Box to securely index enterprise files, technical whitepapers, and shared workspace documents.",
-    useCases: [
-      "Search design documents and security policies",
-      "Export generated technical reports to shared Box folders",
-      "Verify compliance guidelines against proposed changes",
-    ],
-    requiredScopes: ["root_readwrite"],
-  },
+  { id: "box", name: "Box", category: "AI connector", icon: <BoxIcon className="w-8 h-8" /> },
   {
     id: "github",
     name: "GitHub",
     category: "AI connector",
-    icon: (
-      <div className="text-white">
-        <GitHubIcon className="w-8 h-8" />
-      </div>
-    ),
-    description:
-      "Install the GitHub AI connector to pull relevant context from PRs, issues, code, and READMEs, so you can understand what changed without leaving OrbaAgent.",
-    useCases: [
-      "Get quick context on what shipped (and why)",
-      "Find examples and implementations across repos",
-      "Ask questions like 'What changed in the last deploy?'",
-    ],
-    requiredScopes: ["repo", "read:user"],
+    icon: <GitHubIcon className="w-8 h-8" />,
   },
-  {
-    id: "gmail",
-    name: "Gmail",
-    category: "AI connector",
-    icon: <GmailIcon className="w-8 h-8" />,
-    description:
-      "Connect Gmail to search threads, monitor alerts, and draft emails with full agent workspace context.",
-    useCases: [
-      "Inspect deployment alerts and pager notifications",
-      "Find customer bug reports and error stack traces",
-      "Draft concise technical update emails for leadership",
-    ],
-    requiredScopes: ["https://www.googleapis.com/auth/gmail.readonly"],
-  },
+  { id: "gmail", name: "Gmail", category: "AI connector", icon: <GmailIcon className="w-8 h-8" /> },
   {
     id: "google_drive",
     name: "Google Drive",
     category: "AI connector",
     icon: <GoogleDriveIcon className="w-8 h-8" />,
-    description:
-      "Connect Google Drive to read Docs, Sheets, and Slides to gather project specs and requirements.",
-    useCases: [
-      "Read product requirements docs (PRDs) and RFCs",
-      "Extract data from team spreadsheets for analysis",
-      "Verify technical implementation against design specifications",
-    ],
-    requiredScopes: ["https://www.googleapis.com/auth/drive.readonly"],
   },
   {
     id: "linear",
     name: "Linear",
     category: "AI connector",
     icon: <LinearIcon className="w-8 h-8" />,
-    description:
-      "Connect Linear to streamline issue tracking, resolve bug tickets, and update cycles seamlessly.",
-    useCases: [
-      "Look up project roadmap issues and linked git branches",
-      "Automatically triage bug reports with reproduction steps",
-      "Comment on issues with generation results and code diffs",
-    ],
-    requiredScopes: ["read", "write", "issues:create"],
   },
   {
     id: "sharepoint",
     name: "SharePoint & OneDrive",
     category: "AI connector",
     icon: <SharePointIcon className="w-8 h-8" />,
-    description:
-      "Connect SharePoint & OneDrive to index team drives, shared folders, and corporate presentations.",
-    useCases: [
-      "Search team drives for brand assets and design logos",
-      "Read internal engineering guidelines and compliance docs",
-      "Extract tables and figures from Office documents",
-    ],
-    requiredScopes: ["Files.Read.All", "Sites.Read.All"],
   },
 ];
 
 export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsModalProps) {
   const [activeNav, setActiveNav] = useState<SettingsNavId>("connections");
-  const [userName, setUserName] = useState<string>("Hartmann");
+  const [userName, setUserName] = useState("Account");
   const [selectedApp, setSelectedApp] = useState<AppCardInfo | null>(null);
-  const [activeTab, setActiveTab] = useState<"discover" | "installed" | "manage">("discover");
-  const [activeFilter, setActiveFilter] = useState<string>("AI connector");
-  const [connections, setConnections] = useState<Record<string, IntegrationStatus>>({});
+  const [activeTab, setActiveTab] = useState<"discover" | "installed">("discover");
+  type ConnectionState = IntegrationStatus & { configured?: boolean };
+  const [connections, setConnections] = useState<Record<string, ConnectionState>>({});
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [actionLoading, setActionLoading] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>("");
-  const [isGitHubModalOpen, setIsGitHubModalOpen] = useState<boolean>(false);
 
   // Diagnostic verification state
   const [verifying, setVerifying] = useState<boolean>(false);
@@ -290,7 +194,7 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
     fetch("/api/user/profile")
       .then((r) => r.json())
       .then((data) => {
-        if (data?.displayName) setUserName(data.displayName);
+        if (data?.displayName || data?.email) setUserName(data.displayName || data.email);
       })
       .catch(() => {});
 
@@ -313,7 +217,7 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
         const res = await fetch("/api/connections");
         if (res.ok) {
           const data = await res.json();
-          const map: Record<string, IntegrationStatus> = {};
+          const map: Record<string, ConnectionState> = {};
           for (const item of data.integrations || []) {
             map[item.name] = item;
           }
@@ -331,62 +235,40 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
   if (!isOpen) return null;
 
   const handleToggleConnection = async (app: AppCardInfo) => {
-    if (app.id === "github" && !connections.github?.connected) {
-      setIsGitHubModalOpen(true);
-      return;
-    }
-
     setActionLoading(true);
     setVerifyResult(null);
-    const currentStatus = connections[app.id]?.connected || false;
-
-    if (app.id === "github" && currentStatus) {
-      try {
-        await fetch("/api/auth/github/disconnect", { method: "POST" });
-        setConnections((prev) => ({
-          ...prev,
-          github: {
-            name: "github",
-            displayName: "GitHub",
-            connected: false,
-            accountName: undefined,
-          },
-        }));
-      } catch (e) {
-        console.error("Failed to disconnect GitHub", e);
-      } finally {
-        setActionLoading(false);
-      }
-      return;
-    }
-
-    const newStatus: IntegrationStatus = {
-      name: app.id,
-      displayName: app.name,
-      connected: !currentStatus,
-      accountName: !currentStatus ? `${userName} (${app.name})` : undefined,
-      lastSyncedAt: !currentStatus ? new Date().toISOString() : undefined,
-    };
-
     try {
-      const res = await fetch("/api/connections", {
+      const connected = connections[app.id]?.connected;
+      const response = await fetch("/api/connections", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: newStatus }),
+        body: JSON.stringify({ app: app.id, action: connected ? "disconnect" : "connect" }),
       });
-      if (res.ok) {
-        setConnections((prev) => ({
-          ...prev,
-          [app.id]: newStatus,
-        }));
+      const data = await response.json();
+      if (!response.ok)
+        throw new Error(
+          data.status === "CREDENTIAL_STORE_UNAVAILABLE"
+            ? "An administrator must configure account connections for this deployment."
+            : data.error || "Connection failed.",
+        );
+      if (data.url) {
+        window.location.assign(data.url);
+        return;
       }
-    } catch (e) {
-      console.error("Failed to toggle connection", e);
+      setConnections((prev) => ({
+        ...prev,
+        [app.id]: { name: app.id, displayName: app.name, configured: true, connected: false },
+      }));
+    } catch (error) {
+      setVerifyResult({
+        success: false,
+        status: "Connection unavailable",
+        message: error instanceof Error ? error.message : "Try again.",
+      });
     } finally {
       setActionLoading(false);
     }
   };
-
   const handleRunDiagnostic = async (appId: string) => {
     setVerifying(true);
     setVerifyResult(null);
@@ -413,7 +295,7 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
   const filteredApps = APPS.filter((app) => {
     const matchesSearch =
       app.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      app.description.toLowerCase().includes(searchQuery.toLowerCase());
+      (appReads[app.id] || "").toLowerCase().includes(searchQuery.toLowerCase());
     if (!matchesSearch) return false;
     if (activeTab === "installed") {
       return Boolean(connections[app.id]?.connected);
@@ -614,8 +496,7 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
                     : "text-zinc-400 hover:bg-zinc-800/50 hover:text-zinc-200"
                 }`}
               >
-                <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                <span>OrbaAgent AI</span>
+                <span>Orba AI</span>
               </button>
 
               <button
@@ -666,13 +547,29 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
                 }`}
               >
                 <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                <span>OrbaAgent MCP</span>
+                <span>Orba MCP</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveNav("platform_connection");
+                  setSelectedApp(null);
+                  setVerifyResult(null);
+                }}
+                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors text-left ${
+                  activeNav === "platform_connection"
+                    ? "bg-zinc-800/90 text-white font-semibold"
+                    : "text-zinc-400 hover:bg-zinc-800/50 hover:text-zinc-200"
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                <span>Platform connection</span>
               </button>
             </div>
           </div>
 
           <div className="pt-3 border-t border-zinc-800/60 text-[11px] text-zinc-500">
-            OrbaAgent v0.1.0 • Phase 1
+            Orba v0.1.0 • Phase 1
           </div>
         </div>
 
@@ -680,7 +577,9 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
         <div className="flex-1 overflow-hidden flex flex-col">
           {/* Mobile Back / Destination switcher */}
           <div className="md:hidden p-3 bg-[#141414] border-b border-[#262626] flex items-center justify-between">
-            <span className="text-xs font-semibold text-white capitalize">{activeNav.replace("_", " ")}</span>
+            <span className="text-xs font-semibold text-white capitalize">
+              {activeNav.replace("_", " ")}
+            </span>
             <button
               onClick={() => {
                 setActiveNav("connections");
@@ -714,7 +613,8 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
                     <div>
                       <h3 className="text-xl font-bold text-white">{selectedApp.name}</h3>
                       <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400">
-                        <ShieldCheck className="w-3 h-3 text-emerald-400" /> OrbaAgent Verified AI Connector
+                        <ShieldCheck className="w-3 h-3 text-emerald-400" /> Orba Verified AI
+                        Connector
                       </span>
                     </div>
                   </div>
@@ -726,33 +626,25 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
                           : "bg-zinc-800 text-zinc-400"
                       }`}
                     >
-                      {connections[selectedApp.id]?.connected ? "Installed & Active" : "Not connected"}
+                      {connections[selectedApp.id]?.connected
+                        ? "Installed & Active"
+                        : connections[selectedApp.id]?.configured === false
+                          ? "Setup required"
+                          : "Not connected"}
                     </span>
                   </div>
                 </div>
 
                 <p className="text-xs text-zinc-300 leading-relaxed mb-5">
-                  {selectedApp.description}
+                  {connections[selectedApp.id]?.configured === false
+                    ? "This connector needs an administrator to configure provider authorization."
+                    : "Authorize your account to use this connector in chat."}
                 </p>
 
                 {/* Capability & Use cases */}
                 <div className="mb-6 p-4 rounded-xl bg-[#141414] border border-zinc-800 space-y-3">
-                  <h5 className="text-xs font-semibold text-zinc-300 uppercase tracking-wider">
-                    Supported Read &amp; Execution Scopes
-                  </h5>
-                  <div className="space-y-2">
-                    {selectedApp.useCases.map((uc) => (
-                      <div key={uc} className="flex items-center gap-2.5 text-xs text-zinc-300">
-                        <Check className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                        <span>{uc}</span>
-                      </div>
-                    ))}
-                  </div>
-                  {selectedApp.requiredScopes && (
-                    <div className="pt-2 text-[11px] text-zinc-500 font-mono">
-                      Required Scopes: {selectedApp.requiredScopes.join(", ")}
-                    </div>
-                  )}
+                  <h5 className="text-sm font-semibold">Available action</h5>
+                  <p className="text-xs text-zinc-300">{appReads[selectedApp.id]}</p>
                 </div>
 
                 {/* Live Diagnostic Verification Box */}
@@ -782,7 +674,7 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
                 <button
                   type="button"
                   onClick={() => handleRunDiagnostic(selectedApp.id)}
-                  disabled={verifying}
+                  disabled={verifying || !connections[selectedApp.id]?.connected}
                   className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition-colors border border-zinc-700"
                 >
                   {verifying ? (
@@ -790,13 +682,13 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
                   ) : (
                     <Activity className="w-3.5 h-3.5 text-blue-400" />
                   )}
-                  <span>Test Live Read-Only Access</span>
+                  <span>Check account authorization</span>
                 </button>
 
                 <div className="flex items-center gap-3">
                   <button
                     onClick={() => handleToggleConnection(selectedApp)}
-                    disabled={actionLoading}
+                    disabled={actionLoading || connections[selectedApp.id]?.configured === false}
                     type="button"
                     className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-xs transition-all shadow-md ${
                       connections[selectedApp.id]?.connected
@@ -809,7 +701,7 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
                     ) : connections[selectedApp.id]?.connected ? (
                       <span>Disconnect integration</span>
                     ) : (
-                      <span>+ Add for workspace</span>
+                      <span>Connect my account</span>
                     )}
                   </button>
                 </div>
@@ -820,22 +712,31 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
             <div className="flex-1 p-4 sm:p-8 overflow-y-auto min-w-0">
               <h2 className="text-2xl font-bold text-white mb-2">Connections</h2>
               <p className="text-xs text-zinc-400 max-w-2xl leading-relaxed mb-4">
-                Connect apps to use in OrbaAgent. Let OrbaAgent and OrbaAgent AI search, sync, and
-                take actions across your workspace tools.{" "}
-                <span className="text-blue-400 hover:underline cursor-pointer">Learn more</span>
+                Connect an account to read its workspace content in Orba.
               </p>
+              <a
+                href="/app/integrations/marketplace"
+                className="mb-4 inline-flex text-sm text-blue-300 hover:underline"
+              >
+                Browse Orba Connectors
+              </a>
 
               <div className="text-xs text-zinc-400 mb-6 flex items-center gap-1.5">
-                <span>Use OrbaAgent in ChatGPT, Claude, and Cursor:</span>
+                <span>Configure Orba for an MCP client.</span>
                 <span
                   onClick={() => setActiveNav("mcp")}
                   className="text-blue-400 hover:underline cursor-pointer flex items-center gap-1"
                 >
-                  OrbaAgent MCP <ArrowRight className="w-3 h-3" />
+                  Orba MCP <ArrowRight className="w-3 h-3" />
                 </span>
               </div>
 
-              {/* Main Tabs (Discover, Installed, Manage) */}
+              {/* Main Tabs (Discover, Installed). A "Manage" tab and a
+                  category chip bar used to sit here; neither changed
+                  what the grid showed (the tab rendered this same grid
+                  and the chips wrote state nothing read), so both were
+                  removed. Managing a connection happens on its detail
+                  view, which offers connect and disconnect. */}
               <div className="flex items-center gap-2 border-b border-zinc-800 pb-3 mb-6">
                 <button
                   onClick={() => setActiveTab("discover")}
@@ -859,52 +760,18 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
                 >
                   Installed ({Object.values(connections).filter((c) => c.connected).length})
                 </button>
-                <button
-                  onClick={() => setActiveTab("manage")}
-                  type="button"
-                  className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
-                    activeTab === "manage"
-                      ? "bg-zinc-800 text-white"
-                      : "text-zinc-400 hover:text-white"
-                  }`}
-                >
-                  Manage
-                </button>
               </div>
 
               {/* Section Header */}
               <div className="mb-4">
-                <h3 className="text-sm font-semibold text-white">Discover connections</h3>
+                <h3 className="text-sm font-semibold text-white">
+                  {activeTab === "installed" ? "Installed connections" : "Discover connections"}
+                </h3>
                 <p className="text-xs text-zinc-500">
-                  Explore available connections for your workspace
+                  {activeTab === "installed"
+                    ? "Accounts connected to this workspace — open one to manage or disconnect it"
+                    : "Explore available connections for your workspace"}
                 </p>
-              </div>
-
-              {/* Filter Chips Bar */}
-              <div className="flex flex-wrap items-center gap-2 mb-6">
-                {[
-                  "MCP",
-                  "AI connector",
-                  "Preview",
-                  "Public",
-                  "Database sync",
-                  "Automation action",
-                  "DLP",
-                  "SIEM",
-                ].map((filter) => (
-                  <button
-                    key={filter}
-                    onClick={() => setActiveFilter(filter)}
-                    type="button"
-                    className={`px-3 py-1 rounded-full text-xs transition-colors ${
-                      activeFilter === filter
-                        ? "bg-zinc-800 text-white font-medium"
-                        : "text-zinc-400 hover:text-zinc-200 bg-transparent hover:bg-zinc-800/40"
-                    }`}
-                  >
-                    {filter}
-                  </button>
-                ))}
               </div>
 
               {/* Apps Grid */}
@@ -942,12 +809,18 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
           ) : (
             /* Dedicated Settings Views for all 11 destinations */
             <div className="flex-1 p-4 sm:p-8 overflow-y-auto min-w-0">
-              {activeNav === "account" && (
-                <AccountProfileView onProfileChange={(name) => setUserName(name)} />
-              )}
+              {activeNav === "account" && <AccountProfileView onProfileChange={setUserName} />}
               {activeNav === "preferences" && <PreferencesView />}
               {activeNav === "notifications" && <NotificationsView />}
-              {activeNav === "mail_calendar" && <MailCalendarView />}
+              {activeNav === "mail_calendar" && (
+                <MailCalendarView
+                  onConnect={(id) => {
+                    setSelectedApp(APPS.find((a) => a.id === id) || null);
+                    setVerifyResult(null);
+                    setActiveNav("connections");
+                  }}
+                />
+              )}
               {activeNav === "general" && <GeneralWorkspaceView />}
               {activeNav === "people" && <PeopleView />}
               {activeNav === "analytics" && <AnalyticsView />}
@@ -955,29 +828,10 @@ export function ConnectionsModal({ isOpen, onClose, initialApp }: ConnectionsMod
               {activeNav === "ai_settings" && <AiSettingsView />}
               {activeNav === "meeting_notes" && <MeetingNotesView />}
               {activeNav === "mcp" && <McpSettingsView />}
+              {activeNav === "platform_connection" && <PlatformConnectionView />}
             </div>
           )}
         </div>
-
-        <GitHubConnectionModal
-          isOpen={isGitHubModalOpen}
-          onClose={() => setIsGitHubModalOpen(false)}
-          isConnected={Boolean(connections.github?.connected)}
-          connectedAccount={connections.github?.accountName}
-          onConnectedChange={(connected, account) => {
-            setConnections((prev) => ({
-              ...prev,
-              github: {
-                name: "github",
-                displayName: "GitHub",
-                connected,
-                accountName: account,
-                lastSyncedAt: connected ? new Date().toISOString() : undefined,
-              },
-            }));
-            setIsGitHubModalOpen(false);
-          }}
-        />
       </div>
     </div>
   );

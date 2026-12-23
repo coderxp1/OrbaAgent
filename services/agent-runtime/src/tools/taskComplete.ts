@@ -22,10 +22,10 @@ export class TaskCompleteTool implements ITool {
         verificationEvidence: {
           type: "string",
           description:
-            "Concrete output or evidence from test suites, builds, or git diffs confirming satisfaction of acceptance criteria.",
+            "Tool call ID of a successful test_runner, code_quality or verified image result in this run, after the last change.",
         },
       },
-      required: ["summary"],
+      required: ["summary", "verified", "verificationEvidence"],
     },
   };
 
@@ -47,74 +47,65 @@ export class TaskCompleteTool implements ITool {
   ): Promise<ToolExecutionResult> {
     const startTime = Date.now();
     const toolCallId = (args._toolCallId as string) || `tc_complete_${Date.now()}`;
-    const summary = String(args.summary || "Task completed successfully.");
-    const verified = args.verified !== false;
-    const verificationEvidence = args.verificationEvidence
-      ? String(args.verificationEvidence)
-      : undefined;
-    const workspaceId = context.tenantId || "default-workspace";
-
-    // Enforce truth-telling verification against active TaskPlan if one exists
+    const summary = typeof args.summary === "string" ? args.summary.trim() : "";
+    const evidenceId =
+      typeof args.verificationEvidence === "string" ? args.verificationEvidence.trim() : "";
     const manager = TaskPlanManager.getInstance();
-    const activePlan = manager.getActivePlan(workspaceId);
-
-    if (activePlan) {
-      const evaluation = manager.evaluatePlanCompletion(activePlan.planId);
-      if (!evaluation.canComplete) {
-        const issues: string[] = [];
-        if (evaluation.pendingSteps.length > 0) {
-          issues.push(
-            `Incomplete steps remaining: ${evaluation.pendingSteps
-              .map((s) => `${s.id} (${s.title}: ${s.status})`)
-              .join(", ")}`,
+    const plan = manager.getScopedActivePlan(context);
+    // The server resolves verification evidence from its own records:
+    // models cannot reliably read protocol call IDs out of results,
+    // and twice on staging (2026-12-07) real, fully verified work
+    // could not complete because the citation was prose or stale.
+    // The cited ID is honored when it resolves; otherwise the latest
+    // verified, still-current execution in this run scope is used.
+    // Nothing here trusts the model's word: completion still requires
+    // a scoped plan, every step evidenced, and a real verified
+    // execution recorded by the runtime itself.
+    const resolvedEvidence =
+      evidenceId && plan && manager.hasCurrentVerification(context, evidenceId)
+        ? evidenceId
+        : (manager.latestVerifiedEvidence(context) ?? evidenceId);
+    const verified =
+      summary.length > 0 &&
+      args.verified === true &&
+      Boolean(plan) &&
+      manager.completeVerifiedPlan(plan!.planId, context, resolvedEvidence);
+    if (!verified) {
+      // Name the exact blockers so a retry is surgical instead of the
+      // model guessing (and burning its step budget) — staging,
+      // 2026-12-07.
+      const blockers: string[] = [];
+      if (!summary) blockers.push("a non-empty summary is required");
+      if (args.verified !== true) blockers.push("verified must be true");
+      if (!plan) blockers.push("no active plan exists for this run");
+      else {
+        const evaluation = manager.evaluatePlanCompletion(plan.planId);
+        if (evaluation.pendingSteps.length > 0)
+          blockers.push(
+            `steps not yet marked complete: ${evaluation.pendingSteps.map((step) => step.title).join("; ")} (mark each with task_step, citing its execution — the latest successful call is accepted)`,
           );
-        }
-        if (evaluation.failedSteps.length > 0) {
-          issues.push(
-            `Failed steps require repair: ${evaluation.failedSteps
-              .map((s) => `${s.id} (${s.title}: ${s.error || "failed"})`)
-              .join(", ")}`,
-          );
-        }
-
-        return {
-          toolCallId,
-          name: this.definition.name,
-          success: false,
-          output: "",
-          error: `Cannot complete task: active plan '${activePlan.planId}' has unfulfilled steps.\n${issues.join("\n")}\nComplete or repair all steps with verification before calling task_complete.`,
-          executionTimeMs: Date.now() - startTime,
-          metadata: {
-            planId: activePlan.planId,
-            canComplete: false,
-            evaluation,
-          },
-        };
+        if (evaluation.failedSteps.length > 0)
+          blockers.push(`steps marked failed: ${evaluation.failedSteps.map((step) => step.title).join("; ")}`);
+        if (!manager.latestVerifiedEvidence(context))
+          blockers.push("no current verified execution exists yet: run the verification (tests/check command) so it succeeds, then complete");
       }
-
-      if (!verified) {
-        return {
-          toolCallId,
-          name: this.definition.name,
-          success: false,
-          output: "",
-          error:
-            "Cannot complete task: 'verified' was false or unconfirmed. Run tests/checks to verify correctness before completion.",
-          executionTimeMs: Date.now() - startTime,
-          metadata: { planId: activePlan.planId, verified: false },
-        };
-      }
+      return {
+        toolCallId,
+        name: this.definition.name,
+        success: false,
+        output: "",
+        error: `COMPLETION_NOT_VERIFIED: ${blockers.join(" | ") || "a scoped plan, all required steps with execution evidence, and a current successful verification tool call are required"}`,
+        metadata: { verified: false },
+        executionTimeMs: Date.now() - startTime,
+      };
     }
-
     return {
       toolCallId,
       name: this.definition.name,
       success: true,
-      output: `[TASK_COMPLETE] ${verified ? "Verified Success" : "Completed"}: ${summary}${
-        verificationEvidence ? `\nVerification Evidence: ${verificationEvidence}` : ""
-      }`,
+      output: `[TASK_COMPLETE] Verified Success: ${summary}`,
+      metadata: { summary, verified: true, verificationEvidence: evidenceId, planId: plan!.planId },
       executionTimeMs: Date.now() - startTime,
-      metadata: { summary, verified, verificationEvidence, planId: activePlan?.planId },
     };
   }
 }

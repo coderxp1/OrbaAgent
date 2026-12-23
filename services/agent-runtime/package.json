@@ -9,6 +9,50 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./durable-store": {
+      "types": "./dist/durable/sqliteStore.d.ts",
+      "default": "./dist/durable/sqliteStore.js"
+    },
+    "./durable-media-jobs": {
+      "types": "./dist/durable/mediaJobStore.d.ts",
+      "default": "./dist/durable/mediaJobStore.js"
+    },
+    "./durable-task-plans": {
+      "types": "./dist/durable/taskPlanStore.d.ts",
+      "default": "./dist/durable/taskPlanStore.js"
+    },
+    "./durable-jobs": {
+      "types": "./dist/durable/jobStore.d.ts",
+      "default": "./dist/durable/jobStore.js"
+    },
+    "./durable-scheduler": {
+      "types": "./dist/durable/scheduler.d.ts",
+      "default": "./dist/durable/scheduler.js"
+    },
+    "./media-video-finalize": {
+      "types": "./dist/tools/mediaVideoFinalize.d.ts",
+      "default": "./dist/tools/mediaVideoFinalize.js"
+    },
+    "./durable-video": {
+      "types": "./dist/durable/videoWorkflow.d.ts",
+      "default": "./dist/durable/videoWorkflow.js"
+    },
+    "./durable-voice": {
+      "types": "./dist/durable/voiceWorkflow.d.ts",
+      "default": "./dist/durable/voiceWorkflow.js"
+    },
+    "./durable-narrated": {
+      "types": "./dist/durable/narratedVideoWorkflow.d.ts",
+      "default": "./dist/durable/narratedVideoWorkflow.js"
+    },
+    "./durable-voice-testing": {
+      "types": "./dist/durable/testing/fakeOrbaVoice.d.ts",
+      "default": "./dist/durable/testing/fakeOrbaVoice.js"
+    },
+    "./durable-testing": {
+      "types": "./dist/durable/testing/fakeMoneyPrinter.d.ts",
+      "default": "./dist/durable/testing/fakeMoneyPrinter.js"
     }
   },
   "scripts": {
@@ -18,7 +62,8 @@
   },
   "dependencies": {
     "@orbaagent/shared": "workspace:*",
-    "playwright": "^1.63.0"
+    "playwright": "^1.63.0",
+    "ajv": "8.20.0"
   },
   "devDependencies": {
     "@types/node": "^22.13.5",

@@ -1,14 +1,14 @@
 # ADR-004: Authentication & Identity Architecture
 
 **Status:** Accepted  
-**Deciders:** Paul Hartmann, OrbaAgent Core Team  
+**Deciders:** Paul Hartmann, Orba Core Team
 **Date:** 2026-09-06  
 
 ---
 
 ## Context and Problem Statement
 
-OrbaAgent requires an authentication and identity system that supports multi-tenant organizations, granular role-based access control (RBAC), programmatically accessible API keys, and human sessions across Web (Next.js), Desktop (Tauri), and API clients.
+Orba requires an authentication and identity system that supports multi-tenant organizations, granular role-based access control (RBAC), programmatically accessible API keys, and human sessions across Web (Next.js), Desktop (Tauri), and API clients.
 
 Architecting this foundation before writing business logic in `apps/api`, `services/orchestrator`, or `services/model-gateway` is essential to prevent costly retrofits of user, organization, and tenancy primitives across services.
 
@@ -81,14 +81,14 @@ We evaluated four identity solutions against six technical criteria:
 
 ### Option 3: Ory Kratos
 - An exceptional, security-hardened identity server written in Go.
-- However, for OrbaAgent's Phase 1 architecture, self-hosting Kratos adds substantial operational drag:
+- However, for Orba's Phase 1 architecture, self-hosting Kratos adds substantial operational drag:
   - Requires maintaining separate Go containers and independent database schemas.
   - Requires pairing with Ory Keto for relation-based authorization (RBAC/Zanzibar).
   - Fastify cannot query user entities directly via Drizzle without cross-database synchronization or REST/gRPC client hops.
 
 ### Option 4: Keycloak
 - Keycloak is the enterprise standard for SAML/OIDC identity federation.
-- However, its resource footprint (Java Quarkus requiring 1ΓÇô2 GB RAM) and configuration complexity are disproportionate for OrbaAgent's single-VPS architecture.
+- However, its resource footprint (Java Quarkus requiring 1ΓÇô2 GB RAM) and configuration complexity are disproportionate for Orba's single-VPS architecture.
 - Does not integrate with TypeScript or Drizzle; Fastify would be reduced to an OAuth2 resource server validating JWTs.
 
 ---
@@ -120,7 +120,7 @@ Better Auth provides the best balance of security, developer ergonomic speed, an
 - All core entities (`users`, `organizations`, `members`, `sessions`, `api_keys`) exist as type-safe Drizzle tables from Day 1.
 - No separate service or container to monitor, update, or connect across networks.
 - Next.js web application and Tauri desktop application use the same authentication endpoints and session validation rules.
-- Prepares OrbaAgent for seamless Phase 1 development without breaking database schemas later.
+- Prepares Orba for seamless Phase 1 development without breaking database schemas later.
 
 ## Negative Consequences & Mitigations
 

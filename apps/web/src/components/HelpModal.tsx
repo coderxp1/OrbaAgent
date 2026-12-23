@@ -19,7 +19,7 @@ export function HelpModal({ isOpen, onClose }: HelpModalProps) {
               <HelpCircle className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-white">OrbaAgent Help &amp; Guides</h2>
+              <h2 className="text-sm font-bold text-white">Orba Help &amp; Guides</h2>
               <p className="text-[11px] text-zinc-400">
                 Keyboard shortcuts and autonomous workflow guide
               </p>
@@ -74,9 +74,9 @@ export function HelpModal({ isOpen, onClose }: HelpModalProps) {
               Autonomous Agent Runtime
             </h3>
             <p className="text-[11px] leading-relaxed text-zinc-400">
-              OrbaAgent runs inside an isolated container with an autonomous execution loop. When
-              given a repository, task, or bug, it clones code, runs type checks, installs
-              dependencies, and executes linters automatically without manual intervention.
+              Orba runs inside an isolated container with an autonomous execution loop. When given a
+              repository, task, or bug, it clones code, runs type checks, installs dependencies, and
+              executes linters automatically without manual intervention.
             </p>
           </div>
 
@@ -87,8 +87,8 @@ export function HelpModal({ isOpen, onClose }: HelpModalProps) {
             </h3>
             <p className="text-[11px] leading-relaxed text-zinc-400">
               Only authorized and connected third-party integrations (like GitHub) can be interacted
-              with. If an integration is not connected, OrbaAgent will inform you and provide a
-              1-click connect button.
+              with. If an integration is not connected, Orba will inform you and provide a 1-click
+              connect button.
             </p>
           </div>
         </div>

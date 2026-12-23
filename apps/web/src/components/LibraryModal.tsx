@@ -6,7 +6,6 @@ import {
   FileText,
   FolderGit2,
   Library,
-  Sparkles,
   Terminal,
   X,
 } from "lucide-react";

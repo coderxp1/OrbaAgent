@@ -3,23 +3,24 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { IModelProviderAdapter } from "./adapters/base.js";
 import { MODEL_CATALOG } from "./catalog.js";
 import { ModelGateway } from "./gateway.js";
+import { resetLocalUsage } from "./registry.js";
 import { IntelligenceRouter } from "./router.js";
 
 /**
- * Every enabled Langdock model ID in the catalog.
+ * Every enabled IONOS model ID in the catalog.
  *
  * Derived from the catalog rather than hardcoded: adding a model previously
  * broke the exhaust-the-pool tests because their fail-lists silently went stale.
  */
-function enabledLangdockModelIds(): string[] {
+function enabledIonosModelIds(): string[] {
   return Object.values(MODEL_CATALOG)
-    .filter((m) => m.provider === "langdock" && m.enabled)
+    .filter((m) => m.provider === "ionos" && m.enabled)
     .map((m) => m.id);
 }
 
 class MockTestAdapter implements IModelProviderAdapter {
   constructor(
-    public readonly providerId: "langdock" | "openrouter",
+    public readonly providerId: "ionos" | "openrouter",
     public readonly modelFailures: Map<string, { type: "429" | "500" | "401" | "success" }>,
   ) {}
 
@@ -74,23 +75,32 @@ describe("Model Gateway & Intelligence Pool Failover Architecture", () => {
 
   beforeEach(() => {
     router = new IntelligenceRouter();
+    // Post-9b191fb the primary hosted pool is IONOS with OpenRouter behind
+    // it; configure both so routing can select the pool under test.
+    process.env.IONOS_API_KEY = "test-ionos-key";
+    process.env.ORBA_OPENROUTER_ENABLED = "true";
+    process.env.USE_MOCK_PROVIDERS = "true";
+    resetLocalUsage();
   });
 
-  it("Test 1: GPT-5 rate limit (429) enters cooldown on GPT-5 only and selects next model", async () => {
-    const langdockFailures = new Map<string, { type: "429" | "500" | "401" | "success" }>([
-      ["gpt-5", { type: "429" }],
-      ["gpt-5.1", { type: "success" }],
+  it("Test 1: IONOS primary rate limit (429) enters cooldown on that model only and selects next model", async () => {
+    // "Hello world" is a fast_response request; the IONOS pool order for it is
+    // Qwen/Qwen3.5-9B first, then mistralai/Mistral-Small-24B-Instruct.
+    const ionosFailures = new Map<string, { type: "429" | "500" | "401" | "success" }>([
+      ["Qwen/Qwen3.5-9B", { type: "429" }],
+      ["mistralai/Mistral-Small-24B-Instruct", { type: "success" }],
     ]);
 
     const gateway = new ModelGateway(
       {
-        langdock: new MockTestAdapter("langdock", langdockFailures),
+        ionos: new MockTestAdapter("ionos", ionosFailures),
         openrouter: new MockTestAdapter("openrouter", new Map()),
       },
       router,
     );
 
     const req: ChatCompletionRequest = {
+      stream: false,
       modelId: "auto",
       messages: [{ role: "user", content: "Hello world" }],
       trace: {
@@ -103,33 +113,36 @@ describe("Model Gateway & Intelligence Pool Failover Architecture", () => {
     };
 
     const res = await gateway.chat(req);
-    expect(res.text).toContain("gpt-5.1");
-    expect(res.audit.model).toBe("gpt-5.1");
-    expect(res.audit.provider).toBe("langdock");
+    expect(res.text).toContain("mistralai/Mistral-Small-24B-Instruct");
+    expect(res.audit.model).toBe("mistralai/Mistral-Small-24B-Instruct");
+    expect(res.audit.provider).toBe("ionos");
 
-    // Verify GPT-5 entered cooldown and GPT-5.1 remained available
-    const gpt5Record = router.getHealthTracker().getRecord("gpt-5");
-    expect(gpt5Record.status).toBe("RATE_LIMITED");
-    expect(router.getHealthTracker().isModelEligible("gpt-5")).toBe(false);
-    expect(router.getHealthTracker().isModelEligible("gpt-5.1")).toBe(true);
+    // Verify Qwen/Qwen3.5-9B entered cooldown and Mistral remained available
+    const qwenRecord = router.getHealthTracker().getRecord("Qwen/Qwen3.5-9B");
+    expect(qwenRecord.status).toBe("RATE_LIMITED");
+    expect(router.getHealthTracker().isModelEligible("Qwen/Qwen3.5-9B")).toBe(false);
+    expect(router.getHealthTracker().isModelEligible("mistralai/Mistral-Small-24B-Instruct")).toBe(
+      true,
+    );
   });
 
-  it("Test 2: Sequential rate limit failover (GPT-5 -> 429, GPT-5.1 -> 429, GPT-5.2 -> success)", async () => {
-    const langdockFailures = new Map<string, { type: "429" | "500" | "401" | "success" }>([
-      ["gpt-5", { type: "429" }],
-      ["gpt-5.1", { type: "429" }],
-      ["gpt-5.2", { type: "success" }],
+  it("Test 2: Sequential rate limit failover (Qwen3.5-9B -> 429, Mistral-Small -> 429, GPT-OSS 120B -> success)", async () => {
+    const ionosFailures = new Map<string, { type: "429" | "500" | "401" | "success" }>([
+      ["Qwen/Qwen3.5-9B", { type: "429" }],
+      ["mistralai/Mistral-Small-24B-Instruct", { type: "429" }],
+      ["openai/gpt-oss-120b", { type: "success" }],
     ]);
 
     const gateway = new ModelGateway(
       {
-        langdock: new MockTestAdapter("langdock", langdockFailures),
+        ionos: new MockTestAdapter("ionos", ionosFailures),
         openrouter: new MockTestAdapter("openrouter", new Map()),
       },
       router,
     );
 
     const req: ChatCompletionRequest = {
+      stream: false,
       modelId: "auto",
       messages: [{ role: "user", content: "Hello world" }],
       trace: {
@@ -142,31 +155,32 @@ describe("Model Gateway & Intelligence Pool Failover Architecture", () => {
     };
 
     const res = await gateway.chat(req);
-    expect(res.text).toContain("gpt-5.2");
-    expect(res.audit.model).toBe("gpt-5.2");
-    expect(res.audit.providerAttempts.length).toBe(3);
-    expect(res.audit.providerAttempts[0].model).toBe("gpt-5");
-    expect(res.audit.providerAttempts[1].model).toBe("gpt-5.1");
-    expect(res.audit.providerAttempts[2].model).toBe("gpt-5.2");
+    expect(res.text).toContain("openai/gpt-oss-120b");
+    expect(res.audit.model).toBe("openai/gpt-oss-120b");
+    expect(res.audit.providerAttempts?.length).toBe(3);
+    expect(res.audit.providerAttempts?.[0].model).toBe("Qwen/Qwen3.5-9B");
+    expect(res.audit.providerAttempts?.[1].model).toBe("mistralai/Mistral-Small-24B-Instruct");
+    expect(res.audit.providerAttempts?.[2].model).toBe("openai/gpt-oss-120b");
   });
 
-  it("Test 3: Exhausting all eligible Langdock models triggers OpenRouter auto fallback", async () => {
-    // Fail every enabled Langdock model, derived from the catalog so the test
+  it("Test 3: Exhausting all eligible IONOS models triggers OpenRouter auto fallback", async () => {
+    // Fail every enabled IONOS model, derived from the catalog so the test
     // cannot silently go stale when a model is added or removed.
-    const langdockFailures = new Map<string, { type: "429" | "500" | "401" | "success" }>();
-    for (const m of enabledLangdockModelIds()) {
-      langdockFailures.set(m, { type: "429" });
+    const ionosFailures = new Map<string, { type: "429" | "500" | "401" | "success" }>();
+    for (const m of enabledIonosModelIds()) {
+      ionosFailures.set(m, { type: "429" });
     }
 
     const gateway = new ModelGateway(
       {
-        langdock: new MockTestAdapter("langdock", langdockFailures),
+        ionos: new MockTestAdapter("ionos", ionosFailures),
         openrouter: new MockTestAdapter("openrouter", new Map()),
       },
       router,
     );
 
     const req: ChatCompletionRequest = {
+      stream: false,
       modelId: "auto",
       messages: [{ role: "user", content: "Hello world" }],
       trace: {
@@ -185,10 +199,10 @@ describe("Model Gateway & Intelligence Pool Failover Architecture", () => {
   });
 
   it("Test 4: OpenRouter auto fails, falls over to OpenRouter free", async () => {
-    // Fail every enabled Langdock model, derived from the catalog.
-    const langdockFailures = new Map<string, { type: "429" | "500" | "401" | "success" }>();
-    for (const m of enabledLangdockModelIds()) {
-      langdockFailures.set(m, { type: "429" });
+    // Fail every enabled IONOS model, derived from the catalog.
+    const ionosFailures = new Map<string, { type: "429" | "500" | "401" | "success" }>();
+    for (const m of enabledIonosModelIds()) {
+      ionosFailures.set(m, { type: "429" });
     }
 
     const openrouterFailures = new Map<string, { type: "429" | "500" | "401" | "success" }>([
@@ -198,13 +212,14 @@ describe("Model Gateway & Intelligence Pool Failover Architecture", () => {
 
     const gateway = new ModelGateway(
       {
-        langdock: new MockTestAdapter("langdock", langdockFailures),
+        ionos: new MockTestAdapter("ionos", ionosFailures),
         openrouter: new MockTestAdapter("openrouter", openrouterFailures),
       },
       router,
     );
 
     const req: ChatCompletionRequest = {
+      stream: false,
       modelId: "auto",
       messages: [{ role: "user", content: "Hello world" }],
       trace: {
@@ -222,20 +237,21 @@ describe("Model Gateway & Intelligence Pool Failover Architecture", () => {
     expect(res.audit.model).toBe("openrouter/free");
   });
 
-  it("Test 5: Langdock authentication failure (401) marks provider unauthenticated and skips remaining models", async () => {
-    const langdockFailures = new Map<string, { type: "429" | "500" | "401" | "success" }>([
-      ["gpt-5", { type: "401" }],
+  it("Test 5: IONOS authentication failure (401) marks provider unauthenticated and skips remaining models", async () => {
+    const ionosFailures = new Map<string, { type: "429" | "500" | "401" | "success" }>([
+      ["Qwen/Qwen3.5-9B", { type: "401" }],
     ]);
 
     const gateway = new ModelGateway(
       {
-        langdock: new MockTestAdapter("langdock", langdockFailures),
+        ionos: new MockTestAdapter("ionos", ionosFailures),
         openrouter: new MockTestAdapter("openrouter", new Map()),
       },
       router,
     );
 
     const req: ChatCompletionRequest = {
+      stream: false,
       modelId: "auto",
       messages: [{ role: "user", content: "Hello world" }],
       trace: {
@@ -250,18 +266,24 @@ describe("Model Gateway & Intelligence Pool Failover Architecture", () => {
     const res = await gateway.chat(req);
     expect(res.audit.provider).toBe("openrouter");
     expect(res.audit.model).toBe("openrouter/auto");
-    // Only 1 Langdock attempt before fast-skipping the entire provider
-    const langdockAttempts = res.audit.providerAttempts.filter((a) => a.provider === "langdock");
-    expect(langdockAttempts.length).toBe(1);
+    // The 401 marked the IONOS provider unauthenticated...
+    expect(router.getProviderHealth("ionos").isAuthenticated).toBe(false);
+    // ...and only 1 IONOS attempt was made before fast-skipping the provider
+    expect(res.audit.providerAttempts).toBeDefined();
+    const ionosAttempts = (res.audit.providerAttempts ?? []).filter((a) => a.provider === "ionos");
+    expect(ionosAttempts.length).toBe(1);
 
-    // Subsequent request directly routes to OpenRouter without trying Langdock
+    // Subsequent request directly routes to OpenRouter without trying IONOS
     const res2 = await gateway.chat({
       ...req,
       trace: { ...req.trace, traceId: "t5-b" },
     });
     expect(res2.audit.provider).toBe("openrouter");
-    const langdockAttempts2 = res2.audit.providerAttempts.filter((a) => a.provider === "langdock");
-    expect(langdockAttempts2.length).toBe(0);
+    expect(res2.audit.providerAttempts).toBeDefined();
+    const ionosAttempts2 = (res2.audit.providerAttempts ?? []).filter(
+      (a) => a.provider === "ionos",
+    );
+    expect(ionosAttempts2.length).toBe(0);
   });
 
   it("Test 6: Model cooldown expiration restores model eligibility", () => {

@@ -2,7 +2,6 @@ import { ModelGateway } from "./gateway.js";
 import { createModelGatewayServer } from "./server.js";
 
 export * from "./adapters/base.js";
-export * from "./adapters/langdock.js";
 export * from "./adapters/openrouter.js";
 export * from "./catalog.js";
 export * from "./health.js";
@@ -22,7 +21,7 @@ export function startGatewayServer(
       console.error("Failed to start Model Gateway:", err);
       process.exit(1);
     }
-    console.log(`OrbaAgent Model Gateway running on ${address}`);
+    console.log(`Orba Model Gateway running on ${address}`);
   });
 }
 

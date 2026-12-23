@@ -19,7 +19,7 @@ import {
   type ToolsSearchTool,
 } from "./index.js";
 
-describe("OrbaAgent Runtime & Security Foundation", () => {
+describe("Orba Runtime & Security Foundation", () => {
   let tempWorkspace: string;
   let registry: ToolRegistry;
   let router: ToolRouter;
@@ -31,7 +31,7 @@ describe("OrbaAgent Runtime & Security Foundation", () => {
     // Create some initial files inside workspace
     await fs.writeFile(
       path.join(tempWorkspace, "hello.txt"),
-      "Hello OrbaAgent World!\nSecret key is sk-1234567890abcdef1234567890",
+      "Hello Orba World!\nSecret key is sk-1234567890abcdef1234567890",
     );
     await fs.mkdir(path.join(tempWorkspace, "src"), { recursive: true });
     await fs.writeFile(
@@ -129,7 +129,7 @@ describe("OrbaAgent Runtime & Security Foundation", () => {
       expect(result.success).toBe(true);
       const data = JSON.parse(result.output);
       expect(data.os.platform).toBe(os.platform());
-      expect(data.hardware.cpuCount).toBeGreaterThan(0);
+      expect(data.hardware.cpuCount).toBe(os.cpus().length);
       expect(data.runtimes.node).toBe(process.version);
     });
   });
@@ -251,11 +251,11 @@ describe("OrbaAgent Runtime & Security Foundation", () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toContain("TIER_4_DESTRUCTIVE");
-      expect(result.error).toContain("requires explicit pre-approval");
+      expect(result.error).toContain("APPROVAL_UNAVAILABLE");
       expect(auditEvent?.approved).toBe(false);
     });
 
-    it("ALLOWS destructive delete when pre-approved within workspace bounds", async () => {
+    it("REJECTS a boolean pre-approval and preserves the file", async () => {
       const { result, auditEvent } = await router.routeAndExecute(
         "call_del_approved",
         "filesystem_delete",
@@ -269,9 +269,10 @@ describe("OrbaAgent Runtime & Security Foundation", () => {
         },
       );
 
-      expect(result.success).toBe(true);
-      expect(result.output).toContain("Deleted 'hello_renamed.txt' successfully");
-      expect(auditEvent?.approved).toBe(true);
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("APPROVAL_UNAVAILABLE");
+      expect(auditEvent?.approved).toBe(false);
+      expect(await fs.readFile(path.join(tempWorkspace, "hello_renamed.txt"), "utf8")).toBeTruthy();
     });
   });
 
@@ -311,12 +312,12 @@ describe("OrbaAgent Runtime & Security Foundation", () => {
       );
 
       expect(result.success).toBe(false);
-      expect(result.error).toContain("not an OrbaAgent-managed process");
+      expect(result.error).toContain("not an Orba-managed process");
       expect(result.error).toContain("strictly forbidden");
       expect(auditEvent?.approved).toBe(false);
     });
 
-    it("starts, lists, inspects, and safely kills an OrbaAgent-managed background process", async () => {
+    it("starts, lists, inspects, and safely kills an Orba-managed background process", async () => {
       const procTool = new ProcessManagerTool();
       const context = {
         workspaceDir: tempWorkspace,

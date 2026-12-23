@@ -1,0 +1,58 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "incremental": false,
+    "rootDir": ".",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "baseUrl": ".",
+    "paths": {
+      "@orbaagent/shared": ["packages/shared/src/index.ts"],
+      "@orbaagent/shared/*": ["packages/shared/src/lib/*"],
+      "@orbaagent/model-gateway": ["services/model-gateway/src/index.ts"],
+      "@orbaagent/agent-runtime": ["services/agent-runtime/src/index.ts"],
+      "@orbaagent/orchestrator": ["services/orchestrator/src/index.ts"],
+      "@/*": ["apps/web/src/*"],
+      "@orbaagent/agent-runtime/durable-store": [
+        "services/agent-runtime/src/durable/sqliteStore.ts"
+      ],
+      "@orbaagent/agent-runtime/durable-video": [
+        "services/agent-runtime/src/durable/videoWorkflow.ts"
+      ],
+      "@orbaagent/agent-runtime/durable-voice": [
+        "services/agent-runtime/src/durable/voiceWorkflow.ts"
+      ],
+      "@orbaagent/agent-runtime/durable-narrated": [
+        "services/agent-runtime/src/durable/narratedVideoWorkflow.ts"
+      ],
+      "@orbaagent/agent-runtime/durable-voice-testing": [
+        "services/agent-runtime/src/durable/testing/fakeOrbaVoice.ts"
+      ],
+      "@orbaagent/agent-runtime/durable-testing": [
+        "services/agent-runtime/src/durable/testing/fakeMoneyPrinter.ts"
+      ],
+      "@orbaagent/agent-runtime/durable-task-plans": [
+        "services/agent-runtime/src/durable/taskPlanStore.ts"
+      ],
+      "@orbaagent/agent-runtime/durable-scheduler": [
+        "services/agent-runtime/src/durable/scheduler.ts"
+      ],
+      "@orbaagent/agent-runtime/durable-jobs": ["services/agent-runtime/src/durable/jobStore.ts"],
+      "@orbaagent/agent-runtime/durable-media-jobs": [
+        "services/agent-runtime/src/durable/mediaJobStore.ts"
+      ],
+      "@orbaagent/agent-runtime/media-video-finalize": [
+        "services/agent-runtime/src/tools/mediaVideoFinalize.ts"
+      ]
+    }
+  },
+  "include": [
+    "packages/*/src/**/*.test.ts",
+    "services/*/src/**/*.test.ts",
+    "apps/web/src/**/*.test.ts"
+  ]
+}

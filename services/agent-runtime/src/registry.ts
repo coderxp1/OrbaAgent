@@ -8,10 +8,12 @@ import { CapabilityManager } from "./capabilities.js";
 import { ConnectorProvider } from "./connectors/provider.js";
 import type { IConnector } from "./connectors/types.js";
 import { IntegrationsManager } from "./integrations.js";
+import type { HubAgentBinding, McpHub } from "./mcp/hub/hub.js";
 import { MCPProvider } from "./mcp/provider.js";
 import type { McpServerConfig } from "./mcp/transport.js";
 import { NativeProvider } from "./native/provider.js";
 import { PermissionEngine } from "./permissions.js";
+import { ToolRouter } from "./router.js";
 import { SecretManager } from "./secrets.js";
 import type { ITool, ToolExecutionContext } from "./tools/base.js";
 import { BrowserTool } from "./tools/browser.js";
@@ -44,6 +46,8 @@ export class ToolRegistry implements IToolSearchableRegistry {
     "environment_inspect",
     "capabilities_inspect",
     "task_complete",
+    "private_workspace_create_text",
+    "private_workspace_read_text",
   ]);
   private readonly activeToolNames: Set<string> = new Set();
   private readonly permissionEngine: PermissionEngine;
@@ -52,7 +56,15 @@ export class ToolRegistry implements IToolSearchableRegistry {
   private readonly mcpProvider: MCPProvider = new MCPProvider();
   private readonly connectorProvider: ConnectorProvider = new ConnectorProvider();
 
-  constructor() {
+  private readonly allowedToolNames?: ReadonlySet<string>;
+
+  public readonly managedConnections: ReadonlySet<string>;
+
+  constructor(options: { allowedToolNames?: Iterable<string>; managedConnections?: Iterable<string> } = {}) {
+    this.managedConnections = new Set(options.managedConnections);
+    this.allowedToolNames = options.allowedToolNames
+      ? new Set(options.allowedToolNames)
+      : undefined;
     this.permissionEngine = PermissionEngine.getInstance();
     this.secretManager = SecretManager.getInstance();
     this.nativeProvider = new NativeProvider(this);
@@ -80,6 +92,13 @@ export class ToolRegistry implements IToolSearchableRegistry {
     return tools;
   }
 
+  /** Bind approved Hub tools to a trusted user/agent/run; retain existing ToolRouter policy. */
+  public registerMcpHub(hub: McpHub, binding: HubAgentBinding, connectionId: string): ITool[] {
+    const tools = hub.toolsFor(binding, connectionId);
+    for (const tool of tools) this.registerTool(tool);
+    return tools.filter((tool) => this.tools.get(tool.definition.name) === tool);
+  }
+
   public async registerMcpServer(config: McpServerConfig): Promise<ITool[]> {
     const tools = await this.mcpProvider.registerServer(config);
     for (const tool of tools) {
@@ -101,6 +120,7 @@ export class ToolRegistry implements IToolSearchableRegistry {
   }
 
   public registerTool(tool: ITool): void {
+    if (this.allowedToolNames && !this.allowedToolNames.has(tool.definition.name)) return;
     this.tools.set(tool.definition.name, tool);
     if (tool.metadata?.isCore) {
       this.coreToolNames.add(tool.definition.name);
@@ -269,6 +289,16 @@ export class ToolRegistry implements IToolSearchableRegistry {
    * Generates dynamic capability system prompt text.
    */
   public generateCapabilityPrompt(workspaceId: string, userId: string): string {
+    if (this.allowedToolNames) {
+      const tools = this.getAllToolDefinitions().map(({ name }) => name).sort();
+      const connections = [...this.managedConnections].sort();
+      return [
+        "Use this request-scoped registry for capability questions.",
+        `Registered tools: ${tools.join(", ") || "none"}.`,
+        `Verified managed connections: ${connections.join(", ") || "none reported"}.`,
+        "Tool activation and operation approval are enforced separately. A registered tool does not prove execution, privileges, or access to a particular resource. Report unavailable or unverified capabilities accurately.",
+      ].join("\n");
+    }
     return CapabilityManager.getInstance().generateCapabilityPrompt(this, workspaceId, userId);
   }
 
@@ -278,18 +308,12 @@ export class ToolRegistry implements IToolSearchableRegistry {
     args: Record<string, unknown>,
     context: ToolExecutionContext,
   ): Promise<ToolExecutionResult> {
-    const tool = this.getTool(name);
-    if (!tool) {
-      return {
-        toolCallId,
-        name,
-        success: false,
-        output: "",
-        error: `Tool '${name}' is not registered in Agent Runtime`,
-      };
-    }
-
-    const fullArgs = { ...args, _toolCallId: toolCallId };
-    return tool.execute(fullArgs, context);
+    // All entrypoints share schema, permission and outcome enforcement.
+    const { result } = await new ToolRouter({
+      registry: this,
+      permissionEngine: this.permissionEngine,
+      secretManager: this.secretManager,
+    }).routeAndExecute(toolCallId, name, args, context);
+    return result;
   }
 }

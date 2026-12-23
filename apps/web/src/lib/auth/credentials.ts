@@ -70,11 +70,15 @@ function findByDigest(map: CredentialMap, presented: string): CredentialRecord |
 }
 
 function isUsable(record: CredentialRecord | null, now: number): record is CredentialRecord {
-  if (!record || record.revoked) return false;
-  if (!record.tenantId) return false;
-  if (record.expiresAt) {
+  if (!record || typeof record !== "object" || Array.isArray(record)) return false;
+  if (record.revoked !== undefined && record.revoked !== false) return false;
+  if (typeof record.tenantId !== "string" || !record.tenantId.trim()) return false;
+  if (record.userId !== undefined && (typeof record.userId !== "string" || !record.userId.trim()))
+    return false;
+  if (record.expiresAt !== undefined) {
+    if (typeof record.expiresAt !== "string" || !record.expiresAt.trim()) return false;
     const expiry = Date.parse(record.expiresAt);
-    if (Number.isFinite(expiry) && expiry <= now) return false;
+    if (!Number.isFinite(expiry) || expiry <= now) return false;
   }
   return true;
 }

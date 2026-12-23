@@ -6,6 +6,7 @@ import {
   Code,
   FileCode,
   FileText,
+  FolderPlus,
   HardDrive,
   Image,
   ImagePlus,
@@ -27,6 +28,7 @@ export interface AttachedFile {
   content?: string;
   file?: File; // raw browser File for upload pipeline
   relativePath?: string; // preserved when selecting directories
+  folder?: { id: string; name: string };
   previewUrl?: string; // object URL or data URL for instant image previews
 }
 
@@ -35,6 +37,8 @@ interface AttachmentMenuProps {
   onInsertSnippet: (snippet: string) => void;
   onStartVoiceNote?: () => void;
   onOpenDrive?: () => void;
+  onImportProject?: () => void;
+  onCreateVideo?: () => void;
 }
 
 export function AttachmentMenu({
@@ -42,13 +46,14 @@ export function AttachmentMenu({
   onInsertSnippet,
   onStartVoiceNote,
   onOpenDrive,
+  onImportProject,
+  onCreateVideo,
 }: AttachmentMenuProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [isDriveModalOpen, setIsDriveModalOpen] = useState(false);
   const [driveUrlInput, setDriveUrlInput] = useState("");
   const menuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const folderInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
   const audioInputRef = useRef<HTMLInputElement>(null);
@@ -214,7 +219,9 @@ export function AttachmentMenu({
   const handleDriveImport = () => {
     if (!driveUrlInput.trim()) return;
     const url = driveUrlInput.trim();
-    onInsertSnippet(`[Google Drive Reference]: ${url}\nPlease review and integrate this document into our workspace.`);
+    onInsertSnippet(
+      `[Google Drive Reference]: ${url}\nPlease review and integrate this document into our workspace.`,
+    );
     setDriveUrlInput("");
     setIsDriveModalOpen(false);
     setIsOpen(false);
@@ -226,7 +233,8 @@ export function AttachmentMenu({
   };
 
   const handleCreateVideo = () => {
-    onInsertSnippet("Please generate a vertical video of: ");
+    if (onCreateVideo) onCreateVideo();
+    else window.location.assign("/app/video");
     setIsOpen(false);
   };
 
@@ -236,17 +244,6 @@ export function AttachmentMenu({
       <input
         ref={fileInputRef}
         type="file"
-        multiple
-        className="hidden"
-        onChange={handleFileChange}
-      />
-      <input
-        ref={folderInputRef}
-        type="file"
-        // @ts-ignore
-        webkitdirectory
-        // @ts-ignore
-        directory
         multiple
         className="hidden"
         onChange={handleFileChange}
@@ -313,6 +310,14 @@ export function AttachmentMenu({
           >
             <Paperclip className="w-4 h-4 text-blue-400" />
             <span>Upload files</span>
+          </button>
+          <button
+            onClick={() => {setIsOpen(false);onImportProject?.();}}
+            type="button"
+            className="flex items-center gap-2.5 px-3 py-2 text-sm text-zinc-200 hover:text-white hover:bg-[#252529] transition-colors text-left"
+          >
+            <FolderPlus className="w-4 h-4 text-blue-400" />
+            <span>Import project folder or ZIP</span>
           </button>
 
           <button
@@ -418,7 +423,8 @@ export function AttachmentMenu({
             </div>
             <div className="py-4 space-y-3">
               <p className="text-xs text-zinc-400 leading-relaxed">
-                Paste a Google Drive file link, or select a document to bring its content directly into the conversation workspace:
+                Paste a Google Drive file link, or select a document to bring its content directly
+                into the conversation workspace:
               </p>
               <input
                 type="text"
