@@ -1,4 +1,5 @@
 import { getCredentialStore } from "@/lib/auth/credentials";
+import { clientKey, rateLimited } from "@/lib/auth/flows";
 import { signSessionToken } from "@/lib/auth/session";
 import { SESSION_TTL_SECONDS, sessionCookieName } from "@/lib/auth/session-cookie";
 import { servedWorkspaces } from "@/lib/auth/workspaces";
@@ -35,6 +36,16 @@ export async function POST(request: Request) {
   }
   if (!credential) {
     return NextResponse.json({ error: "Missing credential" }, { status: 400 });
+  }
+
+  // Throttle credential guessing before verification, at login parity
+  // (Register #15). This endpoint verifies a full API credential, so it
+  // carries the same per-client budget as the password login.
+  if (rateLimited(`session:${clientKey(request)}`, 20, 10 * 60_000)) {
+    return NextResponse.json(
+      { error: "Too many attempts. Try again in a few minutes.", code: "RATE_LIMITED" },
+      { status: 429 },
+    );
   }
 
   const store = getCredentialStore(process.env);
