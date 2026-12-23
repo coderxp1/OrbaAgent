@@ -475,18 +475,69 @@ export function projectDelivery(path: string, tenant: string, owner: string, con
     currentPreview ??= versions.find(v => v.reviewStatus === "reviewed")?.id;
     const failure = db.prepare("SELECT reason, created, run FROM worker_delivery_failures WHERE project = ?")
       .get(row.project) as {reason?: unknown; created?: unknown; run?: unknown} | undefined;
+    const failureRecord = typeof failure?.reason === "string"
+      ? {reason: failure.reason, created: typeof failure.created === "number" ? failure.created : 0,
+         // Which run recorded the failure: the chat route's
+         // closing note keys on it, so a record left by an
+         // earlier run can never close a later one.
+         run: typeof failure.run === "string" ? failure.run : null}
+      : null;
+    // WS10 panel truthfulness (ChatGPT reply #28; battery A23-3):
+    // a recorded failure is presented as a PUBLICATION failure only
+    // while unpublished work actually exists. Publication status is
+    // determined by the authoritative review record and verified
+    // artifact identity, never by an agent self-report. When the
+    // run that recorded the failure is the very run whose reviewed
+    // version stands as the current preview, and nothing
+    // unpublished remains beyond that version — no newer version
+    // that never passed review, and no stranded verified dispatch
+    // (the unpublishedVerifiedDispatchRow test below, which
+    // excludes dispatches judged byte-identical to a reviewed
+    // version by digest attestation) — the record is a
+    // verification OBSERVATION about a published deliverable, and
+    // is returned separately so the panel can show it as such
+    // instead of claiming "latest changes could not be published"
+    // over the version that run published (A23-3: the modification
+    // was reviewed and published as current preview, the wrap-up
+    // pass changed nothing byte-for-byte, and the close recorded
+    // the agent's "didn't test" self-report as a delivery failure).
+    // Every other shape stays a failure: nothing published at all,
+    // a newer unreviewed version, stranded verified work, or a
+    // record left by a different run than the one that promoted
+    // the current preview (the cycle-112 shape: the requested
+    // change never reached the preview an earlier run published).
+    let deliveryFailure = failureRecord;
+    let deliveryObservation: typeof failureRecord = null;
+    if (failureRecord && failureRecord.run !== null && currentPreview) {
+      const currentIndex = versions.findIndex((v) => v.id === currentPreview);
+      const current = currentIndex >= 0 ? versions[currentIndex] : undefined;
+      if (current) {
+        const newerUnreviewed = versions
+          .slice(0, currentIndex)
+          .some((v) => v.reviewStatus !== "reviewed");
+        const anchor = db.prepare("SELECT run FROM worker_dispatches WHERE id = ?")
+          .get(current.dispatch) as { run?: unknown } | undefined;
+        if (
+          !newerUnreviewed &&
+          anchor?.run === failureRecord.run &&
+          !unpublishedVerifiedDispatchRow(db, row.project)
+        ) {
+          deliveryFailure = null;
+          deliveryObservation = failureRecord;
+        }
+      }
+    }
     return {project: row.project,
       // A recorded delivery failure (cycle 111): the newest finished
       // work exists in the workspace but could not be published as a
       // version. The panel shows it so the previous version is never
       // silently presented as if it were the latest work.
-      deliveryFailure: typeof failure?.reason === "string"
-        ? {reason: failure.reason, created: typeof failure.created === "number" ? failure.created : 0,
-           // Which run recorded the failure: the chat route's
-           // closing note keys on it, so a record left by an
-           // earlier run can never close a later one.
-           run: typeof failure.run === "string" ? failure.run : null}
-        : null,
+      deliveryFailure,
+      // The same record reclassified by the derivation above: an
+      // agent self-report about a deliverable that stands
+      // reviewed and published. The panel shows it as a note on
+      // the published version, never as a publication failure.
+      deliveryObservation,
       versions: versions.map(v => ({...v, current: v.id === currentPreview,
         // Which review actually verified this version: the bridge
         // path's deterministic technical check (review ids minted as
@@ -709,6 +760,35 @@ export function projectInFlightDispatches(path: string, tenant: string, owner: s
   } finally { db.close(); }
 }
 
+/** The stranded-work query behind
+ * projectUnpublishedVerifiedDispatch, run on a caller's open
+ * connection so projectDelivery can apply the identical test
+ * inside its own derivation (WS10 panel truthfulness): the newest
+ * verified dispatch of the project whose work has no artifact
+ * version, is not digest-attested to a reviewed version, is not a
+ * managed-run dispatch, and is at least as new as every published
+ * version's anchor dispatch. Returns its id, or undefined. */
+function unpublishedVerifiedDispatchRow(
+  db: ReturnType<typeof openProjectWorkerDatabase>, project: string,
+): string | undefined {
+  const row = db.prepare(`
+    SELECT d.id AS dispatch
+    FROM worker_dispatches d
+    WHERE d.project = ?
+      AND d.state = 'completed' AND d.exit_code = 0
+      AND NOT EXISTS (SELECT 1 FROM worker_artifacts a WHERE a.dispatch = d.id)
+      AND NOT EXISTS (SELECT 1 FROM worker_dispatch_digest_attestations att WHERE att.dispatch = d.id)
+      AND NOT EXISTS (SELECT 1 FROM worker_managed_runs m WHERE m.id = d.run)
+      AND NOT EXISTS (
+        SELECT 1 FROM worker_artifacts a JOIN worker_dispatches ad ON ad.id = a.dispatch
+        WHERE a.project = d.project
+          AND (ad.created > d.created OR (ad.created = d.created AND ad.rowid > d.rowid))
+      )
+    ORDER BY d.created DESC, d.rowid DESC LIMIT 1
+  `).get(project) as { dispatch?: unknown } | undefined;
+  return typeof row?.dispatch === "string" ? row.dispatch : undefined;
+}
+
 /** The newest VERIFIED dispatch (state 'completed', exit_code 0 —
  * the currency the publication gate and the worker's replay
  * checkpoint both attest) whose work has no artifact version yet,
@@ -736,23 +816,13 @@ export function projectInFlightDispatches(path: string, tenant: string, owner: s
 export function projectUnpublishedVerifiedDispatch(path: string, tenant: string, owner: string, conversation: string) {
   const db = artifactDatabase(path);
   try {
-    const row = db.prepare(`
-      SELECT p.id AS project, d.id AS dispatch
-      FROM worker_projects p JOIN worker_dispatches d ON d.project = p.id
-      WHERE p.tenant = ? AND p.owner = ? AND p.conversation = ?
-        AND d.state = 'completed' AND d.exit_code = 0
-        AND NOT EXISTS (SELECT 1 FROM worker_artifacts a WHERE a.dispatch = d.id)
-        AND NOT EXISTS (SELECT 1 FROM worker_dispatch_digest_attestations att WHERE att.dispatch = d.id)
-        AND NOT EXISTS (SELECT 1 FROM worker_managed_runs m WHERE m.id = d.run)
-        AND NOT EXISTS (
-          SELECT 1 FROM worker_artifacts a JOIN worker_dispatches ad ON ad.id = a.dispatch
-          WHERE a.project = p.id
-            AND (ad.created > d.created OR (ad.created = d.created AND ad.rowid > d.rowid))
-        )
-      ORDER BY d.created DESC, d.rowid DESC LIMIT 1
-    `).get(tenant, owner, conversation) as { project?: unknown; dispatch?: unknown } | undefined;
-    if (typeof row?.project !== "string" || typeof row?.dispatch !== "string") return undefined;
-    return { project: row.project, dispatch: row.dispatch };
+    const projectRow = db.prepare(
+      "SELECT id FROM worker_projects WHERE tenant = ? AND owner = ? AND conversation = ?",
+    ).get(tenant, owner, conversation) as { id?: unknown } | undefined;
+    if (typeof projectRow?.id !== "string") return undefined;
+    const dispatch = unpublishedVerifiedDispatchRow(db, projectRow.id);
+    if (!dispatch) return undefined;
+    return { project: projectRow.id, dispatch };
   } finally { db.close(); }
 }
 

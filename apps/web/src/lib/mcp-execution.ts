@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { type RunTokenScope, verifyRunToken } from "./auth/run-token";
 import { getRegisteredRunSignal } from "./chat-runs";
 import { executeDelegation } from "./delegation";
+import { ConnectorAuthorizationRequired, isApp, managedApps } from "./managed-apps";
 import { authorizeBridgeTool } from "./permissions";
 import {
   type PermissionRequestRecord,
@@ -36,6 +37,22 @@ import {
 
 const CONVERSATION_PATTERN = /^session_[0-9]{13}$/;
 const OUTPUT_CAP = 24_000;
+
+/**
+ * The connector substrate's fixed, user-safe operational error
+ * messages (managed-apps.ts / connector-usage.ts). A
+ * connector_read failure whose message is one of these passes
+ * through to the agent verbatim; any other failure collapses to
+ * a generic message so provider internals never leak into a
+ * tool result.
+ */
+const CONNECTOR_READ_SAFE_ERRORS: ReadonlySet<string> = new Set([
+  "Unavailable provider operation.",
+  "The provider rejected the read. Check the connection and parameters.",
+  "Connector execution budget is unavailable.",
+  "Could not reserve connector usage.",
+  "Daily connector allowance reached.",
+]);
 
 export interface McpScope {
   tenantId: string;
@@ -209,6 +226,47 @@ const EXECUTION_TOOLS = [
     },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
+  {
+    name: "connector_read",
+    description:
+      'Read the user\'s own connected apps (for example GitHub, Google Drive, Gmail, Slack, Notion or Jira) through Orba\'s connection registry. The connection used is always the one THIS user authorized in Orba, resolved fresh for every call — never an operator, shared or provider-side account, and never an integration action attached to you directly: those cannot see the user\'s own connections. Three actions: "list" (no app) shows which apps this user has connected and the one approved read operation for each; "describe" (with app) returns that operation\'s parameters; "read" (with app, and parameters matching describe) executes it. Only the approved read operation for an app can ever run: name it in operation if you know it from list or describe — it is checked against Orba\'s approved registry, and any other operation is refused. If the user has not connected the app, the call refuses and says so: tell the user to connect it in Settings → Connections instead of claiming the data another way. Always pass the conversation_id and run_token given in your assignment.',
+    inputSchema: {
+      type: "object",
+      properties: {
+        conversation_id: {
+          type: "string",
+          description: "The Orba conversation id, format session_<13 digits>.",
+        },
+        ...RUN_TOKEN_PROPERTY,
+        action: {
+          type: "string",
+          enum: ["list", "describe", "read"],
+          description:
+            '"list" shows this user\'s connected apps and their approved read operations; "describe" returns the approved operation\'s parameters for one app; "read" executes it.',
+        },
+        app: {
+          type: "string",
+          maxLength: 80,
+          description:
+            'The app id from the list action (for example "github"). Required for describe and read.',
+        },
+        operation: {
+          type: "string",
+          maxLength: 200,
+          description:
+            "Optional: the approved read operation for the app, exactly as list or describe reports it. It is validated against Orba's approved registry; the operation that runs is always the registry's, never a caller-chosen provider operation.",
+        },
+        parameters: {
+          type: "object",
+          description:
+            "Arguments for the approved operation, as described by the describe action. Omit for list and describe.",
+        },
+      },
+      required: ["conversation_id", "action"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
 ] as const;
 
 export type McpExecutionToolName = (typeof EXECUTION_TOOLS)[number]["name"];
@@ -309,7 +367,10 @@ async function runWorker(
  * fixed-shape JSON array built here, so argument objects with
  * extra caller-supplied fields hash by their operative fields
  * only, and no key-order or whitespace normalization can merge
- * two different operations into one identity.
+ * two different operations into one identity. The connector
+ * kind's parameters are free-form provider arguments, so they
+ * are canonicalized with canonicalJson (object keys sorted
+ * recursively) before entering the same fixed-shape array.
  */
 export function toolExecutionIdentityHash(
   tool: string,
@@ -320,7 +381,14 @@ export function toolExecutionIdentityHash(
         path: string;
         replacements: ReadonlyArray<{ find: string; replace: string }>;
       }
-    | { kind: "write"; path: string; content: string },
+    | { kind: "write"; path: string; content: string }
+    | {
+        kind: "connector";
+        app: string;
+        action: string;
+        operation: string;
+        parameters: Record<string, unknown>;
+      },
 ): string {
   const canonical =
     operation.kind === "command"
@@ -331,8 +399,32 @@ export function toolExecutionIdentityHash(
             operation.path,
             operation.replacements.map((replacement) => [replacement.find, replacement.replace]),
           ])
-        : JSON.stringify(["write", operation.path, operation.content]);
+        : operation.kind === "connector"
+          ? JSON.stringify([
+              "connector",
+              operation.app,
+              operation.action,
+              operation.operation,
+              canonicalJson(operation.parameters),
+            ])
+          : JSON.stringify(["write", operation.path, operation.content]);
   return createHash("sha256").update(`${tool}\n${canonical}`, "utf8").digest("hex");
+}
+
+/** Deterministic JSON for free-form argument objects: object
+ * keys sorted at every depth, array order preserved, undefined
+ * object values dropped (as JSON.stringify drops them). Two
+ * parameter objects that differ only in key order canonicalize
+ * identically; any operative difference changes the output. */
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map((entry) => canonicalJson(entry)).join(",")}]`;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, entry]) => entry !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries
+    .map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`)
+    .join(",")}}`;
 }
 
 /**
@@ -530,6 +622,165 @@ export async function callMcpExecutionTool(
       JSON.stringify(outcome),
     );
   };
+  // connector_read (CONNECTOR-BINDING-DIAGNOSIS, Option A —
+  // ChatGPT reply #49): customer connector reads execute inside
+  // Orba, against the connection the verified run token's OWN
+  // user authorized in Settings → Connections — never a
+  // connection attached to the shared agent in the intelligence
+  // provider, which resolves under the operator's account and
+  // cannot see a customer's connection at all. The platform
+  // connection with a verified run token is therefore the only
+  // way in, and identity comes exclusively from the token
+  // (rebound into `scope` above), exactly as for delegate_task:
+  // nothing in the call's arguments can name a tenant, a user or
+  // a connection. Read-class tools are not permission-card gated
+  // (permissions.ts: reading and listing are always allowed —
+  // the rule project_list_files and project_read_file follow);
+  // the enforcement here is the substrate's own: the token
+  // verification above, the Entry 1 approved-read registry, and
+  // fresh tenant-scoped resolution on every call. The pinned
+  // grant handed to read() is minted from THIS call's fresh
+  // listing and re-validated inside authorizedRead against a
+  // second fresh listing, so a connection revoked between the
+  // two refuses instead of executing — the background jobs'
+  // stricter pin semantics are untouched and unshared.
+  if (name === "connector_read") {
+    if (!verifiedToken)
+      return textResult(
+        "connector_read is available on the platform connection with a run_token.",
+        true,
+      );
+    const action = args.action;
+    if (action !== "list" && action !== "describe" && action !== "read")
+      return textResult('Invalid action: one of "list", "describe" or "read" is required.', true);
+    const logConnector = (app: string | undefined, ok: boolean, note?: string): void =>
+      console.info(
+        `[MCP] tool=connector_read caller=${callerClass} owner=${scope.userId} conversation=${conversationId} action=${action}${app ? ` app=${app}` : ""} ok=${ok}${note ? ` ${note}` : ""}`,
+      );
+    try {
+      const service = managedApps();
+      if (!service)
+        return textResult(
+          "Connector reads are not available on this deployment: no connector platform is configured.",
+          true,
+        );
+      if (action === "list") {
+        const identityHash = toolExecutionIdentityHash(name, {
+          kind: "connector",
+          app: "",
+          action,
+          operation: "",
+          parameters: {},
+        });
+        const replayed = replayRecordedOutcome(name, identityHash);
+        if (replayed) {
+          logConnector(undefined, true, "replayed=1");
+          return replayed;
+        }
+        const accounts = await service.accounts(identity);
+        const connectedApps = [...new Set(accounts.map((account) => account.app))]
+          .map((app) => ({ app, operation: service.approvedOperation(app) }))
+          .filter((entry) => entry.operation !== undefined);
+        const outcome = textResult(JSON.stringify({ connectedApps }, null, 1));
+        recordOutcome(name, identityHash, outcome);
+        logConnector(undefined, true);
+        return outcome;
+      }
+      const app = args.app;
+      if (!isApp(app) || !service.approvedOperation(app))
+        return textResult(
+          "Invalid app: name an app exactly as the connector_read list action reports it.",
+          true,
+        );
+      const operation = service.approvedOperation(app) as string;
+      // The operation never comes from the caller: the registry's
+      // approved operation for the app is the only one that can
+      // run. A caller may name it (from list/describe) as a
+      // consistency check; naming anything else refuses.
+      if (args.operation !== undefined && args.operation !== operation) {
+        logConnector(app, false, "refused=operation_not_approved");
+        return textResult(
+          `Refused: ${typeof args.operation === "string" ? `"${args.operation}"` : "that operation"} is not the approved read operation for ${app}. The only operation connector_read can run for ${app} is ${operation} — operations come from Orba's approved registry, never from the caller.`,
+          true,
+        );
+      }
+      const parameters = args.parameters ?? {};
+      if (
+        typeof parameters !== "object" ||
+        Array.isArray(parameters) ||
+        JSON.stringify(parameters).length > 12_000
+      )
+        return textResult(
+          "Invalid parameters: an object of arguments for the approved operation is required (see the describe action).",
+          true,
+        );
+      const identityHash = toolExecutionIdentityHash(name, {
+        kind: "connector",
+        app,
+        action,
+        operation,
+        parameters: parameters as Record<string, unknown>,
+      });
+      const replayed = replayRecordedOutcome(name, identityHash);
+      if (replayed) {
+        logConnector(app, true, "replayed=1");
+        return replayed;
+      }
+      // Fresh resolution, every call — neither this dispatch nor
+      // the substrate caches accounts: the acting user's own
+      // ACTIVE connections for this app, listed now.
+      const matches = (await service.accounts(identity)).filter((account) => account.app === app);
+      if (matches.length === 0) {
+        logConnector(app, false, "refused=not_connected");
+        return textResult(
+          `${app} is not connected for this user, or its connection is no longer active. No data was read. Ask the user to connect ${app} in Settings → Connections, then retry.`,
+          true,
+        );
+      }
+      // Reply #49: never silently select an account when more
+      // than one eligible connection exists — refuse by name.
+      if (matches.length > 1) {
+        logConnector(app, false, "refused=ambiguous_connection");
+        return textResult(
+          `Refused (connector_ambiguous_connection): this user has ${matches.length} active ${app} connections, and connector_read never chooses between a user's connections silently. No data was read. Ask the user which connection to use, or to disconnect the extra one in Settings → Connections.`,
+          true,
+        );
+      }
+      const grant = { connectionId: matches[0].id, operation };
+      const result = await service.read(
+        identity,
+        app,
+        parameters as Record<string, unknown>,
+        action === "describe",
+        grant,
+      );
+      const outcome = textResult(JSON.stringify(result, null, 1) ?? "null");
+      recordOutcome(name, identityHash, outcome);
+      logConnector(app, true);
+      return outcome;
+    } catch (error) {
+      const app = typeof args.app === "string" ? args.app : undefined;
+      if (error instanceof ConnectorAuthorizationRequired) {
+        logConnector(app, false, "refused=authorization_required");
+        return textResult(
+          "The connection for this app is not available for this user (missing, revoked or no longer active). No data was read. Ask the user to reconnect the app in Settings → Connections, then retry.",
+          true,
+        );
+      }
+      const message = error instanceof Error ? error.message : "";
+      if (CONNECTOR_READ_SAFE_ERRORS.has(message)) {
+        logConnector(app, false);
+        return textResult(message, true);
+      }
+      console.warn(
+        `[MCP] tool=connector_read caller=${callerClass} owner=${scope.userId} conversation=${conversationId} outcome=unavailable`,
+      );
+      return textResult(
+        "This connector read failed and its outcome could not be confirmed. The connector_read tool remains available: check the connection with the list action, then retry the read or continue the assignment without it.",
+        true,
+      );
+    }
+  }
   try {
     if (name === "project_run_command") {
       const argv = args.argv;

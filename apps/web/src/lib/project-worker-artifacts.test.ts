@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
-import { ensureArtifactReviewRow, isSensitiveProjectPath, ProjectPublicationRefusalError, publishProjectSnapshot, readProjectArchive, recordArtifactReview, projectDelivery, projectLatestCompletedDispatch } from "./project-worker-artifacts";
+import { ensureArtifactReviewRow, isSensitiveProjectPath, ProjectPublicationRefusalError, publishProjectSnapshot, readProjectArchive, recordArtifactReview, recordProjectDeliveryFailure, recordProjectDispatchDigestAttestation, projectDelivery, projectLatestCompletedDispatch, projectUnpublishedVerifiedDispatch } from "./project-worker-artifacts";
 import { openProjectWorkerDatabase, startProjectDispatch } from "./project-worker-state";
 
 const digest = "c".repeat(64);
@@ -852,5 +852,155 @@ describe("fixed-overlay composition at publication (backlog item 12)", () => {
     } finally {
       rmSync(root, { force: true, recursive: true });
     }
+  });
+});
+
+describe("projectDelivery delivery-state derivation (WS10 panel truthfulness)", () => {
+  // Reply #28's contract: publication status derives from the
+  // authoritative review record and verified artifact identity,
+  // never from an agent self-report. A failure recorded by the
+  // very run whose reviewed version stands as the current
+  // preview, with nothing unpublished left beyond it, is a
+  // verification observation on a published deliverable — the
+  // panel must not present it as "latest changes could not be
+  // published" (battery A23-3). Every other shape stays a
+  // publication failure.
+  const base = { tenant: "tenant-a", owner: "owner-a", conversation: "session" };
+  const page = (label: string) => new Map([["index.html", Buffer.from(`<h1>${label}</h1>`)]]);
+  const SELF_REPORT = `the agent's own summary reports the requested work as unfinished ("didn't test")`;
+
+  function publishReviewed(file: string, run: string, request: string, label: string, manifest: string) {
+    const dispatch = startProjectDispatch(file, { ...base, run, request });
+    dispatch.running();
+    dispatch.finish("completed", 0);
+    const artifact = publishProjectSnapshot(file, { ...base, project: dispatch.project }, request, page(label), manifest);
+    expect(recordArtifactReview(file, { ...base, project: dispatch.project }, request, "reviewed",
+      { snapshot: manifest, reviewId: `bridge-${request}` })).toBe(true);
+    return { dispatch, artifact };
+  }
+  function bareDispatch(file: string, run: string, request: string) {
+    const dispatch = startProjectDispatch(file, { ...base, run, request });
+    dispatch.running();
+    dispatch.finish("completed", 0);
+    return dispatch;
+  }
+  function withStore(run: (file: string) => void) {
+    const root = mkdtempSync(join(tmpdir(), "orba-artifact-delivery-state-"));
+    try {
+      run(join(root, "state.sqlite"));
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  }
+
+  it("reclassifies a self-report recorded by the run that published the current preview when its trailing work is attested identical (A23-3)", () => {
+    withStore((file) => {
+      const { artifact } = publishReviewed(file, "run-mod", "mod-1", "Winter", "manifest-winter");
+      // The wrap-up pass's trailing dispatch: settled, verified,
+      // and judged byte-identical to the published version, so
+      // the review recorded its digest attestation.
+      bareDispatch(file, "run-mod", "mod-2");
+      expect(recordProjectDispatchDigestAttestation(file, base.tenant, base.owner, base.conversation,
+        "mod-2", "digest-winter", artifact.id)).toBe(true);
+      expect(recordProjectDeliveryFailure(file, base.tenant, base.owner, base.conversation,
+        SELF_REPORT, "run-mod")).toBe(true);
+      const delivery = projectDelivery(file, base.tenant, base.owner, base.conversation)!;
+      expect(delivery.currentPreview).toBe(artifact.id);
+      expect(delivery.deliveryFailure).toBeNull();
+      expect(delivery.deliveryObservation?.reason).toBe(SELF_REPORT);
+      expect(delivery.deliveryObservation?.run).toBe("run-mod");
+      expect(projectUnpublishedVerifiedDispatch(file, base.tenant, base.owner, base.conversation)).toBeUndefined();
+    });
+  });
+
+  it("reclassifies a self-report recorded by the publishing run with no trailing dispatch at all", () => {
+    withStore((file) => {
+      const { artifact } = publishReviewed(file, "run-mod", "mod-1", "Winter", "manifest-winter");
+      expect(recordProjectDeliveryFailure(file, base.tenant, base.owner, base.conversation,
+        SELF_REPORT, "run-mod")).toBe(true);
+      const delivery = projectDelivery(file, base.tenant, base.owner, base.conversation)!;
+      expect(delivery.currentPreview).toBe(artifact.id);
+      expect(delivery.deliveryFailure).toBeNull();
+      expect(delivery.deliveryObservation?.reason).toBe(SELF_REPORT);
+    });
+  });
+
+  it("keeps the failure when the publishing run left an unattested verified dispatch behind", () => {
+    withStore((file) => {
+      const { artifact } = publishReviewed(file, "run-mod", "mod-1", "Winter", "manifest-winter");
+      // Settled verified work with no version and no attestation:
+      // its content was never judged identical to the published
+      // version, so unpublished work may exist and the failure
+      // stays a publication failure.
+      bareDispatch(file, "run-mod", "mod-2");
+      expect(recordProjectDeliveryFailure(file, base.tenant, base.owner, base.conversation,
+        SELF_REPORT, "run-mod")).toBe(true);
+      const delivery = projectDelivery(file, base.tenant, base.owner, base.conversation)!;
+      expect(delivery.currentPreview).toBe(artifact.id);
+      expect(delivery.deliveryFailure?.reason).toBe(SELF_REPORT);
+      expect(delivery.deliveryObservation).toBeNull();
+      expect(projectUnpublishedVerifiedDispatch(file, base.tenant, base.owner, base.conversation)?.dispatch).toBe("mod-2");
+    });
+  });
+
+  it("keeps the failure when a newer version never passed review", () => {
+    withStore((file) => {
+      const { artifact } = publishReviewed(file, "run-mod", "mod-1", "Winter", "manifest-winter");
+      const second = startProjectDispatch(file, { ...base, run: "run-mod", request: "mod-2" });
+      second.running();
+      second.finish("completed", 0);
+      publishProjectSnapshot(file, { ...base, project: second.project }, "mod-2", page("Refused"), "manifest-refused");
+      expect(recordArtifactReview(file, { ...base, project: second.project }, "mod-2", "incomplete")).toBe(true);
+      expect(recordProjectDeliveryFailure(file, base.tenant, base.owner, base.conversation,
+        "Project publication refused: no entry page (index.html) found in the snapshot", "run-mod")).toBe(true);
+      const delivery = projectDelivery(file, base.tenant, base.owner, base.conversation)!;
+      expect(delivery.currentPreview).toBe(artifact.id);
+      expect(delivery.deliveryFailure?.reason).toContain("Project publication refused");
+      expect(delivery.deliveryObservation).toBeNull();
+    });
+  });
+
+  it("keeps the failure when the current preview was promoted by an earlier run (cycle-112 shape)", () => {
+    withStore((file) => {
+      const { artifact } = publishReviewed(file, "run-old", "old-1", "Stale", "manifest-stale");
+      // The later run's trailing work is attested identical to
+      // the published version, so ONLY the run identity
+      // distinguishes this from A23-3: the requested change never
+      // reached the preview an earlier run published, and the
+      // record must stay a publication failure.
+      bareDispatch(file, "run-new", "new-1");
+      expect(recordProjectDispatchDigestAttestation(file, base.tenant, base.owner, base.conversation,
+        "new-1", "digest-stale", artifact.id)).toBe(true);
+      expect(recordProjectDeliveryFailure(file, base.tenant, base.owner, base.conversation,
+        `the agent's own summary reports the requested work as unfinished ("isn't in the preview")`, "run-new")).toBe(true);
+      const delivery = projectDelivery(file, base.tenant, base.owner, base.conversation)!;
+      expect(delivery.currentPreview).toBe(artifact.id);
+      expect(delivery.deliveryFailure?.reason).toContain("isn't in the preview");
+      expect(delivery.deliveryObservation).toBeNull();
+    });
+  });
+
+  it("keeps the failure when nothing is published at all", () => {
+    withStore((file) => {
+      bareDispatch(file, "run-x", "x-1");
+      expect(recordProjectDeliveryFailure(file, base.tenant, base.owner, base.conversation,
+        "Project publication refused: no entry page (index.html) found in the snapshot", "run-x")).toBe(true);
+      const delivery = projectDelivery(file, base.tenant, base.owner, base.conversation)!;
+      expect(delivery.versions).toEqual([]);
+      expect(delivery.currentPreview).toBeNull();
+      expect(delivery.deliveryFailure?.reason).toContain("Project publication refused");
+      expect(delivery.deliveryObservation).toBeNull();
+    });
+  });
+
+  it("keeps the failure when the record carries no run identity", () => {
+    withStore((file) => {
+      publishReviewed(file, "run-mod", "mod-1", "Winter", "manifest-winter");
+      expect(recordProjectDeliveryFailure(file, base.tenant, base.owner, base.conversation,
+        SELF_REPORT)).toBe(true);
+      const delivery = projectDelivery(file, base.tenant, base.owner, base.conversation)!;
+      expect(delivery.deliveryFailure?.reason).toBe(SELF_REPORT);
+      expect(delivery.deliveryObservation).toBeNull();
+    });
   });
 });

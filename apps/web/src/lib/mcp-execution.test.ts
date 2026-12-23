@@ -84,11 +84,12 @@ afterEach(async () => {
 });
 
 it("lists execution tools only for the configured owner", () => {
-  expect(mcpExecutionTools({ tenantId: "tenant", userId: "owner" })).toHaveLength(6);
+  expect(mcpExecutionTools({ tenantId: "tenant", userId: "owner" })).toHaveLength(7);
   expect(mcpExecutionTools({ tenantId: "tenant", userId: "someone-else" })).toHaveLength(0);
   expect(isMcpExecutionTool("project_run_command")).toBe(true);
   expect(isMcpExecutionTool("project_write_file")).toBe(true);
   expect(isMcpExecutionTool("delegate_task")).toBe(true);
+  expect(isMcpExecutionTool("connector_read")).toBe(true);
   expect(isMcpExecutionTool("list_projects")).toBe(false);
 });
 
@@ -132,7 +133,7 @@ it("rejects malformed conversation ids and escaping paths", async () => {
 it("platform connection: tools listed, execution requires a run token bound to the conversation", async () => {
   vi.stubEnv("ORBA_MCP_TOKEN_SECRET", "test-only-mcp-signing-secret-at-least-32-characters");
   const platform = { tenantId: "platform", userId: "platform", platform: true };
-  expect(mcpExecutionTools(platform)).toHaveLength(6);
+  expect(mcpExecutionTools(platform)).toHaveLength(7);
 
   const noToken = (await callMcpExecutionTool(platform, "project_run_command", {
     conversation_id: "session_1760000000000",

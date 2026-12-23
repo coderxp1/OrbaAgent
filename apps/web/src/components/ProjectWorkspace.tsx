@@ -7,7 +7,7 @@ import {decidePanelAutoOpen} from "./projectPanelAutoOpen";
 import {subscribeRefetchOnReturn} from "./refetchOnReturn";
 
 type Version = {id:string; sha256:string; created:number; preview:string|null; reviewStatus?: "pending"|"incomplete"|"reviewed"|null; reviewSource?: "technical"|"visual"; current?:boolean};
-type Delivery = {project:string; versions:Version[]; publishable:string|null; currentPreview?:string|null; deliveryFailure?: {reason:string; created:number}|null};
+type Delivery = {project:string; versions:Version[]; publishable:string|null; currentPreview?:string|null; deliveryFailure?: {reason:string; created:number}|null; deliveryObservation?: {reason:string; created:number}|null};
 
 /** Per-version panel marks, persisted per browser (cycle 111): the
  * panel auto-opens exactly once per promoted version — when the run
@@ -345,7 +345,7 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
   // manual affordance appears once there is a version to open. A
   // recorded delivery failure also earns the affordance: the user
   // must be able to see that the latest work never published.
-  if (userOpen !== true && !(delivery?.versions.length) && !delivery?.currentPreview && !delivery?.deliveryFailure && media.length === 0) return null;
+  if (userOpen !== true && !(delivery?.versions.length) && !delivery?.currentPreview && !delivery?.deliveryFailure && !delivery?.deliveryObservation && media.length === 0) return null;
   if (userOpen !== true) return <button onClick={()=>{if (delivery?.currentPreview) markVersion(OPENED_VERSIONS_KEY, delivery.currentPreview); setUserOpen(true);}} className="self-start p-3 text-sm text-zinc-300 underline">{media.length ? "Open preview" : "Open project"}</button>;
   const activeMedia = media.find(m=>m.name===mediaPick) ?? newestMedia;
   const entry = selectSiteEntry(Object.keys(source ?? {}));
@@ -433,6 +433,9 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
     {delivery?.deliveryFailure && <p role="alert" className="rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-xs text-amber-200">
       Latest changes could not be published — {delivery.deliveryFailure.reason}. The preview still shows the previous published version.
     </p>}
+    {delivery?.deliveryObservation && <output className="block rounded-lg border border-zinc-400/20 bg-zinc-400/5 px-3 py-2 text-xs text-zinc-300">
+      The version in the preview is published and current. Note from the run: {delivery.deliveryObservation.reason}.
+    </output>}
     {view==="site" && version && delivery && <select aria-label="Project version" value={selected} onChange={e=>select(e.target.value)}>
       <option value="">{tab==="Live" ? "Live (newest version)" : delivery.currentPreview ? "Current preview" : "Latest version"}</option>
       {delivery.versions.map(v=><option key={v.id} value={v.id}>{new Date(v.created).toLocaleString()} · {v.sha256.slice(0,8)}{v.current ? " · current preview" : ""}</option>)}

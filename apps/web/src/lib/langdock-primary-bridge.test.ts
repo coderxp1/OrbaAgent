@@ -5,7 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
  * prose named only four of the six tools the bridge serves —
  * project_write_file and delegate_task were missing from the
  * agent's stated toolset while EXECUTION_TOOLS served them.
- * The prose now names all six. The Langdock transport is
+ * The prose now names every served tool (seven since
+ * connector_read joined the set). The Langdock transport is
  * mocked; the bridge block is captured from the exact history
  * the run sends, and the named set is checked against the
  * served set itself (mcpExecutionTools on the platform scope),
@@ -58,9 +59,9 @@ it("the execution bridge prose names every tool the bridge serves", async () => 
   const served = mcpExecutionTools({ tenantId: "tenant", userId: "owner", platform: true }).map(
     (tool) => (tool as { name: string }).name,
   );
-  expect(served).toHaveLength(6);
+  expect(served).toHaveLength(7);
   for (const name of served) expect(lastMessage).toContain(name);
   expect(lastMessage).toContain(
-    "(project_run_command, project_patch_file, project_write_file, delegate_task, project_list_files, project_read_file)",
+    "(project_run_command, project_patch_file, project_write_file, delegate_task, project_list_files, project_read_file, connector_read)",
   );
 });
