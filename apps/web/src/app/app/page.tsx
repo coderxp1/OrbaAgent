@@ -76,6 +76,7 @@ import { ProjectImportDialog } from "../../components/ProjectImportDialog";
 import { ProjectWorkspace } from "../../components/ProjectWorkspace";
 import { RecoveryBanner } from "../../components/RecoveryBanner";
 import { SkillRegistrationCard } from "../../components/SkillRegistrationCard";
+import { githubConnectedFromConnectionsResponse } from "../../components/connectionState";
 import { pendingRecovery } from "../../components/mediaRecovery";
 import { subscribeRefetchOnReturn } from "../../components/refetchOnReturn";
 import { useAgentChat } from "../../components/useAgentChat";
@@ -579,16 +580,35 @@ export default function WorkspacePage() {
       .catch(() => {});
   }, []);
 
-  useEffect(() => {
-    if (isConnectionsOpen || connectorApp !== undefined) return;
+  const refreshConnectionState = useCallback(() => {
     fetch("/api/connections")
       .then((res) => res.json())
       .then((data) => {
-        const gh = data.integrations?.find((i: { name: string }) => i.name === "github");
-        setGitHubConnected(gh?.connected === true);
+        setGitHubConnected(githubConnectedFromConnectionsResponse(data));
       })
       .catch(() => {});
-  }, [isConnectionsOpen, connectorApp]);
+  }, []);
+
+  // Fetch the connection state on mount and whenever the connections
+  // surfaces close (a connect/disconnect inside them is reflected
+  // without a reload).
+  useEffect(() => {
+    if (isConnectionsOpen || connectorApp !== undefined) return;
+    refreshConnectionState();
+  }, [isConnectionsOpen, connectorApp, refreshConnectionState]);
+
+  // WS10 sidebar sync: a disconnect performed outside this page's own
+  // surfaces — Settings in another tab, or this page restored from
+  // the back/forward cache after leaving it — changes none of this
+  // page's state, so the close-triggered fetch above never re-ran and
+  // the "Apps & Connectors" GitHub label stayed stale until a full
+  // reload (Candidate 1 acceptance, check 3 caveat). Refetch on
+  // return, the same trigger the history fold above already uses.
+  const refreshConnectionStateRef = useRef(refreshConnectionState);
+  useEffect(() => {
+    refreshConnectionStateRef.current = refreshConnectionState;
+  }, [refreshConnectionState]);
+  useEffect(() => subscribeRefetchOnReturn(() => refreshConnectionStateRef.current()), []);
 
   useLayoutEffect(() => {
     const dialog = connectorDialog.current;

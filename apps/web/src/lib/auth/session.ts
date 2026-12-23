@@ -47,7 +47,7 @@ export function signSessionToken(
   payload: SessionPayload,
   now: number = Date.now(),
 ): string | null {
-  if (!secret || secret.length < 16 || !secret.trim()) return null;
+  if (!secret || secret.length < 32 || !secret.trim()) return null;
   const body = { t: payload.tenantId, u: payload.userId, e: payload.expiresAt };
   const encoded = base64urlEncode(JSON.stringify(body));
   const signingInput = `${TOKEN_PREFIX}.${encoded}`;
@@ -65,7 +65,7 @@ export function verifySessionToken(
   token: string,
   now: number = Date.now(),
 ): SessionPayload | null {
-  if (!secret || secret.length < 16 || !secret.trim() || !token) return null;
+  if (!secret || secret.length < 32 || !secret.trim() || !token) return null;
   const parts = token.split(".");
   if (parts.length !== 3) return null;
   const [prefix, encoded, signature] = parts;

@@ -25,6 +25,12 @@ const scenario = vi.hoisted(() => ({
   calls: 0,
   mode: "finishes" as "finishes" | "still-incomplete",
   prompts: [] as string[],
+  // The run id the route hands the pipeline, captured from the
+  // primary call so the fixture's dispatches carry the run's own
+  // id — exactly as production labels them (project-worker-tool
+  // starts every dispatch with run = the agent run id). The
+  // delivery-state derivation keys on that identity (WS10).
+  runId: null as string | null,
 }));
 const worker = vi.hoisted(() => ({
   key: Buffer.alloc(32, 11),
@@ -54,7 +60,9 @@ vi.mock("@/lib/langdock-primary", () => ({
   runLangdockPrimaryChat: async (input: {
     history: Array<{ role: string; text: string }>;
     onText?: (delta: string) => void;
+    runId?: string;
   }) => {
+    if (input.runId) scenario.runId = input.runId;
     scenario.calls += 1;
     scenario.prompts.push(input.history.at(-1)?.text ?? "");
     const db = process.env.ORBA_PROJECT_WORKER_STATE_DB!;
@@ -63,7 +71,7 @@ vi.mock("@/lib/langdock-primary", () => ({
       tenant: "a",
       owner: "alice",
       conversation: "session_1700000000000",
-      run: "run-test",
+      run: scenario.runId ?? "run-test",
       request: dispatchId,
     });
     dispatch.running();
@@ -192,6 +200,7 @@ beforeEach(async () => {
   scenario.calls = 0;
   scenario.mode = "finishes";
   scenario.prompts = [];
+  scenario.runId = null;
   worker.phase = "stale";
   worker.checkpoint = null;
   installFakeWorker();
@@ -290,10 +299,18 @@ describe("chat run whose agent declares its own delivery incomplete (cycle 112)"
       expect(body.indexOf("Delivery note from Orba")).toBeGreaterThan(
         body.indexOf("still isn't in the preview yet"),
       );
-      // And the failure is a recorded state on the project, with
-      // the agent's own declaration as the reason.
+      // And the declaration is a recorded state on the project,
+      // with the agent's own declaration as the reason. It is
+      // recorded as a verification observation, not a
+      // publication failure: this run's own review promoted the
+      // rebuilt version as the current preview, so the panel
+      // must not claim the changes could not be published over
+      // it (WS10 panel truthfulness, ChatGPT reply #28). The
+      // platform note above still closes the turn — the agent's
+      // summary is never the last word.
       const delivery = projectDelivery(dbFile, "a", "alice", conversation);
-      expect(delivery?.deliveryFailure?.reason).toContain("isn't in the preview");
+      expect(delivery?.deliveryFailure).toBeNull();
+      expect(delivery?.deliveryObservation?.reason).toContain("isn't in the preview");
     },
   );
 });

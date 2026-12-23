@@ -36,6 +36,12 @@ const scenario = vi.hoisted(() => ({
   calls: 0,
   mode: "cures" as "cures" | "still-declaring" | "complete-wrap-up",
   prompts: [] as string[],
+  // The run id the route hands the pipeline, captured from the
+  // primary call so the fixture's dispatches carry the run's own
+  // id — exactly as production labels them (project-worker-tool
+  // starts every dispatch with run = the agent run id). The
+  // delivery-state derivation keys on that identity (WS10).
+  runId: null as string | null,
 }));
 const worker = vi.hoisted(() => ({
   key: Buffer.alloc(32, 11),
@@ -66,7 +72,7 @@ function createDispatch(outcome: "completed" | "failed"): string {
     tenant: "a",
     owner: "alice",
     conversation: "session_1700000000000",
-    run: "run-test",
+    run: scenario.runId ?? "run-test",
     request: dispatchId,
   });
   dispatch.running();
@@ -84,7 +90,9 @@ vi.mock("@/lib/langdock-primary", () => ({
   runLangdockPrimaryChat: async (input: {
     history: Array<{ role: string; text: string }>;
     onText?: (delta: string) => void;
+    runId?: string;
   }) => {
+    if (input.runId) scenario.runId = input.runId;
     scenario.calls += 1;
     scenario.prompts.push(input.history.at(-1)?.text ?? "");
     const narration = "Working on the surf school site. ";
@@ -233,6 +241,7 @@ beforeEach(async () => {
   scenario.calls = 0;
   scenario.mode = "cures";
   scenario.prompts = [];
+  scenario.runId = null;
   worker.phase = "initial";
   worker.checkpoint = null;
   installFakeWorker();
@@ -323,9 +332,16 @@ describe("wrap-up summary declaring the published delivery incomplete (cycle 129
       );
       const delivery = projectDelivery(dbFile, "a", "alice", conversation);
       // The version stands published (publication is never
-      // forced or withdrawn), and the failure is on record.
+      // forced or withdrawn), and the self-report is on record —
+      // as a verification observation on the published version,
+      // not as a publication failure: this run promoted the
+      // current preview and the pass left nothing unpublished,
+      // so the panel must not claim the changes could not be
+      // published over the version this run published (WS10
+      // panel truthfulness, ChatGPT reply #28; battery A23-3).
       expect(delivery?.currentPreview).not.toBeNull();
-      expect(delivery?.deliveryFailure?.reason).toContain("published site as unfinished");
+      expect(delivery?.deliveryFailure).toBeNull();
+      expect(delivery?.deliveryObservation?.reason).toContain("published site as unfinished");
     },
   );
 

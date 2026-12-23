@@ -190,7 +190,7 @@ export async function runLangdockPrimaryChat(input: {
       const bridge =
         "\n\n[Orba execution bridge — system context for this run]\n" +
         "You have Orba project tools attached (project_run_command, project_patch_file, " +
-        "project_write_file, delegate_task, project_list_files, project_read_file). " +
+        "project_write_file, delegate_task, project_list_files, project_read_file, connector_read). " +
         "They execute inside this user's Orba " +
         "workspace, which persists across calls. When the assignment requires creating, " +
         "changing, building or inspecting anything real, use them instead of describing " +
@@ -205,6 +205,23 @@ export async function runLangdockPrimaryChat(input: {
         "under assets/generated/ — reference those local files in project work " +
         "instead of the chat image links, and never retype a signed image URL " +
         "from the conversation: the local copies are the reliable source." +
+        // Connector reads (CONNECTOR-BINDING-DIAGNOSIS, Option A):
+        // the user's own connected apps are reachable ONLY through
+        // the bridge's connector_read tool, which resolves the
+        // connection this user authorized in Orba, fresh per call.
+        // Integration actions attached to the agent in Langdock
+        // resolve under the operator's account and can never see
+        // a customer's connection — the agent must not attempt
+        // them for the user's apps.
+        " The user's connected apps (the ones they authorized in Orba, such as " +
+        "GitHub, Google Drive, Gmail, Slack, Notion or Jira) are read through the " +
+        "connector_read tool, never through any integration actions attached to " +
+        "you directly: those cannot see the user's own connections. Use " +
+        "connector_read with action \"list\" to see which apps this user has " +
+        "connected, \"describe\" for an app's approved read operation and its " +
+        "parameters, and \"read\" to run it. If connector_read reports an app is " +
+        "not connected, tell the user it needs connecting in Settings → " +
+        "Connections — do not claim the data another way." +
         // Agent-to-agent orchestration (paul, 2026-12-09): the work
         // profiles can hand a self-contained subtask to a sibling
         // profile through the bridge's delegate_task tool. This is
