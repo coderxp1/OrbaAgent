@@ -76,6 +76,21 @@ app.whenReady().then(() => {
     if (process.env.ORBA_DESKTOP_BACKEND !== url || !/^[0-9a-f]{64}$/.test(process.env.ORBA_PIPE_ID || "")) return app.quit();
     const partition = "persist:orba-" + require("node:crypto").createHash("sha256").update(url).digest("hex");
     const { cookies } = require("electron").session.fromPartition(partition);
+    // Private owner session only. The launcher obtains the leaf over pinned SSH.
+    const expected = process.env.ORBA_OWNER_PREVIEW_SHA256;
+    if (expected) {
+      const session = require("electron").session.fromPartition(partition);
+      app.on("certificate-error", (event, contents, target, error, certificate, callback) => {
+        if (contents?.session !== session || error !== "net::ERR_CERT_AUTHORITY_INVALID" ||
+            !target.startsWith("https://127.0.0.2:41732/api/project-preview/")) return;
+        event.preventDefault();
+        try {
+          const leaf = new (require("node:crypto").X509Certificate)(certificate.data);
+          return callback(leaf.fingerprint256 === expected && !!leaf.checkIP("127.0.0.2") &&
+            Date.parse(leaf.validFrom) <= Date.now() && Date.now() < Date.parse(leaf.validTo));
+        } catch { callback(false); }
+      });
+    }
     let initial = true;
     const socket = require("node:net").connect("\\\\.\\pipe\\orba-" + process.env.ORBA_PIPE_ID);
     socket.on("error", () => app.quit());
