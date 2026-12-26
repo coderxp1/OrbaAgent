@@ -56,3 +56,50 @@ it.each([
   ).rejects.toThrow();
   expect(emitted).toEqual([]);
 });
+
+it("does not dispatch or retry on transport loss after a call frame", async () => {
+  let attempts = 0;
+  const adapter = new MuseAdapter(async function* () {
+    attempts++;
+    yield call;
+    throw new Error("disconnected");
+  });
+  const emitted: unknown[] = [];
+  await expect(
+    (async () => {
+      for await (const event of adapter.streamChat(request)) emitted.push(event);
+    })(),
+  ).rejects.toThrow("disconnected");
+  expect(emitted).toEqual([]);
+  expect(attempts).toBe(1);
+});
+
+it("closes the transport iterator when a streaming consumer cancels", async () => {
+  let closed = false;
+  const adapter = new MuseAdapter(async function* () {
+    try {
+      yield { kind: "text", delta: "start" };
+      yield call;
+      yield end;
+    } finally {
+      closed = true;
+    }
+  });
+  const stream = adapter.streamChat(request);
+  expect((await stream.next()).value).toMatchObject({ type: "text_delta", textDelta: "start" });
+  await stream.return();
+  expect(closed).toBe(true);
+});
+
+it("rejects tool replay across turns", async () => {
+  await expect(
+    fixture(call, end).chat({
+      ...request,
+      messages: [
+        ...request.messages,
+        { role: "assistant", content: "", toolCalls: [call.call] },
+        { role: "tool", toolCallId: "c1", content: "[]" },
+      ],
+    }),
+  ).rejects.toThrow("Unexpected Muse tool call");
+});
