@@ -404,6 +404,7 @@ export async function POST(request: Request) {
     const runConversationId = followUpConversationId ?? traceId;
     let museGateway: ReturnType<typeof pilotGateway> | undefined;
     let selectedMuseModel = MUSE_MODEL;
+    let allowanceReached: (()=>boolean)|undefined;
     if (selector || pilotSelected(identity, followUpConversationId)) {
       if (!chatRunStore) return Response.json({ error: "Muse requires a run journal" }, { status: 503 });
       if (rawAttachments.length || body.messages.some(m =>
@@ -417,6 +418,7 @@ export async function POST(request: Request) {
           const result = operatorGateway(request, identity, runConversationId, agentRunId,
             runAbort.signal, resolveIntelligenceRoute(body.intelligence).selection);
           selectedMuseModel = result.modelId;
+          allowanceReached = result.allowanceReached;
           museGateway = result.gateway;
         } else {
           museGateway = pilotGateway(identity, runConversationId, agentRunId, runAbort.signal);
@@ -1223,6 +1225,7 @@ export async function POST(request: Request) {
       readOnly,
       projectTask,
       existingProject,
+      inspectInlineSite: Boolean(selector && museGateway),
       installedSkills,
       // The intelligence profile's step budget IS the run's iteration
       // budget (Light 12, Pro 40, Max 120). Until 2026-12-07 the route
@@ -1464,6 +1467,9 @@ export async function POST(request: Request) {
             });
           }
           let published: NormalizedEvent = event;
+          if (event.type==="error" && event.error && allowanceReached?.()) {
+            published={...event,error:{...event.error,message:"Muse usage or capacity limit reached. Try again later. Your selected model has not changed."}};
+          }
           if (
             jobStore &&
             event.type === "tool_call_start" &&

@@ -36,6 +36,7 @@ export interface AgentOrchestratorOptions {
   workspacePath?: string;
   scopedToolNames?: readonly string[];
   existingProject?: boolean;
+  inspectInlineSite?: boolean;
   installedSkills?: readonly InstalledChatSkill[];
   onSkillActivation?: (skill: InstalledChatSkill, phase: string) => void;
   projectTask?: "clarify" | "execute" | "unavailable";
@@ -110,6 +111,7 @@ export class AgentOrchestrator {
   private readonly workerCapabilitySummary?: string;
 
   private readonly existingProject: boolean;
+  private readonly inspectInlineSite: boolean;
   private readonly installedSkills: readonly InstalledChatSkill[];
   private readonly onSkillActivation: AgentOrchestratorOptions["onSkillActivation"];
   private readonly projectTask: AgentOrchestratorOptions["projectTask"];
@@ -122,6 +124,7 @@ export class AgentOrchestrator {
     this.maxIterations = options?.maxIterations || 12;
     this.workspacePath = options?.workspacePath || process.env.ORBA_WORKSPACE_PATH || process.cwd();
     this.existingProject = options?.existingProject ?? false;
+    this.inspectInlineSite = options?.inspectInlineSite === true;
     this.projectTask = options?.projectTask;
     this.installedSkills = options?.installedSkills ?? [];
     this.onSkillActivation = options?.onSkillActivation;
@@ -480,6 +483,7 @@ This is an executable project task. Treat the latest reply as part of the projec
     let runCancelled = false;
     const aborted = () => this.signal?.aborted === true;
 
+    let inspectNext = false;
     const projectWorkflow = managedProject ? new ProjectSkillWorkflow({
       existingProject:this.existingProject, reviewEnabled:premiumReview && this.scopedToolNames.includes("project_visual_review"),
     }) : undefined;
@@ -513,7 +517,19 @@ This is an executable project task. Treat the latest reply as part of the projec
       let streamErrorEvent: any = null;
 
       const evidenceTool = projectWorkflow?.nextEvidenceTool;
-      if (evidenceTool && currentTools.some(tool=>tool.name===evidenceTool)) {
+      if (inspectNext && !evidenceTool && currentTools.some(t=>t.name==="project_validate")) {
+        // A server-owned compilation step after a confirmed write. Never
+        // replay the write or execute generated source in the orchestrator.
+        inspectNext=false;
+        pendingToolCalls.push({
+          id:"call_orba_compile_"+iteration,name:"project_validate",
+          arguments:{argv:["node","-e",[
+            "const h=require('fs').readFileSync('index.html','utf8');",
+            "for(const [,js] of h.matchAll(/<script\\b[^>]*>([\\s\\S]*?)<\\/script>/gi))new (require('vm').Script)(js);",
+            "console.log('Compiled inline scripts')"
+          ].join("")]},
+        });
+      } else if (evidenceTool && currentTools.some(tool=>tool.name===evidenceTool)) {
         pendingToolCalls.push({id:"call_orba_evidence_"+iteration,name:evidenceTool,arguments:{}});
       } else for await (const event of this.gateway.streamChat(stepRequest)) {
         if (aborted()) break;
@@ -1001,6 +1017,10 @@ This is an executable project task. Treat the latest reply as part of the projec
         }
 
         projectWorkflow?.observe(call.name,result);
+        if (this.inspectInlineSite && projectWorkflow && !this.existingProject && !premiumReview &&
+            result.success && call.name==="project_write_file" && call.arguments.path==="index.html" &&
+            typeof call.arguments.content==="string" && /<style[ >]/i.test(call.arguments.content) &&
+            !/<script[^>]+(?:src=|type=["']module)/i.test(call.arguments.content)) inspectNext=true;
         if (premiumReview && call.name === "project_visual_review" && result.metadata?.decision === "revise") {
           // A revise verdict now means technical failures were measured.
           // Feed them back as the correction brief for this same run; the

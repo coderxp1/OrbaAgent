@@ -1,3 +1,4 @@
+import {inspectRenderedSite} from "./orba-inspection";
 import {museBuildFiles} from "./muse-build";
 import {importProjectFont, projectFonts} from "./project-fonts";
 import {publishProjectSnapshot, recordArtifactReview} from "./project-worker-artifacts";
@@ -150,6 +151,16 @@ export function managedProjectTools(command:ITool, identity:CallerIdentity, conv
           if (problems.length)
             return {...result,name:"project_validate",success:false,output:process.env.ORBA_MUSE_SELECTOR === "true" ? "" : result.output,
               error:"Server-side deliverable validation failed:\n" + formatProjectProblems(problems)};
+          if (process.env.ORBA_MUSE_SELECTOR==="true" && process.env.ORBA_PROJECT_VISUAL_REVIEW_ENABLED==="true" &&
+              !reviewPolicy.required && files===snapshot && files.has("index.html") && !files.has("package.json")) {
+            const review=await fetchProjectSnapshot({...scope,project:dispatch.project},dispatchId,signal,true,reviewPolicy.sshConfig);
+            if (snapshotDigest(review.files)!==snapshotDigest(snapshot)) throw Error("Snapshot changed");
+            const measurements=inspectRenderedSite(review.captures);
+            const issues=measurements.flatMap(item=>item.findings);
+            if (issues.length) return {...result,name:"project_validate",success:false,output:"",
+              error:"Browser inspection failed. Repair and revalidate: "+issues.join("; ").slice(0,1800)};
+            result.output=JSON.stringify({command:result.output,measurements});
+          }
           validatedDispatch = dispatchId;
           validatedSnapshotDigest = snapshotDigest(snapshot);
           return {...result,name:"project_validate"};
