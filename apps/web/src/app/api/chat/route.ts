@@ -148,7 +148,18 @@ export async function POST(request: Request) {
     if (unauthenticated) return unauthenticated;
     const verifiedTenantId = identity.tenantId;
     const verifiedUserId = identity.userId;
-    if (process.env.NODE_ENV === "development" && process.env.ORBA_INTERNAL_MUSE_CODE === "true") {
+    const internal = process.env.NODE_ENV === "development" && process.env.ORBA_INTERNAL_MUSE_CODE === "true";
+    const selector = internal && process.env.ORBA_MUSE_SELECTOR === "true";
+    if (selector) {
+      const { internalOperator } = await import("@/lib/muse-internal");
+      if (!internalOperator(request, identity)) return new Response(null, { status: 403 });
+      const { selection } = resolveIntelligenceRoute(body.intelligence);
+      const raw = body.intelligence as Record<string, unknown> | undefined;
+      if (raw?.profile !== selection.profile || raw?.reasoning !== selection.reasoning ||
+          !["light", "pro", "max"].includes(selection.profile)) {
+        return Response.json({ error: "Unsupported internal Muse selection" }, { status: 400 });
+      }
+    } else if (internal) {
       const message = body.messages.at(-1);
       if (message?.role !== "user" || typeof message.content !== "string" || body.approvalMode === "read-only") return new Response(null, { status: 400 });
       const { internalSite } = await import("@/lib/muse-internal");
@@ -239,7 +250,7 @@ export async function POST(request: Request) {
     // must not intercept it with a provider error.
     const selectedProfile = resolveIntelligenceRoute(body.intelligence).selection.profile;
     if (
-      routeUserIntent(body.messages).intent === "media_video" &&
+      !selector && routeUserIntent(body.messages).intent === "media_video" &&
       !projectBound &&
       selectedProfile !== "video"
     ) {
@@ -392,7 +403,8 @@ export async function POST(request: Request) {
       journalResolution.state === "ready" ? journalResolution.store : undefined;
     const runConversationId = followUpConversationId ?? traceId;
     let museGateway: ReturnType<typeof pilotGateway> | undefined;
-    if (pilotSelected(identity, followUpConversationId)) {
+    let selectedMuseModel = MUSE_MODEL;
+    if (selector || pilotSelected(identity, followUpConversationId)) {
       if (!chatRunStore) return Response.json({ error: "Muse requires a run journal" }, { status: 503 });
       if (rawAttachments.length || body.messages.some(m =>
         !m || !["user", "assistant"].includes(m.role) || typeof m.content !== "string" ||
@@ -400,7 +412,15 @@ export async function POST(request: Request) {
         return Response.json({ error: "Muse pilot accepts text conversations only" }, { status: 400 });
       }
       try {
-        museGateway = pilotGateway(identity, runConversationId, agentRunId, runAbort.signal);
+        if (selector) {
+          const { operatorGateway } = await import("@/lib/muse-internal");
+          const result = operatorGateway(request, identity, runConversationId, agentRunId,
+            runAbort.signal, resolveIntelligenceRoute(body.intelligence).selection);
+          selectedMuseModel = result.modelId;
+          museGateway = result.gateway;
+        } else {
+          museGateway = pilotGateway(identity, runConversationId, agentRunId, runAbort.signal);
+        }
       } catch {
         return Response.json({ error: "Muse pilot unavailable" }, { status: 503 });
       }
@@ -1144,10 +1164,13 @@ export async function POST(request: Request) {
     // snapshot delivery. Never attach social publishing, paid media or connectors.
     if (museGateway) {
       const allowed = new Set(["project_list_files", "project_read_file", "project_write_file",
-        "project_patch_file", "project_run_command", "project_validate", "project_publish"]);
+        "project_patch_file", "project_run_command", "project_validate", "project_visual_review", "project_publish"]);
       for (const list of [connectionTools, projectTools]) {
         for (let i = list.length - 1; i >= 0; i--) {
-          if (!allowed.has(list[i].definition.name)) list.splice(i, 1);
+          if (!allowed.has(list[i].definition.name) ||
+              (selector && (readOnly || !projectTools.includes(list[i])))) {
+            list.splice(i, 1);
+          }
         }
       }
     }
@@ -1327,7 +1350,7 @@ export async function POST(request: Request) {
         profile: r.selection.profile,
         reasoning: r.selection.reasoning,
         context: r.selection.context,
-        modelId: museGateway ? MUSE_MODEL : r.diagnostics.modelId,
+        modelId: museGateway ? selectedMuseModel : r.diagnostics.modelId,
         reasoningEffort: r.reasoningEffort,
         contextTokenBudget: r.contextTokenBudget,
         maxSteps: r.budgets.maxSteps,
