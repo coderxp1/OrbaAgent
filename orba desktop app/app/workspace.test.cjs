@@ -68,3 +68,43 @@ test("Only a top-level trusted workspace may prompt for audio", async () => {
   assert.equal(await ask("media",{mediaTypes:["audio","video"]}),false);
   assert.equal(await ask("geolocation"),false);
 });
+test("Desktop controls survive React root replacement and restore user preferences",()=>{
+  class Element {
+    constructor(tag){this.tag=tag;this.listeners={};this.children=[];this.dataset={};}
+    setAttribute(name,value){this[name]=value;}
+    append(...items){
+      for(const item of items) if(typeof item==="object"){
+        item.parentElement=this;this.children.push(item);
+      }
+    }
+    querySelector(tag){return this.children.find(x=>x.tag===tag)||this.children.map(x=>x.querySelector(tag)).find(Boolean);}
+    addEventListener(name,fn){this.listeners[name]=fn;}
+    click(){this.listeners.click();}
+  }
+  const doc={
+    body:new Element("body"),documentElement:new Element("html"),readyState:"complete",
+    createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag),
+  };
+  const saved=new Map();
+  let restore;
+  const ctx={
+    document:doc,window:new Element("window"),process:{isMainFrame:true},location:{origin},
+    setTimeout:fn=>fn(),localStorage:{getItem:key=>saved.get(key),setItem:(k,v)=>saved.set(k,v)},
+    MutationObserver:class{constructor(fn){restore=fn;}observe(){}}
+  };
+  vm.runInNewContext(readFileSync(path.join(__dirname,"workspace-preload.js"),"utf8"),ctx);
+  const control=id=>doc.body.children[0].children.find(el=>el.id===id);
+  control("orba-desktop-sidebar").click();
+  control("orba-desktop-theme").click();
+  assert.equal(doc.documentElement.dataset.orbaRail,"closed");
+  assert.equal(doc.documentElement.dataset.orbaMode,"light");
+  doc.body=new Element("body");doc.documentElement=new Element("html");
+  restore();restore();
+  assert.equal(doc.body.children.length,1);
+  assert.equal(doc.documentElement.dataset.orbaRail,"closed");
+  assert.equal(doc.documentElement.dataset.orbaMode,"light");
+  control("orba-desktop-sidebar").click();
+  control("orba-desktop-theme").click();
+  assert.equal(doc.documentElement.dataset.orbaRail,"open");
+  assert.equal(doc.documentElement.dataset.orbaMode,"dark");
+});

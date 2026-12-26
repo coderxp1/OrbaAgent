@@ -4,8 +4,12 @@
 if (process.isMainFrame && location.origin === "http://127.0.0.1:41731") {
   const get = key => { try { return localStorage.getItem("orba.desktop." + key); } catch {return null;} };
   const save = (key,value) => { try { localStorage.setItem("orba.desktop." + key,value); } catch {} };
-  window.addEventListener("DOMContentLoaded", () => {
-    const html = document.documentElement;
+  // Next may replace the document body on hydration, route recovery
+  // or an HMR refresh. Do not write to the server-rendered tree before
+  // hydration. Reattach chrome after a replacement without touching
+  // conversation markup or creating multiple keyboard handlers.
+  const initialize = () => {
+    let html = document.documentElement;
     const bar = document.createElement("header");
     bar.id = "orba-desktop";
     bar.setAttribute("aria-label","OrbaAgent desktop controls");
@@ -78,7 +82,16 @@ if (process.isMainFrame && location.origin === "http://127.0.0.1:41731") {
       panel.append(link);
     }
     bar.append(panel);
-    document.body.append(bar);
+    function restore() {
+      if (!document.body || !document.documentElement) return;
+      html = document.documentElement;
+      if (bar.parentElement !== document.body) document.body.append(bar);
+      if (!html.dataset.orbaMode) apply(get("mode")==="light");
+      if (!html.dataset.orbaRail) collapse(get("rail")==="closed");
+    }
+    restore();
+    const observer = new MutationObserver(restore);
+    observer.observe(document, {childList:true,subtree:true,attributes:true,attributeFilter:["data-orba-mode","data-orba-rail"]});
     window.addEventListener("keydown",event=>{
       if (event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase()==="b" &&
           !event.target.closest?.("input,textarea,[contenteditable=true]") &&
@@ -87,5 +100,8 @@ if (process.isMainFrame && location.origin === "http://127.0.0.1:41731") {
         sidebar.click();
       }
     });
-  }, {once:true});
+  };
+  const ready = () => setTimeout(initialize,350);
+  if (document.readyState==="complete") ready();
+  else window.addEventListener("load", ready, {once:true});
 }

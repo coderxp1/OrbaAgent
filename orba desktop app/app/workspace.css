@@ -100,3 +100,68 @@ html[data-orba-mode=light] .orba-chat-shell :is(.bg-zinc-700,.bg-zinc-600) {back
 #orba-account-panel > a {display:block;color:inherit;border-radius:8px;
   text-decoration:none;font:500 14px "Segoe UI",sans-serif;padding:9px 13px}
 #orba-account-panel > a:hover {background:var(--oa-hover)}
+/* One scrolling rail, with plan details below the conversation list.
+   Preserve the real account state, including expiry and billing links. */
+html[data-orba-mode] .orba-chat-drawer > div:first-child {
+  min-height:0;gap:4px;padding-right:2px;scrollbar-width:thin;
+  scrollbar-color:transparent transparent;
+}
+html[data-orba-mode] .orba-chat-drawer > div:first-child:hover {
+  scrollbar-color:color-mix(in srgb,var(--oa-muted) 30%,transparent) transparent;
+}
+html[data-orba-mode] .orba-chat-drawer > div:first-child > * {flex-shrink:0}
+html[data-orba-mode] .orba-chat-drawer > div:first-child > div:first-child {order:-3;padding-bottom:10px}
+html[data-orba-mode] .orba-chat-drawer > div:first-child > .px-1 {
+  order:-2;padding:0;position:sticky;top:0;z-index:11;background:var(--oa-panel);
+}
+html[data-orba-mode] .orba-chat-drawer > div:first-child > .px-1 > button {
+  background:var(--oa-raised);color:var(--oa-text);font-size:13px;
+  padding:10px 12px;border:1px solid var(--oa-line);border-radius:11px;
+}
+html[data-orba-mode] .orba-chat-drawer > div:first-child > .px-1 > button:hover {background:var(--oa-hover)}
+html[data-orba-mode] .orba-chat-drawer > div:first-child > .px-1 > button > span {
+  color:var(--oa-muted);border:0;background:transparent;
+}
+html[data-orba-mode] .orba-chat-drawer > div:first-child > div:nth-child(2) {margin:3px 4px}
+html[data-orba-mode] .orba-chat-drawer .max-h-56 {
+  max-height:none;overflow:visible;padding:2px;
+}
+html[data-orba-mode] .orba-chat-drawer .max-h-56 > [class*="group/sess"] {padding:8px 10px}
+html[data-orba-mode] .orba-chat-drawer > div:first-child > .pt-1 {
+  margin-top:8px;padding-top:14px;border-top:1px solid var(--oa-line);
+}
+html[data-orba-mode] .orba-chat-drawer > div:first-child > section {
+  order:4;display:grid;grid-template-columns:1fr auto;align-items:center;
+  gap:4px;padding:10px;margin-top:8px;border-color:var(--oa-line);background:var(--oa-raised);
+}
+html[data-orba-mode] .orba-chat-drawer > div:first-child > section > div:first-child {justify-content:start}
+html[data-orba-mode] .orba-chat-drawer > div:first-child > section > :nth-child(2) {grid-column:1/-1;grid-row:2}
+html[data-orba-mode] .orba-chat-drawer > div:first-child > section > div:nth-child(3) {margin:0}
+html[data-orba-mode] .orba-chat-drawer > div:last-child {
+  padding:10px 0 0;margin-top:8px;display:grid;grid-template-columns:1fr 1fr;
+}
+html[data-orba-mode] .orba-chat-drawer > div:last-child > button:first-child {display:none}
+html[data-orba-mode] .orba-chat-drawer > div:last-child > button {
+  display:flex;align-items:center;justify-content:center;gap:8px;font-size:12px;
+}
+html[data-orba-mode] .orba-chat-drawer button[title="Focus input"]::after {content:"Compose"}
+html[data-orba-mode] .orba-chat-drawer button[title="Workforce Agents"]::after {content:"Agents"}
+html[data-orba-mode] .orba-chat-shell :is(.orba-chat-scroll,.orba-chat-connector-strip) {
+  scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--oa-muted) 30%,transparent) transparent;
+}
+html[data-orba-mode] .orba-chat-card .orba-chat-connector-strip {opacity:.78;transition:opacity .15s}
+html[data-orba-mode] .orba-chat-card .orba-chat-connector-strip:is(:hover,:focus-within) {opacity:1}
+html[data-orba-mode=light] body .orba-chat-shell aside.orba-chat-drawer {background:var(--oa-panel)}
+html[data-orba-mode=light] body .orba-chat-shell main.orba-chat-main {background:var(--oa-canvas)}
+html[data-orba-mode=light] .orba-chat-shell .orba-chat-card > div:last-child {background:#f8f9fc}
+html[data-orba-mode=light] .orba-chat-shell button[title="Choose Orba intelligence profile, reasoning and context"] {
+  background:var(--oa-panel);color:var(--oa-text)
+}
+html[data-orba-mode=light] .orba-chat-shell .orba-chat-drawer [class*="group/sess"] .truncate {color:var(--oa-sub)}
+html[data-orba-mode] .orba-chat-shell .rounded-3xl:has(textarea) > div:last-child {
+  border-radius:0 0 23px 23px;padding:8px 18px;background:var(--oa-panel);
+}
+html[data-orba-mode=light] .orba-chat-shell .rounded-3xl:has(textarea) > div:last-child {background:#f8f9fc}
+html[data-orba-mode=light] .orba-chat-scroll .rounded-3xl.text-zinc-100 {
+  background:#e9ecf6;border-color:transparent;box-shadow:none;
+}
