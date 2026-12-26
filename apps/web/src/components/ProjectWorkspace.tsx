@@ -1,4 +1,5 @@
 "use client";
+import {usePreviewState} from "./usePreviewState";
 import {useEffect, useRef, useState} from "react";
 import {unzipSync, strFromU8} from "fflate";
 import {Check, CloudUpload, Code2, Download, ExternalLink, Eye, Film, Monitor, PanelRightClose, Settings} from "lucide-react";
@@ -307,6 +308,7 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
   const defaultVersion = delivery?.versions.find(v=>v.current) ?? delivery?.versions[0];
   const version = delivery?.versions.find(v=>v.id===selected)
     ?? (tab==="Live" ? delivery?.versions[0] : defaultVersion);
+  const previewFrame = usePreviewState(conversation,version?.id,version?.preview);
   const download = version && delivery ? "/api/worker-projects/"+delivery.project+"/artifacts/"+version.id : "";
   useEffect(() => {
     setSource(undefined);
@@ -464,7 +466,7 @@ export function ProjectWorkspace({conversation, busy}:{conversation:string;busy:
     {view==="site" && tab==="Code" && source && <><select aria-label="Project file" value={file} onChange={e=>setFile(e.target.value)}>{Object.keys(source).map(p=><option key={p}>{p}</option>)}</select>
       <pre className="overflow-auto whitespace-pre">{source[file] && strFromU8(source[file].subarray(0,256*1024))}</pre></>}
     {view==="site" && tab!=="Code" && entry && (version?.preview
-      ? <iframe key={version.id+refresh} title="Interactive project preview" sandbox="allow-scripts" referrerPolicy="no-referrer" className="mx-auto min-h-64 max-w-full flex-1 bg-white" style={{width}} src={version.preview+entry.split("/").map(encodeURIComponent).join("/")}/>
+      ? <iframe ref={previewFrame} key={version.id+refresh} title="Interactive project preview" sandbox="allow-scripts" referrerPolicy="no-referrer" className="mx-auto min-h-64 max-w-full flex-1 bg-white" style={{width}} src={version.preview+entry.split("/").map(encodeURIComponent).join("/")}/>
       : blobPreview
         ? <iframe key={"blob-"+(version?.id ?? "")+refresh} title="Interactive project preview" sandbox="allow-scripts" referrerPolicy="no-referrer" className="mx-auto min-h-64 max-w-full flex-1 bg-white" style={{width}} src={blobPreview}/>
         : <p>The isolated preview origin is unavailable.</p>)}

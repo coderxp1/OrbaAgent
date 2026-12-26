@@ -94,7 +94,15 @@ async function generate(prompt: string, signal: AbortSignal, modelId = "muse-spa
       child.on("close", resolve);
     });
     child.stdin.end();
-    if ((await exit) !== 0) throw new Error("CLI failed");
+    const status = await exit;
+    if (status !== 0) {
+      // Keep raw provider output, prompt text and credentials out of evidence.
+      const reason = abort.aborted ? "cancel-or-timeout"
+        : /quota|usage limit|rate.limit|capacity|429 Too Many/i.test(data) ? "usage-or-capacity"
+        : /unauthorized|authentication required/i.test(data) ? "authentication" : "cli-exit";
+      await appendFile(join(root,"pilot/failure.jsonl"), JSON.stringify({ modelId, status, reason, time:Date.now() })+"\n",{mode:0o600});
+      throw new Error("CLI failed");
+    }
   } finally {
     abort.removeEventListener("abort", stop);
     await unlink(file);
