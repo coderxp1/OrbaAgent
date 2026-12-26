@@ -71,6 +71,33 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  if (process.env.ORBA_OWNER_PIPE === "1") {
+    const url = "http://127.0.0.1:41731";
+    if (process.env.ORBA_DESKTOP_BACKEND !== url || !/^[0-9a-f]{64}$/.test(process.env.ORBA_PIPE_ID || "")) return app.quit();
+    const partition = "persist:orba-" + require("node:crypto").createHash("sha256").update(url).digest("hex");
+    const { cookies } = require("electron").session.fromPartition(partition);
+    let initial = true;
+    const socket = require("node:net").connect("\\\\.\\pipe\\orba-" + process.env.ORBA_PIPE_ID);
+    socket.on("error", () => app.quit());
+    socket.once("connect", () => socket.write(process.env.ORBA_PIPE_PROOF + "\n"));
+    const input = require("node:readline").createInterface({ input: socket });
+    input.once("close", () => app.quit());
+    input.on("line", async value => {
+      if (!/^v1\.[\w-]{1,512}\.[\w-]{43}$/.test(value)) return app.quit();
+      try {
+        await cookies.set({url, name:"orba_session", value, httpOnly:true, sameSite:"lax"});
+        if (initial) {
+          initial = false;
+          const res = await require("electron").session.fromPartition(partition).fetch(url + "/api/chat/conversations", {redirect:"error", credentials:"include"});
+          if (!res.ok) return app.quit();
+          installBackend();
+          createWindow();
+          socket.write("owner-ready\n");
+        }
+      } catch { app.quit(); }
+    });
+    return;
+  }
   installBackend();
   setTimeout(createWindow, 500);
 });
