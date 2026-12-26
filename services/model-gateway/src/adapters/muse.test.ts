@@ -69,7 +69,7 @@ it("does not dispatch or retry on transport loss after a call frame", async () =
     (async () => {
       for await (const event of adapter.streamChat(request)) emitted.push(event);
     })(),
-  ).rejects.toThrow("disconnected");
+  ).rejects.toThrow("Muse transport interrupted");
   expect(emitted).toEqual([]);
   expect(attempts).toBe(1);
 });
@@ -102,4 +102,23 @@ it("rejects tool replay across turns", async () => {
       ],
     }),
   ).rejects.toThrow("Unexpected Muse tool call");
+});
+
+it("redacts synchronous transport startup failures", async () => {
+  const adapter = new MuseAdapter(() => {
+    throw new Error("authorization: fixture-secret");
+  });
+  await expect(adapter.chat(request)).rejects.toMatchObject({
+    message: "Muse transport interrupted",
+  });
+});
+
+it("does not expose provider details after a partial text response", async () => {
+  const adapter = new MuseAdapter(async function* () {
+    yield { kind: "text", delta: "partial" };
+    throw new Error("fixture-private-url");
+  });
+  const stream = adapter.streamChat(request);
+  expect((await stream.next()).value).toMatchObject({ textDelta: "partial" });
+  await expect(stream.next()).rejects.toMatchObject({ message: "Muse transport interrupted" });
 });

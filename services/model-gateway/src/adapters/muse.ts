@@ -49,6 +49,15 @@ function projectInput(r: ChatCompletionRequest) {
   };
 }
 
+// Keep upstream exception messages, headers and URLs out of gateway errors.
+async function* safeFrames(transport: MuseTransport, input: MuseInput) {
+  try {
+    yield* transport(input);
+  } catch {
+    throw new Error("Muse transport interrupted");
+  }
+}
+
 export class MuseAdapter implements IModelProviderAdapter {
   readonly providerId = "muse";
   constructor(private readonly transport?: MuseTransport) {}
@@ -59,7 +68,7 @@ export class MuseAdapter implements IModelProviderAdapter {
     const ids = new Set(r.messages.flatMap((m) => m.toolCalls?.map((c) => c.id) ?? []));
     const calls: ToolCall[] = [];
     let end: Extract<z.infer<typeof frame>, { kind: "end" }> | undefined;
-    for await (const raw of this.transport(projectInput(r))) {
+    for await (const raw of safeFrames(this.transport, projectInput(r))) {
       const parsed = frame.safeParse(raw);
       if (end || !parsed.success) throw new Error("Invalid Muse stream");
       const f = parsed.data;
