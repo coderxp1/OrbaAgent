@@ -866,6 +866,26 @@ window.orba.onText((text) => {
     activeReply.scrollIntoView();
   }
 });
+let stopButton;
+window.orba.onCancellable((id) => {
+  if (!activeReply || id !== conversationId || stopButton) return;
+  const button = document.createElement("button");
+  stopButton = button;
+  button.className = "btn";
+  button.textContent = "Stop";
+  button.onclick = async () => {
+    button.disabled = true;
+    try {
+      if (!(await window.orba.cancelChat(id))) throw new Error("Run is no longer active.");
+      button.textContent = "Stopped";
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = "Retry stop";
+      button.title = error.message;
+    }
+  };
+  activeReply.before(button);
+});
 async function sendMessage() {
   const text = element("chat-input").value.trim();
   if (!text || activeReply) return;
@@ -893,6 +913,8 @@ async function sendMessage() {
   } catch (err) {
     bubble("bot", err.message);
   } finally {
+    stopButton?.remove();
+    stopButton = null;
     finishActivities();
     activeReply = null;
     if (liveTurn) {

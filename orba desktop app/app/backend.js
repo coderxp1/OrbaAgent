@@ -425,10 +425,22 @@ function installBackend() {
     for (const window of workspaces) window.close();
     return true;
   });
+  const activeChats = new WeakMap();
+  handle("cancelChat", async (event, conversationId) => {
+    await requireAccess();
+    requireSessionId(conversationId);
+    const chat = activeChats.get(event.sender);
+    if (!chat?.traceId || chat.conversationId !== conversationId) return false;
+    const result = await request("/api/chat/runs", { traceId: chat.traceId });
+    return result?.cancelled === true;
+  });
   handle("chat", async (event, messages, conversationId, intelligence) => {
     await requireAccess();
     requireSessionId(conversationId);
     if (!Array.isArray(messages)) throw new Error("Invalid messages.");
+    const sender = event.sender;
+    const chat = { conversationId, traceId: null };
+    activeChats.set(sender, chat);
     return request(
       "/api/chat",
       {
@@ -442,6 +454,10 @@ function installBackend() {
         if (frame.type === "error")
           throw new Error(frame.error?.message || "Agent execution failed.");
         if (event.sender.isDestroyed()) return;
+        if (!chat.traceId && typeof frame.traceId === "string" && /^trace_[a-f0-9-]{36}$/i.test(frame.traceId)) {
+          chat.traceId = frame.traceId;
+          sender.send("orba:cancellable", conversationId);
+        }
         if (frame.type === "stream_reset") event.sender.send("orba:reset");
         const activity = toolActivity(frame);
         if (activity) event.sender.send("orba:activity", activity);
@@ -490,7 +506,9 @@ function installBackend() {
         )
           event.sender.send("orba:text", frame.textDelta);
       },
-    );
+    ).finally(() => {
+      if (activeChats.get(sender) === chat) activeChats.delete(sender);
+    });
   });
   handle("conversations", async () => {
     await requireAccess();

@@ -16,6 +16,10 @@ contextBridge.exposeInMainWorld("orba", {
   permissions: (conversationId) => ipcRenderer.invoke("orba:permissions", conversationId),
   permissionDecide: (requestId, decision) =>
     ipcRenderer.invoke("orba:permissionDecide", requestId, decision),
+  cancelChat: (conversationId) => ipcRenderer.invoke("orba:cancelChat", conversationId),
+  onCancellable: (fn) => {
+    ipcRenderer.on("orba:cancellable", (_, id) => fn(id));
+  },
   runs: (conversationId) => ipcRenderer.invoke("orba:runs", conversationId),
   delivery: (conversationId) => ipcRenderer.invoke("orba:delivery", conversationId),
   registerArtifact: (url) => ipcRenderer.invoke("orba:registerArtifact", url),

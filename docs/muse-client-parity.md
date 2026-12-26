@@ -2,15 +2,19 @@
 
 ## Current boundary
 
-The backend factory createMuseRunGateway is available for injection into AgentOrchestrator. The offline test in services/orchestrator/src/museRun.test.ts drives the actual gateway, tool registry and filesystem, then checks the result on the next provider turn. The transport emits fixture frames. No live route is enabled.
+Web and packaged Electron both submit to POST /api/chat. The route now injects createMuseRunGateway for explicitly selected runs. The production default is unchanged. No live pilot has been run.
 
-## Shared route
+## Isolated pilot only
 
-Both the Web Workspace and Electron main process (orba desktop app/app/backend.js) use POST /api/chat. Preserve the existing origin-specific cookie sessions. Keep provider credentials and entitlement lookups in the backend. Do not accept client-supplied authorization, identity, preapproval or transport settings.
+Keep ORBA_MUSE_PILOT unset by default. After owner approval an isolated backend requires the literal true for both ORBA_MUSE_PILOT and ORBA_MUSE_API_APPROVED and exact ORBA_MUSE_TENANT, ORBA_MUSE_USER and ORBA_MUSE_CONVERSATION values. Select an existing saved conversation owned by the account. A functioning run journal, conversation store and provisioned private project worker are required for the full demonstration. IONOS-only deployments reject the pilot. Restart only the isolated test process between distinct client scopes. Remove the pilot switch to revert. No client flag or model ID grants access.
 
-After authentication, resolve an explicitly enabled provider policy before the Langdock primary path. Keep the existing default for unaffected requests. For an authorized Muse request use the existing native path and inject one gateway per run with the authenticated tenant, user, owned conversation, server-generated run ID, approved model, entitlement check, server transport and the same cancellation signal as the orchestrator. Never retry a partially executed turn through another provider. Preserve tool selection, worker isolation, approval prompts, project state and private preview authorization.
+Use the backend account's private ~/.config/orbaagent/muse-api-key file (directory 0700, file 0600). Never place the credential in the repository, a frontend, a worker snapshot or a CLI session export. Verify the approved API project, geography, terms, spending limits and model access independently. The server approval switch records an operator decision and cannot establish Meta entitlement.
 
-The wire protocol still needs verified request and streaming examples for model selection, call fragments, continuation IDs, usage, errors, cancellation and retention. Bind the transport to the approved service only after confirming API entitlement. Verify that telemetry and requests omit credentials and unrelated customer data.
+The transport targets Meta Responses with muse-spark-1.3, stateless history replay, a pseudonymous safety identifier, a 120-second per-request timeout and an 8192-token output ceiling. No automatic provider fallback is allowed. Only completed calls enter the native registry. This text-only pilot restricts project tools to native file operations, commands, validation and snapshot delivery. Do not select connected apps, media or premium review for this pilot. Keep the existing customer routes unchanged.
+
+Electron uses the origin-specific authenticated session. The main process binds Stop to the active chat trace and sends the existing authenticated cancellation request. No separate provider or API credential exists in the renderer.
+
+See [Responses](https://dev.meta.ai/docs/protocols/responses), [tool calling](https://dev.meta.ai/docs/tool-calling) and [terms](https://dev.meta.ai/legal/terms-of-service). Muse Code headless sessions are separate from this backend API. Never reuse their sign-in tokens.
 
 ## Two independent acceptance runs
 
