@@ -28,3 +28,4 @@ export function startGatewayServer(
 if (process.env.START_SERVER === "true") {
   startGatewayServer();
 }
+export * from "./museRun.js";
