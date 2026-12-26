@@ -753,7 +753,8 @@ function installBackend() {
     // Web has no /app/settings index page — its own navigation leads
     // to the skills page — so the Settings area opens that page; the
     // remaining settings areas map to their real Web routes.
-    const page = {
+    const preview = typeof area === "string" && /^private:session_[0-9]{13}$/.test(area);
+    const page = preview ? "/api/internal/site?c=" + requireSessionId(area.slice(8)) : {
       chat: "/app",
       projects: "/app/projects",
       integrations: "/app/integrations/mcp",
@@ -774,6 +775,10 @@ function installBackend() {
     win.once("closed", () => workspaces.delete(win));
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     win.webContents.on("will-navigate", (event, url) => {
+      if (preview) {
+        event.preventDefault();
+        return;
+      }
       const target = new URL(url);
       if (target.origin === backend.origin) return;
       event.preventDefault();

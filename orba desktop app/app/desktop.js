@@ -145,10 +145,22 @@ function newChat() {
 function handleKeyPress(e) {
   if (e.key === "Enter") sendMessage();
 }
+function showPrivatePreview(item) {
+  const marker = "[Private preview](/api/internal/site?c=" + conversationId + ")";
+  if (!item.textContent.endsWith(marker)) return;
+  const id = conversationId;
+  item.textContent = item.textContent.slice(0, -marker.length);
+  const link = document.createElement("button");
+  link.textContent = "Open private preview";
+  link.className = "btn";
+  link.onclick = () => window.orba.workspace("private:" + id).catch((err) => alert(err.message));
+  item.append(document.createElement("br"), link);
+}
 function bubble(role, text) {
   const item = document.createElement("div");
   item.className = `message ${role}`;
   item.textContent = text;
+  if (role === "bot") showPrivatePreview(item);
   element("messages").appendChild(item);
   item.scrollIntoView();
   return item;
@@ -905,6 +917,7 @@ async function sendMessage() {
     if (activeReply.textContent)
       turns.push({ role: "assistant", content: activeReply.textContent });
     else activeReply.textContent = "Open the workspace to review the result.";
+    showPrivatePreview(activeReply);
     await saveConversation();
     await refreshAssets();
     await refreshPermissions();
