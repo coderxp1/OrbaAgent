@@ -29,3 +29,4 @@ if (process.env.START_SERVER === "true") {
   startGatewayServer();
 }
 export * from "./museRun.js";
+export { metaResponses } from "./adapters/metaResponses.js";
