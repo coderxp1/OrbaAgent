@@ -11,11 +11,42 @@ MAX_BODY = 32 * 1024
 MAX_REPLY = 512 * 1024
 
 
+# Existing deployments retain CID 94. The engineering forced command
+# explicitly pins a dedicated guest and never accepts a CID from stdin.
+ENGINEERING = len(sys.argv) > 1 and sys.argv[1] == "--engineering"
+GUEST_CID = 94
+if ENGINEERING:
+    if len(sys.argv) != 3 or not re.fullmatch(r"[1-9][0-9]{3,8}", sys.argv[2]):
+        sys.exit("Dedicated engineering CID required")
+    GUEST_CID = int(sys.argv[2])
+
+
+def check_engineering_scope(operation, body):
+    def unique(pairs):
+        if len(dict(pairs)) != len(pairs):
+            raise ValueError("Duplicate field")
+        return dict(pairs)
+
+    request = json.loads(body.decode("utf-8"), object_pairs_hook=unique)
+    if not isinstance(request, dict) or request.get("tenantId") != "internal-orba":
+        raise ValueError("Outside engineering tenant")
+    task = request.get("taskId")
+    if operation == "capabilities":
+        if task != "capabilities":
+            raise ValueError("Invalid probe")
+    elif not isinstance(task, str) or not re.fullmatch(
+        r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", task
+    ):
+        raise ValueError("Invalid engineering project")
+    if "env" in request:
+        raise ValueError("No environment forwarding")
+
+
 class GuestConnection(http.client.HTTPConnection):
     def connect(self):
         self.sock = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
         self.sock.settimeout(38)
-        self.sock.connect((94, 9466))
+        self.sock.connect((GUEST_CID, 9466))
 
 
 def main():
@@ -39,6 +70,8 @@ def main():
     if not re.fullmatch(rb"[a-f0-9]{64}", signature) or not 0 < len(body) <= max_body:
         raise ValueError("Invalid relay request")
 
+    if ENGINEERING:
+        check_engineering_scope(operation, body)
     guest = GuestConnection("orba-guest")
     try:
         guest.request("POST", endpoint, body, {
