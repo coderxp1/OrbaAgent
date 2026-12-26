@@ -1,0 +1,11 @@
+# Internal Muse Code site workflow
+
+This is a development-only, single-operator static site workflow for the dedicated engineering profile. It is separate from the customer API transport. Never distribute CLI credentials or forward a subscription token to an API.
+
+Both clients call POST /api/chat with the same operator session contract. In development the ORBA_INTERNAL_MUSE_CODE switch routes the chat endpoint exclusively to site generation. Bind the process to 127.0.0.1:41731, restrict ALLOWED_ORIGINS to that exact origin, require authentication, and use an expiring session scoped to ORBA_MUSE_TENANT and ORBA_MUSE_USER. Use a private ORBA_CHAT_RUNS_DB_FILE. The authenticated operator receives the existing free workspace entitlements when Supabase is absent. Never activate in a shared customer environment.
+
+The backend expects a private ~/.local/share/orbaagent-muse profile with a CLI launcher named cli. It should enter that directory, clear inherited environment variables, set HOME to the isolated profile, set PATH to system binaries only, and execute the official Muse Code binary in the profile. Use mode 0700 for the profile and launcher. Create pilot/work as an empty private workspace. Check subscription and permitted usage before each pilot. No API key is required for this workflow.
+
+The gateway runs one Muse Code step per prompt, with shell, CLI writes and web tools disabled. The application maps completed HTML output into a fixed native write_file call. The native router validates operations and reads the saved file. PostCSS parses inline CSS before the server assembles dist/index.html. The authenticated preview uses a restrictive sandbox policy. The next turn includes the previous source from the same tenant, operator and conversation. This does not demonstrate autonomous tool selection, general command execution, a remote build worker, or a customer API entitlement.
+
+Test each client with a new chat. Verify the run journal, original and revised content, authenticated preview, anonymous rejection, and interactive details panel. Compare the SHA-256 of the response body to builds.jsonl. The previous field hashes source HTML before building, while sha hashes built HTML. Stop the isolated process and retire the test session after verification.

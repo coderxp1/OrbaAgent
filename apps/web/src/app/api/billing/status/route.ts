@@ -19,8 +19,15 @@ import { nextCookieJar } from "@/lib/supabase/server";
  * billing is enabled and the account has a linked Stripe customer (the
  * desktop client uses it to show "Manage subscription" → /api/billing/portal).
  */
-export async function GET() {
+export async function GET(request: Request) {
   const headers = { "Cache-Control": "no-store" };
+  if (process.env.NODE_ENV === "development" && process.env.ORBA_INTERNAL_MUSE_CODE === "true" && !supabaseAuthEnabled()) {
+    const {resolveRequestIdentity, authorize} = await import("@/lib/auth/guard");
+    const {internalOperator} = await import("@/lib/muse-internal");
+    const {entitlementsForPlan} = await import("@orbaagent/shared");
+    const {identity, mode} = await resolveRequestIdentity(request);
+    if (!authorize(identity, mode, request) && internalOperator(request, identity)) return Response.json({...resolveBillingStatus(identity.entitlements ?? entitlementsForPlan("free")), canManage:false}, {headers});
+  }
   try {
     if (!supabaseAuthEnabled())
       return Response.json({ allowed: false, state: "unavailable" }, { status: 503, headers });

@@ -148,6 +148,12 @@ export async function POST(request: Request) {
     if (unauthenticated) return unauthenticated;
     const verifiedTenantId = identity.tenantId;
     const verifiedUserId = identity.userId;
+    if (process.env.NODE_ENV === "development" && process.env.ORBA_INTERNAL_MUSE_CODE === "true") {
+      const message = body.messages.at(-1);
+      if (message?.role !== "user" || typeof message.content !== "string" || body.approvalMode === "read-only") return new Response(null, { status: 400 });
+      const { internalSite } = await import("@/lib/muse-internal");
+      return internalSite(request, identity, body.trace?.conversationId ?? "", message.content);
+    }
 
     // Do not accept account credentials from client trace/header or an unbound
     // legacy cookie. The scoped credential store is not integrated yet. Held
