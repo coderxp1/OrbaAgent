@@ -1,3 +1,4 @@
+import { MUSE_MODEL, pilotGateway, pilotSelected } from "@/lib/muse-pilot";
 import { randomUUID } from "node:crypto";
 import * as path from "node:path";
 import { containedArtifactPath } from "@/lib/artifact-path";
@@ -384,6 +385,20 @@ export async function POST(request: Request) {
     const chatRunStore: ChatRunStore | undefined =
       journalResolution.state === "ready" ? journalResolution.store : undefined;
     const runConversationId = followUpConversationId ?? traceId;
+    let museGateway: ReturnType<typeof pilotGateway> | undefined;
+    if (pilotSelected(identity, followUpConversationId)) {
+      if (!chatRunStore) return Response.json({ error: "Muse requires a run journal" }, { status: 503 });
+      if (rawAttachments.length || body.messages.some(m =>
+        !m || !["user", "assistant"].includes(m.role) || typeof m.content !== "string" ||
+        m.toolCalls?.length || m.toolResults?.length || m.attachments?.length)) {
+        return Response.json({ error: "Muse pilot accepts text conversations only" }, { status: 400 });
+      }
+      try {
+        museGateway = pilotGateway(identity, runConversationId, agentRunId, runAbort.signal);
+      } catch {
+        return Response.json({ error: "Muse pilot unavailable" }, { status: 503 });
+      }
+    }
     try {
       if (chatRunStore) {
         // Run-concurrency guard (security program; spec:
@@ -458,7 +473,7 @@ export async function POST(request: Request) {
     // non-Langdock contexts. The run trace names the engine that
     // actually served the turn, and an agent failure is reported
     // as itself — IONOS is never silently substituted.
-    if (identity.authenticated && langdockPrimaryEnabled()) {
+    if (!museGateway && identity.authenticated && langdockPrimaryEnabled()) {
       const history = body.messages
         .filter(
           (m) =>
@@ -1015,9 +1030,10 @@ export async function POST(request: Request) {
             process.env.ORBA_PROJECT_VISUAL_REVIEW_ENABLED === "true",
         ),
       );
+    const projectSignal = museGateway ? runAbort.signal : request.signal;
     const isolatedCommand = reviewGuest
       ? reviewConfig
-        ? projectWorkerTool(identity, agentRunId, conversation, request.signal, {
+        ? projectWorkerTool(identity, agentRunId, conversation, projectSignal, {
             ...process.env,
             ORBA_PROJECT_WORKER_SSH_CONFIG_FILE: reviewConfig,
           })
@@ -1027,7 +1043,7 @@ export async function POST(request: Request) {
       projectIntent === "execute" && (!isolatedCommand || readOnly) ? "unavailable" : projectIntent;
     const projectTools =
       projectTask === "execute" && isolatedCommand && typeof conversation === "string"
-        ? managedProjectTools(isolatedCommand, identity, conversation, agentRunId, request.signal, {
+        ? managedProjectTools(isolatedCommand, identity, conversation, agentRunId, projectSignal, {
             required: wantsReview || Boolean(reviewGuest),
             sshConfig: reviewGuest ? reviewConfig : undefined,
             photography: explicitlyRequiresProjectPhotography(body.messages),
@@ -1118,6 +1134,17 @@ export async function POST(request: Request) {
         : undefined;
     if (bridgeTool) connectionTools.push(bridgeTool);
     if (backgroundMcpTool) connectionTools.push(backgroundMcpTool);
+    // The isolated pilot exposes only native project operations and private
+    // snapshot delivery. Never attach social publishing, paid media or connectors.
+    if (museGateway) {
+      const allowed = new Set(["project_list_files", "project_read_file", "project_write_file",
+        "project_patch_file", "project_run_command", "project_validate", "project_publish"]);
+      for (const list of [connectionTools, projectTools]) {
+        for (let i = list.length - 1; i >= 0; i--) {
+          if (!allowed.has(list[i].definition.name)) list.splice(i, 1);
+        }
+      }
+    }
     const registry = new ToolRegistry({
       managedConnections: grants?.apps.map(({ app }) => app) ?? [],
       allowedToolNames: [
@@ -1128,8 +1155,7 @@ export async function POST(request: Request) {
         "capabilities_inspect",
         "artifact_list",
         "artifact_read",
-        "media_image_generate",
-        "job_manager",
+        ...(museGateway ? [] : ["media_image_generate", "job_manager"]),
         ...connectionTools.map((tool) => tool.definition.name),
       ],
     });
@@ -1163,6 +1189,7 @@ export async function POST(request: Request) {
         .catch(() => undefined);
     }
     const orchestrator = new AgentOrchestrator({
+      ...(museGateway ? { gateway: museGateway } : {}),
       registry,
       readOnly,
       projectTask,
@@ -1198,7 +1225,9 @@ export async function POST(request: Request) {
         (tool) => tool.definition.name,
       ),
     });
-    const hydratedMessages = [...body.messages];
+    const hydratedMessages: ChatCompletionRequest["messages"] = museGateway
+      ? body.messages.map(({ role, content }) => ({ role, content }))
+      : [...body.messages];
     const lastUserIdx = hydratedMessages.map((m) => m.role).lastIndexOf("user");
 
     if (lastUserIdx >= 0 && rawAttachments.length > 0) {
@@ -1292,7 +1321,7 @@ export async function POST(request: Request) {
         profile: r.selection.profile,
         reasoning: r.selection.reasoning,
         context: r.selection.context,
-        modelId: r.diagnostics.modelId,
+        modelId: museGateway ? MUSE_MODEL : r.diagnostics.modelId,
         reasoningEffort: r.reasoningEffort,
         contextTokenBudget: r.contextTokenBudget,
         maxSteps: r.budgets.maxSteps,
@@ -1304,14 +1333,14 @@ export async function POST(request: Request) {
     })();
 
     const fullRequest: ChatCompletionRequest = {
-      ...body,
+      ...(museGateway ? { stream: true } : body),
       messages: hydratedMessages,
       // Orba Intelligence Family: on IONOS-only deployments the resolved
       // profile pins its IONOS model (the gateway honors a pinned IONOS
       // model as the sole eligible model for the request). On mixed
       // deployments automatic routing stays in charge and the profile
       // governs budgets, delegation and diagnostics via trace.
-      modelId: process.env.ORBA_IONOS_ONLY === "true" ? intelligenceRoute.modelId : "auto",
+      modelId: museGateway || process.env.ORBA_IONOS_ONLY === "true" ? intelligenceRoute.modelId : "auto",
       trace: {
         traceId,
         tenantId: verifiedTenantId,
@@ -1392,7 +1421,9 @@ export async function POST(request: Request) {
       // Keepalive comment lines every 3 seconds so proxies/browsers keep the stream open.
       const heartbeat = setInterval(() => publish(": keepalive\n\n"), 3000);
       try {
+        let museFailed = false;
         for await (const event of orchestrator.executeAgentLoop(fullRequest)) {
+          if (museGateway && event.type === "error") museFailed = true;
           if (event.type === "thinking_delta") continue;
           if (event.type === "tool_call_result" && event.toolResult?.name) {
             const exitCode = (event.toolResult.metadata as { exitCode?: unknown } | undefined)
@@ -1532,7 +1563,7 @@ export async function POST(request: Request) {
           publish(`data: ${JSON.stringify(published)}\n\n`);
         }
         try {
-          chatRunStore?.finish(agentRunId, runAbort.signal.aborted ? "cancelled" : "completed");
+          chatRunStore?.finish(agentRunId, runAbort.signal.aborted ? "cancelled" : museFailed ? "failed" : "completed");
           try {
             chatRunStore?.recordTrace(agentRunId, {
               profile: intelligenceRoute.profile,
