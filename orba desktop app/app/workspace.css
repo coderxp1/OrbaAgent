@@ -1,0 +1,80 @@
+/* Only the Electron top-level workspace consumes these tokens. No style
+   injection in projects, settings, external content or preview frames. */
+#orba-desktop { display:none }
+html[data-orba-mode]:has(.orba-chat-shell) {
+  color-scheme:dark;
+  --oa-canvas:#131418; --oa-panel:#101115; --oa-raised:#1e2026;
+  --oa-text:#f2f3f6; --oa-sub:#c3c6d0; --oa-muted:#9c9fac;
+  --oa-line:#2c2e36; --oa-hover:#262832; --oa-accent:#ac9aff;
+  --oa-shadow:0 12px 40px rgb(0 0 0 / 16%);
+}
+html[data-orba-mode=light]:has(.orba-chat-shell) {
+  color-scheme:light;
+  --oa-canvas:#fcfcfe; --oa-panel:#f2f3f7; --oa-raised:#fff;
+  --oa-text:#161722; --oa-sub:#393d50; --oa-muted:#606578;
+  --oa-line:#dde0ea; --oa-hover:#e8eaf3; --oa-accent:#6541c6;
+  --oa-shadow:0 10px 32px rgb(35 37 74 / 8%);
+}
+html:has(.orba-chat-shell) #orba-desktop {
+  display:flex; background:var(--oa-panel); color:var(--oa-sub);
+  align-items:center; gap:4px; padding:0 16px; height:48px;
+  position:fixed; inset:0 0 auto; z-index:38;
+  border-bottom:1px solid var(--oa-line);
+  font:600 15px "Segoe UI Variable Text","Segoe UI",sans-serif;
+  user-select:none;
+}
+#orba-desktop > .grow { flex:1 }
+#orba-desktop > a {display:flex;align-items:center;gap:8px;letter-spacing:-.4px;margin-left:10px;color:var(--oa-text)}
+#orba-desktop img {width:27px;height:27px;object-fit:contain}
+#orba-desktop button {display:grid;place-items:center;width:32px;height:32px;border-radius:9px;cursor:pointer;background:transparent;color:inherit;border:0}
+#orba-desktop svg {width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+#orba-desktop button:hover {background:var(--oa-hover);color:var(--oa-text)}
+html[data-orba-mode] .orba-chat-shell {
+  top:48px;height:calc(100dvh - 48px);
+  font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  color:var(--oa-text);background:var(--oa-canvas);
+}
+html[data-orba-mode] .orba-chat-shell .orba-chat-main {background:var(--oa-canvas)}
+html[data-orba-mode] .orba-chat-shell .orba-chat-drawer {
+  background:var(--oa-panel);border-right-color:var(--oa-line);
+}
+html[data-orba-mode] .orba-chat-scroll h1 {
+  font-size:clamp(25px,2.4vw,36px);line-height:1.2;letter-spacing:-.035em;font-weight:600;
+}
+html[data-orba-mode] .orba-chat-scroll .orba-chat-card {
+  background:var(--oa-raised);border-color:var(--oa-line);border-radius:20px;box-shadow:var(--oa-shadow);
+}
+html[data-orba-mode] .orba-chat-card > div:last-child {background:var(--oa-panel);border-color:var(--oa-line);border-radius:0 0 19px 19px}
+html[data-orba-mode] .orba-chat-shell textarea {font-size:15px;line-height:1.55;color:var(--oa-text)}
+html[data-orba-mode] .orba-chat-shell textarea::placeholder {color:var(--oa-muted)}
+html[data-orba-mode] .orba-chat-shell :focus-visible,#orba-desktop :focus-visible {outline:2px solid var(--oa-accent);outline-offset:2px}
+html[data-orba-mode] .orba-chat-scroll img[alt="Orba Mascot"] {
+  content:url("/brand/orba-mark-180.png");width:74px;height:74px;max-width:none;
+}
+html[data-orba-mode] .orba-chat-scroll div:has(> img[alt="Orba Mascot"]) {background:none;box-shadow:none}
+html[data-orba-mode] .orba-chat-drawer .truncate {font-size:13px}
+html[data-orba-mode] .orba-chat-shell :where(button,a) {cursor:pointer}
+html[data-orba-mode] .orba-chat-shell button:disabled {cursor:default}
+html[data-orba-mode] .orba-chat-shell :where(button,a):hover {text-decoration:none}
+@media(min-width:768px) {
+  html[data-orba-mode] .orba-chat-shell .orba-chat-drawer {width:clamp(238px,20vw,288px)}
+  html[data-orba-rail=closed] .orba-chat-shell .orba-chat-drawer {display:none}
+}
+@media(max-width:767px) {
+  #orba-desktop-sidebar {display:none!important}
+  html[data-orba-mode] .orba-chat-shell .orba-chat-drawer {top:48px;height:calc(100dvh - 48px)}
+}
+@media(prefers-reduced-motion:no-preference) {
+  #orba-desktop button,.orba-chat-shell :where(button,a) {transition:background-color .15s,color .15s,box-shadow .15s}
+  .orba-chat-shell .orba-chat-card:focus-within {box-shadow:0 0 0 2px color-mix(in srgb,var(--oa-accent) 24%,transparent),var(--oa-shadow)!important}
+}
+html[data-orba-mode=light] .orba-chat-shell :is([class^="bg-[#1"],[class*=" bg-[#1"],[class^="bg-[#2"],[class*=" bg-[#2"],.bg-zinc-900,.bg-zinc-950,.bg-zinc-800,.bg-neutral-900,.bg-black,.bg-gray-900):not(pre,code,pre *,video) {background-color:var(--oa-raised)}
+html[data-orba-mode=light] .orba-chat-shell :is([class*="border-[#"],[class*="border-zinc-"],[class*="border-white/"]) {border-color:var(--oa-line)}
+html[data-orba-mode=light] .orba-chat-shell :is(.text-white,.text-zinc-100,.text-zinc-200,.text-gray-100,.text-neutral-100,[class*="text-[#e"]):not(pre,code,pre *,[class*="bg-violet-"],[class*="bg-purple-"],[class*="bg-blue-"]) {color:var(--oa-text)}
+html[data-orba-mode=light] .orba-chat-shell :is(.text-zinc-300,.text-gray-300,.text-neutral-300) {color:var(--oa-sub)}
+html[data-orba-mode=light] .orba-chat-shell :is(.text-zinc-400,.text-zinc-500,.text-zinc-600,.text-gray-400,.text-neutral-400) {color:var(--oa-muted)}
+html[data-orba-mode=light] .orba-chat-shell :is(.text-violet-400,.text-purple-400,.text-violet-300) {color:var(--oa-accent)}
+html[data-orba-mode=light] .orba-chat-shell :is(button,a,[role=button]):hover:not([class*="bg-violet-"],[class*="bg-blue-"]) {color:var(--oa-text);background-color:var(--oa-hover)}
+html[data-orba-mode=light] .orba-chat-shell button.bg-white {color:white;background:#222633}
+html[data-orba-mode=light] .orba-chat-shell .prose {--tw-prose-body:#313444;--tw-prose-headings:#161722;--tw-prose-bold:#191a26;--tw-prose-code:#423769;--tw-prose-links:#523bb6;color:var(--oa-text)}
+html[data-orba-mode] nextjs-portal {display:none}

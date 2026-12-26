@@ -71,6 +71,15 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  // The private QA distribution must never silently open production.
+  const ownerOnly = app.isPackaged && fs.existsSync(path.join(process.resourcesPath,"orba-owner-only"));
+  if (ownerOnly && process.env.ORBA_OWNER_PIPE !== "1") {
+    require("electron").dialog.showMessageBoxSync({
+      type:"info", title:"OrbaAgent", message:"Launch your private workspace",
+      detail:"Open Start-desktop.cmd in the extracted OrbaAgent folder to connect through your private session.",
+    });
+    return app.quit();
+  }
   if (process.env.ORBA_OWNER_PIPE === "1") {
     const url = "http://127.0.0.1:41731";
     if (process.env.ORBA_DESKTOP_BACKEND !== url || !/^[0-9a-f]{64}$/.test(process.env.ORBA_PIPE_ID || "")) return app.quit();
@@ -106,7 +115,7 @@ app.whenReady().then(() => {
           const res = await require("electron").session.fromPartition(partition).fetch(url + "/api/chat/conversations", {redirect:"error", credentials:"include"});
           if (!res.ok) return app.quit();
           installBackend();
-          createWindow();
+          await require("./workspace").openWorkspace(url, partition);
           socket.write("owner-ready\n");
         }
       } catch { app.quit(); }
