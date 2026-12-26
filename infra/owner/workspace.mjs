@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { statSync, existsSync } from "node:fs";
+import { lstatSync, readFileSync, existsSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { signSessionToken } from "../../apps/web/src/lib/auth/session.ts";
 
@@ -23,14 +23,33 @@ const env = {
 };
 if (existsSync(join(dispatch,"approved"))) {
   const key = join(dispatch,"signing-key");
-  const s = statSync(key);
+  const s = lstatSync(key);
   if (!s.isFile() || s.size !== 32 || (s.mode & 0o077)) throw Error("Unsafe dispatch key");
   Object.assign(env, {
+    ORBA_PROJECT_WORKER_IMPORT_ENABLED: "true",
+    ORBA_PROJECT_IMPORT_MAX_BYTES: "1048576", ORBA_PROJECT_IMPORT_QUOTA_BYTES: "16777216",
     ORBA_PROJECT_WORKER_ENABLED: "true", ORBA_PROJECT_WORKER_TENANT: tenantId,
     ORBA_PROJECT_WORKER_USER: userId, ORBA_PROJECT_WORKER_KEY_FILE: key,
     ORBA_PROJECT_WORKER_SSH_CONFIG_FILE: join(dispatch,"config"),
     ORBA_PROJECT_WORKER_STATE_DB: join(dispatch,"projects.sqlite"),
   });
+  if (existsSync(join(dispatch,"review-approved"))) {
+    env.ORBA_PROJECT_REVIEW_SSH_CONFIG_FILE = env.ORBA_PROJECT_WORKER_SSH_CONFIG_FILE;
+    env.ORBA_PROJECT_VISUAL_REVIEW_ENABLED = "true";
+  }
+  if (existsSync(join(dispatch,"preview-origin"))) {
+    const host = readFileSync(join(dispatch,"preview-origin"),"utf8").trim();
+    const url = new URL(host);
+    const gateway = join(dispatch,"gateway-key");
+    const stat = lstatSync(gateway);
+    if (url.protocol !== "https:" || url.origin !== host ||
+        !stat.isFile() || (stat.mode & 0o077) || stat.size > 66 ||
+        !/^[a-f0-9]{64}$/.test(readFileSync(gateway,"utf8").trim())) {
+      throw Error("Invalid private preview settings");
+    }
+    env.ORBA_PROJECT_PREVIEW_ORIGIN = host;
+    env.ORBA_PREVIEW_GATEWAY_KEY_FILE = gateway;
+  }
 }
 const child = spawn("node_modules/.bin/next", ["dev","-H","127.0.0.1","-p","41731"], {
   cwd: join(import.meta.dirname,"../../apps/web"), env, detached:true, stdio:"ignore",
