@@ -49,9 +49,9 @@ html[data-orba-mode] .orba-chat-shell textarea {font-size:15px;line-height:1.55;
 html[data-orba-mode] .orba-chat-shell textarea::placeholder {color:var(--oa-muted)}
 html[data-orba-mode] .orba-chat-shell :focus-visible,#orba-desktop :focus-visible {outline:2px solid var(--oa-accent);outline-offset:2px}
 html[data-orba-mode] .orba-chat-scroll img[alt="Orba Mascot"] {
-  content:url("/brand/orba-mark-180.png");width:74px;height:74px;max-width:none;
+  content:url("/brand/orba-mark-180.png");width:100%;height:100%;max-width:100%;
 }
-html[data-orba-mode] .orba-chat-scroll div:has(> img[alt="Orba Mascot"]) {background:none;box-shadow:none}
+html[data-orba-mode] .orba-chat-scroll div:has(> img[alt="Orba Mascot"]) {background:none;box-shadow:none;padding:0}
 html[data-orba-mode] .orba-chat-drawer .truncate {font-size:13px}
 html[data-orba-mode] .orba-chat-shell :where(button,a) {cursor:pointer}
 html[data-orba-mode] .orba-chat-shell button:disabled {cursor:default}
@@ -78,3 +78,25 @@ html[data-orba-mode=light] .orba-chat-shell :is(button,a,[role=button]):hover:no
 html[data-orba-mode=light] .orba-chat-shell button.bg-white {color:white;background:#222633}
 html[data-orba-mode=light] .orba-chat-shell .prose {--tw-prose-body:#313444;--tw-prose-headings:#161722;--tw-prose-bold:#191a26;--tw-prose-code:#423769;--tw-prose-links:#523bb6;color:var(--oa-text)}
 html[data-orba-mode] nextjs-portal {display:none}
+
+html[data-orba-mode] .orba-chat-drawer > div:first-child {gap:10px}
+html[data-orba-mode] .orba-chat-drawer > div:first-child > a {font-size:13px;margin:0;padding:7px 12px}
+html[data-orba-mode] .orba-chat-main > div.bg-gradient-to-t {background:none}
+html[data-orba-mode] .orba-chat-main .rounded-3xl:has(textarea) {box-shadow:var(--oa-shadow)}
+html[data-orba-mode] .orba-chat-card textarea:focus-visible,
+html[data-orba-mode] .orba-chat-shell textarea:focus-visible {outline:none}
+html[data-orba-mode=light] .orba-chat-shell .orba-chat-drawer {background:var(--oa-panel)}
+html[data-orba-mode=light] .orba-chat-shell .orba-chat-main {background:var(--oa-canvas)}
+html[data-orba-mode=light] .orba-chat-drawer [class*="group/sess"][class*=" bg-[#2"] {background:#e5e6f4}
+html[data-orba-mode=light] .orba-chat-drawer [class*="group/sess"]:hover {background:#e9eaf4}
+html[data-orba-mode=light] .orba-chat-shell .bg-zinc-900\/60,
+html[data-orba-mode=light] .orba-chat-shell .bg-zinc-800\/80 {background:var(--oa-panel)}
+html[data-orba-mode=light] .orba-chat-shell :is(.bg-zinc-700,.bg-zinc-600) {background-color:var(--oa-hover)}
+#orba-desktop #orba-account-panel {
+  background:var(--oa-raised);color:var(--oa-text);border:1px solid var(--oa-line);
+  border-radius:14px;box-shadow:var(--oa-shadow);padding:6px;min-width:215px;
+  position:fixed;inset:44px 12px auto auto;margin:0;
+}
+#orba-account-panel > a {display:block;color:inherit;border-radius:8px;
+  text-decoration:none;font:500 14px "Segoe UI",sans-serif;padding:9px 13px}
+#orba-account-panel > a:hover {background:var(--oa-hover)}

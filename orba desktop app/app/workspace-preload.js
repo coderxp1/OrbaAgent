@@ -60,6 +60,24 @@ if (process.isMainFrame && location.origin === "http://127.0.0.1:41731") {
       save("mode",html.dataset.orbaMode);
     }
     apply(get("mode")==="light");
+    const panel = document.createElement("nav");
+    panel.id = "orba-account-panel";
+    panel.popover = "auto";
+    panel.setAttribute("aria-label","Workspace settings");
+    const account = action("account","Account and workspace settings",
+      "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M15 9a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M6 18a7 5 0 0 1 12 0",
+      () => panel.togglePopover());
+    account.setAttribute("aria-controls",panel.id);
+    account.setAttribute("aria-expanded","false");
+    panel.addEventListener("toggle",e => account.setAttribute("aria-expanded",String(e.newState==="open")));
+    for (const [label, route] of [["My projects","projects"],["Skills","settings/skills"],
+      ["Agents","settings/agents"],["Permissions","settings/permissions"],["Connections","integrations/marketplace"]]) {
+      const link = document.createElement("a");
+      link.textContent=label;
+      link.href="/app/"+route;
+      panel.append(link);
+    }
+    bar.append(panel);
     document.body.append(bar);
     window.addEventListener("keydown",event=>{
       if (event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase()==="b" &&
