@@ -1,3 +1,4 @@
+import {museBuildFiles} from "./muse-build";
 import {importProjectFont, projectFonts} from "./project-fonts";
 import {publishProjectSnapshot, recordArtifactReview} from "./project-worker-artifacts";
 import {reviewProjectBuild} from "./project-visual-review";
@@ -141,19 +142,20 @@ export function managedProjectTools(command:ITool, identity:CallerIdentity, conv
         try {
           const dispatch = artifactsForRun(dbPath,scope);
           if (!dispatch || dispatch.id !== dispatchId)
-            return {...result,name:"project_validate",success:false,
+            return {...result,name:"project_validate",success:false,output:process.env.ORBA_MUSE_SELECTOR === "true" ? "" : result.output,
               error:"Server-side validation could not be bound to the current project state."};
-          const {files} = await fetchProjectSnapshot({...scope,project:dispatch.project},dispatchId,signal,false,reviewPolicy.sshConfig);
+          const {files: snapshot} = await fetchProjectSnapshot({...scope,project:dispatch.project},dispatchId,signal,false,reviewPolicy.sshConfig);
+          const files = museBuildFiles(snapshot, process.env.ORBA_MUSE_SELECTOR === "true" && !reviewPolicy.required);
           const problems = [...validateProjectReferences(files),...validateProjectHtml(files)];
           if (problems.length)
-            return {...result,name:"project_validate",success:false,
+            return {...result,name:"project_validate",success:false,output:process.env.ORBA_MUSE_SELECTOR === "true" ? "" : result.output,
               error:"Server-side deliverable validation failed:\n" + formatProjectProblems(problems)};
           validatedDispatch = dispatchId;
-          validatedSnapshotDigest = snapshotDigest(files);
+          validatedSnapshotDigest = snapshotDigest(snapshot);
           return {...result,name:"project_validate"};
         } catch {
-          return {...result,name:"project_validate",success:false,
-            error:"Server-side validation could not inspect the current project snapshot."};
+          return {...result,name:"project_validate",success:false,output:process.env.ORBA_MUSE_SELECTOR === "true" ? "" : result.output,
+            error:"Server-side validation could not inspect the current project snapshot. Keep generated dependencies outside the snapshot. For Vite, build dist/index.html with relative URLs."};
         }
       }),
     ...(reviewPolicy.sshConfig && process.env.ORBA_PROJECT_VISUAL_REVIEW_ENABLED === "true" ? [tool("project_visual_review",
@@ -188,9 +190,10 @@ export function managedProjectTools(command:ITool, identity:CallerIdentity, conv
         if(!dispatch || dispatch.id!==validatedDispatch || !validatedSnapshotDigest)
           return {...output,success:false,error:"Run a successful validation before publishing."};
         try {
-          const {files}=await fetchProjectSnapshot({...scope,project:dispatch.project},dispatch.id,signal,false,reviewPolicy.sshConfig);
-          if(snapshotDigest(files)!==validatedSnapshotDigest)
+          const {files: snapshot}=await fetchProjectSnapshot({...scope,project:dispatch.project},dispatch.id,signal,false,reviewPolicy.sshConfig);
+          if(snapshotDigest(snapshot)!==validatedSnapshotDigest)
             return {...output,success:false,error:"Project files changed after validation. Run project_validate again before publishing."};
+          const files = museBuildFiles(snapshot, process.env.ORBA_MUSE_SELECTOR === "true" && !reviewPolicy.required);
           const problems=[...validateProjectReferences(files),...validateProjectHtml(files)];
           if(problems.length)
             return {...output,success:false,error:"Server-side deliverable validation failed:\n" + formatProjectProblems(problems)};
